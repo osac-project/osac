@@ -22,6 +22,7 @@ type Environment struct {
 	Kube              kubernetes.Interface
 	WatchKube         kubernetes.Interface
 	Client            client.Client
+	WatchClient       client.WithWatch
 }
 
 // Open uses the selected kubeconfig context without changing installed resources.
@@ -68,7 +69,14 @@ func Open(namespace string) (*Environment, error) {
 		return nil, err
 	}
 
+	watchNative, err := client.NewWithWatch(watchConfig, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, err
+	}
+
 	slog.Info("opened dedicated Kubernetes clients", "context", raw.CurrentContext, "namespace", namespace)
 
-	return &Environment{Namespace: namespace, Kube: kube, WatchKube: watchKube, Client: native}, nil
+	return &Environment{
+		Namespace: namespace, Kube: kube, WatchKube: watchKube, Client: native, WatchClient: watchNative,
+	}, nil
 }

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: caas-it-ignition-https
+  namespace: {{ .Release.Namespace | quote }}
+data:
+  https_ignition.py: |
+{{ .Files.Get "files/https_ignition.py" | indent 4 }}

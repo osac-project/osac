@@ -56,7 +56,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	By("connecting to the prepared installation and checking tenant readiness")
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	fixtures.ExpectNetworkClassReady(ctx, environment)
+	class := fixtures.ExpectNetworkClassReady(ctx, environment)
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
@@ -117,6 +117,12 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	}
 
 	Expect(err).NotTo(HaveOccurred())
+
+	if environment.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+		By("registering suite inventory hosts with the Netris test provider")
+		Expect(fixtures.SeedNetrisFixtureHosts(ctx, environment, owned.Hosts)).To(Succeed())
+	}
+
 	Eventually(func() error {
 		return fixtures.CheckInventoryReleased(ctx, environment, owned)
 	}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())

@@ -165,6 +165,8 @@ const (
 
 	// global.networking.provisioningEnabled
 	envNetworkingProvisioningEnabled = "OSAC_PROVISIONING_ENABLED"
+	// Enable generation-aware BIND DNS for automatic CaaS endpoints.
+	envMarkerAwareEndpointDNS = "OSAC_MARKER_AWARE_ENDPOINT_DNS"
 
 	// AAP organization where networking job labels are created
 	envAAPOrganization = "OSAC_AAP_ORGANIZATION"
@@ -621,6 +623,7 @@ func setupClusterControllers(
 				provider, pollInterval, maxJobHistory,
 			)
 			reconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+			reconciler.MarkerAwareEndpointDNS = markerAwareEndpointDNSEnabled()
 			reconciler.ManagementRootCAs = managementRoots
 			reconciler.Engine = engine
 			reconciler.StallThresholds = clusterOrderStallThresholdsFromEnv()
@@ -1122,6 +1125,11 @@ func parseVendorControllers(s string) (map[string]string, error) {
 // networking job runs (Unified design, Provider networking control).
 func networkingProvisioningEnabled() bool {
 	return helpers.GetEnvWithDefault(envNetworkingProvisioningEnabled, true)
+}
+
+// markerAwareEndpointDNSEnabled reads whether new automatic CaaS endpoints use generation-aware BIND DNS.
+func markerAwareEndpointDNSEnabled() bool {
+	return helpers.GetEnvWithDefault(envMarkerAwareEndpointDNS, false)
 }
 
 // newNetworkTaskEngine creates the network task engine shared by the

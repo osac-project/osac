@@ -175,22 +175,21 @@ remains in its own post-install role. The ClusterOrder controller owns endpoint
 readiness and the shared networking resources. It discovers the API address
 from the HostedCluster's `kube-apiserver` Service and requests an automatic API
 ExternalIPAttachment for that VIP only after `ManagementPublicationReady=True`.
-For ingress, it reserves the guest ingress address through the Fabric Manager
-recorded on the Subnet, runs `configure_guest_ingress`, and waits for the guest
-`external-ingress` Service address to match the reservation. The controller
+For ingress, Fulfillment durably allocates an address from the attached
+Subnet's LB VIP range and records it on the Cluster and ClusterOrder. The
+controller validates that address, runs `configure_guest_ingress`, and waits
+for the guest `external-ingress` Service address to match it. The controller
 then writes `IngressEndpoint` and requests the automatic ingress
-ExternalIPAttachment. It publishes DNS only after the endpoint addresses are
-usable. Deletion removes DNS, deletes the automatic ExternalIPAttachments and
-ExternalIPs, and waits for those resources to disappear. It then waits for
-provider deprovisioning, HostedCluster deletion, and recorded worker cleanup
-before releasing the ingress reservation.
-Reservation cleanup uses the Fabric Manager recorded with the original job, so
-deletion does not require the NetworkClass to remain present or Ready.
-Provider networking must remain enabled until deletion releases any recorded
-ingress reservation.
-The ingress reservation uses the generic Fabric Manager task contract; manager
-selection comes from the Subnet status, not an environment variable or a
-manager-specific external-access task.
+ExternalIPAttachment. API DNS follows the ready API attachment. The wildcard
+apps record is published earlier to the allocated ingress ExternalIP so
+Assisted Service can select workers; it does not make `EndpointsReady` true.
+Final ingress readiness waits for the guest Service and ready ingress
+attachment. Deletion removes DNS, deletes the automatic ExternalIPAttachments
+and ExternalIPs, and waits for those resources to disappear. It then waits for
+provider deprovisioning, HostedCluster deletion, and recorded worker cleanup.
+Fulfillment removes the durable ingress allocation only when it removes the
+Cluster record after all owned dependencies are gone. No Fabric Manager
+ingress reservation or release task runs.
 
 When `global.networking.provisioningEnabled` is `false`, the HostedCluster can
 still install. The endpoint lifecycle creates no provider jobs, ingress

@@ -73,6 +73,7 @@ func checkProviderResidue(
 func checkAutomationIdle(ctx context.Context, executions *awx.Installation, namespace string) error {
 	return executions.CheckIdle(ctx, namespace,
 		"osac-aap/playbook_osac_create_hosted_cluster.yml", "osac-aap/playbook_osac_delete_hosted_cluster.yml",
+		"osac-aap/playbook_osac_cluster_endpoints.yml",
 		"osac-aap/playbook_osac_create_bare_metal_instance.yml", "osac-aap/playbook_osac_delete_bare_metal_instance.yml",
 		"osac-aap/playbook_osac_network_task.yml")
 }

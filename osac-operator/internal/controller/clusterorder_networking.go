@@ -66,6 +66,7 @@ const (
 	endpointReasonEndpointsPublished             = "EndpointsPublished"
 	clusterEndpointDNSFinalizer                  = "osac.openshift.io/cluster-endpoint-dns-finalizer"
 	endpointDNSPrewriteRejection                 = "Cluster endpoint DNS publication rejected before DNS writes"
+	endpointDNSInvalidInputPrewriteRejection     = "ClusterOrder BIND DNS rejected the persisted launch data."
 	endpointProbeGracePollIntervals              = 3
 	publishPublicDNSAPITask                      = "publish_public_dns_api"
 	publishPublicDNSIngressTask                  = "publish_public_dns_ingress"
@@ -126,13 +127,16 @@ func clusterEndpointDNSPublicationEstablished(instance *v1alpha1.ClusterOrder) b
 	return true
 }
 
-// endpointDNSPublishRejectedBeforeWrite reports a first attempt that stopped at
-// the supported-domain guard, before any DNS provider write. Deletion fencing
-// can turn a still-Running attempt into Cancelled while the marker survives, so
-// both terminal states qualify.
+// endpointDNSPublishRejectedBeforeWrite reports a first attempt rejected before
+// DNS writes. The supported-domain guard and BIND input validation both run
+// before the provider operation. Deletion fencing can turn a still-Running
+// attempt into Cancelled while the marker survives, so both terminal states qualify.
 func endpointDNSPublishRejectedBeforeWrite(job *v1alpha1.NetworkJobStatus) bool {
-	if job == nil || job.Attempt != 1 ||
-		!strings.HasPrefix(job.Message, endpointDNSPrewriteRejection) {
+	if job == nil || job.Attempt != 1 {
+		return false
+	}
+	if !strings.HasPrefix(job.Message, endpointDNSPrewriteRejection) &&
+		!strings.HasPrefix(job.Message, endpointDNSInvalidInputPrewriteRejection) {
 		return false
 	}
 	return job.State == v1alpha1.NetworkJobStateFailed ||

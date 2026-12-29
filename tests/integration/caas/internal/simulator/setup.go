@@ -11,19 +11,23 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/capagent"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/capi"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/cpo"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/guestapi"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/hcco"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/hypershift"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/loadbalancer"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/metal3"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/routeadmission"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/scenario"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // setupControllers registers each component's controllers with the manager.
 // Each controller reads Kubernetes and its configured inputs to decide its own response.
-func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error {
+func setupControllers(
+	mgr ctrl.Manager, reader client.Reader, cfg Config, guestAPI *guestapi.Server, routeTLS *cpo.RouteTLSServer,
+) error {
 	scope := kube.Scope{AgentNamespaces: cfg.AgentNamespaces}
 	responses := scenario.Responses{Reader: reader, Namespace: cfg.SettingsNamespace}
 
@@ -93,6 +97,10 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 		Scope:                scope,
 		Availability:         responses.Availability,
 		DefaultIngressDomain: cfg.DefaultIngressDomain,
+		GuestAPIAddress:      cfg.SimulatorPodIP,
+		GuestAPICABundle:     guestAPI.CertificateAuthority(),
+		SimulatorPodIP:       cfg.SimulatorPodIP,
+		RouteTLS:             routeTLS,
 	}
 	if err := controlPlanes.SetupWithManager(mgr); err != nil {
 		return err
@@ -103,7 +111,9 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 		return err
 	}
 
-	services := &loadbalancer.ServiceReconciler{Client: mgr.GetClient(), APIReader: reader}
+	services := &loadbalancer.ServiceReconciler{
+		Client: mgr.GetClient(), APIReader: reader, IngressIP: cfg.SimulatorPodIP,
+	}
 	if err := services.SetupWithManager(mgr); err != nil {
 		return err
 	}
@@ -117,6 +127,11 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 		APIReader: reader,
 	}
 	if err := vms.SetupWithManager(mgr); err != nil {
+		return err
+	}
+
+	routes := &routeadmission.Reconciler{Client: mgr.GetClient()}
+	if err := routes.SetupWithManager(mgr); err != nil {
 		return err
 	}
 

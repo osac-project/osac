@@ -207,6 +207,8 @@ spec:
             value: {{ .Values.controllers.volume | quote }}
           - name: OSAC_PROVISIONING_ENABLED
             value: {{ dig "networking" "provisioningEnabled" true (.Values.global | default dict) | quote }}
+          - name: OSAC_MARKER_AWARE_ENDPOINT_DNS
+            value: {{ .Values.endpointDNS.markerAware | quote }}
 {{- with $effectiveVendorControllers }}
 {{- $pairs := list }}
 {{- range $k, $v := . }}

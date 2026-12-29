@@ -18,7 +18,7 @@ import (
 
 var _ = DescribeTable(
 	"Native load-balancer Service selection",
-	func(ctx SpecContext, change func(*corev1.Service), wantIngress bool) {
+	func(ctx SpecContext, change func(*corev1.Service), ingressIP string, wantIngress bool) {
 		scheme := runtime.NewScheme()
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
@@ -43,7 +43,7 @@ var _ = DescribeTable(
 		}
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cp, service).WithStatusSubresource(service).Build()
-		r := &ServiceReconciler{Client: c, APIReader: c}
+		r := &ServiceReconciler{Client: c, APIReader: c, IngressIP: ingressIP}
 		before := &corev1.Service{}
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(service), before)).To(Succeed())
 
@@ -57,29 +57,35 @@ var _ = DescribeTable(
 
 		if wantIngress {
 			Expect(after.Spec).To(Equal(before.Spec))
-			Expect(after.Status.LoadBalancer.Ingress).To(Equal([]corev1.LoadBalancerIngress{{IP: "192.0.2.10"}}))
+
+			if ingressIP == "" {
+				ingressIP = defaultIngressIP
+			}
+
+			Expect(after.Status.LoadBalancer.Ingress).To(Equal([]corev1.LoadBalancerIngress{{IP: ingressIP}}))
 		} else {
 			Expect(after).To(Equal(before), "ignored Services must remain unchanged")
 		}
 	},
-	Entry("responds to an owned LoadBalancer", nil, true),
+	Entry("responds to an owned LoadBalancer", nil, "", true),
+	Entry("publishes the reachable simulator Pod IP when configured", nil, "10.244.0.15", true),
 	Entry("serves the original Service independently of parent replacement", func(service *corev1.Service) {
 		owners := service.GetOwnerReferences()
 		owners[0].UID = "old"
 		service.SetOwnerReferences(owners)
-	}, true),
+	}, "", true),
 	Entry("accepts a Service without simulator labels or an HCP owner", func(service *corev1.Service) {
 		service.SetLabels(nil)
 		service.SetOwnerReferences(nil)
-	}, true),
+	}, "", true),
 	Entry(
 		"leaves classified load balancers to their selected controller",
 		func(service *corev1.Service) { service.Spec.LoadBalancerClass = new("example.invalid/provider") },
-		false,
+		"", false,
 	),
 	Entry("ignores a ClusterIP Service", func(service *corev1.Service) {
 		service.Spec.Type = corev1.ServiceTypeClusterIP
-	}, false),
+	}, "", false),
 )
 
 var _ = DescribeTable("Load-balancer cleanup", func(ctx SpecContext, change string) {

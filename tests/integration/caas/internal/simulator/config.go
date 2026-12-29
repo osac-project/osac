@@ -5,6 +5,7 @@ package simulator
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"k8s.io/client-go/rest"
@@ -17,6 +18,7 @@ type Config struct {
 	SettingsNamespace    string
 	Metal3Namespace      string
 	DefaultIngressDomain string
+	SimulatorPodIP       string
 }
 
 // validate requires a connection and namespace scopes.
@@ -32,6 +34,11 @@ func (c Config) validate() error {
 
 	if c.Metal3Namespace == "" {
 		return fmt.Errorf("Metal3 inventory namespace is required")
+	}
+
+	address, err := netip.ParseAddr(c.SimulatorPodIP)
+	if err != nil || !address.Is4() {
+		return fmt.Errorf("simulator Pod IP must be an IPv4 address")
 	}
 
 	return nil

@@ -52,6 +52,11 @@ func (i *Ignition) URL() string {
 	return "http://" + ignitionFixtureName + "." + i.Namespace + ".svc/" + ignitionKey(i.Group)
 }
 
+// DiscoveryURL returns this group's artifact endpoint over the trusted HTTPS listener.
+func (i *Ignition) DiscoveryURL() string {
+	return "https://" + ignitionFixtureName + "." + i.Namespace + ".svc/" + ignitionKey(i.Group)
+}
+
 // Read returns the served bytes without exposing user-data in errors.
 func (i *Ignition) Read(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

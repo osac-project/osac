@@ -63,5 +63,6 @@ func run() error {
 		SettingsNamespace:    os.Getenv("POD_NAMESPACE"),
 		Metal3Namespace:      os.Getenv("METAL3_NAMESPACE"),
 		DefaultIngressDomain: os.Getenv("DEFAULT_INGRESS_DOMAIN"),
+		SimulatorPodIP:       os.Getenv("SIMULATOR_POD_IP"),
 	})
 }

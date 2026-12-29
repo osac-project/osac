@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -196,6 +197,9 @@ var _ = Describe("Suite-owned inventory", func() {
 				Expect(current.Labels[SlotLabel]).To(Equal(host.Slot))
 				Expect(current.Spec.Online).To(BeFalse())
 
+				interfaceMACs := map[string]string{}
+				Expect(json.Unmarshal([]byte(current.Annotations[metal3InterfaceMACsAnnotation]), &interfaceMACs)).To(Succeed())
+
 				hardware := &metal3v1.HardwareData{}
 				Expect(
 					environment.Client.Get(ctx, client.ObjectKey{Namespace: host.Namespace, Name: host.Name}, hardware),
@@ -206,6 +210,7 @@ var _ = Describe("Suite-owned inventory", func() {
 				}))
 				mac, err := net.ParseMAC(hardware.Spec.HardwareDetails.NIC[0].MAC)
 				Expect(err).NotTo(HaveOccurred())
+				Expect(interfaceMACs).To(HaveKeyWithValue("eth0", mac.String()))
 				Expect(mac[0]&3).To(Equal(byte(2)), "MACs must be locally administered unicast")
 				Expect(macs[mac.String()]).To(BeFalse())
 				macs[mac.String()] = true

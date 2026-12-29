@@ -70,7 +70,7 @@ func (r Responses) DiscoveryURL(ctx context.Context, infra *assistedv1.InfraEnv)
 
 	endpoint, err := url.Parse(settings.DiscoveryURL)
 	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return "", fmt.Errorf("discovery ignition URL must be an absolute HTTP URL")
+		return "", fmt.Errorf("discovery ignition URL must be an absolute HTTP or HTTPS URL")
 	}
 
 	return settings.DiscoveryURL, nil

@@ -12,3 +12,12 @@ imagePullSecrets: []
 namespaces: []
 metal3:
   namespace: simulated-metal3
+dns:
+  image: localhost/osac-aap:it
+  imagePullPolicy: Never
+  # The local Kind cluster uses Kubernetes' default 10.96.0.0/16 Service range.
+  # This reserved address is shared with the RFC 2136 endpoint test settings.
+  clusterIP: 10.96.255.254
+  zone: caas-it.test
+  keyName: caas-it-update.
+  keyAlgorithm: hmac-sha256

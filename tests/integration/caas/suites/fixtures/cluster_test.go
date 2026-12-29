@@ -11,6 +11,19 @@ import (
 )
 
 var _ = Describe("Cluster request capacity", func() {
+	It("selects the standard production template when requested", func() {
+		group := InventoryGroup{
+			Name: "group", InstanceTypeName: "group-instance-type",
+			Inventory: harness.Inventory{Hosts: make([]harness.Host, 2)},
+		}
+
+		spec, err := ClusterSpecWithTemplate(group, 1, ManagedClusterTemplateID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(spec.GetTemplate().GetId()).To(Equal("osac.templates.ocp_small"))
+		Expect(spec.GetVersion().GetName()).To(Equal("caas-it-4-17-1"))
+		Expect(spec.GetNodeSets()["compute"].GetSize()).To(Equal(int32(1)))
+	})
+
 	DescribeTable("keeps requested workers independent of available inventory",
 		func(capacity int, workers int32, wantError bool) {
 			group := InventoryGroup{

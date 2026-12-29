@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"strings"
 
 	ignition "github.com/coreos/ignition/v2/config/v3_5"
@@ -34,11 +35,36 @@ type Machine struct {
 	HardwareUID types.UID
 }
 
+// DHCPLease describes an IPv4 address observed on a host interface by MAC.
+type DHCPLease struct {
+	MACAddress string
+	Prefix     netip.Prefix
+}
+
 // Interfaces translates HardwareData NICs into host-reported inventory.
-// Inventory uses documentation addresses; DHCP and dataplane are omitted.
-func Interfaces(hardware *metal3v1.HardwareData) ([]assistedv1.HostInterface, error) {
+// Unconfigured NICs use documentation addresses for isolated simulator cases.
+func Interfaces(hardware *metal3v1.HardwareData, leases ...DHCPLease) ([]assistedv1.HostInterface, error) {
 	if hardware.Spec.HardwareDetails == nil || len(hardware.Spec.HardwareDetails.NIC) == 0 {
 		return nil, fmt.Errorf("hardware inventory contains no NICs")
+	}
+
+	leaseByMAC := make(map[string]netip.Prefix, len(leases))
+	for _, lease := range leases {
+		mac, err := net.ParseMAC(lease.MACAddress)
+		if err != nil {
+			return nil, fmt.Errorf("invalid DHCP lease MAC address")
+		}
+
+		if !lease.Prefix.IsValid() || !lease.Prefix.Addr().Is4() {
+			return nil, fmt.Errorf("DHCP lease must contain a valid IPv4 prefix")
+		}
+
+		key := mac.String()
+		if _, found := leaseByMAC[key]; found {
+			return nil, fmt.Errorf("duplicate DHCP lease MAC address")
+		}
+
+		leaseByMAC[key] = lease.Prefix
 	}
 
 	interfaces := make([]assistedv1.HostInterface, 0, len(hardware.Spec.HardwareDetails.NIC))
@@ -48,11 +74,22 @@ func Interfaces(hardware *metal3v1.HardwareData) ([]assistedv1.HostInterface, er
 			return nil, fmt.Errorf("invalid hardware MAC")
 		}
 
-		interfaces = append(interfaces, assistedv1.HostInterface{
+		interfaceInventory := assistedv1.HostInterface{
 			Name: nic.Name, MacAddress: mac.String(), Flags: []string{"up"}, HasCarrier: true,
 			IPV4Addresses: []string{fmt.Sprintf("192.0.2.%d/24", 20+int(mac[len(mac)-1])%200)},
 			IPV6Addresses: []string{},
-		})
+		}
+
+		if lease, found := leaseByMAC[mac.String()]; found {
+			interfaceInventory.IPV4Addresses = []string{lease.String()}
+			delete(leaseByMAC, mac.String())
+		}
+
+		interfaces = append(interfaces, interfaceInventory)
+	}
+
+	if len(leaseByMAC) != 0 {
+		return nil, fmt.Errorf("DHCP lease MAC does not match hardware inventory")
 	}
 
 	return interfaces, nil
@@ -62,8 +99,9 @@ func Interfaces(hardware *metal3v1.HardwareData) ([]assistedv1.HostInterface, er
 // Repeated boot recovers partial registration.
 func (m Machine) Boot(
 	ctx context.Context, c client.Client, original *assistedv1.InfraEnv,
+	leases ...DHCPLease,
 ) (*assistedv1.Agent, error) {
-	interfaces, err := m.bootInventory(ctx, c)
+	interfaces, err := m.bootInventory(ctx, c, leases...)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +253,9 @@ func (m Machine) checkReleasedState(ctx context.Context, host *metal3v1.BareMeta
 
 // bootInventory requires provisioning, power, valid delivered user-data and the
 // original hardware record. Callers poll until these prerequisites are satisfied.
-func (m Machine) bootInventory(ctx context.Context, c client.Reader) ([]assistedv1.HostInterface, error) {
+func (m Machine) bootInventory(
+	ctx context.Context, c client.Reader, leases ...DHCPLease,
+) ([]assistedv1.HostInterface, error) {
 	host := &metal3v1.BareMetalHost{}
 	if err := c.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Name}, host); err != nil {
 		return nil, err
@@ -261,5 +301,5 @@ func (m Machine) bootInventory(ctx context.Context, c client.Reader) ([]assisted
 		return nil, fmt.Errorf("hardware inventory incarnation changed")
 	}
 
-	return Interfaces(hardware)
+	return Interfaces(hardware, leases...)
 }

@@ -30,7 +30,7 @@ func RegisterHost(
 	environment *harness.Environment,
 	inventory harness.Inventory,
 	instance *bmfv1.BareMetalInstance, infra *assistedv1.InfraEnv,
-	tenant string, expectedIgnition []byte,
+	tenant string, expectedIgnition []byte, leases ...host.DHCPLease,
 ) (*assistedv1.Agent, string) {
 	GinkgoHelper()
 
@@ -80,7 +80,7 @@ func RegisterHost(
 	Eventually(func(g Gomega) {
 		var err error
 
-		agent, err = machine.Boot(ctx, environment.Client, infra)
+		agent, err = machine.Boot(ctx, environment.Client, infra, leases...)
 		g.Expect(err).NotTo(HaveOccurred())
 	}).WithContext(ctx).Should(Succeed(), "native boot prerequisites must precede registration")
 

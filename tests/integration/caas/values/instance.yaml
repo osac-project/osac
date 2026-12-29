@@ -17,6 +17,10 @@ global:
     k8sManager: cudn_evpn
 operator:
   enabled: false
+  ignition:
+    trustIngressCA: true
+  endpointDNS:
+    markerAware: true
   image:
     repository: localhost/osac-operator
     tag: it
@@ -50,8 +54,16 @@ aap:
       enabled: true
       config:
         HOSTED_CLUSTER_BASE_DOMAIN: caas-it.test
-        # Reserved test domains stay outside the production DNS allowlist.
         EXTERNAL_ACCESS_BASE_DOMAIN: caas-it.test
+        EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: caas-it.test
+        DNS_CLASS: dns.rfc2136.dns
+        DNS_ZONE: caas-it.test
+        DNS_RFC2136_SERVER: 10.96.255.254
+        DNS_SERVER: 10.96.255.254
+        DNS_RFC2136_PORT: "53"
+        DNS_RFC2136_PROTOCOL: tcp
+        DNS_RFC2136_KEY_NAME: caas-it-update.
+        DNS_RFC2136_KEY_ALGORITHM: hmac-sha256
     networkFulfillment:
       enabled: false
 bmf:

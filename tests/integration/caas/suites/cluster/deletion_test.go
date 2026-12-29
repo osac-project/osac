@@ -458,6 +458,7 @@ func (s *clusterFixture) awaitCaseCleanup(ctx context.Context) {
 				s.order,
 				"osac-aap/playbook_osac_create_hosted_cluster.yml",
 				"osac-aap/playbook_osac_delete_hosted_cluster.yml",
+				managedEndpointPlaybook,
 			)).
 				To(Succeed())
 		}

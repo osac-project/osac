@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Red Hat Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package loadbalancer publishes reserved Service addresses for simulated control planes.
-// It allocates no network resources and provides no packet connectivity.
+// Package loadbalancer publishes simulator addresses for unclassed LoadBalancer Services.
 package loadbalancer
 
 import (
@@ -20,15 +19,17 @@ import (
 
 const serviceFinalizer = "service.kubernetes.io/load-balancer-cleanup"
 
+const defaultIngressIP = "192.0.2.10"
+
 // ServiceReconciler writes LoadBalancer status for unclassed Services.
 // Service specs, control-plane status and kubeconfig data belong to their producers.
 type ServiceReconciler struct {
 	Client    client.Client
 	APIReader client.Reader
+	IngressIP string
 }
 
-// Reconcile models the generic unclassed Service-controller contract. Allocation
-// is synthetic; no provider-specific behavior or control-plane readiness is assumed.
+// Reconcile writes the configured simulator address for an unclassed LoadBalancer Service.
 func (r *ServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -54,7 +55,12 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if cleanup {
 		next.Status.LoadBalancer = corev1.LoadBalancerStatus{}
 	} else {
-		next.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "192.0.2.10"}}
+		address := r.IngressIP
+		if address == "" {
+			address = defaultIngressIP
+		}
+
+		next.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: address}}
 	}
 
 	if equality.Semantic.DeepEqual(service.Status, next.Status) {

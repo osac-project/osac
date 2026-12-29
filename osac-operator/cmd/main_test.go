@@ -182,6 +182,26 @@ var _ = Describe("discovery ignition TLS", func() {
 	})
 })
 
+var _ = Describe("marker-aware endpoint DNS configuration", func() {
+	BeforeEach(func() {
+		old, set := os.LookupEnv(envMarkerAwareEndpointDNS)
+		Expect(os.Unsetenv(envMarkerAwareEndpointDNS)).To(Succeed())
+		DeferCleanup(func() {
+			if set {
+				Expect(os.Setenv(envMarkerAwareEndpointDNS, old)).To(Succeed())
+			} else {
+				Expect(os.Unsetenv(envMarkerAwareEndpointDNS)).To(Succeed())
+			}
+		})
+	})
+
+	It("defaults off and accepts an explicit enablement", func() {
+		Expect(markerAwareEndpointDNSEnabled()).To(BeFalse())
+		Expect(os.Setenv(envMarkerAwareEndpointDNS, "true")).To(Succeed())
+		Expect(markerAwareEndpointDNSEnabled()).To(BeTrue())
+	})
+})
+
 var _ = Describe("ignoreCanceled", func() {
 	It("should return nil for context.Canceled", func() {
 		Expect(ignoreCanceled(context.Canceled)).To(Succeed())

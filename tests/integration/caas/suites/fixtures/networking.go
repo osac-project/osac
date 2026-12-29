@@ -38,9 +38,10 @@ import (
 )
 
 const (
-	networkPlaybook         = "osac-aap/playbook_osac_network_task.yml"
-	caasIntegrationPoolName = "caas-it-networking-pool"
-	caasIntegrationPoolCIDR = "198.51.100.0/28"
+	networkPlaybook            = "osac-aap/playbook_osac_network_task.yml"
+	caasIntegrationPoolName    = "caas-it-networking-pool"
+	caasIntegrationPoolCIDR    = "198.51.100.0/28"
+	caasNetrisProvisioningVNet = "bm-provisioning"
 )
 
 type cudnStatusResource struct {
@@ -53,6 +54,22 @@ type cudnStatusResource struct {
 	Status struct {
 		Conditions []metav1.Condition `json:"conditions"`
 	} `json:"status"`
+}
+
+// RFC2136FixtureState exposes observed DNS records and signed update count from the local primary.
+type RFC2136FixtureState struct {
+	Zone         string             `json:"zone"`
+	Updates      int                `json:"updates"`
+	Records      []RFC2136DNSRecord `json:"records"`
+	FailedWrites []string           `json:"failedWrites"`
+}
+
+// RFC2136DNSRecord is one authoritative record set held by the CaaS DNS fixture.
+type RFC2136DNSRecord struct {
+	Name   string   `json:"name"`
+	Type   string   `json:"type"`
+	TTL    int      `json:"ttl"`
+	Values []string `json:"values"`
 }
 
 type cudnStatusList struct {
@@ -546,6 +563,414 @@ func EnsureExternalIPPoolPrerequisite(
 	})
 }
 
+// SeedNetrisFixtureHosts registers suite-owned hardware and its logical port in the fake controller.
+func SeedNetrisFixtureHosts(ctx context.Context, environment *harness.Environment, hosts []harness.Host) error {
+	stateBody, err := callNetrisFixtureAdmin(ctx, environment, http.MethodGet, "/__admin/state", nil)
+	if err != nil {
+		return fmt.Errorf("read Netris inventory before seeding: %w", err)
+	}
+
+	var state netrisFixtureInventoryState
+
+	if err := json.Unmarshal(stateBody, &state); err != nil {
+		return fmt.Errorf("decode Netris inventory before seeding: %w", err)
+	}
+
+	hostNames := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		hostNames = append(hostNames, host.Name)
+	}
+
+	for _, seed := range buildNetrisFixtureInventorySeeds(hostNames, state) {
+		if len(seed.Objects) == 0 {
+			continue
+		}
+
+		if err := seedNetrisFixtureCollection(ctx, environment, seed); err != nil {
+			return err
+		}
+	}
+
+	return seedNetrisFixtureProvisioningVNet(ctx, environment, hostNames)
+}
+
+type netrisFixtureInventoryState struct {
+	Servers     []netrisFixtureServer           `json:"servers"`
+	ServerPorts map[string][]netrisFixturePort  `json:"server_ports"`
+	Vnets       []netrisFixtureVNet             `json:"vnets"`
+	IPAMSubnets []netrisFixtureIPAMSubnet       `json:"ipam_subnets"`
+	IPAMHosts   map[string][]netrisFixtureLease `json:"ipam_hosts"`
+}
+
+type netrisFixtureServer struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type netrisFixturePort struct {
+	ID   int    `json:"id"`
+	Port string `json:"port"`
+}
+
+type netrisFixtureVNet struct {
+	ID    int                     `json:"id"`
+	Name  string                  `json:"name"`
+	State string                  `json:"state"`
+	Ports []netrisFixtureVNetPort `json:"ports"`
+}
+
+type netrisFixtureVNetPort struct {
+	ID         int    `json:"id"`
+	State      string `json:"state,omitempty"`
+	AccessMode bool   `json:"accessMode,omitempty"`
+}
+
+type netrisFixtureIPAMSubnet struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type netrisFixtureLease struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	MAC     []struct {
+		Address string `json:"address"`
+	} `json:"mac"`
+}
+
+type netrisFixtureInventorySeed struct {
+	Collection string
+	Objects    []map[string]any
+}
+
+type netrisFixtureProvisioningVNetPlan struct {
+	ID      int
+	Create  bool
+	Changed bool
+	State   string
+	Ports   []netrisFixtureVNetPort
+}
+
+// buildNetrisFixtureInventorySeeds adds only missing inventory servers and eth0 ports.
+func buildNetrisFixtureInventorySeeds(
+	hostNames []string,
+	state netrisFixtureInventoryState,
+) []netrisFixtureInventorySeed {
+	serverIDs, usedServerIDs, usedPortIDs := netrisFixtureInventoryIndexes(state)
+	servers := make([]map[string]any, 0, len(hostNames))
+	ports := make([]map[string]any, 0, len(hostNames))
+	nextServerID, nextPortID := 1001, 2001
+
+	for _, hostName := range hostNames {
+		serverID, exists := serverIDs[hostName]
+		if !exists {
+			serverID = nextFreeFixtureID(usedServerIDs, &nextServerID)
+			serverIDs[hostName] = serverID
+			servers = append(servers, map[string]any{"id": serverID, "name": hostName})
+		}
+
+		portKey := strconv.Itoa(serverID)
+		if netrisFixtureHasPort(state.ServerPorts[portKey], "eth0") {
+			continue
+		}
+
+		portID := nextFreeFixtureID(usedPortIDs, &nextPortID)
+		ports = append(ports, map[string]any{
+			"key":  portKey,
+			"rows": []map[string]any{{"id": portID, "port": "eth0"}},
+		})
+	}
+
+	return []netrisFixtureInventorySeed{
+		{Collection: "servers", Objects: servers},
+		{Collection: "server_ports", Objects: ports},
+	}
+}
+
+// netrisFixtureInventoryIndexes indexes existing provider IDs without changing fake state.
+func netrisFixtureInventoryIndexes(
+	state netrisFixtureInventoryState,
+) (map[string]int, map[int]bool, map[int]bool) {
+	serverIDs := make(map[string]int, len(state.Servers))
+	usedServerIDs := make(map[int]bool, len(state.Servers))
+	usedPortIDs := make(map[int]bool)
+
+	for _, server := range state.Servers {
+		serverIDs[server.Name] = server.ID
+		usedServerIDs[server.ID] = true
+	}
+
+	for _, ports := range state.ServerPorts {
+		for _, port := range ports {
+			usedPortIDs[port.ID] = true
+		}
+	}
+
+	return serverIDs, usedServerIDs, usedPortIDs
+}
+
+// nextFreeFixtureID reserves and returns the next unused provider fixture ID.
+func nextFreeFixtureID(used map[int]bool, candidate *int) int {
+	for used[*candidate] {
+		*candidate++
+	}
+
+	value := *candidate
+	used[value] = true
+	*candidate++
+
+	return value
+}
+
+// netrisFixtureHasPort reports whether a provider server already has the named port.
+func netrisFixtureHasPort(ports []netrisFixturePort, name string) bool {
+	for _, port := range ports {
+		if port.Port == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+// seedNetrisFixtureProvisioningVNet restores suite inventory ports to the configured base V-Net.
+func seedNetrisFixtureProvisioningVNet(
+	ctx context.Context,
+	environment *harness.Environment,
+	hostNames []string,
+) error {
+	stateBody, err := callNetrisFixtureAdmin(ctx, environment, http.MethodGet, "/__admin/state", nil)
+	if err != nil {
+		return fmt.Errorf("read Netris inventory before seeding provisioning V-Net: %w", err)
+	}
+
+	var state netrisFixtureInventoryState
+
+	if err := json.Unmarshal(stateBody, &state); err != nil {
+		return fmt.Errorf("decode Netris inventory before seeding provisioning V-Net: %w", err)
+	}
+
+	plan, err := buildNetrisFixtureProvisioningVNetPlan(hostNames, state)
+	if err != nil {
+		return err
+	}
+
+	if !plan.Changed {
+		return nil
+	}
+
+	if plan.Create {
+		return seedNetrisFixtureCollection(ctx, environment, netrisFixtureInventorySeed{
+			Collection: "vnets",
+			Objects: []map[string]any{{
+				"name":  caasNetrisProvisioningVNet,
+				"state": plan.State,
+				"ports": plan.Ports,
+			}},
+		})
+	}
+
+	_, err = callNetrisFixtureAdmin(ctx, environment, http.MethodPost, "/__admin/update", map[string]any{
+		"collection": "vnets",
+		"id":         plan.ID,
+		"fields": map[string]any{
+			"ports": plan.Ports,
+			"state": plan.State,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("add suite inventory ports to Netris provisioning V-Net: %w", err)
+	}
+
+	return nil
+}
+
+// buildNetrisFixtureProvisioningVNetPlan adds missing eth0 ports without replacing existing members.
+func buildNetrisFixtureProvisioningVNetPlan(
+	hostNames []string,
+	state netrisFixtureInventoryState,
+) (netrisFixtureProvisioningVNetPlan, error) {
+	desiredPorts, err := netrisFixtureProvisioningVNetPorts(hostNames, state)
+	if err != nil {
+		return netrisFixtureProvisioningVNetPlan{}, err
+	}
+
+	for _, vnet := range state.Vnets {
+		if vnet.Name == caasNetrisProvisioningVNet {
+			return extendNetrisFixtureProvisioningVNet(vnet, desiredPorts)
+		}
+	}
+
+	return netrisFixtureProvisioningVNetPlan{
+		Create:  true,
+		Changed: true,
+		State:   "active",
+		Ports:   desiredPorts,
+	}, nil
+}
+
+// netrisFixtureProvisioningVNetPorts resolves each suite host's eth0 provider port.
+func netrisFixtureProvisioningVNetPorts(
+	hostNames []string,
+	state netrisFixtureInventoryState,
+) ([]netrisFixtureVNetPort, error) {
+	serverIDs, _, _ := netrisFixtureInventoryIndexes(state)
+	desiredPorts := make([]netrisFixtureVNetPort, 0, len(hostNames))
+	seenPorts := make(map[int]bool, len(hostNames))
+
+	for _, hostName := range hostNames {
+		serverID, found := serverIDs[hostName]
+		if !found {
+			return nil, fmt.Errorf("netris server %s is not registered", hostName)
+		}
+
+		portID, found := netrisFixtureEth0PortID(state.ServerPorts[strconv.Itoa(serverID)])
+		if !found {
+			return nil, fmt.Errorf("netris server %s has no eth0 port", hostName)
+		}
+
+		if !seenPorts[portID] {
+			seenPorts[portID] = true
+			desiredPorts = append(desiredPorts, netrisFixtureVNetPort{ID: portID, State: "active", AccessMode: true})
+		}
+	}
+
+	return desiredPorts, nil
+}
+
+// netrisFixtureEth0PortID returns a host's eth0 port identity when it is registered.
+func netrisFixtureEth0PortID(ports []netrisFixturePort) (int, bool) {
+	for _, port := range ports {
+		if port.Port == "eth0" && port.ID != 0 {
+			return port.ID, true
+		}
+	}
+
+	return 0, false
+}
+
+// extendNetrisFixtureProvisioningVNet preserves existing ports and adds missing suite ports.
+func extendNetrisFixtureProvisioningVNet(
+	vnet netrisFixtureVNet,
+	desiredPorts []netrisFixtureVNetPort,
+) (netrisFixtureProvisioningVNetPlan, error) {
+	if vnet.ID == 0 {
+		return netrisFixtureProvisioningVNetPlan{}, fmt.Errorf("netris provisioning V-Net has no provider ID")
+	}
+
+	plan := netrisFixtureProvisioningVNetPlan{
+		ID:    vnet.ID,
+		State: "active",
+		Ports: append([]netrisFixtureVNetPort(nil), vnet.Ports...),
+	}
+	plan.Changed = vnet.State != plan.State
+	existingPorts := make(map[int]bool, len(vnet.Ports))
+
+	for _, port := range vnet.Ports {
+		existingPorts[port.ID] = true
+	}
+
+	for _, port := range desiredPorts {
+		if existingPorts[port.ID] {
+			continue
+		}
+
+		plan.Ports = append(plan.Ports, port)
+		plan.Changed = true
+	}
+
+	return plan, nil
+}
+
+// seedNetrisFixtureCollection writes one collection through the loopback fixture admin API.
+func seedNetrisFixtureCollection(
+	ctx context.Context,
+	environment *harness.Environment,
+	seed netrisFixtureInventorySeed,
+) error {
+	_, err := callNetrisFixtureAdmin(ctx, environment, http.MethodPost, "/__admin/seed", map[string]any{
+		"collection": seed.Collection,
+		"objects":    seed.Objects,
+	})
+	if err != nil {
+		return fmt.Errorf("seed Netris %s for CaaS inventory: %w", seed.Collection, err)
+	}
+
+	return nil
+}
+
+// SeedNetrisFixtureDHCPLease registers the simulated worker lease in the fake controller.
+func SeedNetrisFixtureDHCPLease(
+	ctx context.Context,
+	environment *harness.Environment,
+	subnetID string,
+	hostName string,
+	macAddress string,
+	ipAddress string,
+) error {
+	stateBody, err := callNetrisFixtureAdmin(ctx, environment, http.MethodGet, "/__admin/state", nil)
+	if err != nil {
+		return fmt.Errorf("read Netris state before seeding DHCP lease: %w", err)
+	}
+
+	var state netrisFixtureInventoryState
+
+	if err := json.Unmarshal(stateBody, &state); err != nil {
+		return fmt.Errorf("decode Netris state before seeding DHCP lease: %w", err)
+	}
+
+	return seedNetrisFixtureLease(state, ctx, environment, subnetID, hostName, macAddress, ipAddress)
+}
+
+// seedNetrisFixtureLease adds one lease when the fake has no matching MAC yet.
+func seedNetrisFixtureLease(
+	state netrisFixtureInventoryState,
+	ctx context.Context,
+	environment *harness.Environment,
+	subnetID string,
+	hostName string,
+	macAddress string,
+	ipAddress string,
+) error {
+	if subnetID == "" || hostName == "" || macAddress == "" || net.ParseIP(ipAddress) == nil {
+		return fmt.Errorf("netris fixture DHCP lease requires a subnet, host, MAC address, and valid IP address")
+	}
+
+	var ipamSubnetID int
+
+	ipamSubnetName := "osac-sn-" + subnetID
+	for _, subnet := range state.IPAMSubnets {
+		if subnet.Name == ipamSubnetName {
+			ipamSubnetID = subnet.ID
+			break
+		}
+	}
+
+	if ipamSubnetID == 0 {
+		return fmt.Errorf("netris IPAM subnet %s is not registered", ipamSubnetName)
+	}
+
+	ipamID := strconv.Itoa(ipamSubnetID)
+	for _, lease := range state.IPAMHosts[ipamID] {
+		for _, mac := range lease.MAC {
+			if strings.EqualFold(mac.Address, macAddress) {
+				return nil
+			}
+		}
+	}
+
+	return seedNetrisFixtureCollection(ctx, environment, netrisFixtureInventorySeed{
+		Collection: "ipam_hosts",
+		Objects: []map[string]any{{
+			"key": ipamID,
+			"rows": []map[string]any{{
+				"name": hostName, "address": ipAddress,
+				"mac": []map[string]string{{"address": macAddress, "source": "dhcp", "state": "active"}},
+			}},
+		}},
+	})
+}
+
 // ExpectTenantNetworkJobs verifies manager selection and job execution for a tenant's defaults.
 func ExpectTenantNetworkJobs(
 	ctx SpecContext,
@@ -800,7 +1225,7 @@ func networkDeleteManagerSet(resource osacv1.NetworkResourceObject) map[string]b
 
 // ExpectNetworkManagerJobs requires a successful create task from every assigned manager.
 func ExpectNetworkManagerJobs(
-	ctx SpecContext,
+	ctx context.Context,
 	executions *awx.Installation,
 	resource osacv1.NetworkResourceObject,
 ) {
@@ -993,6 +1418,11 @@ func ExpectAgentlessFixtureState(
 		Expect(exists).To(BeTrue(), "AgentlessNet must retain the test ExternalIP %s", id)
 	}
 
+	for id, state := range providerState.Attachments {
+		Expect(state).NotTo(BeNil(), "AgentlessNet must retain the test ExternalIPAttachment %s", id)
+		Expect(state.Phase).To(Equal("ready"), "AgentlessNet ExternalIPAttachment %s must be ready", id)
+	}
+
 	for id, exists := range providerState.NATGateways {
 		Expect(exists).To(BeTrue(), "AgentlessNet must retain the test NATGateway %s", id)
 	}
@@ -1070,10 +1500,11 @@ func ExpectAgentlessAccessPortsVLAN(ctx context.Context, ports []string, vlan in
 }
 
 type agentlessProviderIDs struct {
-	VirtualNetworks []string `json:"virtual_networks"`
-	Subnets         []string `json:"subnets"`
-	ExternalIPs     []string `json:"external_ips"`
-	NATGateways     []string `json:"nat_gateways"`
+	VirtualNetworks       []string `json:"virtual_networks"`
+	Subnets               []string `json:"subnets"`
+	ExternalIPs           []string `json:"external_ips"`
+	ExternalIPAttachments []string `json:"external_ip_attachments"`
+	NATGateways           []string `json:"nat_gateways"`
 }
 
 type agentlessSubnetState struct {
@@ -1081,11 +1512,16 @@ type agentlessSubnetState struct {
 	Phase  string `json:"phase"`
 }
 
+type agentlessAttachmentState struct {
+	Phase string `json:"phase"`
+}
+
 type agentlessProviderState struct {
-	VirtualNetworks map[string]bool                  `json:"virtual_networks"`
-	Subnets         map[string]*agentlessSubnetState `json:"subnets"`
-	ExternalIPs     map[string]bool                  `json:"external_ips"`
-	NATGateways     map[string]bool                  `json:"nat_gateways"`
+	VirtualNetworks map[string]bool                      `json:"virtual_networks"`
+	Subnets         map[string]*agentlessSubnetState     `json:"subnets"`
+	ExternalIPs     map[string]bool                      `json:"external_ips"`
+	Attachments     map[string]*agentlessAttachmentState `json:"external_ip_attachments"`
+	NATGateways     map[string]bool                      `json:"nat_gateways"`
 }
 
 // agentlessResourceIDs collects API IDs from the tenant resources under test.
@@ -1093,10 +1529,11 @@ func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessPro
 	GinkgoHelper()
 
 	ids := agentlessProviderIDs{
-		VirtualNetworks: []string{},
-		Subnets:         []string{},
-		ExternalIPs:     []string{},
-		NATGateways:     []string{},
+		VirtualNetworks:       []string{},
+		Subnets:               []string{},
+		ExternalIPs:           []string{},
+		ExternalIPAttachments: []string{},
+		NATGateways:           []string{},
 	}
 
 	for _, resource := range resources {
@@ -1107,6 +1544,9 @@ func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessPro
 			ids.Subnets = append(ids.Subnets, networkResourceID(resource, "subnet"))
 		case *osacv1.ExternalIP:
 			ids.ExternalIPs = append(ids.ExternalIPs, networkResourceID(resource, "externalip"))
+		case *osacv1.ExternalIPAttachment:
+			ids.ExternalIPAttachments = append(ids.ExternalIPAttachments,
+				networkResourceID(resource, "externalipattachment"))
 		case *osacv1.NATGateway:
 			ids.NATGateways = append(ids.NATGateways, networkResourceID(resource, "natgateway"))
 		}
@@ -1190,20 +1630,23 @@ with tempfile.NamedTemporaryFile() as file:
     file.flush()
     db = sqlite3.connect(file.name)
     result = {}
-    for table, resource_ids in (
-        ("virtual_networks", ids["virtual_networks"]),
-        ("subnets", ids["subnets"]),
-        ("external_ips", ids["external_ips"]),
-        ("nat_gateways", ids["nat_gateways"]),
+    for table, result_key, resource_ids in (
+        ("virtual_networks", "virtual_networks", ids["virtual_networks"]),
+        ("subnets", "subnets", ids["subnets"]),
+        ("external_ips", "external_ips", ids["external_ips"]),
+        ("attachments", "external_ip_attachments", ids["external_ip_attachments"]),
+        ("nat_gateways", "nat_gateways", ids["nat_gateways"]),
     ):
-        result[table] = {}
+        result[result_key] = {}
         for resource_id in resource_ids:
-            columns = "vlan_id, phase" if table == "subnets" else "1"
+            columns = "vlan_id, phase" if table == "subnets" else "phase" if table == "attachments" else "1"
             row = db.execute(f"SELECT {columns} FROM {table} WHERE uid = ?", (resource_id,)).fetchone()
             if table == "subnets":
-                result[table][resource_id] = None if row is None else {"vlan_id": row[0], "phase": row[1]}
+                result[result_key][resource_id] = None if row is None else {"vlan_id": row[0], "phase": row[1]}
+            elif table == "attachments":
+                result[result_key][resource_id] = None if row is None else {"phase": row[0]}
             else:
-                result[table][resource_id] = row is not None
+                result[result_key][resource_id] = row is not None
     print(json.dumps(result))
 `
 
@@ -1232,6 +1675,7 @@ func ExpectAgentlessFixtureCleanup(
 	if len(providerIDs.VirtualNetworks) == 0 &&
 		len(providerIDs.Subnets) == 0 &&
 		len(providerIDs.ExternalIPs) == 0 &&
+		len(providerIDs.ExternalIPAttachments) == 0 &&
 		len(providerIDs.NATGateways) == 0 {
 		return
 	}
@@ -1250,6 +1694,10 @@ func ExpectAgentlessFixtureCleanup(
 
 		for id, exists := range providerState.ExternalIPs {
 			g.Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
+		}
+
+		for id, state := range providerState.Attachments {
+			g.Expect(state).To(BeNil(), "AgentlessNet must remove the test ExternalIPAttachment %s", id)
 		}
 
 		for id, exists := range providerState.NATGateways {
@@ -1307,6 +1755,105 @@ func ExpectNetrisFixtureState(
 	}
 
 	AddReportEntry("Netris fixture resources", expected)
+}
+
+// ExpectManagedEndpointProviderState checks observed API and attachment objects in the selected fake provider.
+func ExpectManagedEndpointProviderState(
+	ctx context.Context,
+	environment *harness.Environment,
+	fabricManager string,
+	externalIP *osacv1.ExternalIP,
+	attachment *osacv1.ExternalIPAttachment,
+) {
+	GinkgoHelper()
+
+	apiID := networkResourceID(externalIP, "externalip")
+	attachmentID := networkResourceID(attachment, "externalipattachment")
+
+	switch fabricManager {
+	case "netris":
+		state, err := readNetrisFixtureState(ctx, environment)
+		Expect(err).NotTo(HaveOccurred(), "read the Netris fixture's recorded state")
+
+		if err != nil {
+			return
+		}
+
+		actual, err := matchingNetrisResourceNames(state, map[string][]string{
+			"ipam_subnets": {"osac-eip-" + apiID},
+			"nats":         {"osac-eipa-" + attachmentID},
+		})
+		Expect(err).NotTo(HaveOccurred(), "decode Netris endpoint objects")
+
+		if err == nil {
+			Expect(actual["ipam_subnets"]).To(ConsistOf("osac-eip-" + apiID))
+			Expect(actual["nats"]).To(ConsistOf("osac-eipa-" + attachmentID))
+		}
+	case "agentless_net":
+		database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+		state := inspectAgentlessProviderState(ctx, database, agentlessProviderIDs{
+			ExternalIPs: []string{apiID}, ExternalIPAttachments: []string{attachmentID},
+		})
+		Expect(state.ExternalIPs[apiID]).To(BeTrue(), "AgentlessNet must retain the automatic API ExternalIP")
+		Expect(state.Attachments[attachmentID]).NotTo(BeNil(),
+			"AgentlessNet must retain the automatic API ExternalIPAttachment")
+
+		if state.Attachments[attachmentID] != nil {
+			Expect(state.Attachments[attachmentID].Phase).To(Equal("ready"))
+		}
+	default:
+		Fail("unsupported managed endpoint Fabric Manager: " + fabricManager)
+	}
+}
+
+// ExpectManagedEndpointProviderCleanup waits for the fake provider to release endpoint state after cluster deletion.
+func ExpectManagedEndpointProviderCleanup(
+	ctx context.Context,
+	environment *harness.Environment,
+	fabricManager string,
+	externalIP *osacv1.ExternalIP,
+	attachment *osacv1.ExternalIPAttachment,
+) {
+	GinkgoHelper()
+
+	apiID := networkResourceID(externalIP, "externalip")
+	attachmentID := networkResourceID(attachment, "externalipattachment")
+
+	switch fabricManager {
+	case "netris":
+		Eventually(func(g Gomega) {
+			state, err := readNetrisFixtureState(ctx, environment)
+			g.Expect(err).NotTo(HaveOccurred(), "read Netris state after cluster deletion")
+
+			if err != nil {
+				return
+			}
+
+			actual, err := matchingNetrisResourceNames(state, map[string][]string{
+				"ipam_subnets": {"osac-eip-" + apiID},
+				"nats":         {"osac-eipa-" + attachmentID},
+			})
+			g.Expect(err).NotTo(HaveOccurred(), "decode Netris endpoint objects after cluster deletion")
+
+			if err == nil {
+				g.Expect(actual["ipam_subnets"]).To(BeEmpty())
+				g.Expect(actual["nats"]).To(BeEmpty())
+			}
+		}).WithContext(ctx).WithPolling(time.Second).Should(Succeed(),
+			"Netris must release the automatic API ExternalIP and attachment")
+	case "agentless_net":
+		Eventually(func(g Gomega) {
+			database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+			state := inspectAgentlessProviderState(ctx, database, agentlessProviderIDs{
+				ExternalIPs: []string{apiID}, ExternalIPAttachments: []string{attachmentID},
+			})
+			g.Expect(state.ExternalIPs[apiID]).To(BeFalse())
+			g.Expect(state.Attachments[attachmentID]).To(BeNil())
+		}).WithContext(ctx).WithPolling(time.Second).Should(Succeed(),
+			"AgentlessNet must release the automatic API ExternalIP and attachment")
+	default:
+		Fail("unsupported managed endpoint Fabric Manager: " + fabricManager)
+	}
 }
 
 // ExpectNetrisFixtureCleanup verifies provider objects created for this tenant were removed.
@@ -1426,6 +1973,23 @@ func readNetrisFixtureState(
 	return state, nil
 }
 
+// callNetrisFixtureAdmin sends a scoped request through the fixture's verified HTTPS port-forward.
+func callNetrisFixtureAdmin(
+	ctx context.Context,
+	environment *harness.Environment,
+	method string,
+	path string,
+	value any,
+) ([]byte, error) {
+	admin, err := netrisFixtureAdminConnection(ctx, environment)
+	if err != nil {
+		return nil, err
+	}
+	defer admin.stop()
+
+	return requestNetrisFixtureAdmin(ctx, method, admin.port, admin.serverName, admin.caPEM, path, value)
+}
+
 // getNetrisFixtureAdmin calls one of the loopback-only fake-controller endpoints.
 func getNetrisFixtureAdmin(
 	ctx context.Context,
@@ -1449,7 +2013,7 @@ func postNetrisFixtureAdmin(
 	return requestNetrisFixtureAdmin(ctx, http.MethodPost, port, serverName, caPEM, path, body)
 }
 
-// requestNetrisFixtureAdmin uses only the fixture's read and scoped seed/remove endpoints.
+// requestNetrisFixtureAdmin uses only the fixture's read and scoped mutation endpoints.
 func requestNetrisFixtureAdmin(
 	ctx context.Context,
 	method string,
@@ -1460,7 +2024,7 @@ func requestNetrisFixtureAdmin(
 	body any,
 ) ([]byte, error) {
 	allowed := (method == http.MethodGet && (path == "/__admin/state" || path == "/__admin/calls")) ||
-		(method == http.MethodPost && (path == "/__admin/seed" || path == "/__admin/remove"))
+		(method == http.MethodPost && (path == "/__admin/seed" || path == "/__admin/remove" || path == "/__admin/update"))
 	if !allowed {
 		return nil, fmt.Errorf("unsupported netris fixture admin method and path")
 	}
@@ -1531,9 +2095,24 @@ func requestNetrisFixtureAdmin(
 
 // startNetrisAdminPortForward forwards the installed fixture Service to a free loopback port.
 func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, func(), error) {
+	return startFixtureAdminPortForward(ctx, namespace, "caas-it-netris-fake", 8080)
+}
+
+// startRFC2136AdminPortForward forwards the local authoritative DNS fixture's observation API.
+func startRFC2136AdminPortForward(ctx context.Context, namespace string) (int, func(), error) {
+	return startFixtureAdminPortForward(ctx, namespace, "caas-it-rfc2136-fake", 8080)
+}
+
+// startFixtureAdminPortForward forwards one installed fixture Service to a loopback port.
+func startFixtureAdminPortForward(
+	ctx context.Context,
+	namespace string,
+	service string,
+	servicePort uint16,
+) (int, func(), error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
-		return 0, nil, fmt.Errorf("select local port for Netris fixture: %w", err)
+		return 0, nil, fmt.Errorf("select local port for %s fixture: %w", service, err)
 	}
 
 	port := listener.Addr().(*net.TCPAddr).Port
@@ -1544,7 +2123,7 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 	forwardCtx, cancel := context.WithCancel(ctx)
 	// #nosec G204 -- exec passes fixed kubectl arguments without a shell.
 	command := exec.CommandContext(forwardCtx, "kubectl", "--namespace", namespace,
-		"port-forward", "--address", "127.0.0.1", "service/caas-it-netris-fake", fmt.Sprintf("%d:8080", port))
+		"port-forward", "--address", "127.0.0.1", "service/"+service, fmt.Sprintf("%d:%d", port, servicePort))
 
 	command.Stdout = io.Discard
 
@@ -1553,7 +2132,7 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		cancel()
-		return 0, nil, fmt.Errorf("start kubectl port-forward: %w", err)
+		return 0, nil, fmt.Errorf("start %s fixture port-forward: %w", service, err)
 	}
 
 	waitCh := make(chan error, 1)
@@ -1593,14 +2172,14 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 
 			stderrText := strings.TrimSpace(stderr.String())
 			if stderrText != "" {
-				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w: %s", waitErr, stderrText)
+				return 0, nil, fmt.Errorf("%s fixture port-forward exited: %w: %s", service, waitErr, stderrText)
 			}
 
 			if waitErr != nil {
-				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w", waitErr)
+				return 0, nil, fmt.Errorf("%s fixture port-forward exited: %w", service, waitErr)
 			}
 
-			return 0, nil, fmt.Errorf("netris fixture port-forward exited before becoming ready")
+			return 0, nil, fmt.Errorf("%s fixture port-forward exited before becoming ready", service)
 		case <-ctx.Done():
 			stop()
 			return 0, nil, ctx.Err()
@@ -1609,13 +2188,106 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 
 			stderrText := strings.TrimSpace(stderr.String())
 			if stderrText != "" {
-				return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready: %s", stderrText)
+				return 0, nil, fmt.Errorf("%s fixture port-forward did not become ready: %s", service, stderrText)
 			}
 
-			return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready")
+			return 0, nil, fmt.Errorf("%s fixture port-forward did not become ready", service)
 		case <-ticker.C:
 		}
 	}
+}
+
+// ReadRFC2136FixtureState returns the local authoritative server's observed record sets.
+func ReadRFC2136FixtureState(
+	ctx context.Context,
+	environment *harness.Environment,
+) (*RFC2136FixtureState, error) {
+	port, stop, err := startRFC2136AdminPortForward(ctx, environment.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+
+	endpoint := (&url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:   "/__admin/state",
+	}).String()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	// #nosec G704 -- endpoint is reconstructed as a loopback-only port-forward URL.
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("RFC 2136 fixture admin request returned HTTP %d", response.StatusCode)
+	}
+
+	state := &RFC2136FixtureState{}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(state); err != nil {
+		return nil, fmt.Errorf("decode RFC 2136 fixture state: %w", err)
+	}
+
+	return state, nil
+}
+
+// RFC2136DNSWriteFault applies one record-scoped write fault through a local
+// port-forward to the DNS fixture's administration port.
+type RFC2136DNSWriteFault struct {
+	Namespace string
+}
+
+// SetWriteFailure fails or restores writes for one authoritative record owner.
+func (fault RFC2136DNSWriteFault) SetWriteFailure(ctx context.Context, name string, enabled bool) error {
+	port, stop, err := startRFC2136AdminPortForward(ctx, fault.Namespace)
+	if err != nil {
+		return err
+	}
+	defer stop()
+
+	body, err := json.Marshal(map[string]any{"name": name, "enabled": enabled})
+	if err != nil {
+		return fmt.Errorf("encode DNS write-failure request: %w", err)
+	}
+
+	endpoint := (&url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:   "/__admin/write-failure",
+	}).String()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	// #nosec G704 -- endpoint is reconstructed as a loopback-only port-forward URL.
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("DNS write-failure request returned HTTP %d", response.StatusCode)
+	}
+
+	return nil
 }
 
 // localNetrisAdminURL accepts only loopback port-forward URLs and fixed admin paths.
@@ -1632,7 +2304,7 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 	}
 
 	if path != "/__admin/state" && path != "/__admin/calls" &&
-		path != "/__admin/seed" && path != "/__admin/remove" {
+		path != "/__admin/seed" && path != "/__admin/remove" && path != "/__admin/update" {
 		return "", fmt.Errorf("unsupported Netris fixture admin path")
 	}
 

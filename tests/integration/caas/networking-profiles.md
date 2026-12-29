@@ -1,31 +1,64 @@
 # CaaS networking integration checks
 
 The CaaS environment uses one deployment path. `values/instance.yaml` and
-`values/awx.yaml` hold the common configuration. The only networking overrides
-are `values/networking/netris.yaml` and
-`values/networking/agentless-net.yaml`.
-The AgentlessNet override disables VMaaS because that configuration has no
-Kubernetes Manager; CaaS and BMaaS remain enabled for its smoke test.
+`values/awx.yaml` hold the common configuration. The Netris and AgentlessNet
+overrides enable provider networking. Small overlays select the supported
+Kubernetes Manager and DNS variations without changing the deployment path.
+The AgentlessNet base override disables VMaaS because it selects no Kubernetes
+Manager; CaaS and BMaaS remain enabled.
+
+| Profile | Fabric Manager | Kubernetes Manager | Endpoint DNS | CI selection |
+|---|---|---|---|---|
+| Default | Netris configured, provisioning disabled | `cudn_evpn` configured | RFC 2136 | CaaS regression, excluding managed endpoints |
+| Netris | `netris` | `cudn_evpn` | RFC 2136 | Consumer suites and a separate managed-endpoint row |
+| Netris without Kubernetes Manager | `netris` | none; VMaaS disabled | RFC 2136 | Networking smoke and managed endpoints |
+| AgentlessNet | `agentless_net` | none; VMaaS disabled | RFC 2136 | Consumer suites and a separate managed-endpoint row |
+| AgentlessNet with CUDN EVPN | `agentless_net` | `cudn_evpn`; VMaaS disabled | RFC 2136 | Networking smoke and managed endpoints |
+| Netris with Route 53 | `netris` | `cudn_evpn` | Route 53 | Networking smoke and managed endpoints |
+
+The `ocp_small` managed-endpoint case executes the production endpoint job and
+DNS role with real AWX. The `ocp_ci_small` regression stays in the default
+profile. The Route 53 fixture accepts the production AWS client protocol and
+serves the resulting records through the same authoritative DNS interface used
+by the endpoint readiness check. The installer rejects `k8s_only` and
+`cudn_net`; they are rejection paths, not successful profile rows.
+[The OSAC-7926 coverage inventory](managed-endpoint-coverage.md) maps scenario
+IDs to the deployed production paths and records remaining gaps.
 
 ```sh
 # Default environment: networking provisioning is disabled.
 make -C tests/integration/caas prepare
 make -C tests/integration/caas run TEST_SUITES="cluster networking shared bmaas"
 
-# Netris-enabled smoke environment.
-make -C tests/integration/caas destroy
+# Netris-enabled endpoint and smoke environment on a dedicated Kind cluster.
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/netris.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml TEST_SUITES="networking bmaas"
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml \
+  TEST_SUITES="networking bmaas shared vmaas" GINKGO_LABEL_FILTER=caas-it
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/netris.yaml \
+  TEST_SUITES='cluster networking' \
+  GINKGO_LABEL_FILTER='caas-it && (networking-smoke || managed-endpoint)'
 
 # AgentlessNet-enabled smoke environment.
 make -C tests/integration/caas destroy
 make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-net.yaml
-make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES="networking shared bmaas"
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml \
+  TEST_SUITES="networking shared bmaas" GINKGO_LABEL_FILTER=caas-it
+make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml \
+  TEST_SUITES='cluster networking' \
+  GINKGO_LABEL_FILTER='caas-it && (networking-smoke || managed-endpoint)'
+
+# Use the corresponding CI row's EXTRA_VALUES for the other profiles.
+# Create a fresh dedicated cluster before changing a networking configuration.
 ```
 
-Preparation generates one random test password per Kind cluster and stores it
-in a mode-`0600` Helm values file under `.tmp/`. It is reused on reruns and
-`destroy` removes it with the fixture workspace.
+For a concurrent local Kind cluster, use distinct loopback mappings and pass
+`KIND_CONFIG` and `IT_AWX_PORT` to both `prepare` and `run`. The CaaS
+test helper expects the Keycloak issuer on port 8443, so its TLS route must
+remain reachable there from the test process.
+
+Preparation generates random fixture credentials per Kind cluster and stores
+them in mode-`0600` Helm values files under `.tmp/`. They are reused on reruns;
+`destroy` removes them with the fixture workspace.
 
 Use a fresh Kind cluster when changing the networking configuration because the
 installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
@@ -37,16 +70,15 @@ runner accepts `cluster`, `networking`, `shared`, `bmaas`, and `vmaas`;
 cases use the installed NetworkClass to skip profiles they do not support.
 
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
-default regression and for each networking override. The two enabled runs
-select the `networking-smoke` spec. The suite checks manager dispatch, AWX job
-execution, fake provider state, and natural resource cleanup. The Netris run
-also selects BMaaS consumer coverage; the AgentlessNet run selects shared and
-BMaaS consumer coverage. The Netris CI job selects `networking`, `bmaas`,
-`shared`, and `vmaas`, so VMaaS and cross-service coverage run on the supported
-Netris + `cudn_evpn` profile. Those specs wait up to two minutes for the tenant
-`caas-it-compute-tier` StorageClass mapping and fail with an actionable error
-if it is unavailable. The complete
-service-by-manager matrix gate is tracked by
+default regression, the existing Netris and AgentlessNet consumer suites, and
+five managed-endpoint profile rows. The managed rows select both
+`networking-smoke` and `managed-endpoint`; the default run excludes managed
+endpoints. Ginkgo's per-suite `--fail-on-empty` makes an empty selected suite
+fail. The consumer rows retain the Netris networking, BMaaS, shared, and VMaaS
+coverage and AgentlessNet networking, shared, and BMaaS coverage. The Netris
+consumer specs wait up to two minutes for the tenant `caas-it-compute-tier`
+StorageClass mapping and fail with an actionable error if it is unavailable.
+The complete service-by-manager matrix gate is tracked by
 [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 
 ### Consumer suites (OSAC-7924)
@@ -69,6 +101,8 @@ diagnostics; they do not control profile or suite selection.
 - For VMaaS consumer coverage, the thin virt simulator synthesizes a Running
   VMI with a tenant address from the Subnet overlay range. It does not provide
   a KubeVirt control plane or model guest dataplane.
+- The Route 53 API and RFC 2136 DNS fixture records requests and serves the
+  resulting records, without contacting an external DNS provider.
 - The external IP pool seeded during preparation is a prerequisite for tenant
   default networking. Its readiness is not lifecycle evidence.
 

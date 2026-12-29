@@ -16,15 +16,19 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
 )
 
 const (
-	clusterTemplateID  = "osac.templates.ocp_ci_small"
-	clusterVersionName = "caas-it-4-17-1"
-	ReleaseImage       = "quay.io/openshift-release-dev/ocp-release:4.17.1-multi"
-	releaseVersion     = "4.17.1"
+	clusterTemplateID = "osac.templates.ocp_ci_small"
+	// ManagedClusterTemplateID is the standard CaaS template used by endpoint cases.
+	ManagedClusterTemplateID   = "osac.templates.ocp_small"
+	managedEndpointsCapability = "supports_automatic_caas_endpoints"
+	clusterVersionName         = "caas-it-4-17-1"
+	ReleaseImage               = "quay.io/openshift-release-dev/ocp-release:4.17.1-multi"
+	releaseVersion             = "4.17.1"
 )
 
 // EnsureClusterCatalog creates the reusable catalog entries, pull secret and
@@ -53,7 +57,7 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	return ensureClusterTemplate(ctx, admin, user, tenant)
+	return ensureClusterTemplates(ctx, admin, user, tenant)
 }
 
 // ensureBareMetalHostTemplate registers the production bm_host provisioning template.
@@ -185,8 +189,8 @@ func ensureWorkerRelease(ctx context.Context, admin *grpc.ClientConn) error {
 	return nil
 }
 
-// ensureClusterTemplate prepares tenant-owned credentials and the production cluster template.
-func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, tenant string) error {
+// ensureClusterTemplates prepares tenant-owned credentials and both CaaS template catalog entries.
+func ensureClusterTemplates(ctx context.Context, admin, user *grpc.ClientConn, tenant string) error {
 	// Reuse a tenant-owned pull Secret required by the cluster template.
 	secrets := publicv1.NewSecretsClient(user)
 
@@ -236,13 +240,48 @@ func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, te
 		return err
 	}
 
+	// Register both production templates with the same tenant-owned prerequisites.
+	for _, template := range []struct {
+		id, name, title, description string
+	}{
+		{
+			id: clusterTemplateID, name: "caas-it-cluster", title: "CI OpenShift Cluster",
+			description: "Production ocp_ci_small template",
+		},
+		{
+			id: ManagedClusterTemplateID, name: "caas-it-cluster-managed", title: "OpenShift Cluster",
+			description: "Production ocp_small template",
+		},
+	} {
+		if err := ensureClusterTemplate(ctx, admin, tenant, sshKey, template.id, template.name,
+			template.title, template.description); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// ensureClusterTemplate creates or validates one production template catalog entry.
+func ensureClusterTemplate(
+	ctx context.Context,
+	admin *grpc.ClientConn,
+	tenant string,
+	sshKey *publicv1.Secret,
+	templateID, catalogName, title, description string,
+) error {
+	capabilities := map[string]bool(nil)
+	if templateID == ManagedClusterTemplateID {
+		capabilities = map[string]bool{managedEndpointsCapability: true}
+	}
+
 	// Create or reuse the production template with the expected release and Secret references.
 	templates := privatev1.NewClusterTemplatesClient(admin)
 
 	clusterTemplate, err := ensure(func() ([]*privatev1.ClusterTemplate, error) {
 		r, err := templates.List(
 			ctx,
-			privatev1.ClusterTemplatesListRequest_builder{Filter: catalogFilter("caas-it-cluster", tenant)}.Build(),
+			privatev1.ClusterTemplatesListRequest_builder{Filter: catalogFilter(catalogName, tenant)}.Build(),
 		)
 
 		return r.GetItems(), err
@@ -250,10 +289,11 @@ func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, te
 		r, err := templates.Create(
 			ctx,
 			privatev1.ClusterTemplatesCreateRequest_builder{Object: privatev1.ClusterTemplate_builder{
-				Id:          clusterTemplateID,
-				Metadata:    catalogMetadata("caas-it-cluster", tenant),
-				Title:       "CI OpenShift Cluster",
-				Description: "Production ocp_ci_small template",
+				Id:           templateID,
+				Metadata:     catalogMetadata(catalogName, tenant),
+				Title:        title,
+				Description:  description,
+				Capabilities: capabilities,
 				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
 					Version:          privatev1.ClusterVersionReference_builder{Name: clusterVersionName, Tenant: "shared"}.Build(),
 					PullSecretSecret: privatev1.SecretLocalReference_builder{Name: "caas-it-pull-secret"}.Build(),
@@ -268,14 +308,36 @@ func ensureClusterTemplate(ctx context.Context, admin, user *grpc.ClientConn, te
 		return err
 	}
 
+	if capabilities[managedEndpointsCapability] && !clusterTemplate.GetCapabilities()[managedEndpointsCapability] {
+		updatedCapabilities := maps.Clone(clusterTemplate.GetCapabilities())
+		if updatedCapabilities == nil {
+			updatedCapabilities = make(map[string]bool)
+		}
+
+		updatedCapabilities[managedEndpointsCapability] = true
+		clusterTemplate.SetCapabilities(updatedCapabilities)
+
+		response, err := templates.Update(ctx, privatev1.ClusterTemplatesUpdateRequest_builder{
+			Object:     clusterTemplate,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"capabilities"}},
+			Lock:       true,
+		}.Build())
+		if err != nil {
+			return fmt.Errorf("enable managed endpoint lifecycle on %s: %w", catalogName, err)
+		}
+
+		clusterTemplate = response.GetObject()
+	}
+
 	// Verify reused template defaults and their tenant-owned Secret references.
 	defaults := clusterTemplate.GetSpecDefaults()
-	if clusterTemplate.GetId() != clusterTemplateID ||
+	if clusterTemplate.GetId() != templateID ||
+		clusterTemplate.GetCapabilities()[managedEndpointsCapability] != capabilities[managedEndpointsCapability] ||
 		defaults.GetVersion().GetName() != clusterVersionName ||
 		defaults.GetVersion().GetTenant() != "shared" ||
 		defaults.GetPullSecretSecret().GetName() != "caas-it-pull-secret" ||
 		defaults.GetSshKey().GetId() != sshKey.GetId() {
-		return fmt.Errorf("caas-it-cluster selects incompatible template defaults")
+		return fmt.Errorf("%s selects incompatible template defaults", catalogName)
 	}
 
 	return nil

@@ -76,6 +76,39 @@
         }
       }
     },
+    "dns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "imagePullPolicy", "clusterIP", "zone", "keyName", "keyAlgorithm"],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Execution-environment image containing dnspython for the RFC 2136 fixture."
+        },
+        "imagePullPolicy": {
+          "type": "string",
+          "enum": ["Always", "IfNotPresent", "Never"]
+        },
+        "clusterIP": {
+          "type": "string",
+          "format": "ipv4",
+          "description": "Reserved Service IP for the local RFC 2136 DNS fixture."
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keyName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keyAlgorithm": {
+          "type": "string",
+          "enum": ["hmac-sha224", "hmac-sha256", "hmac-sha384", "hmac-sha512"]
+        }
+      }
+    },
     "namespaces": {
       "type": "array",
       "uniqueItems": true,

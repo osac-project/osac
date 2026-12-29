@@ -1,0 +1,7 @@
+aap:
+  instanceGroups:
+    clusterFulfillment:
+      config:
+        DNS_CLASS: dns.route53.dns
+        AWS_DEFAULT_REGION: us-east-1
+        AWS_ENDPOINT_URL: http://caas-it-rfc2136-fake.osac.svc.cluster.local:8081

@@ -93,6 +93,11 @@ def test_guest_ingress_uses_the_hosted_control_plane_service_network_kubeconfig(
     tasks = load(TASKS / "configure_guest_ingress.yaml")
     by_name = named(tasks)
 
+    ingress_inputs = by_name["Require the reserved ingress address and in-hub API endpoint"][
+        "ansible.builtin.assert"
+    ]["that"]
+    assert "ingress_allocated_address is ansible.utils.ipv4" in ingress_inputs
+
     secret_lookup = by_name["Read the service-network admin kubeconfig"][
         "kubernetes.core.k8s_info"
     ]

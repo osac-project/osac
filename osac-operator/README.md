@@ -150,6 +150,13 @@ Networking controllers launch one job template per network manager task:
   controller startup rather than disabling TLS verification. Restart the
   operator after an ingress CA rotation so it loads the new bundle.
 
+### Automatic CaaS endpoint DNS
+
+- `OSAC_MARKER_AWARE_ENDPOINT_DNS` — when `true`, newly published automatic
+  CaaS API and ingress endpoints use the generation-aware RFC 2136 DNS
+  lifecycle. The Helm value `endpointDNS.markerAware` enables this path.
+  Leave it disabled for deployments using the legacy Route 53 endpoint tasks.
+
 ### Vendor CSI controller routes
 
 `OSAC_VENDOR_CONTROLLERS` maps a provider route to a vendor CSI controller's

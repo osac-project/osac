@@ -77,6 +77,12 @@ on:  # yamllint disable-line rule:truthy
 permissions:
   contents: read
 
+# Git waits forever on a stalled connection. With these limits it gives up
+# after a minute below 1000 bytes per second, and actions/checkout tries again.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   run:
     name: "${{ inputs.dir || inputs.kind }}${{ inputs.fulfillment_group && format('-group-{0}', inputs.fulfillment_group) || '' }}"

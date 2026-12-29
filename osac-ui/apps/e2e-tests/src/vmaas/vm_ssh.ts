@@ -1,3 +1,9 @@
+/**
+ * Verifies SSH access to the exact VM created by the happy flow through a KubeVirt tunnel.
+ * OSAC_VM_KUBECONFIG identifies the cluster hosting the KubeVirt VM.
+ * OSAC_HUB_KUBECONFIG identifies the cluster holding the ComputeInstance and defaults
+ * to OSAC_VM_KUBECONFIG when both resources are on the same cluster.
+ */
 import { expect } from '@playwright/test';
 import { type ExecFileException, execFile } from 'node:child_process';
 import { access, constants, mkdtemp, rm } from 'node:fs/promises';
@@ -13,7 +19,10 @@ interface HubComputeInstance {
   };
 }
 
-// OpenSSH passes ProxyCommand to a shell. Accept only Kubernetes DNS names.
+/**
+ * Resolve one KubeVirt VM reference to a tunnel target.
+ * Accept only Kubernetes DNS names because OpenSSH passes ProxyCommand to a shell.
+ */
 export const vmTunnelTarget = (items: HubComputeInstance[]): string => {
   const { kubeVirtVirtualMachineName: name, namespace } =
     items[0]?.status?.virtualMachineReference ?? {};
@@ -41,12 +50,14 @@ const oc = async (config: string, args: string[]): Promise<string> => {
   }
 };
 
+/** Paths to the retained private key and the TLS-verified hub and KubeVirt kubeconfigs. */
 interface VmSshContext {
   key: string;
   hub: string;
   guest: string;
 }
 
+/** Check that the private key is readable and both kubeconfigs require API TLS verification. */
 export const vmSshContext = async (key: string): Promise<VmSshContext> => {
   const guest = process.env.OSAC_VM_KUBECONFIG;
   if (!guest) {
@@ -72,7 +83,7 @@ export const vmSshContext = async (key: string): Promise<VmSshContext> => {
   return { key, hub, guest };
 };
 
-// Only report fixed messages: OpenSSH diagnostics can contain hostnames, users and key paths.
+/** Map SSH failures to fixed messages without exposing hostnames, users or key paths. */
 export const sshFailureReason = ({
   code,
   stderr: message = '',
@@ -102,6 +113,7 @@ export const sshFailureReason = ({
   return 'SSH command failed';
 };
 
+/** Log in to the VM for the CLI-verified UUID and confirm the guest user with `whoami`. */
 export const expectVmSshLogin = async (
   id: string,
   { key, hub, guest }: VmSshContext,
@@ -109,6 +121,7 @@ export const expectVmSshLogin = async (
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
     throw new Error('Expected a ComputeInstance UUID for VM SSH.');
   }
+  // Resolve the UUID through the hub ComputeInstance to find the KubeVirt VM.
   const instances = await oc(hub, [
     'get',
     'computeinstance',
@@ -124,6 +137,7 @@ export const expectVmSshLogin = async (
   const user = process.env.OSAC_VM_SSH_USER || 'fedora';
   const directory = await mkdtemp(join(tmpdir(), 'osac-vm-ssh-'));
   try {
+    // Tunnel SSH to the VM through virtctl.
     // Trust the new guest on first contact and pin its host key across retries.
     const args = [
       '-F',
@@ -143,6 +157,7 @@ export const expectVmSshLogin = async (
       id,
       'whoami',
     ];
+    // Cloud-init can still be installing the key after the VM reports Running.
     await expect
       .poll(
         async () => {
@@ -153,7 +168,6 @@ export const expectVmSshLogin = async (
             });
             return stdout.trim() === user ? 'authenticated' : 'unexpected guest user';
           } catch (error) {
-            // Cloud-init can still be installing the key after the VM reports Running.
             return sshFailureReason(error as ExecFileException);
           }
         },

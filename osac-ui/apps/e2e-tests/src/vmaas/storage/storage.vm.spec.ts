@@ -20,7 +20,7 @@ import {
   launchCatalogItem,
   openCatalogItemDetails,
 } from '../../../../../libs/test-utils/src/catalog.page';
-import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
+import { connectPost, connectRequest } from '../../../../../libs/test-utils/src/general/connect';
 import { selectOption } from '../../../../../libs/test-utils/src/general/form_controls';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
@@ -161,44 +161,18 @@ const findVm = async (
   page: Parameters<typeof connectPost>[0],
   id: string,
 ): Promise<ComputeRecord | undefined> => {
-  const result = await page.evaluate(
-    async ({ path, id }: { path: string; id: string }) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
-      try {
-        const response = await fetch(path, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-          body: JSON.stringify({ id }),
-          signal: controller.signal,
-        });
-        if (response.status === 404) {
-          const body: unknown = await response.json().catch(() => null);
-          if (
-            typeof body !== 'object' ||
-            body === null ||
-            !('code' in body) ||
-            body.code !== 'not_found' ||
-            'object' in body
-          ) {
-            throw new Error('VM absence could not be verified.');
-          }
-          return null;
-        }
-        if (response.status !== 200) {
-          throw new Error(`VM Get returned HTTP ${response.status}`);
-        }
-        return (await response.json()) as { object?: unknown };
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    { path: `${computeApi}/Get`, id },
-  );
-  if (result === null) {
+  const { status, body } = await connectRequest(page, `${computeApi}/Get`, { id }, 30_000);
+  if (status === 404) {
+    const parsed = JSON.parse(body) as { code?: string; object?: unknown };
+    if (parsed.code !== 'not_found' || 'object' in parsed) {
+      throw new Error('VM absence could not be verified.');
+    }
     return undefined;
   }
-  const object = (result as { object?: ComputeRecord }).object;
+  if (status !== 200) {
+    throw new Error(`VM Get returned HTTP ${status}.`);
+  }
+  const { object } = JSON.parse(body) as { object?: ComputeRecord };
   if (!object || object.id !== id) {
     throw new Error('The tenant public API did not return the requested VM.');
   }

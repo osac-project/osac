@@ -50,6 +50,42 @@ var _ = Describe("existing observer preflight", Label("registration-hold", "area
 	}, SpecTimeout(time.Minute))
 })
 
+var _ = Describe("baseline provisioning health", Serial, Label("registration-hold", "area:storage"), func() {
+	// A pre-hold gate for the live scenarios: one plain, never-held VM from the
+	// same reviewed spec and observer must register its boot Volume, reach the
+	// Running state and tear down normally. Run it with the explicit opt-in
+	// below before the hold scenarios; it installs no fixture and holds nothing.
+	It("runs a plain VM to Running and removes it", func(ctx SpecContext) {
+		if os.Getenv("OSAC_REGISTRATION_HOLD_BASELINE") != "true" {
+			Skip("baseline check requires explicit opt-in")
+		}
+		config, err := loadSettings(os.Getenv("OSAC_REGISTRATION_HOLD_CONFIG"))
+		Expect(err).NotTo(HaveOccurred())
+		client := newObserver(config)
+		DeferCleanup(client.Close)
+		client.checkPermissions(ctx, config.Tenant)
+		spec := loadSpec(config.SpecFile)
+		runID := "rh-" + uuid.New()
+		directory, err := os.MkdirTemp(config.JournalDirectory, runID+"-")
+		Expect(err).NotTo(HaveOccurred(), "create private run journal directory")
+		run := &ownedRun{RunID: runID, Tenant: config.Tenant, Project: config.Project, StartedAt: time.Now().UTC(),
+			VMs: []ownedVM{{Name: runID + "-baseline"}}}
+		journal := filepath.Join(directory, "vms.json")
+		Expect(writeCheckpoint(journal, run)).To(Succeed())
+		client.expectNameAbsent(ctx, run, run.VMs[0].Name)
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			client.cleanupVM(cleanupCtx, run, 0, journal)
+			AddReportEntry("baseline VM cleanup", map[string]any{"runID": runID, "vmID": run.VMs[0].ID, "ownedVMAbsent": true})
+		}, NodeTimeout(7*time.Minute))
+		client.create(ctx, run, 0, spec, journal)
+		Eventually(func(g Gomega) { client.expectRegistered(ctx, g, run, 0, config) }, 5*time.Minute, time.Second).Should(Succeed())
+		By("waiting for the never-held VM to reach Running")
+		Eventually(func(g Gomega) { client.expectRunning(ctx, g, run, 0) }, 15*time.Minute, 15*time.Second).Should(Succeed())
+		Expect(writeCheckpoint(journal, run)).To(Succeed())
+		AddReportEntry("baseline", map[string]any{"runID": runID, "vmID": run.VMs[0].ID, "bootVolumeID": run.VMs[0].VolumeID, "reachedRunning": true, "held": false})
+	}, SpecTimeout(25*time.Minute))
+})
+
 var _ = DescribeTable("real public registration hold", Serial, Label("registration-hold", "area:storage"),
 	func(ctx SpecContext, expire bool) {
 		config, err := loadSettings(os.Getenv("OSAC_REGISTRATION_HOLD_CONFIG"))
@@ -133,9 +169,9 @@ var _ = DescribeTable("real public registration hold", Serial, Label("registrati
 		}, 10*time.Second, time.Second).Should(Succeed())
 		By("continuing to Running after the hold is gone")
 		// Registration resuming does not prove the VM is usable: wait for both
-		// the released and the control VM to finish provisioning. The control
-		// VM was never held, so a Running failure here points at provisioning
-		// itself, not at the hold.
+		// the released and the control VM to finish provisioning. A control-VM
+		// Running failure indicates broken provisioning health; a held-VM-only
+		// failure needs investigating against the hold.
 		Eventually(func(g Gomega) {
 			client.expectRunning(ctx, g, run, 0)
 			client.expectRunning(ctx, g, run, 1)

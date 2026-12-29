@@ -48,8 +48,11 @@ the presented token. TLS verification is enabled by default; `insecureTLS: true`
 is reserved for an explicitly authorized lab exception.
 
 The spec file is a public `ComputeInstanceSpec` JSON object referencing existing
-resources. It must have no additional disks or automatic external IP allocation.
-Do not copy another VM's resolved IP/MAC allocation data.
+resources. It must resolve an existing instance type — `spec.instance_type` is
+always required, including when the template provides no default — and a boot
+disk on the configured storage tier. It must have no additional disks or
+automatic external IP allocation. Do not copy another VM's resolved IP/MAC
+allocation data.
 
 First run the read-only preflight:
 
@@ -62,6 +65,20 @@ go test ./it/fixtures/registration-pause/deployed \
   -ginkgo.focus='existing observer preflight' -timeout=3m
 ```
 
+Then optionally gate provisioning health before the hold scenarios with the
+baseline entry (one plain, never-held VM through the same observer, spec and
+ownership-verified teardown; installs no fixture):
+
+```bash
+OSAC_REGISTRATION_HOLD_TEST=true \
+OSAC_REGISTRATION_HOLD_BASELINE=true \
+OSAC_REGISTRATION_HOLD_CONFIG=/private/path/to/settings.json \
+go test ./it/fixtures/registration-pause/deployed \
+  -run TestDeployedRegistrationHold -count=1 \
+  -ginkgo.focus='baseline provisioning health' \
+  -ginkgo.json-report=/private/path/to/baseline-report.json -timeout=35m
+```
+
 Then run the live lifecycle scenarios:
 
 ```bash
@@ -70,7 +87,7 @@ OSAC_REGISTRATION_HOLD_CONFIG=/private/path/to/settings.json \
 go test ./it/fixtures/registration-pause/deployed \
   -run TestDeployedRegistrationHold -count=1 \
   -ginkgo.focus='real public registration hold' \
-  -ginkgo.json-report=/private/path/to/report.json -timeout=45m
+  -ginkgo.json-report=/private/path/to/report.json -timeout=90m
 ```
 
 Without the explicit opt-in, the deployed suite reports **Not run**. Local
@@ -92,5 +109,9 @@ Volumes are absent. Never force finalizers, status, disk IDs or shared storage.
 
 The scenarios prove registration pending, explicit release, independent absolute
 expiry, unaffected control registration, stable single-Volume recovery, the
-released VM continuing to its Running state, and normal teardown. They do not
-assert full guest readiness (console or SSH) or browser rendering.
+released VM continuing to its Running state, and normal teardown. The optional
+baseline entry proves the same spec reaches Running with no hold installed.
+They do not assert full guest readiness (console or SSH) or browser rendering.
+The `-timeout` value must exceed Ginkgo's own budgets: the per-spec deadline
+covers the body plus cleanup-node starts, and cleanup nodes then run on their
+own `NodeTimeout`s even once that deadline has passed.

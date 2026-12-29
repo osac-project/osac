@@ -145,11 +145,11 @@ const prepareConfig = async (
 };
 
 const readVm = async (page: Parameters<typeof connectPost>[0], id: string) => {
-  const response = await connectPost<{ object?: ComputeRecord }>(page, `${computeApi}/Get`, { id });
-  if (!response.object || response.object.id !== id) {
+  const vm = await findVm(page, id);
+  if (!vm) {
     throw new Error('The tenant public API did not return the requested VM.');
   }
-  return response.object;
+  return vm;
 };
 
 /**
@@ -668,23 +668,11 @@ test('TC-UI-05 Keep registered VM storage isolated between tenants', async ({ pa
       // Direct Volume Get for the foreign boot volume must be denied the same
       // way — requested through the page's session so cookies and origin
       // match a real client.
-      const volumeDenial = await viewer.evaluate(
-        async ({ path, id }) => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 30_000);
-          try {
-            const response = await fetch(path, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-              body: JSON.stringify({ id }),
-              signal: controller.signal,
-            });
-            return { status: response.status, body: await response.text() };
-          } finally {
-            clearTimeout(timer);
-          }
-        },
-        { path: `${volumeApi}/Get`, id: foreign.volumeIds[0] },
+      const volumeDenial = await connectRequest(
+        viewer,
+        `${volumeApi}/Get`,
+        { id: foreign.volumeIds[0] },
+        30_000,
       );
       assertStorageAccessDenied(
         volumeDenial.status,

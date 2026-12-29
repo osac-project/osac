@@ -18,7 +18,7 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-maas,
+          Which tests: go-unit, caas-unit, ui-unit, aap-unit, metering-contract, it-caas, it-maas,
           it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
           helm-unit, python-unit, release-scripts or
@@ -31,7 +31,7 @@ on:  # yamllint disable-line rule:truthy
         type: string
         default: ""
       cmd:
-        description: Command to run in that directory (go-unit only)
+        description: Command to run in that directory (go-unit), or make target (it-osac-aap)
         required: false
         type: string
         default: ""
@@ -76,6 +76,12 @@ on:  # yamllint disable-line rule:truthy
 
 permissions:
   contents: read
+
+# Git waits forever on a stalled connection. With these limits it gives up
+# after a minute below 1000 bytes per second, and actions/checkout tries again.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   run:
@@ -299,6 +305,7 @@ jobs:
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
+            SIMULATOR_BUILD_ARGS="--build-context gomods=$(go env GOMODCACHE)/cache/download" \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
 
@@ -356,6 +363,8 @@ jobs:
           kubectl describe pods -A > it-logs/pod-descriptions.txt 2>&1 || true
           echo "=== Job descriptions ==="
           kubectl describe jobs -A > it-logs/job-descriptions.txt 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-caas' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -596,10 +605,15 @@ jobs:
             kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
           done
           echo "=== Pod descriptions ==="
-          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
-          # The suite's own cleanup exported the Kind cluster's logs next to its module.
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
+          # The suite's own cleanup exported the Kind cluster's logs next to its module. It doesn't run when the
+          # installation fails before the suite starts.
           if [ -d fulfillment-service/logs ]; then
             cp -r fulfillment-service/logs it-logs/suite-cluster-logs
+          else
+            kind export logs it-logs/suite-cluster-logs --name osac-dev || true
           fi
       - name: Merge JUnit reports
         if: inputs.kind == 'it-fulfillment-service' && always()
@@ -708,7 +722,9 @@ jobs:
             kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
           done
           echo "=== Pod descriptions ==="
-          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-osac-operator' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -854,7 +870,9 @@ jobs:
             kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
           done
           echo "=== Pod descriptions ==="
-          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -913,8 +931,9 @@ jobs:
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
-        run: uv run make test
+        run: uv run make "$TARGET"
         env:
+          TARGET: ${{ inputs.cmd }}
           OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
@@ -1194,7 +1213,8 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make vendor-csi-tls-render-test
-      # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
+      # --- unit tests of the conformance suite's own runner and of the shared E2E core helpers
+      # (both in process, no cluster and no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'
         with:
@@ -1204,11 +1224,32 @@ jobs:
         if: inputs.kind == 'python-unit'
       # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
       # separate change.
+      # tests/e2e/core carries no suite marker, so the full-install jobs deselect it and it ran in no check before.
+      # Its own conftest neutralizes the suite's cluster fixtures, and the suite hooks skip this invocation
+      # because every path is an in-process unit root, so it runs here.
       - name: Run conformance unit tests
         if: inputs.kind == 'python-unit'
         run: |
           uv sync
-          uv run pytest -q tests/conformance/unit
+          uv run pytest -q tests/conformance/unit tests/e2e/core
+      # --- unit tests: osac-aap (no cluster)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'aap-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        if: inputs.kind == 'aap-unit'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        if: inputs.kind == 'aap-unit'
+        with:
+          python-version-file: "osac-aap/pyproject.toml"
+      - name: Run osac-aap unit tests
+        if: inputs.kind == 'aap-unit'
+        working-directory: osac-aap
+        run: |
+          uv sync --locked --all-extras --group development
+          uv run make test-unit
       # --- unit tests of the release automation helpers (mocked GitHub CLI)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'release-scripts'

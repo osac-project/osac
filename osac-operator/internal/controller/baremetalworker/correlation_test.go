@@ -256,14 +256,14 @@ var _ = Describe("Agent Installed phase projection", func() {
 	)
 })
 
-var _ = Describe("requestedBareMetalWorkersByNodeSet", func() {
+var _ = Describe("requestedWorkersByNodeSet", func() {
 	It("keys NodePool capacity by the NodeSet key", func() {
 		co := &v1alpha1.ClusterOrder{}
 		co.Spec.NodeRequests = []v1alpha1.NodeRequest{{NodeSet: "bm-worker",
 			NumberOfNodes: 2,
 			BareMetal:     &v1alpha1.BareMetalNodeSpec{InstanceType: "bm-worker"},
 		}}
-		Expect(requestedBareMetalWorkersByNodeSet(co)).To(Equal(map[string]int64{"bm-worker": 2}))
+		Expect(requestedWorkersByNodeSet(co)).To(Equal(map[string]int64{"bm-worker": 2}))
 	})
 	It("counts each requested NodeSet before any Agent is correlated", func() {
 		co := &v1alpha1.ClusterOrder{}
@@ -273,7 +273,7 @@ var _ = Describe("requestedBareMetalWorkersByNodeSet", func() {
 			{NodeSet: "bm-gpu", NumberOfNodes: 3, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm-gpu"}},
 		}
 
-		Expect(requestedBareMetalWorkersByNodeSet(co)).To(Equal(map[string]int64{
+		Expect(requestedWorkersByNodeSet(co)).To(Equal(map[string]int64{
 			"bm-worker": 2,
 			"bm-gpu":    3,
 		}))
@@ -294,7 +294,7 @@ var _ = Describe("BareMetalWorker direct ClusterOrder validation", func() {
 		r := &Reconciler{Client: k8sClient, apiReader: k8sClient}
 
 		_, err := r.Reconcile(context.Background(), ctrl.Request{Name: co.Name, Namespace: co.Namespace})
-		Expect(err).To(MatchError(ContainSubstring("bareMetal.instanceType is required")))
+		Expect(err).To(MatchError(ContainSubstring("exactly one worker instance type")))
 	})
 })
 

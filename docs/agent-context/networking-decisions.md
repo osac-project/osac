@@ -111,7 +111,8 @@ matching EP amendment):
 - Fabric `create_virtual_network` with `network_type: evpn` returns
   `{l3_vni: <int>, backend_id?}`. OSAC records it in
   `VirtualNetwork.status.l3Vni` and puts it in the stored `virtual_network`
-  snapshot of every Subnet and NetworkAttachment task as `status.l3Vni`.
+  snapshot of every Subnet and NetworkAttachment task as `status.l3Vni`. The
+  Kubernetes VirtualNetwork tasks get it in their `resource` snapshot at launch.
 - Fabric `create_subnet` returns `network_segment: {type: evpn, l2_vni}`,
   recorded in `Subnet.status.networkSegment {type, l2Vni}` and passed to
   Kubernetes tasks as the launch key `network_segment`.
@@ -227,6 +228,11 @@ as follows:
   primary, and cannot set `fabric_manager_required: false` or
   `egress_guard_required: true`. Only the NetworkClass records it, as
   `status.networkManagers.secondaryKubernetes`.
+- **Secondary interface discovery:** the public and private Capabilities
+  responses report `networking.secondary_interfaces`, true only when provider
+  networking is enabled and the NetworkClass is READY with
+  `secondary_k8s_manager`. It is cached for 5 seconds and is false when the
+  NetworkClass lookup fails. `osac get capabilities` prints it.
 - **Capability types:** the operator fixes them. `eastWestEthernet` (Fabric
   Manager only) means the manager implements the FabricDomain tasks.
   `security_group_icmp` (any manager) means its `create_security_group` accepts
@@ -250,6 +256,18 @@ as follows:
   readiness or DEGRADED state. Netris and AgentlessNet declare it in their
   installer registrations because their physical SecurityGroup tasks are
   documented no-ops.
+- **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
+  Manager of its `spec.interfaceRole` as its own
+  `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy
+  it, so every task, delete included, runs on that manager. Until a cluster is
+  recorded for the secondary manager (its tasks need `cluster.id`), a
+  secondary-role VirtualNetwork fails before any job. Nothing records one yet.
+- **VM services:** VirtualNetwork, Subnet and SecurityGroup tasks of a resource
+  with a Kubernetes Manager get the launch key `vm_services: {dhcp,
+  default_route}`, never stored in `status.taskInput`. `default_route` is true
+  only for the `primary` role. `dhcp` is `none` on a static Subnet, whose layout
+  is one overlay range, and `kubernetes` otherwise. The Subnet records its
+  values in `status.vmServices`.
 - **Physical attachment concurrency and capacity:** the accepted contract
   serializes physical apply and delete jobs per Fabric Manager with a Kubernetes
   Lease. Before moving a port, `apply_network_attachment` checks DHCP capacity

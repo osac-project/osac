@@ -70,6 +70,7 @@ func (b *PathCompilerBuilder[M]) Build() (result *PathCompiler[M], err error) {
 func (c *PathCompiler[M]) Compile(path string) (result *Path[M], err error) {
 	// Split the path into steps:
 	segments := c.split(path)
+	normalizedPath := strings.Join(segments, ".")
 	steps := make([]pathStep, 0, len(segments))
 	desc := c.desc
 	for len(segments) > 0 {
@@ -121,12 +122,9 @@ func (c *PathCompiler[M]) Compile(path string) (result *Path[M], err error) {
 		steps = append(steps, step)
 	}
 
-	// Normalize the path:
-	path = strings.Join(segments, ".")
-
 	// Create the result:
 	result = &Path[M]{
-		text:  path,
+		text:  normalizedPath,
 		steps: steps,
 	}
 	return

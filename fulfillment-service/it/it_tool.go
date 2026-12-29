@@ -37,10 +37,12 @@ import (
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
@@ -1955,6 +1957,29 @@ func (t *Tool) KubeClient() crclient.Client {
 // KubeClientSet returns the Kubernetes clientset.
 func (t *Tool) KubeClientSet() *kubernetes.Clientset {
 	return t.kubeClientSet
+}
+
+// deploymentRolloutRequestTimeout bounds each API read while waiting for a
+// deployment rollout so a stalled call cannot hold setup or teardown open.
+const deploymentRolloutRequestTimeout = 10 * time.Second
+
+// waitForDeploymentRollout waits until the Deployment's current generation is
+// fully rolled out. Each API read is bounded by requestTimeout.
+func waitForDeploymentRollout(ctx context.Context, kube crclient.Client, key crclient.ObjectKey, requestTimeout time.Duration) error {
+	return wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		callCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		defer cancel()
+		current := &appsv1.Deployment{}
+		if err := kube.Get(callCtx, key, current); err != nil {
+			return false, err
+		}
+		replicas := current.Spec.Replicas
+		return replicas != nil &&
+			current.Status.ObservedGeneration >= current.Generation &&
+			current.Status.UpdatedReplicas == *replicas &&
+			current.Status.Replicas == *replicas &&
+			current.Status.AvailableReplicas == *replicas, nil
+	})
 }
 
 // InternalView returns the view of the internal API.

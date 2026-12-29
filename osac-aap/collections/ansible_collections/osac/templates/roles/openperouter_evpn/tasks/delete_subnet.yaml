@@ -13,25 +13,7 @@
     # Normally there are none, and no exposed namespace either:
     # delete_network_attachment removes them.
     - name: Read the policies of the Subnet
-      kubernetes.core.k8s_info:
-        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
-        api_version: k8s.cni.cncf.io/v1beta1
-        kind: MultiNetworkPolicy
-        label_selectors:
-          - osac.openshift.io/owner-kind=subnet
-          - "osac.openshift.io/owner-id={{ openperouter_evpn.resource_id }}"
-      register: _openperouter_evpn_policies
-
-    - name: Find those of someone else
-      ansible.builtin.set_fact:
-        _openperouter_evpn_foreign: >-
-          {{ _openperouter_evpn_policies.resources | osac.templates.openperouter_evpn_foreign(openperouter_evpn.objects.L2VNI) }}
-
-    - name: Stop on a policy of someone else
-      when: _openperouter_evpn_foreign is not none
-      ansible.builtin.include_tasks: _stop.yaml
-      vars:
-        openperouter_evpn_stop: "{{ _openperouter_evpn_foreign }}"
+      ansible.builtin.include_tasks: _read_policies.yaml
 
     - name: Read the namespaces that still expose the network
       kubernetes.core.k8s_info:
@@ -58,7 +40,7 @@
       ansible.builtin.include_tasks: _delete.yaml
       vars:
         openperouter_evpn_object: "{{ _policy }}"
-      loop: "{{ _openperouter_evpn_policies.resources }}"
+      loop: "{{ openperouter_evpn_policies }}"
       loop_control:
         loop_var: _policy
         label: "{{ _policy.metadata.namespace }}/{{ _policy.metadata.name }}"

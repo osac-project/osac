@@ -300,8 +300,13 @@ func (b *GrpcClientBuilder) Build() (result *grpc.ClientConn, err error) {
 		}
 	}
 
+	// Don't look for a gRPC service config in DNS TXT records. We don't publish any, and the client waits for that
+	// lookup before it connects, even to localhost, so a DNS outage would fail the health probes.
+	options := []grpc.DialOption{
+		grpc.WithDisableServiceConfig(),
+	}
+
 	// Set the TLS options:
-	var options []grpc.DialOption
 	var transportCredentials credentials.TransportCredentials
 	if b.plaintext {
 		transportCredentials = insecure.NewCredentials()

@@ -110,9 +110,10 @@ in `osac-aap/Makefile`.
   DHCP with `vm_services.default_route: false`; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
 - `openperouter_evpn` (also in `make test`): the role's input, credential and
-  prerequisite checks and its VirtualNetwork and Subnet tasks (objects, re-runs,
-  drift, foreign objects, readiness failures, interrupted runs, delete order)
-  through the generic playbook. Fixture CRDs, statuses and webhooks without rules
+  prerequisite checks and its VirtualNetwork, Subnet and SecurityGroup tasks
+  (objects, re-runs, drift, foreign objects, readiness failures, interrupted
+  runs, delete order) through the generic playbook. The MultiNetworkPolicies a
+  rule update changes are fixtures, and no traffic checks them. Fixture CRDs, statuses and webhooks without rules
   stand in for OpenPERouter, NMState and KubeVirt. One small controller creates
   NetworkAttachmentDefinitions from namespace labels, another writes network and
   policy conditions, node bridges and NMState enactments, which a case can hold back. A
@@ -143,9 +144,9 @@ and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
 SecurityGroup and FabricDomain shapes remain unbound.
-The `primary`, `secondary` and `static` input variants carry `vm_services` and
-are read only by AAP until the operator sends the key
-([OSAC-8999](https://redhat.atlassian.net/browse/OSAC-8999)).
+The `secondary` and `static` input variants are the operator's Fabric launches
+for a secondary-role VirtualNetwork and its DHCP and static Subnets. No golden
+binds the `openperouter_evpn` inputs.
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins
@@ -164,7 +165,9 @@ ingress reservation or release task.
 
 `make test` measures `roles/netris`, `roles/cudn_evpn`,
 `roles/openperouter_evpn` and their five plugins.
-`make role-coverage` runs the focused Unit/Kind targets on its own cluster;
+`make role-coverage` runs the focused Unit/Kind targets on its own cluster.
+CI runs it next to `make test-unit` and `make test-integration` (everything
+else); together they are the tests of `make test`.
 `make role-coverage-report` prints the report. The callback and reporter in
 `tests/coverage/` check task execution, both outcomes of each `when`, entered
 `rescue` blocks, and asserted fail classification/message; plugins require

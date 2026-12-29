@@ -397,7 +397,7 @@ func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 	if tenant == "" || cluster.GetMetadata().GetTenant() != tenant {
 		return "", fmt.Errorf("SSH key Secret %q is outside the ClusterOrder tenant", id)
 	}
-	if reference.GetShared() || (reference.GetTenant() != "" && reference.GetTenant() != tenant) {
+	if reference.GetTenant() != "" && reference.GetTenant() != tenant {
 		return "", fmt.Errorf("SSH key Secret %q does not select the ClusterOrder tenant", id)
 	}
 	project := reference.GetProject()

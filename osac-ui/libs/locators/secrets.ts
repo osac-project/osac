@@ -18,7 +18,22 @@ type SecretLocator =
   | readonly [label: string]
   | readonly [selector: string];
 
+// Keys without `satisfies` checking come from the SSH-key suite (OSAC-9202):
+// its label-style entries do not fit SecretLocator, which the Windows
+// user-data suite (OSAC-9680) uses for its own objects below.
 export const SecretsPage = {
+  title: ['heading', { name: 'Secrets', exact: true }],
+  create: ['link', { name: 'Create secret', exact: true }],
+  project: ['[id="metadata.project"]'],
+  name: ['Name', { exact: true }],
+  secretType: ['button', { name: 'Secret type', exact: true }],
+  sshType: ['SSH public key', { exact: true }],
+  enterValue: ['radio', { name: 'Enter value', exact: true }],
+  publicKey: ['SSH public key', { exact: true }],
+  next: ['button', { name: 'Next', exact: true }],
+  review: ['Review', { exact: true }],
+  submit: ['button', { name: 'Create', exact: true }],
+  delete: ['button', { name: 'Delete', exact: true }],
   pageTitle: ['heading', { name: 'Secrets', exact: true }],
   table: ['grid', { name: 'Secrets', exact: true }],
   createButton: ['link', { name: 'Create secret', exact: true }],
@@ -26,7 +41,7 @@ export const SecretsPage = {
   emptyStateTitle: ['No secrets found'],
   filteredEmptyStateTitle: ['No secrets match your filters'],
   loadErrorTitle: ['heading', { name: 'An error occurred', exact: true }],
-} as const satisfies Record<string, SecretLocator>;
+} as const;
 
 export const SecretCreateWizard = {
   pageTitle: ['heading', { name: 'Create secret', exact: true }],

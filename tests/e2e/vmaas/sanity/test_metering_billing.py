@@ -291,11 +291,13 @@ def test_metering_heartbeat_envelope(
         # The early untyped heartbeat and its reversal count as events but not
         # as typed ones, so two typed heartbeats mean at least one full round
         # after the dimension landed.
-        poll_until(
-            fn=lambda: len(
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=lambda events: len(
                 [
                     event
-                    for event in metering.get_all_events(HEARTBEAT_TYPE, uuid)
+                    for event in events
                     if event["data"]["billing_dimensions"].get("instance_type") == cli.default_instance_type
                 ]
             ),
@@ -304,7 +306,6 @@ def test_metering_heartbeat_envelope(
             delay=10,
             description=f"two heartbeats of {uuid} on the {cli.default_instance_type} meter",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
         )
     finally:
         _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
@@ -394,14 +395,15 @@ def test_metering_stop_ends_billing(
         # interval and the negative correction that follows cancels its tail, so
         # the check is on net usage per dimension, not on the raw interval end.
         # A full second of tolerance covers the whole-second CR stamps.
-        poll_until(
-            fn=lambda: net_usage_past_by_dimension(metering.get_all_events(HEARTBEAT_TYPE, uuid), past=stopped_at),
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=lambda events: net_usage_past_by_dimension(events, past=stopped_at),
             until=lambda nets: all(abs(net) <= 1 for net in nets.values()),
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
             description=f"net billing of {uuid} to end at the stop at {stopped_at}",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
         )
 
         # Past the final interval nothing more arrives: the meter stopped.
@@ -490,8 +492,7 @@ def test_metering_resize_splits_dimensions(
             uuid, {"instance_type": new_type}, resource_kind=WaitResourceKind.COMPUTE_INSTANCE
         )
 
-        def split_intervals() -> tuple[list, list]:
-            events = metering.get_all_events(HEARTBEAT_TYPE, uuid)
+        def split_intervals(events: list[dict[str, Any]]) -> tuple[list, list]:
             old = [e for e in events if e["data"]["billing_dimensions"].get("instance_type") == old_type]
             new = [e for e in events if e["data"]["billing_dimensions"].get("instance_type") == new_type]
             return net_intervals(old), net_intervals(new)
@@ -499,8 +500,10 @@ def test_metering_resize_splits_dimensions(
         # The old meter's tail correction is a separate event from the new
         # meter's first heartbeat and can arrive a round later: poll until the
         # nets are disjoint before asserting on them.
-        old_intervals, new_intervals = poll_until(
-            fn=split_intervals,
+        old_intervals, new_intervals = metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=split_intervals,
             until=lambda split: (
                 bool(split[0])
                 and bool(split[1])
@@ -510,7 +513,6 @@ def test_metering_resize_splits_dimensions(
             delay=10,
             description=f"old meter of {uuid} to end before the new meter starts",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
         )
         assert old_intervals, "no heartbeat arrived on the old instance_type meter"
         assert new_intervals, "no heartbeat arrived on the new instance_type meter"
@@ -661,14 +663,15 @@ def test_metering_delete_ends_billing(
 
         # Nothing bills past the billing stop: the final interval ends at that
         # instant, so the net usage past it is zero.
-        poll_until(
-            fn=lambda: net_usage_past_by_dimension(metering.get_all_events(HEARTBEAT_TYPE, uuid), past=billing_stop),
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=lambda events: net_usage_past_by_dimension(events, past=billing_stop),
             until=lambda nets: all(abs(net) <= 1 for net in nets.values()),
             retries=HEARTBEAT_TIMEOUT // 10,
             delay=10,
             description=f"net billing of {uuid} to end at the billing stop",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
         )
 
         # Past the final interval nothing more arrives: the meter stopped.
@@ -805,8 +808,8 @@ def _wait_for_billing_account(
 ) -> dict[str, Any]:
     """The first heartbeat of the resource whose billing account matches, skipping known ids."""
 
-    def find() -> dict[str, Any] | None:
-        for event in metering.get_all_events(HEARTBEAT_TYPE, resource_id):
+    def find(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+        for event in events:
             event_id = event.get("id", "")
             if event_id in excluding:
                 continue
@@ -814,15 +817,18 @@ def _wait_for_billing_account(
                 return event
         return None
 
-    return poll_until(
-        fn=find,
+    found = metering.poll_events(
+        HEARTBEAT_TYPE,
+        resource_id,
+        select=find,
         until=lambda event: event is not None,
         retries=timeout // 10,
         delay=10,
         description=f"heartbeat of {resource_id} with external_billing_account_id digest {_token_digest(account)}",
         resource_kind=WaitResourceKind.HEARTBEAT,
-        resource_id=resource_id,
     )
+    assert found is not None
+    return found
 
 
 @pytest.mark.metering

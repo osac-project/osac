@@ -33,7 +33,7 @@ export ANSIBLE_LOCALHOST_WARNING=False
 ANSIBLE_PYTHON_INTERPRETER="$(uv run python -c 'import sys; print(sys.executable)')"
 run_ansible_playbook() {
   case "$1" in
-    targets/compute_instance_create/tasks/baseline.yml|targets/compute_instance_create/tasks/overrides.yml|targets/compute_instance_create/tasks/volume_id_annotations.yml|targets/compute_instance_create/tasks/sysprep_secret_copy.yml|targets/compute_instance_with_gpu_create/tasks/baseline.yml)
+    targets/compute_instance_create/tasks/baseline.yml|targets/compute_instance_create/tasks/overrides.yml|targets/compute_instance_create/tasks/tenant_annotations.yml|targets/compute_instance_create/tasks/sysprep_secret_copy.yml|targets/compute_instance_with_gpu_create/tasks/baseline.yml)
       "${ANSIBLE_PYTHON_INTERPRETER}" "${SCRIPT_DIR}/common/run_compute_instance_fixture.py" \
         -e "ansible_python_interpreter=${ANSIBLE_PYTHON_INTERPRETER}" "$@"
       ;;
@@ -118,8 +118,8 @@ ROLE_SCENARIO_TESTS=(
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
   "compute_instance_create:user_data_sources"
-  "compute_instance_create:volume_id_validation"
-  "compute_instance_create:volume_id_annotations"
+  "compute_instance_create:tenant_annotation_validation"
+  "compute_instance_create:tenant_annotations"
   "compute_instance_create:storage_tier_mapping"
   "compute_instance_create:csp_storage_tiers"
   "bmaas_metal3:lifecycle"
@@ -192,7 +192,17 @@ else
   echo "WARNING: could not create lease test pod; lease tests may fail"
 fi
 
+ROLE_COVERAGE_TARGETS=()
+if [ "${SKIP_ROLE_COVERAGE_TARGETS:-}" = "true" ]; then
+  # shellcheck source=osac-aap/tests/coverage/role_targets.sh
+  . "${SCRIPT_DIR}/../coverage/role_targets.sh"
+fi
+
 for role in "${ROLE_TESTS[@]}"; do
+  if [[ " ${ROLE_COVERAGE_TARGETS[*]} " == *" ${role} "* ]]; then
+    echo "Skipping role: $role (make role-coverage runs it)"
+    continue
+  fi
   echo "----------------------------------------"
   echo "Testing role: $role"
   echo "----------------------------------------"
@@ -216,7 +226,7 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
   echo "----------------------------------------"
 
   if (
-    if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
+    if [ "$entry" = "compute_instance_create:tenant_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
     if [ "$entry" = "compute_instance_create:user_data_sources" ]; then

@@ -123,4 +123,23 @@ var _ = Describe("Path compiler", func() {
 			"field(my_string)",
 		),
 	)
+
+	DescribeTable(
+		"Path text round-trip",
+		func(path, expected string) {
+			compiler, err := NewPathCompiler[*testsv1.Object]().
+				SetLogger(logger).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			compiled, err := compiler.Compile(path)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(compiled.String()).To(Equal(expected))
+		},
+		Entry("Simple field", "my_string", "my_string"),
+		Entry("Nested field", " my_msg . my_string ", "my_msg.my_string"),
+		Entry("Map key", " my_string_map . first_key ", "my_string_map.first_key"),
+		Entry("List index", "my_repeated.0", "my_repeated.0"),
+		Entry("Spec map key", "spec.spec_map.mykey", "spec.spec_map.mykey"),
+	)
 })

@@ -9,9 +9,11 @@ aapOperator:
   enabled: true
 lvms:
   enabled: true
-  # Standard CI exposes sdb; the Netris SNO guest exposes vdb.
+  # Standard CI has an OS disk and an empty disk, and either can be sda or sdb.
+  # LVMS skips the partitioned one. The Netris SNO guest exposes vdb.
   deviceSelector:
     optionalPaths:
+      - /dev/sda
       - /dev/sdb
       - /dev/vdb
 metallb:

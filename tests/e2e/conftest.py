@@ -22,6 +22,7 @@ from tests.e2e.core.helpers import (
     wait_for_tenant_condition,
     wait_for_tenant_default_networking_ready,
 )
+from tests.e2e.core.in_process import collected_in_process_unit, in_process_unit_args
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.keycloak import get_jwt
 from tests.e2e.core.keycloak_admin import (
@@ -86,6 +87,21 @@ def _requires_serial_xdist(args: list[str]) -> bool:
     )
 
 
+def _in_process_unit_session(config: pytest.Config) -> bool:
+    """True when this invocation is only the cluster-free unit trees.
+
+    Session hooks run before collection, so this sees arguments, not items.
+    """
+    return in_process_unit_args(
+        Path(config.rootpath), Path(config.invocation_params.dir), [str(arg) for arg in (config.args or [])]
+    )
+
+
+def _collected_in_process_unit(config: pytest.Config, items: list[pytest.Item]) -> bool:
+    """True when every collected test file is a cluster-free unit test."""
+    return collected_in_process_unit(Path(config.rootpath), [Path(item.path) for item in items])
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_cmdline_main(config: pytest.Config) -> None:
     """Force serial xdist before xdist's cmdline hook creates worker specs.
@@ -106,7 +122,14 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py)."""
+    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py).
+
+    The in-process unit session does not fetch that list. Its tests are not the
+    deployed specs the list names, and the fetch is a network call the unit job
+    does not need.
+    """
+    if _collected_in_process_unit(config, items):
+        return
     quarantine.apply(items)
 
 
@@ -384,12 +407,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     last test, while other workers may still be running. This hook runs before
     xdist starts the workers, so the snapshot is the state the run found.
     Conformance never seeds the defaults, so it also skips the snapshot.
+    The in-process unit invocation skips it too: the snapshot mints an admin
+    token, and the finish hook writes quota defaults back when they differ.
     """
     global _quota_defaults_before
     if (
         _conformance_target()
         or hasattr(session.config, "workerinput")
         or session.config.getoption("collectonly", False)
+        or _in_process_unit_session(session.config)
     ):
         return
     try:
@@ -400,11 +426,16 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Restore the seeded quota defaults after the last worker exits."""
+    """Restore the seeded quota defaults after the last worker exits.
+
+    The same sessions that skip the snapshot skip the restore, so a unit run
+    cannot write the lab's defaults back.
+    """
     if (
         _conformance_target()
         or hasattr(session.config, "workerinput")
         or session.config.getoption("collectonly", False)
+        or _in_process_unit_session(session.config)
     ):
         return
     if _quota_defaults_before is None:
@@ -1075,7 +1106,9 @@ def _expose_metering_adapter_route(namespace: str) -> str:
 
 def pytest_collection_finish(session: pytest.Session) -> None:
     # Collect-only does not execute metering fixtures or contact the adapter.
-    if session.config.getoption("collectonly"):
+    # The in-process unit session has no adapter either. A metering marker on
+    # one of its tests must not fail the session for lack of a route.
+    if session.config.getoption("collectonly") or _collected_in_process_unit(session.config, session.items):
         return
     metering_tests = [item for item in session.items if item.get_closest_marker("metering")]
     if metering_tests and not os.environ.get("METERING_ADAPTER_URL"):

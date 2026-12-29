@@ -18,13 +18,16 @@ DEFAULT_DEVICE_PATH = "/dev/sample-osac-disk"
 PROFILE_VALUES = {
     "vmaas-ci": (
         INSTALLER / "values/vmaas-ci/infra.yaml",
-        ["/dev/sdb", "/dev/vdb"],
+        ["/dev/sda", "/dev/sdb", "/dev/vdb"],
     ),
     "bmaas-ci": (
         INSTALLER / "values/bmaas-ci/infra.yaml",
-        ["/dev/sdb", "/dev/vdb"],
+        ["/dev/sda", "/dev/sdb", "/dev/vdb"],
     ),
-    "caas-ci": (INSTALLER / "values/caas-ci/infra.yaml", ["/dev/sdb"]),
+    "caas-ci": (
+        INSTALLER / "values/caas-ci/infra.yaml",
+        ["/dev/sda", "/dev/sdb", "/dev/vdb"],
+    ),
     "full-ci": (INSTALLER / "values/full-ci/infra.yaml", ["/dev/vdb"]),
 }
 WORKER_LABEL = "node-role.kubernetes.io/worker"

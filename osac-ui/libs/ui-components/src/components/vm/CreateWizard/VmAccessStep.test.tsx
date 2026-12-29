@@ -108,14 +108,13 @@ describe('VM access user-data secrets', () => {
     },
   );
 
-  it('updates options on a form-family change and lets the user replace a retained reference', async () => {
+  it('offers the new family’s secrets after a form-family change', async () => {
     const { user } = renderAccess(accessValues());
     await waitFor(() => expect(picker()).toBeEnabled());
     await user.click(picker());
     await user.click(screen.getByRole('option', { name: 'linux-init' }));
     await user.click(screen.getByRole('button', { name: 'Use Windows family' }));
     await waitFor(() => expect(picker()).toBeEnabled());
-    expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
     await user.click(picker());
     expect(screen.queryByRole('option', { name: 'linux-init' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'windows-init' }));

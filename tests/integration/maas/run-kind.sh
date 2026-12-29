@@ -195,6 +195,9 @@ setup() {
   cat >"$maas_kind_config" <<'EOF'
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+# Do not inherit the host's search domain, as in osac-installer/kind-config.yaml.
+networking:
+  dnsSearch: []
 nodes:
   - role: control-plane
 EOF

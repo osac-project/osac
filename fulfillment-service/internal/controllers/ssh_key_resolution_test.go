@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -174,8 +175,8 @@ var _ = Describe("ResolveSSHKey", func() {
 		Entry("different tenant selector", privatev1.SecretReference_builder{
 			Name: "login", Tenant: "tenant-b", Project: "system",
 		}.Build(), "tenant-a"),
-		Entry("shared selector", privatev1.SecretReference_builder{
-			Name: "login", Shared: true, Project: "system",
+		Entry("shared tenant selector", privatev1.SecretReference_builder{
+			Name: "login", Tenant: auth.SharedTenant, Project: "system",
 		}.Build(), "tenant-a"),
 		Entry("missing name", privatev1.SecretReference_builder{
 			Id: "secret-id", Project: "system",

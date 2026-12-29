@@ -1273,7 +1273,7 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(response.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(secret.GetObject().GetId()))
 			Expect(response.GetObject().GetSpec().GetSshKey().GetName()).To(Equal(secret.GetObject().GetMetadata().GetName()))
 			Expect(response.GetObject().GetSpec().GetSshKey().GetProject()).To(BeEmpty())
-			Expect(response.GetObject().GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(response.GetObject().GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 			encoded, err := protojson.Marshal(response.GetObject())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(encoded)).NotTo(ContainSubstring(testSSHPublicKey))
@@ -1353,13 +1353,13 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(rootID), "empty project must select the tenant default project")
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(BeEmpty())
-			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(bmi.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "bmaas-key-project"}.Build())
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(projectID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("bmaas-key-project"))
-			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(bmi.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "unrelated-project"}.Build())
 			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed(),
@@ -1367,10 +1367,10 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(otherID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("unrelated-project"))
 
-			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Shared: true}.Build())
+			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Tenant: "shared"}.Build())
 			err = server.validateAndResolveSshKey(ctx, bmi)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err.Error()).To(ContainSubstring("must be tenant-scoped"))
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			Expect(err.Error()).To(ContainSubstring("not found or is not visible"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: projectID}.Build())
 			err = server.validateAndResolveSshKey(ctx, bmi)

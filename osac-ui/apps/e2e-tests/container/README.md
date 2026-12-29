@@ -321,12 +321,22 @@ the first attempt left behind.
   failed run can leave resources behind, and `create_*` flows keep them.
   Delete flows differ: `delete_instance_type` uses an indexed name and can
   operate in a new container, but may create the object if it is absent. Full
-  VM-flow deletion relies on run-specific state in `/tmp` or the original run
-  IDs, and tenant deletion needs its credential file in the private mount.
-  `--rm` discards other files stored in the container. Inspect the specific flow and its dependencies before
-  using a `delete_*` tag for cleanup. Otherwise, identify and delete only the
-  leftover test resources using an authenticated CLI or API (see
-  [Before a run](#before-a-run)).
+  VM-flow deletion requires the original run IDs **and** run-owned tenant,
+  SSH-key, and VM identity files; preserve the catalog ownership marker too.
+  These files normally live in `/tmp`: `osac-vmaas-full-flow-state-<instance>.json`,
+  `osac-vmaas-tenant-<instance>-<catalog-run-id>.json` and its `.ssh-key` and
+  `.vm-<name>` siblings, and `osac-catalog-<name>-<catalog-run-id>.created`.
+  Preserve them privately before the original container is removed and restore
+  them to the cleanup container's temporary directory. Alternatively, before
+  creation mount a private writable directory at `/work/run-state` and set
+  `TMPDIR=/work/run-state`; mount it and set `TMPDIR` again for cleanup. Use
+  the original `--instance` and run IDs (or the saved full-flow state file).
+  Run IDs alone cannot authorize VM deletion. Tenant cleanup also needs its
+  credential file in the private mount. Without a persistent state mount,
+  `--rm` discards files left in `/tmp`. Inspect the specific flow and its
+  dependencies before using a `delete_*` tag. If required state is unavailable,
+  identify and delete only verified test-owned resources using an authenticated
+  CLI or API (see [Before a run](#before-a-run)).
 - **Duration:** about 6 minutes for `vmaas_full_happy_basic` and about
   8 to 9 minutes for `full_vm_power` on a lab deployment, plus the image
   build.

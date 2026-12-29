@@ -85,7 +85,7 @@ func (r *addOnOperatorReferenceResolver) resolve(
 	if fullReference, ok := ref.(fullResourceReference); ok {
 		key.tenant = fullReference.GetTenant()
 		key.project = fullReference.GetProject()
-		key.shared = fullReference.GetShared()
+		key.shared = usesLegacySharedSelector(fullReference)
 	}
 	if cached, ok := r.cache[key]; ok {
 		canonicalizeResourceReference(ref, cached)
@@ -184,7 +184,7 @@ func defaultAddOnOperatorReferenceScope(ref resourceReference) {
 		return
 	}
 	if fullReference.GetId() != "" || fullReference.GetTenant() != "" ||
-		fullReference.GetProject() != "" || fullReference.GetShared() {
+		fullReference.GetProject() != "" || usesLegacySharedSelector(fullReference) {
 		return
 	}
 	fullReference.SetTenant(auth.SharedTenant)
@@ -196,7 +196,7 @@ func addOnOperatorOwnerMetadata(ownerMetadata *privatev1.Metadata, ref resourceR
 		return ownerMetadata
 	}
 	selectsSharedTenant := fullReference.GetTenant() == auth.SharedTenant ||
-		(fullReference.GetTenant() == "" && fullReference.GetShared())
+		(fullReference.GetTenant() == "" && usesLegacySharedSelector(fullReference))
 	if selectsSharedTenant && fullReference.GetProject() == "" && ownerMetadata.GetProject() != "" {
 		ownerMetadata = cloneMessage(ownerMetadata)
 		ownerMetadata.SetProject("")

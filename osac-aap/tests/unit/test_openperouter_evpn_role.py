@@ -7,6 +7,7 @@ tests/integration/targets/openperouter_evpn.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 from pathlib import Path
 
@@ -473,6 +474,80 @@ def test_a_rule_that_cannot_be_expressed_never_widens_the_policy(spec) -> None:
     assert result["ingress"] == result["egress"] == []
 
 
+# ------------------------------------------------- rules ConfigMap and copies
+
+RULES_HASH = "osac.openshift.io/rules-hash"
+WEB = {"ingressRules": [{"protocol": "tcp", "portFrom": 22, "portTo": 22, "sourceCidr": "10.200.5.0/24"}], "egressRules": []}
+WEB_JSON = ('{"egress":[],"ingress":[{"from":[{"ipBlock":{"cidr":"10.200.5.0/24"}}],'
+            '"ports":[{"endPort":22,"port":22,"protocol":"TCP"}]}]}')
+
+
+def rules_map(spec: dict | None = None) -> dict:
+    plan = F["plan"](job("create_security_group", resource=snapshot("SecurityGroup", spec=WEB if spec is None else spec)))
+    assert plan["error"] is None
+    return plan["objects"]["ConfigMap"]
+
+
+def policy_copy(namespace: str = "ns", **annotations) -> dict:
+    return {"metadata": {"name": f"osac-sg-{SG}", "namespace": namespace, "resourceVersion": "7",
+                         "annotations": {"k8s.v1.cni.cncf.io/policy-for": "ns/x", **annotations}},
+            "spec": {"podSelector": {"matchExpressions": [{"key": "vm", "operator": "In", "values": [VM1]}]},
+                     "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": [{}]}}
+
+
+def test_a_security_group_is_kept_as_canonical_json_with_its_hash() -> None:
+    config_map = rules_map()
+    assert (config_map["apiVersion"], config_map["kind"], config_map["metadata"]["name"]) == ("v1", "ConfigMap", f"osac-sg-{SG}")
+    assert config_map["data"] == {"rules": WEB_JSON, "hash": hashlib.sha256(WEB_JSON.encode()).hexdigest()}
+    reordered = {"egressRules": [], "ingressRules": [dict(reversed(WEB["ingressRules"][0].items()))]}
+    assert rules_map(reordered) == config_map
+    assert rules_map({})["data"]["hash"] != config_map["data"]["hash"]
+
+
+def test_a_security_group_with_an_icmp_rule_has_no_plan() -> None:
+    spec = {"ingressRules": [{"protocol": "icmp", "sourceCidr": "10.0.0.0/8"}]}
+    assert "icmp" in plan_error("create_security_group", resource=snapshot("SecurityGroup", spec=spec))
+    deleted = F["plan"](job("delete_security_group", resource=snapshot("SecurityGroup", spec=spec)))
+    assert deleted["error"] is None and "data" not in deleted["objects"]["ConfigMap"]
+
+
+def test_a_rule_update_replaces_the_data_of_the_config_map() -> None:
+    wanted = {"ConfigMap": rules_map()}
+    live = on_cluster(wanted["ConfigMap"], annotations=None)
+    live["data"] = {**wanted["ConfigMap"]["data"], "stray": "x"}
+    changes = F["changes"](wanted, {"ConfigMap": live})
+    assert (changes["error"], changes["create"]) == (None, [])
+    assert changes["restore"][0]["patch"] == [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "7"},
+        {"op": "add", "path": "/metadata/annotations", "value": wanted["ConfigMap"]["metadata"]["annotations"]},
+        {"op": "add", "path": "/data", "value": wanted["ConfigMap"]["data"]}]
+    assert F["changes"](wanted, {"ConfigMap": on_cluster(wanted["ConfigMap"])})["restore"] == []
+
+
+def test_a_copy_gets_the_rules_and_keeps_its_members() -> None:
+    config_map, ingress = rules_map(), F["rules"](WEB)["ingress"]
+    hashed = {RULES_HASH: config_map["data"]["hash"]}
+    [update] = F["rule_updates"]([policy_copy()], config_map)
+    assert update == {"namespace": "ns", "name": f"osac-sg-{SG}", "patch": [
+        {"op": "replace", "path": "/metadata/resourceVersion", "value": "7"},
+        {"op": "add", "path": "/metadata/annotations", "value": {"k8s.v1.cni.cncf.io/policy-for": "ns/x", **hashed}},
+        {"op": "add", "path": "/spec/egress", "value": []},
+        {"op": "add", "path": "/spec/ingress", "value": ingress}]}
+    current = policy_copy(**hashed)
+    current["spec"].update(ingress=ingress, egress=[])
+    assert F["rule_updates"]([current], config_map) == []
+
+
+@pytest.mark.parametrize("change", [{"spec": {"egress": [{}]}}, {"metadata": {"annotations": None}}])
+def test_a_copy_that_differs_in_rules_or_hash_only_is_written(change: dict) -> None:
+    config_map = rules_map()
+    current = policy_copy(**{RULES_HASH: config_map["data"]["hash"]})
+    current["spec"].update(ingress=F["rules"](WEB)["ingress"], egress=[])
+    [[section, fields]] = change.items()
+    current[section].update(fields)
+    assert [u["namespace"] for u in F["rule_updates"]([current], config_map)] == ["ns"]
+
+
 # --------------------------------------------------------- members, policy-for
 
 
@@ -562,7 +637,8 @@ def test_a_static_subnet_has_a_gateway_and_no_ipam() -> None:
         "role": "Secondary", "physicalNetworkName": NAME, "mtu": 1500, "ipam": {"mode": "Disabled"}}
 
 
-@pytest.mark.parametrize("task,kind,owner", [("create_virtual_network", "VirtualNetwork", VN), ("create_subnet", "Subnet", SUBNET_A)])
+@pytest.mark.parametrize("task,kind,owner", [("create_virtual_network", "VirtualNetwork", VN), ("create_subnet", "Subnet", SUBNET_A),
+    ("create_security_group", "SecurityGroup", SG)])
 def test_every_object_names_its_owner(task: str, kind: str, owner: str) -> None:
     for wanted in objects(task).values():
         assert wanted["metadata"]["labels"] == {
@@ -839,6 +915,10 @@ def test_a_final_error_is_reported_before_a_retryable_one() -> None:
 def test_the_waits_are_five_and_ten_minutes() -> None:
     role_vars = yaml.safe_load((ROLE / "vars/main.yml").read_text())
     assert [role_vars[f"openperouter_evpn_{k}"] for k in ("ready_retries", "ready_delay", "gone_retries", "gone_delay")] == [30, 10, 60, 10]
+
+
+def test_a_conflict_is_retried_five_times() -> None:
+    assert yaml.safe_load((ROLE / "vars/main.yml").read_text())["openperouter_evpn_conflict_retries"] == 5
 
 
 def tasks_of(path: Path) -> list[dict]:

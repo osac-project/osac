@@ -78,6 +78,11 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 			networktask.SetProgressing(subnet, msgWaitingForParent(kindVirtualNetwork, subnet.Spec.VirtualNetwork))
 			return waitResult(), nil
 		}
+		if subnet.Spec.IPv4AddressAssignment == v1alpha1.IPv4AddressAssignmentStatic &&
+			vn.Spec.InterfaceRole != v1alpha1.InterfaceRoleSecondary {
+			networktask.SetFailed(subnet, msgStaticNeedsSecondary)
+			return ctrl.Result{}, nil
+		}
 		// With a network type the stored input carries the VirtualNetwork's
 		// l3_vni (EP #427): store nothing and launch nothing until the Fabric
 		// create records it. A standalone NetworkClass has no Fabric Manager,
@@ -88,10 +93,16 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 		}
 		copyManagers(subnet, vn.Status.NetworkManagers, false)
 		subnet.Status.NetworkType = vn.Status.NetworkType
+		subnet.Status.VMServices = virtualNetworkVMServices(vn)
+		if subnet.Spec.IPv4AddressAssignment == v1alpha1.IPv4AddressAssignmentStatic {
+			subnet.Status.VMServices.DHCP = v1alpha1.VMDHCPNone
+		}
+	} else {
+		subnet.Status.VMServices = recordedVMServices(subnet)
 	}
 	var ipam *v1alpha1.SubnetIPAM
 	input, store, err := inputOf(subnet, func() (map[string]any, error) {
-		layout, err := networktask.Layout(subnet.Spec.IPv4CIDR, subnet.Spec.AddressPlan)
+		layout, err := subnetLayout(subnet)
 		if err != nil {
 			return nil, err
 		}
@@ -178,18 +189,36 @@ func (r *SubnetReconciler) networkType(subnet *v1alpha1.Subnet) string {
 	return string(subnet.Status.NetworkType)
 }
 
+// subnetLayout computes the address layout: the plan's, or on a static Subnet
+// the whole Subnet as the overlay range (contract §4.8).
+func subnetLayout(subnet *v1alpha1.Subnet) (*v1alpha1.SubnetIPAM, error) {
+	if subnet.Spec.IPv4AddressAssignment == v1alpha1.IPv4AddressAssignmentStatic {
+		return networktask.StaticLayout(subnet.Spec.IPv4CIDR)
+	}
+	return networktask.Layout(subnet.Spec.IPv4CIDR, subnet.Spec.AddressPlan)
+}
+
+// recordedVMServices returns status.vmServices. A Subnet whose input was stored
+// before the field existed is a DHCP Subnet of a primary-role VirtualNetwork.
+func recordedVMServices(subnet *v1alpha1.Subnet) *v1alpha1.VMServices {
+	if subnet.Status.VMServices != nil {
+		return subnet.Status.VMServices
+	}
+	return &v1alpha1.VMServices{DHCP: v1alpha1.VMDHCPKubernetes, DefaultRoute: true}
+}
+
 func (r *SubnetReconciler) fabricVars(subnet *v1alpha1.Subnet, input map[string]any) map[string]any {
 	if t := r.networkType(subnet); t != "" {
-		return networktask.WithLaunchKeys(input, map[string]any{"network_type": t})
+		input = networktask.WithLaunchKeys(input, map[string]any{"network_type": t})
 	}
-	return input
+	return withVMServices(subnet, input, recordedVMServices(subnet))
 }
 
 func (r *SubnetReconciler) kubernetesVars(subnet *v1alpha1.Subnet, input map[string]any) map[string]any {
-	if subnet.Status.NetworkSegment == nil {
-		return input
+	if subnet.Status.NetworkSegment != nil {
+		input = networktask.WithLaunchKeys(input, map[string]any{"network_segment": networktask.SegmentVars(subnet.Status.NetworkSegment)})
 	}
-	return networktask.WithLaunchKeys(input, map[string]any{"network_segment": networktask.SegmentVars(subnet.Status.NetworkSegment)})
+	return withVMServices(subnet, input, recordedVMServices(subnet))
 }
 
 func (r *SubnetReconciler) remove(ctx context.Context, subnet *v1alpha1.Subnet) (bool, ctrl.Result, error) {

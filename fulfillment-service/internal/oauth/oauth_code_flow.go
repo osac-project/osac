@@ -79,7 +79,14 @@ func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
 		return
 	}
 	defer func() {
-		err := server.Close()
+		// The handler reports its result before its response is sent, so wait for the response. Browsers can keep
+		// other connections open, so don't wait long, and not at all if the flow has been cancelled.
+		shutdownCtx, cancel := context.WithTimeout(ctx, redirectServerShutdownTimeout)
+		defer cancel()
+		err := server.Shutdown(shutdownCtx)
+		if err != nil {
+			err = server.Close()
+		}
 		if err != nil {
 			f.logger.ErrorContext(
 				ctx,
@@ -390,3 +397,6 @@ func (f *codeFlow) serve(w http.ResponseWriter, r *http.Request) {
 		slog.String("!code", code),
 	)
 }
+
+// redirectServerShutdownTimeout is the maximum time to wait for the redirect server to send its responses.
+const redirectServerShutdownTimeout = time.Second

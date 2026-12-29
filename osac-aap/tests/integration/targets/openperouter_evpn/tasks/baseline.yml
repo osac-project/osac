@@ -17,8 +17,10 @@
 #     drift, objects of someone else, and objects that do not get ready;
 #   - cases_bridge_mapping.yaml, cases_delete.yaml: a failed or missing bridge
 #     mapping policy, interrupted runs, the delete order and leftovers;
-#   - cases_filters.yaml: the filters no task uses yet, through Ansible, with the
-#     mapped rules accepted by the real API server as a NetworkPolicy;
+#   - cases_security_group.yaml: the rules ConfigMap, a rule update of copies in two
+#     namespaces, one that fails partway, conflicts with other writers, and deletes;
+#   - cases_filters.yaml: the filters, through Ansible, with the mapped rules
+#     accepted by the real API server as a NetworkPolicy;
 #   - cases_shared_namespace.yaml: the fixtures cudn_evpn needs, and the
 #     NetworkAttachmentDefinition controller.
 # It proves nothing about OpenPERouter, NMState, KubeVirt or OVN-Kubernetes.
@@ -167,7 +169,8 @@
     - name: Record the run
       vars:
         _run: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=8) }}"
-        _names: [tenant, vn, primary_vn, subnet, sg, vm, vn1, vn2, vn3, vn4, vn5, sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12]
+        _names: [tenant, vn, primary_vn, subnet, sg, sg2, sg3, sg4, sg5, vm,
+                 vn1, vn2, vn3, vn4, vn5, sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12]
         _shared: "{{ ope_shared_crds | map(attribute='plural') | zip(ope_shared_crds | map(attribute='group')) | map('join', '.') }}"
         _crds: "{{ _ope_existing.results[0].resources | map(attribute='metadata.name') }}"
       ansible.builtin.set_fact:
@@ -208,6 +211,9 @@
 
         - name: Delete Subnets and their VirtualNetwork
           ansible.builtin.include_tasks: cases_delete.yaml
+
+        - name: Create, update and delete SecurityGroups
+          ansible.builtin.include_tasks: cases_security_group.yaml
 
         - name: Use the filters as task files do
           ansible.builtin.include_tasks: cases_filters.yaml

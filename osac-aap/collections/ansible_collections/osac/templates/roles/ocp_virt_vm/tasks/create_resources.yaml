@@ -1,19 +1,4 @@
 ---
-- name: Require boot disk Volume ID
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('boot', '') | default('', true) | length > 0
-    fail_msg: ComputeInstance boot disk has no Volume ID
-
-- name: Require additional disk Volume IDs
-  ansible.builtin.assert:
-    that:
-      - (vm_disk_volume_ids | default({})).get('disk-' ~ (idx + 1), '') | default('', true) | length > 0
-    fail_msg: ComputeInstance disk-{{ idx + 1 }} has no Volume ID
-  loop: "{{ vm_additional_disks | default([]) }}"
-  loop_control:
-    index_var: idx
-
 - name: Require ComputeInstance tenant annotation for VM resources
   ansible.builtin.assert:
     that:
@@ -109,6 +94,18 @@
 
 # Phase 2: Create resources using resolved StorageClasses.
 
+- name: Set DataVolume annotations
+  ansible.builtin.set_fact:
+    vm_data_volume_annotations: >-
+      {{
+        {'osac.openshift.io/tenant': compute_instance.metadata.annotations['osac.openshift.io/tenant']}
+        | combine({'osac.openshift.io/project': vm_project} if vm_project else {})
+        | combine({'osac.openshift.io/compute-instance-id': vm_compute_instance_id} if vm_compute_instance_id else {})
+      }}
+  vars:
+    vm_project: "{{ compute_instance.metadata.annotations.get('osac.openshift.io/project', '') }}"
+    vm_compute_instance_id: "{{ default_vm_labels.get('osac.openshift.io/compute-instance-id', '') }}"
+
 # Root disk DV is created without `apply` because CDI mutates registry-source DVs
 # (adds pullMethod, binding annotations) after creation. Using apply on day-2 would
 # try to remove those CDI-managed fields, triggering "Cannot update DataVolume Spec"
@@ -134,9 +131,7 @@
         name: "{{ compute_instance_name }}-root-disk"
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
-        annotations:
-          osac.openshift.io/storage-volume-id: "{{ vm_disk_volume_ids['boot'] }}"
-          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+        annotations: "{{ vm_data_volume_annotations }}"
       spec:
         source: "{{ vm_root_disk_source }}"
         pvc: "{{ _root_pvc }}"
@@ -164,9 +159,7 @@
         name: "{{ compute_instance_name }}-disk-{{ idx + 1 }}"
         labels: "{{ default_vm_labels }}"
         namespace: "{{ compute_instance_target_namespace }}"
-        annotations:
-          osac.openshift.io/storage-volume-id: "{{ vm_disk_volume_ids['disk-' ~ (idx + 1)] }}"
-          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+        annotations: "{{ vm_data_volume_annotations }}"
       spec:
         source:
           blank: {}

@@ -2162,6 +2162,7 @@ var _ = Describe("Private compute instances server", func() {
 
 				protectedReference := privatev1.SecretReference_builder{
 					Id: secretID, Name: secretName, Project: "system",
+					Tenant: testTenant,
 				}.Build()
 				for _, policyKind := range []string{"locked", "editable default"} {
 					var keyPolicy *privatev1.FullSecretReferenceFieldPolicy

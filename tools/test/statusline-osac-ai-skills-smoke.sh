@@ -102,7 +102,7 @@ test_home_git_wins_over_repo_local() {
     || fail "HOME git checkout should win (✓), got: $out"
   echo "$out" | grep -q '↓2' \
     && fail "should not report repo-local behind when HOME wins: $out"
-  pass "~/${OSAC_AI_SKILLS_NAME}/.git wins over repo-local"
+  pass "Home checkout ${OSAC_AI_SKILLS_NAME}/.git wins over repo-local"
 }
 
 test_home_without_git_falls_back_to_repo_local() {

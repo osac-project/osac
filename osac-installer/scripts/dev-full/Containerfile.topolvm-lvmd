@@ -4,6 +4,8 @@ FROM ghcr.io/topolvm/topolvm:${TOPOLVM_VERSION}@sha256:47a2ffbbef09f014aa4c06a14
 
 FROM ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401
 ENV DEBIAN_FRONTEND=noninteractive
+# Use Ubuntu 22.04 package updates for the host LVM utilities.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends lvm2 xfsprogs \
     && mkdir -p /etc/topolvm \

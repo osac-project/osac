@@ -12,7 +12,7 @@ CONTAINER_TOOL="${CONTAINER_TOOL:-podman}"
 # Component image-load targets default to the rootful dev-full cluster.
 export KIND_PROFILE="${KIND_PROFILE:-dev-full}"
 export KIND_EXPERIMENTAL_PROVIDER="${KIND_EXPERIMENTAL_PROVIDER:-${CONTAINER_TOOL##*/}}"
-INSTALLER_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." >/dev/null && pwd)"
+INSTALLER_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." >/dev/null && pwd)"
 KIND_RUNTIME="${INSTALLER_DIR}/scripts/dev-full/kind-runtime.sh"
 
 if [[ -z "${KUBECONFIG:-}" ]]; then

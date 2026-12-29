@@ -51,6 +51,8 @@ ARG PKGMGR="/usr/bin/dnf"
 
 # Base build stage
 FROM $EE_BASE_IMAGE AS base
+# Build stages install packages as root. The final stage uses UID 1000.
+# hadolint ignore=DL3002
 USER root
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 ARG EE_BASE_IMAGE
@@ -64,10 +66,13 @@ ARG PKGMGR
 
 COPY osac-aap/execution-environment/ansible-builder-scripts/ /output/scripts/
 COPY osac-aap/execution-environment/ansible-builder-scripts/entrypoint /opt/builder/bin/entrypoint
+# Konflux resolves RPMs through its prefetched package set.
+# hadolint ignore=DL3041
 RUN dnf install -y gcc gcc-c++ python3.14-devel rust cargo openssl-devel libffi-devel && dnf clean all
-RUN $PKGMGR install $PYPKG -y ; if [ -z $PKGMGR_PRESERVE_CACHE ]; then $PKGMGR clean all; fi
-RUN /output/scripts/pip_install $PYCMD
-RUN $PYCMD -m pip install --no-cache-dir $ANSIBLE_INSTALL_REFS
+RUN $PKGMGR install $PYPKG -y \
+    && { if [ -z "$PKGMGR_PRESERVE_CACHE" ]; then $PKGMGR clean all; fi; } \
+    && /output/scripts/pip_install $PYCMD \
+    && $PYCMD -m pip install --no-cache-dir $ANSIBLE_INSTALL_REFS
 
 # Galaxy build stage
 FROM base AS galaxy
@@ -82,8 +87,9 @@ ARG PKGMGR
 
 COPY osac-aap/collections /usr/share/ansible/collections
 COPY osac-aap/vendor /usr/share/ansible/collections
-RUN dnf install -y git
-RUN /output/scripts/check_galaxy
+# Konflux resolves RPMs through its prefetched package set.
+# hadolint ignore=DL3041
+RUN dnf install -y git && dnf clean all && /output/scripts/check_galaxy
 WORKDIR /build
 
 RUN mkdir -p /usr/share/ansible
@@ -131,8 +137,8 @@ RUN $PYCMD -m pip install --no-cache-dir --require-hashes -r requirements-hashed
 
 COPY osac-aap/execution-environment/requirements.txt requirements.txt
 COPY osac-aap/execution-environment/bindep.txt bindep.txt
-RUN $PYCMD /output/scripts/introspect.py introspect --user-pip=requirements.txt --user-bindep=bindep.txt --write-bindep=/tmp/src/bindep.txt --write-pip=/tmp/src/requirements.txt
-RUN /output/scripts/assemble
+RUN $PYCMD /output/scripts/introspect.py introspect --user-pip=requirements.txt --user-bindep=bindep.txt --write-bindep=/tmp/src/bindep.txt --write-pip=/tmp/src/requirements.txt \
+    && /output/scripts/assemble
 
 # Final build stage
 FROM base AS final
@@ -177,14 +183,14 @@ RUN /output/scripts/install-from-bindep && rm -rf /output/wheels
 # ansible-core/ansible-runner are already pip-installed, unhashed, in the
 # common `base` stage (ANSIBLE_INSTALL_REFS, above) -- pip skips hash
 # verification entirely for a requirement it considers already satisfied.
-COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
-RUN $PYCMD -m pip install --no-cache-dir --require-hashes --force-reinstall -r requirements-hashed.txt
+COPY osac-aap/execution-environment/requirements-hashed.txt /opt/builder/requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes --force-reinstall -r /opt/builder/requirements-hashed.txt \
+    && chmod ug+rw /etc/passwd \
+    && mkdir -p /runner && chgrp 0 /runner && chmod -R ug+rwx /runner
 
-RUN chmod ug+rw /etc/passwd
-RUN mkdir -p /runner && chgrp 0 /runner && chmod -R ug+rwx /runner
 WORKDIR /runner
-RUN $PYCMD -m pip install --no-cache-dir 'dumb-init==1.2.5'
-RUN chmod 0755 /opt/builder/bin/entrypoint
+RUN $PYCMD -m pip install --no-cache-dir 'dumb-init==1.2.5' \
+    && chmod 0755 /opt/builder/bin/entrypoint
 COPY --from=quay.io/openshift/origin-cli:4.19 /usr/bin/oc /usr/local/bin/
 COPY --from=quay.io/openshift/origin-cli:4.19 /usr/bin/kubectl /usr/local/bin/
 COPY --from=docker.io/alpine/helm:3.21.4 /usr/bin/helm /usr/local/bin/helm

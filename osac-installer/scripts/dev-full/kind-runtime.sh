@@ -24,7 +24,7 @@ set -euo pipefail
 
 # ── Configuration ────────────────────────────────────────────────────────────
 ROOTFUL_SOCKET="${ROOTFUL_SOCKET:-/run/podman/podman.sock}"
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 TOPOLVM_RUNTIME_DIR="/var/lib/osac-dev-full/topolvm"
 TOPOLVM_BACKING_SIZE="${TOPOLVM_BACKING_SIZE:-20G}"
 TOPOLVM_LVMD_IMAGE="osac-dev/topolvm-lvmd:0.41.1-container-v2"
@@ -277,7 +277,7 @@ EOF'
 
 start_topolvm_lvmd() {
   local existing_image="" existing_command_matches="false" existing_device_access_matches="false"
-  local container_inspect="" running="false" restart_existing="false" attempt
+  local container_inspect="" running="false" restart_existing="false" _attempt
   if container_cmd inspect "${TOPOLVM_LVMD_CONTAINER}" >/dev/null 2>&1; then
     container_inspect=$(container_cmd inspect "${TOPOLVM_LVMD_CONTAINER}")
     existing_image=$(jq -r '.[0].Config.Image // empty' <<<"${container_inspect}")
@@ -316,7 +316,7 @@ start_topolvm_lvmd() {
     container_cmd restart "${TOPOLVM_LVMD_CONTAINER}" >/dev/null
   fi
 
-  for attempt in $(seq 1 30); do
+  for _attempt in $(seq 1 30); do
     if container_cmd exec "${TOPOLVM_LVMD_CONTAINER}" \
       bash -c 'test -S /run/topolvm/lvmd.sock' >/dev/null 2>&1; then
       log "External TopoLVM lvmd is ready (device class vg1)"
@@ -526,9 +526,9 @@ check_prerequisites() {
 
 # ── Cluster lifecycle ────────────────────────────────────────────────────────
 wait_for_kind_api() {
-  local name="$1" kubeconfig="$2" attempt
+  local name="$1" kubeconfig="$2" _attempt
   info "Waiting for Kind cluster '${name}' Kubernetes API after starting stopped nodes..."
-  for attempt in $(seq 1 30); do
+  for _attempt in $(seq 1 30); do
     if kubectl --kubeconfig "${kubeconfig}" --namespace "${KIND_OSAC_NAMESPACE:-osac}" \
       --request-timeout=5s get --raw=/readyz >/dev/null 2>&1; then
       log "Kind cluster '${name}' Kubernetes API is ready"

@@ -5,9 +5,9 @@ ensure_mcp_exchange_secret() {
     local secret_name="$2"
     local secret_state resource_version existing_value
     local new_secret encoded_secret patch_payload
-    local attempt
+    local _attempt
 
-    for attempt in 1 2 3 4 5; do
+    for _attempt in 1 2 3 4 5; do
         secret_state="$(
             oc get secret "${secret_name}" -n "${namespace}" \
                 -o jsonpath='resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}'

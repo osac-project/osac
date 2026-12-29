@@ -29,7 +29,7 @@ process_is_expected() {
 # 1 when it is still running, and 2 when the pid no longer names the expected
 # command.
 stop_mock_process() {
-  local pid="$1" expected="$2" label="$3" attempt
+  local pid="$1" expected="$2" label="$3" _attempt
   if ! process_is_running "${pid}"; then
     return 0
   fi
@@ -38,7 +38,7 @@ stop_mock_process() {
     return 2
   fi
   kill "${pid}" 2>/dev/null || true
-  for attempt in $(seq 1 40); do
+  for _attempt in $(seq 1 40); do
     process_is_running "${pid}" || return 0
     sleep 0.25
   done

@@ -33,15 +33,16 @@ COPY --chown=1001:0 osac-notifications/go.mod osac-notifications/go.sum osac-not
 # i.e. a hermetic Konflux build. Absent entirely for local/non-hermetic
 # builds, where go mod download falls back to the real network as before.
 # Share module downloads and checksum database state across component builds.
+WORKDIR /opt/app-root/src/osac-metering/adapters
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
-    cd osac-metering/adapters && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; GODEBUG=http2client=0 go mod download; }
+    [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; GODEBUG=http2client=0 go mod download
 
-COPY --chown=1001:0 osac-metering/schema/ osac-metering/schema/
-COPY --chown=1001:0 osac-metering/adapters/ osac-metering/adapters/
+COPY --chown=1001:0 osac-metering/schema/ /opt/app-root/src/osac-metering/schema/
+COPY --chown=1001:0 osac-metering/adapters/ ./
 
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
     --mount=type=cache,id=osac-go-build,target=/opt/app-root/src/.cache/go-build,uid=1001,gid=0 \
-    cd osac-metering/adapters && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o /opt/app-root/src/echo-adapter ./cmd/echo-adapter; }
+    [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o /opt/app-root/src/echo-adapter ./cmd/echo-adapter
 
 FROM registry.access.redhat.com/ubi10-minimal:10.2-1790075626
 # Stamped to the real release version on osac-build-and-publish.yaml's

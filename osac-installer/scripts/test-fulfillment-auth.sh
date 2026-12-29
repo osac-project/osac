@@ -88,8 +88,9 @@ export MOCK_CLIENT_ID_SECRET_NAME="custom-fulfillment-credentials"
 export MOCK_CLIENT_ID_SECRET_KEY="custom-client-id"
 export MOCK_CLIENT_SECRET_SECRET_NAME="custom-fulfillment-client-secret"
 export MOCK_CLIENT_SECRET_SECRET_KEY="custom-client-secret"
-export MOCK_CLIENT_ID_B64="$(printf '%s' 'fulfillment-client' | python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())')"
-export MOCK_CLIENT_SECRET_B64="$(printf '%s' 'secret with & special/chars' | python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())')"
+MOCK_CLIENT_ID_B64="$(printf '%s' 'fulfillment-client' | python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())')"
+MOCK_CLIENT_SECRET_B64="$(printf '%s' 'secret with & special/chars' | python3 -c 'import base64,sys; print(base64.b64encode(sys.stdin.buffer.read()).decode())')"
+export MOCK_CLIENT_ID_B64 MOCK_CLIENT_SECRET_B64
 export PATH="${TMP_DIR}/bin:${PATH}"
 
 source "${SCRIPT_DIR}/lib.sh"
@@ -229,6 +230,7 @@ fi
 assert_not_contains "${client_secret}" "${TMP_DIR}/missing-token-stderr" "missing-token diagnostics"
 
 DEVSTACK_AUTH_HELPER="${SCRIPT_DIR}/../charts/osac-devstack/files/fulfillment-auth.sh"
+# shellcheck source=osac-installer/charts/osac-devstack/files/fulfillment-auth.sh
 source "${DEVSTACK_AUTH_HELPER}"
 FULFILLMENT_ISSUER_URL="${issuer_url}"
 FULFILLMENT_CLIENT_ID="${client_id}"

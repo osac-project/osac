@@ -37,11 +37,12 @@ RUN GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /out/osac ./c
 
 # The builder carries the compilers needed to build source distributions on
 # architectures without a manylinux wheel.
-FROM registry.access.redhat.com/ubi9/python-312:latest AS builder
+FROM registry.access.redhat.com/ubi9/python-312@sha256:808aa8b97c56ff055beafc58f3bb37557ec422f97dcb78740434c04586d829a7 AS builder
 
 # The base image runs as UID 1001, which cannot write the work directory that
 # the build creates as root. Build as root here only; the runtime stage drops
 # back to UID 1001.
+# hadolint ignore=DL3002
 USER 0
 
 WORKDIR /opt/osac
@@ -51,7 +52,7 @@ COPY tests ./tests
 RUN python3 -m pip install --no-cache-dir --no-compile --prefix=/runtime .
 
 # The runtime is the minimal UBI 9 Python base, not a builder image.
-FROM registry.access.redhat.com/ubi9/python-312-minimal:latest
+FROM registry.access.redhat.com/ubi9/python-312-minimal@sha256:cefb10a01046bcbe82749dac7ec0a3ec94e6795a046ef92b32d5348b804cd5c7
 
 # The release the image tests. ``osac-conformance run`` refuses an image whose
 # label or tag disagrees with ``osacRelease`` and the installed release.
@@ -60,6 +61,8 @@ LABEL org.osac.conformance.release="${OSAC_RELEASE}"
 
 # The Netris VMaaS preflight inspects the runner's route table.
 USER 0
+# Resolve the runner utilities from the UBI repositories.
+# hadolint ignore=DL3041
 RUN microdnf install -y iproute && microdnf clean all
 USER 1001
 
@@ -83,6 +86,8 @@ USER 1001
 USER 0
 
 # The shipped E2E suites use ssh and ssh-keygen on the runner.
+# Resolve the runner utilities from the UBI repositories.
+# hadolint ignore=DL3041
 RUN microdnf install -y openssh-clients && microdnf clean all
 
 COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/

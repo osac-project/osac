@@ -63,7 +63,7 @@ handoff_helm_args=(
     --set operator.controllers.clusterOrder=false
     --set operator.networkManagers.enabled=true
 )
-handoff_helm_args="${handoff_helm_args[*]} ${METERING_IT_IMAGE_ARGS:-}"
+handoff_extra_helm_args="${handoff_helm_args[*]} ${METERING_IT_IMAGE_ARGS:-}"
 
 enabled_report_args=()
 disabled_report_args=()
@@ -73,11 +73,11 @@ if [[ -n "${JUNIT_REPORT_DIR:-}" ]]; then
 fi
 
 make install-osac PLATFORM="${PLATFORM}" PROFILE="${PROFILE}" NS="${NS}" \
-    EXTRA_HELM_ARGS="${handoff_helm_args} --set global.networking.provisioningEnabled=true"
+    EXTRA_HELM_ARGS="${handoff_extra_helm_args} --set global.networking.provisioningEnabled=true"
 (cd ../osac-operator && IT_TEST_SUITE=bmf ginkgo run "${enabled_report_args[@]+${enabled_report_args[@]}}" \
     --timeout 30m -v --label-filter 'bmaas-networking' test/integration)
 
 make install-osac PLATFORM="${PLATFORM}" PROFILE="${PROFILE}" NS="${NS}" \
-    EXTRA_HELM_ARGS="${handoff_helm_args} --set global.networking.provisioningEnabled=false"
+    EXTRA_HELM_ARGS="${handoff_extra_helm_args} --set global.networking.provisioningEnabled=false"
 (cd ../osac-operator && IT_TEST_SUITE=bmf ginkgo run "${disabled_report_args[@]+${disabled_report_args[@]}}" \
     --timeout 15m -v --label-filter 'bmaas-networking-disabled' test/integration)

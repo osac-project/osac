@@ -147,7 +147,7 @@ for workflow in "${WORKFLOWS[@]}"; do
   if [ -f "targets/${workflow}/tasks/overrides.yml" ]; then
     echo "  [2/2] Running override test..."
     # Clear override log
-    > /tmp/osac_test_overrides.log
+    : > /tmp/osac_test_overrides.log
 
     if run_ansible_playbook "targets/${workflow}/tasks/overrides.yml" -e "@common_vars.yml" -v; then
       # Verify override log has entries

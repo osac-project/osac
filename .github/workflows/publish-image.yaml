@@ -75,8 +75,6 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            TARGETPLATFORM=${{ matrix.platform }}
 
   # Signing gets its own job, granted id-token: write only here, rather than
   # on `image` -- `image` also runs (build-only, no push) on pull_request

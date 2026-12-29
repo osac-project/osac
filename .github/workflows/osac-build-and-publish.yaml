@@ -372,9 +372,11 @@ jobs:
           [[ "${NEEDS_BUILD}" == "true" ]] && build_json=$(jq -c --arg v "${COMPONENT}" '. + [$v]' <<<"${build_json}")
           [[ "${WILL_TAG}" == "true" ]] && tag_json=$(jq -c --arg v "${COMPONENT}" '. + [$v]' <<<"${tag_json}")
         done
-        echo "component-versions=${versions_json}" >> "$GITHUB_OUTPUT"
-        echo "components-needing-build=${build_json}" >> "$GITHUB_OUTPUT"
-        echo "components-to-tag=${tag_json}" >> "$GITHUB_OUTPUT"
+        {
+          echo "component-versions=${versions_json}"
+          echo "components-needing-build=${build_json}"
+          echo "components-to-tag=${tag_json}"
+        } >> "$GITHUB_OUTPUT"
 
     # The umbrella's own version, resolved here alongside every component's
     # (rather than later, inside promote-and-publish/publish-umbrella) so this job is the one
@@ -1502,10 +1504,12 @@ jobs:
         BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
       run: |
         set -euo pipefail
-        echo "" >> images.txt
-        echo "# Chart source & version" >> images.txt
-        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
-          --print-image-header >> images.txt
+        {
+          echo ""
+          echo "# Chart source & version"
+          uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
+            --print-image-header
+        } >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
@@ -3642,18 +3646,18 @@ jobs:
             TARGET_IMAGE="${TARGET_IMAGE}" yq -i '.images.ui = strenv(TARGET_IMAGE)' "${VALUES_FILE}"
             ;;
           fulfillment-service)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.images.service.repository = strenv(TARGET_REPO) | .images.service.tag = strenv(TARGET_TAG)' "${VALUES_FILE}"
             ;;
           osac-metering)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.image.repository = strenv(TARGET_REPO) | .image.tag = strenv(TARGET_TAG)' "${VALUES_FILE}"
             M360_TARGET_IMAGE="${SECOND_REGISTRY_IMAGES[osac-metering]}:${COMPONENT_VERSION}"
             M360_TARGET_REPO="${M360_TARGET_IMAGE%:*}" M360_TARGET_TAG="${M360_TARGET_IMAGE##*:}" \
               yq -i '.m360Adapter.image.repository = strenv(M360_TARGET_REPO) | .m360Adapter.image.tag = strenv(M360_TARGET_TAG)' "${VALUES_FILE}"
             ;;
           osac-csi-driver)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.image.repository = strenv(TARGET_REPO) | .image.tag = strenv(TARGET_TAG)' "${VALUES_FILE}"
             # global.fulfillmentTrust.admission.image references osac-operator,
             # a separate component -- disabled by default, but the chart's
@@ -3672,7 +3676,7 @@ jobs:
               yq -i '.global.fulfillmentTrust.admission.image.repository = strenv(OPERATOR_REPO) | .global.fulfillmentTrust.admission.image.tag = strenv(OPERATOR_TAG)' "${VALUES_FILE}"
             ;;
           *)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.image.repository = strenv(TARGET_REPO) | .image.tag = strenv(TARGET_TAG)' "${VALUES_FILE}"
             ;;
           esac
@@ -3717,19 +3721,19 @@ jobs:
             TARGET_IMAGE="${TARGET_IMAGE}" yq -i '.ui.images.ui = strenv(TARGET_IMAGE)' "${UMBRELLA_VALUES}"
             ;;
           fulfillment-service)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.service.images.service.repository = strenv(TARGET_REPO) | .service.images.service.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           osac-operator)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.operator.image.repository = strenv(TARGET_REPO) | .operator.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           bare-metal-fulfillment-operator)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.bmf.image.repository = strenv(TARGET_REPO) | .bmf.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           osac-metering)
-            TARGET_IMAGE="${TARGET_IMAGE}" TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
+            TARGET_REPO="${TARGET_IMAGE%:*}" TARGET_TAG="${TARGET_IMAGE##*:}" \
               yq -i '.metering.image.repository = strenv(TARGET_REPO) | .metering.image.tag = strenv(TARGET_TAG)' "${UMBRELLA_VALUES}"
             ;;
           esac

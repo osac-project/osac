@@ -235,8 +235,8 @@ print(json.dumps({
   fi
 
   # Wait for project sync.
-  local i proj_status="unknown"
-  for i in $(seq 1 60); do
+  local _attempt proj_status="unknown"
+  for _attempt in $(seq 1 60); do
     proj_status=$(curl -s -H "Authorization: Bearer ${awx_token}" "${api}/projects/${project_id}/" | \
       python3 -c "import json,sys; print(json.load(sys.stdin).get('status','unknown'))" 2>/dev/null || echo unknown)
     [[ "$proj_status" == "successful" || "$proj_status" == "failed" ]] && break

@@ -413,7 +413,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
 			ref := node.GetVirtualMachine().GetInstanceType()
 			// OSAC-8315: share this lock with VM writes, which may lock networking afterward.
-			resolved, err := resolveCatalogItemReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
+			resolved, err := resolveFullResourceReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
 				"instance type", " in "+field, grpccodes.InvalidArgument, getShareLockedReferenceResource[*privatev1.InstanceType])
 			if err != nil {
 				return err

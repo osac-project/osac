@@ -53,7 +53,6 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
               tenantName,
               vmName,
               vmId,
-              createdAt: new Date().toISOString(),
             };
             return writeProvisioningVmOwnership(recordedVm);
           },
@@ -90,7 +89,7 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
       expectComputeInstanceDeleted(tenantName, vmName),
     );
     deletionCompleted = true;
-    await removeProvisioningVmOwnership();
+    removeProvisioningVmOwnership();
   } finally {
     if (!deletionCompleted) {
       // Reached when anything up to and including the deletion checks fails, so

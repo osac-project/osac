@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import {
   type ProvisioningVmOwnership,
   deleteRecordedProvisioningVm,
-  isOwnedProvisioningVm,
   readProvisioningVmOwnership,
   removeProvisioningVmOwnership,
   writeProvisioningVmOwnership,
@@ -33,7 +32,6 @@ const ownership: ProvisioningVmOwnership = {
   tenantName: 'test-tenant',
   vmName: 'test-vm',
   vmId: 'this-run-id',
-  createdAt: '2026-12-16T00:00:00.000Z',
 };
 
 const inheritedCliPath = process.env.OSAC_CLI_PATH;
@@ -75,17 +73,12 @@ test.afterEach(async () => {
   }
 });
 
-test('records and clears the instance the run created', async () => {
-  expect(await readProvisioningVmOwnership()).toBeUndefined();
-  await writeProvisioningVmOwnership(ownership);
-  expect(await readProvisioningVmOwnership()).toEqual(ownership);
-  await removeProvisioningVmOwnership();
-  expect(await readProvisioningVmOwnership()).toBeUndefined();
-});
-
-test('matches ownership on the compute instance ID only', () => {
-  expect(isOwnedProvisioningVm(ownership, { id: 'this-run-id' })).toBe(true);
-  expect(isOwnedProvisioningVm(ownership, { id: 'another-run-id' })).toBe(false);
+test('records and clears the instance the run created', () => {
+  expect(readProvisioningVmOwnership()).toBeUndefined();
+  writeProvisioningVmOwnership(ownership);
+  expect(readProvisioningVmOwnership()).toEqual(ownership);
+  removeProvisioningVmOwnership();
+  expect(readProvisioningVmOwnership()).toBeUndefined();
 });
 
 test('does nothing when this run recorded no instance', async ({ page }) => {
@@ -110,10 +103,10 @@ test('reports absence without opening the VM page when the API returns no instan
     return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 
-  await writeProvisioningVmOwnership(ownership);
+  writeProvisioningVmOwnership(ownership);
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('absent');
   expect(requests).toBe(0);
-  expect(await readProvisioningVmOwnership()).toBeUndefined();
+  expect(readProvisioningVmOwnership()).toBeUndefined();
 });
 
 test('keeps the record when the CLI fails instead of reporting absence', async ({ page }) => {
@@ -126,12 +119,12 @@ test('keeps the record when the CLI fails instead of reporting absence', async (
     return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 
-  await writeProvisioningVmOwnership(ownership);
+  writeProvisioningVmOwnership(ownership);
   await expect(deleteRecordedProvisioningVm(page, ownership, flow)).rejects.toThrow(
     "Get compute instance 'test-vm'",
   );
   expect(requests).toBe(0);
-  expect(await readProvisioningVmOwnership()).toEqual(ownership);
+  expect(readProvisioningVmOwnership()).toEqual(ownership);
 });
 
 test('leaves a same-named VM from another run alone', async ({ page }) => {
@@ -143,11 +136,11 @@ test('leaves a same-named VM from another run alone', async ({ page }) => {
     return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 
-  await writeProvisioningVmOwnership(ownership);
+  writeProvisioningVmOwnership(ownership);
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('foreign');
   // The VM is never opened, so no delete action can be attempted.
   expect(pageLoads).toBe(0);
-  expect(await readProvisioningVmOwnership()).toBeUndefined();
+  expect(readProvisioningVmOwnership()).toBeUndefined();
 });
 
 test('keeps the record when the instance cannot be opened by ID', async ({ page }) => {
@@ -158,9 +151,9 @@ test('keeps the record when the instance cannot be opened by ID', async ({ page 
     route.fulfill({ body: detailsPage('other-vm'), contentType: 'text/html' }),
   );
 
-  await writeProvisioningVmOwnership(ownership);
+  writeProvisioningVmOwnership(ownership);
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('unverified');
-  expect(await readProvisioningVmOwnership()).toEqual(ownership);
+  expect(readProvisioningVmOwnership()).toEqual(ownership);
 });
 
 test('deletes the instance this run recorded', async ({ page }) => {
@@ -187,8 +180,8 @@ test('deletes the instance this run recorded', async ({ page }) => {
     return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 
-  await writeProvisioningVmOwnership(ownership);
+  writeProvisioningVmOwnership(ownership);
 
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('deleted');
-  expect(await readProvisioningVmOwnership()).toBeUndefined();
+  expect(readProvisioningVmOwnership()).toBeUndefined();
 });

@@ -444,7 +444,7 @@ export const confirmVmDeletion = async (page: Page, name: string): Promise<void>
 };
 
 /** Report whether the VM details page currently shows the Deleting state. */
-export const isVmDeleting = async (page: Page): Promise<boolean> =>
+const isVmDeleting = async (page: Page): Promise<boolean> =>
   (await getVmDetailsStatus(page)
     .filter({ hasText: exactText('Deleting') })
     .count()) > 0;
@@ -454,7 +454,7 @@ export const isVmDeleting = async (page: Page): Promise<boolean> =>
  * disables Delete while the VM is Deleting, so clicking it would wait for the
  * button to become enabled until the test times out.
  */
-const deleteVmUnlessDeleting = async (page: Page, name: string): Promise<void> => {
+export const deleteVmUnlessDeleting = async (page: Page, name: string): Promise<void> => {
   await expectVmDetailsPage(page, name);
   if (!(await isVmDeleting(page))) {
     await deleteVm(page, name);

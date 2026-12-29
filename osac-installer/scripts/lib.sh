@@ -311,9 +311,11 @@ validate_oidc_idp_ca_file() {
 # private-class gate. Runs on the split_argv result: the caller values
 # are data, never evaluated as shell code. Unrelated sub-keys
 # (service.enabled=false) and unrelated global.* settings stay allowed;
-# global.gatewayapi and its descendants are rejected below.
+# global.gatewayapi and its descendants are rejected below. The driver
+# itself is installer-owned: service.ingress.driver outright, and a
+# global.ingressDriver value that differs from INGRESS_DRIVER.
 reject_gatewayapi_object_assign() {
-    local arg kind assignments next i j key segment
+    local arg kind assignments next i j key segment value
     for i in "${!ARGV[@]}"; do
         arg="${ARGV[$i]}"
         # Both spellings reach Helm: --set=key=value and --set key=value.
@@ -394,6 +396,21 @@ reject_gatewayapi_object_assign() {
                 service.ingress.driver)
                     echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including escaped keys): set the ingress driver with INGRESS_DRIVER" >&2
                     return 1
+                    ;;
+                # The global mirror feeds the hook and AAP dial-URL
+                # template, so an EXTRA value that differs from the
+                # rendered driver dials a topology the chart did not
+                # render. Empty matches the chart's envoy default,
+                # which the metering integration targets rely on.
+                global.ingressDriver)
+                    value="${segment#*=}"
+                    # --set-json wraps the value in double quotes.
+                    value="${value#\"}"
+                    value="${value%\"}"
+                    if [[ "${value:-envoy}" != "${INGRESS_DRIVER:-envoy}" ]]; then
+                        echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}=${value}: the global driver mirror must match INGRESS_DRIVER" >&2
+                        return 1
+                    fi
                     ;;
                 # The installer owns the whole gatewayapi subtree: assigning
                 # any of these objects or their subkeys through

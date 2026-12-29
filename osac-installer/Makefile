@@ -232,6 +232,9 @@ endif
 # replacing a gateway Pod can leave the bridge EndpointSlices pointing at
 # old addresses until the installer is re-run (manual recovery).
 INGRESS_DRIVER ?= envoy
+# Exported so reject_gatewayapi_object_assign can compare an EXTRA_HELM_ARGS
+# global.ingressDriver value against the driver the installer renders.
+export INGRESS_DRIVER
 GATEWAY_NAMESPACE ?= openshift-ingress
 # Release-qualified by default: gateway-namespace objects are shared between
 # releases and must not collide (the chart computes the same default).

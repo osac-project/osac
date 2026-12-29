@@ -312,6 +312,30 @@ if ok "$rc"; then
   pass "3d odd-run escaped comma stays one allowed assignment"
 else fail "3d odd-run escaped comma stays one allowed assignment (rc=$rc)"; fi
 
+# ---------------------------------------------------------------- 3e
+# The global driver mirror feeds the hook and AAP dial-URL template, so
+# an EXTRA value differing from the rendered driver dials a topology the
+# chart did not render.
+rc=$(run_make "$WORK/s3e" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set global.ingressDriver=envoy")
+if ! ok "$rc" && log_has "$WORK/s3e" "the global driver mirror must match INGRESS_DRIVER" \
+   && { [ ! -f "$WORK/s3e/logs/helm.log" ] || helm_not "$WORK/s3e" "upgrade --install"; }; then
+  pass "3e global driver mirror differing from INGRESS_DRIVER rejected"
+else fail "3e global driver mirror differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
+
+# An empty mirror value is the chart's envoy default; the metering
+# integration targets pass it with the default driver and must keep working.
+rc=$(run_make "$WORK/s3f" -- install-osac EXTRA_HELM_ARGS="--set global.ingressDriver=")
+if ok "$rc"; then
+  pass "3f empty global driver mirror allowed with the default driver"
+else fail "3f empty global driver mirror allowed with the default driver (rc=$rc)"; fi
+
+# The same empty value against gatewayapi would flip the dial URL back
+# to the internal listener, so it is rejected too.
+rc=$(run_make "$WORK/s3g" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set global.ingressDriver=")
+if ! ok "$rc" && log_has "$WORK/s3g" "the global driver mirror must match INGRESS_DRIVER"; then
+  pass "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi"
+else fail "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi (rc=$rc)"; fi
+
 # ---------------------------------------------------------------- 4
 rc=$(run_make "$WORK/s4" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set service.ingress.gatewayapi.gatewayAddress=1.2.3.4")
 if ! ok "$rc" && log_has "$WORK/s4" "gatewayAddress"; then

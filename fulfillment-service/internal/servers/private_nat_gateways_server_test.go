@@ -1392,6 +1392,39 @@ var _ = Describe("Private NAT gateways server", func() {
 			Expect(getResp.GetObject().GetStatus().GetAttachmentTransitionTime()).To(BeNil())
 		})
 
+		It("does not settle the consuming NATGateway on a dry-run Create", func() {
+			vnID := createVirtualNetwork()
+			eip := createAllocatedExternalIP()
+			createResponse, err := natGatewaysServer.Create(dryRunCtx(), privatev1.NATGatewaysCreateRequest_builder{
+				Object: privatev1.NATGateway_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   "dry-run-nat-gateway",
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.NATGatewaySpec_builder{
+						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
+						ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(createResponse.GetObject().GetSpec().GetExternalIp().GetId()).To(Equal(eip.GetId()))
+
+			// The candidate is returned unsaved and the parent status stays
+			// unsettled: a dry run must not record a consumer that was never
+			// created.
+			natGateways, err := natGatewaysServer.List(ctx, privatev1.NATGatewaysListRequest_builder{
+				Filter: new("this.metadata.name == \"dry-run-nat-gateway\""),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(natGateways.GetItems()).To(BeEmpty())
+
+			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResp.GetObject().GetStatus().GetAttribution()).To(BeNil())
+			Expect(getResp.GetObject().GetStatus().GetAttachmentTransitionTime()).To(BeNil())
+		})
+
 		Describe("Create with references by name", func() {
 			const otherTenant = "name-other-tenant"
 			var createByName func(tenant, networkName, externalIPID, externalIPName, name string) (

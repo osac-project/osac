@@ -34,10 +34,10 @@ from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _delete_owned_membership,
     _instances_named,
     _optional_guest_ssh_environment,
-    _owned_project_ids_named,
+    _OwnedProjectLifecycle,
     _project_ids_named,
     _project_secrets,
-    _recover_owned_membership,
+    _refreshed_tenant1_client,
     _require_tenant1_fixture_profile,
     _rpc_status,
     _secrets,
@@ -71,10 +71,6 @@ def test_same_key_name_in_different_projects(
     project_names = [unique_name("e2e-ssh-project-a"), unique_name("e2e-ssh-project-b")]
     key_name = unique_name("e2e-ssh-project-key")
     owner = unique_name("e2e-ssh-owner")
-    project_ids: list[str] = []
-    uncertain_project: str | None = None
-    membership_ids: list[str] = []
-    uncertain_membership: tuple[str, str] | None = None
     secret_owned: dict[str, str] = {}
     secret_uncertain: set[str] = set()
     public_keys: list[str] = []
@@ -92,64 +88,12 @@ def test_same_key_name_in_different_projects(
         public_keys.append(key_path.with_suffix(".pub").read_text(encoding="utf-8"))
     if any(_project_ids_named(jwt_grpc_tenant1_admin, name) for name in project_names):
         raise AssertionError("Test project name already exists")
+    lifecycle = _OwnedProjectLifecycle(jwt_grpc_tenant1_admin, private_grpc, owner)
     try:
         for project in project_names:
-            uncertain_project = project
-            try:
-                response = jwt_grpc_tenant1_admin.call(
-                    service=f"{PUBLIC_API}.Projects/Create",
-                    data={"object": {"metadata": {"name": project, "labels": {"e2e-owner": owner}}}},
-                )
-            except subprocess.CalledProcessError as exc:
-                if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                    uncertain_project = None
-                raise
-            project_ids.append(response["object"]["id"])
-            uncertain_project = None
-            membership_name = unique_name("e2e-ssh-manager")
-            uncertain_membership = (membership_name, project)
-            try:
-                response = private_grpc.call(
-                    service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                    data={
-                        "object": {
-                            "metadata": {
-                                "name": membership_name,
-                                "tenant": "tenant1",
-                                "project": project,
-                                "labels": {"e2e-owner": owner},
-                            },
-                            "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_MANAGER", "users": [{"name": "tenant1-user"}]},
-                        }
-                    },
-                )
-            except subprocess.CalledProcessError as exc:
-                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _definite_create_rejection(detail):
-                    uncertain_membership = None
-                raise
-            membership_id = response["object"]["id"]
-            membership_ids.append(membership_id)
-            uncertain_membership = None
-            poll_until(
-                fn=lambda membership_id=membership_id: (
-                    private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})[
-                        "object"
-                    ]
-                    .get("status", {})
-                    .get("state", "")
-                ),
-                until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-                retries=60,
-                delay=2,
-                description=f"Project membership {membership_name} ready",
-                resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-                resource_id=membership_id,
-            )
-        jwt_cli_user.relogin()
-        if jwt_grpc_tenant1._token_factory is None:
-            raise AssertionError("A refreshable tenant1 token is required")
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
+            lifecycle.create_project(project)
+            lifecycle.create_membership(name=unique_name("e2e-ssh-manager"), project=project)
+        jwt_grpc_tenant1 = _refreshed_tenant1_client(jwt_cli_user, jwt_grpc_tenant1)
         for index, project in enumerate(project_names):
             if _project_secrets(jwt_cli_user, project, key_name):
                 raise AssertionError("Test Secret name already exists in project")
@@ -305,57 +249,20 @@ def test_same_key_name_in_different_projects(
             errors.append(
                 RuntimeError(f"Secret creation outcome is uncertain for {', '.join(sorted(secret_uncertain))}")
             )
-        if uncertain_membership:
-            try:
-                membership_ids.append(_recover_owned_membership(private_grpc, *uncertain_membership, owner))
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_membership(errors)
         if errors:
             raise ExceptionGroup("Could not clean up project Secrets; preserving projects and memberships", errors)
-        for membership_id in reversed(membership_ids):
-            try:
-                _delete_owned_membership(private_grpc, membership_id)
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.delete_memberships(errors)
         if errors:
             raise ExceptionGroup("Could not clean up all project memberships; preserving projects", errors)
-        if uncertain_project is not None:
-            try:
-                recovered = poll_until(
-                    fn=lambda: _owned_project_ids_named(jwt_grpc_tenant1_admin, uncertain_project, owner),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Recover uncertain project {uncertain_project}",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=uncertain_project,
-                )
-                project_ids.extend(recovered)
-            except Exception as exc:
-                errors.append(exc)
-        for project_id in reversed(project_ids):
-            try:
-                project_name = jwt_grpc_tenant1_admin.get_project(project_id=project_id)["object"]["metadata"]["name"]
-                jwt_grpc_tenant1_admin.delete_project(project_id=project_id)
-                poll_until(
-                    fn=lambda project_id=project_id, project_name=project_name: (
-                        project_id not in _project_ids_named(jwt_grpc_tenant1_admin, project_name)
-                    ),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Project {project_id} removal",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=project_id,
-                )
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_projects(errors)
+        lifecycle.delete_projects(errors)
         if errors:
             raise ExceptionGroup("Could not clean up all test projects", errors)
 
 
 @pytest.mark.skip(reason="Project authorization is under investigation: OSAC-8682")
-def test_project_key_access_controls(
+def test_destination_project_access_is_required_for_vm_creation(
     cli: OsacCLI,
     jwt_cli_user: OsacCLI,
     jwt_cli_admin: OsacCLI,
@@ -367,9 +274,67 @@ def test_project_key_access_controls(
     vm_template: str,
     ssh_key_dir: Path,
 ) -> None:
-    # TC-07a, TC-08 and NFR-SSH-02.
-    """Verify project-key access, revocation and restoration."""
-    environment, guest_skip_reason = _optional_guest_ssh_environment(request)
+    # TC-07a.
+    """Reject VM creation after destination-project access is revoked."""
+    _run_project_key_access_case(
+        "TC-07a",
+        cli,
+        jwt_cli_user,
+        jwt_cli_admin,
+        jwt_grpc_tenant1,
+        jwt_grpc_tenant1_admin,
+        private_grpc,
+        k8s_hub_client,
+        request,
+        vm_template,
+        ssh_key_dir,
+    )
+
+
+def test_inaccessible_project_key_is_denied_with_destination_access(
+    cli: OsacCLI,
+    jwt_cli_user: OsacCLI,
+    jwt_cli_admin: OsacCLI,
+    jwt_grpc_tenant1: GRPCClient,
+    jwt_grpc_tenant1_admin: GRPCClient,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    request: pytest.FixtureRequest,
+    vm_template: str,
+    ssh_key_dir: Path,
+) -> None:
+    # TC-08 and NFR-SSH-02.
+    """Reject an inaccessible key while destination-project access remains."""
+    _run_project_key_access_case(
+        "TC-08",
+        cli,
+        jwt_cli_user,
+        jwt_cli_admin,
+        jwt_grpc_tenant1,
+        jwt_grpc_tenant1_admin,
+        private_grpc,
+        k8s_hub_client,
+        request,
+        vm_template,
+        ssh_key_dir,
+    )
+
+
+def _run_project_key_access_case(
+    case: str,
+    cli: OsacCLI,
+    jwt_cli_user: OsacCLI,
+    jwt_cli_admin: OsacCLI,
+    jwt_grpc_tenant1: GRPCClient,
+    jwt_grpc_tenant1_admin: GRPCClient,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    request: pytest.FixtureRequest,
+    vm_template: str,
+    ssh_key_dir: Path,
+) -> None:
+    """Run a project-key authorization case with owned-resource cleanup."""
+    environment, _guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
     key_path = ssh_key_dir / "id_ed25519"
@@ -389,79 +354,24 @@ def test_project_key_access_controls(
     projects = (visible_project, hidden_project, destination_project)
     if any(_project_ids_named(jwt_grpc_tenant1_admin, project) for project in projects):
         raise AssertionError("Test project name already exists")
-    project_ids: list[str] = []
-    uncertain_project: str | None = None
-    membership_id: str | None = None
-    memberships: dict[str, str] = {}
-    uncertain_membership: tuple[str, str] | None = None
     images: dict[str, str] = {}
     uncertain_image: str | None = None
     keys: dict[str, str] = {}
     key_uncertain: set[str] = set()
     vm_owned: dict[str, str] = {}
     vm_uncertain: set[str] = set()
+    lifecycle = _OwnedProjectLifecycle(jwt_grpc_tenant1_admin, private_grpc, owner)
     try:
         for project in projects:
-            uncertain_project = project
-            try:
-                result = jwt_grpc_tenant1_admin.call(
-                    service=f"{PUBLIC_API}.Projects/Create",
-                    data={"object": {"metadata": {"name": project, "labels": {"e2e-owner": owner}}}},
-                )
-            except subprocess.CalledProcessError as exc:
-                if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                    uncertain_project = None
-                raise
-            project_ids.append(result["object"]["id"])
-            uncertain_project = None
+            lifecycle.create_project(project)
         for membership_project, role in (
             (visible_project, "PROJECT_MEMBERSHIP_ROLE_VIEWER"),
             (destination_project, "PROJECT_MEMBERSHIP_ROLE_MANAGER"),
         ):
-            membership_name = unique_name("e2e-ssh-membership")
-            uncertain_membership = (membership_name, membership_project)
-            try:
-                result = private_grpc.call(
-                    service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                    data={
-                        "object": {
-                            "metadata": {
-                                "name": membership_name,
-                                "tenant": "tenant1",
-                                "project": membership_project,
-                                "labels": {"e2e-owner": owner},
-                            },
-                            "spec": {"role": role, "users": [{"name": "tenant1-user"}]},
-                        }
-                    },
-                )
-            except subprocess.CalledProcessError as exc:
-                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _definite_create_rejection(detail):
-                    uncertain_membership = None
-                raise
-            member_id = result["object"]["id"]
-            memberships[membership_project] = member_id
-            uncertain_membership = None
-            poll_until(
-                fn=lambda member_id=member_id: (
-                    private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": member_id})["object"]
-                    .get("status", {})
-                    .get("state", "")
-                ),
-                until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-                retries=60,
-                delay=2,
-                description=f"Project membership {membership_name} ready",
-                resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-                resource_id=member_id,
-            )
-        membership_id = memberships[visible_project]
+            lifecycle.create_membership(name=unique_name("e2e-ssh-membership"), project=membership_project, role=role)
+        membership_id = lifecycle.membership_id(visible_project)
         membership_name = visible_project
-        jwt_cli_user.relogin()
-        if jwt_grpc_tenant1._token_factory is None:
-            raise AssertionError("A refreshable tenant1 token is required")
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
+        jwt_grpc_tenant1 = _refreshed_tenant1_client(jwt_cli_user, jwt_grpc_tenant1)
         _create_project_secret(
             jwt_cli_admin,
             keys,
@@ -617,247 +527,185 @@ def test_project_key_access_controls(
                 k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
             )
 
-        # TC-07a: retain key-project access while removing destination-project access.
-        _delete_owned_membership(private_grpc, memberships[destination_project])
-        memberships.pop(destination_project)
+        if case == "TC-07a":
+            # Keep key-project access while revoking destination-project access.
+            _delete_owned_membership(private_grpc, lifecycle.membership_id(destination_project))
+            lifecycle.forget_membership(destination_project)
 
-        def destination_access_revoked() -> bool:
-            jwt_cli_user.relogin()
+            def destination_access_revoked() -> bool:
+                jwt_cli_user.relogin()
+                try:
+                    return not any(
+                        item.get("id") == control_id
+                        for item in _instances_named(jwt_cli_user, control_name, project=destination_project)
+                    )
+                except subprocess.CalledProcessError as exc:
+                    detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                    if _rpc_status(detail) in {"permissiondenied", "notfound"}:
+                        return True
+                    raise
+
+            poll_until(
+                fn=destination_access_revoked,
+                until=bool,
+                retries=30,
+                delay=2,
+                description=f"destination-project access revocation for {destination_project}",
+                resource_kind=WaitResourceKind.PROJECT,
+                resource_id=destination_project,
+            )
+            jwt_grpc_tenant1 = GRPCClient(
+                address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory
+            )
+            visible_control = _project_secrets(jwt_cli_user, visible_project, key_name)
+            if len(visible_control) != 1 or visible_control[0].get("id") != visible["id"]:
+                raise AssertionError("Key-project access was lost during destination-project revocation")
+            denied_name = unique_name("e2e-ssh-destination-denied")
+            denied_id = str(uuid4())
+            if _instances_named(jwt_cli_admin, denied_name, project=destination_project):
+                raise AssertionError("Test VM name already exists")
+            observation = f"{denied_name} (id={denied_id})"
+            vm_uncertain.add(observation)
+            denied_spec = copy.deepcopy(control_spec)
+            denied_spec["disk_image"] = {"name": visible_image_name, "project": visible_project}
             try:
-                return not any(
-                    item.get("id") == control_id
-                    for item in _instances_named(jwt_cli_user, control_name, project=destination_project)
+                result = jwt_grpc_tenant1.call(
+                    service=f"{PUBLIC_API}.ComputeInstances/Create",
+                    data={
+                        "object": {
+                            "id": denied_id,
+                            "metadata": {"name": denied_name, "project": destination_project},
+                            "spec": denied_spec,
+                        }
+                    },
                 )
             except subprocess.CalledProcessError as exc:
                 detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _rpc_status(detail) in {"permissiondenied", "notfound"}:
-                    return True
+                status = _rpc_status(detail)
+                if status not in {"permissiondenied", "notfound"}:
+                    raise AssertionError("Destination-project request failed for an unexpected reason") from exc
+                key_body = key_path.with_suffix(".pub").read_text(encoding="utf-8").split()[1].lower()
+                if visible["id"].lower() in detail or key_body in detail:
+                    raise AssertionError("Destination-project rejection disclosed the key") from None
+            except Exception:
+                vm_uncertain.add(denied_name)
                 raise
-
-        poll_until(
-            fn=destination_access_revoked,
-            until=bool,
-            retries=30,
-            delay=2,
-            description=f"destination-project access revocation for {destination_project}",
-            resource_kind=WaitResourceKind.PROJECT,
-            resource_id=destination_project,
-        )
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
-        visible_control = _project_secrets(jwt_cli_user, visible_project, key_name)
-        if len(visible_control) != 1 or visible_control[0].get("id") != visible["id"]:
-            raise AssertionError("Key-project access was lost during destination-project revocation")
-        denied_name = unique_name("e2e-ssh-destination-denied")
-        denied_id = str(uuid4())
-        if _instances_named(jwt_cli_admin, denied_name, project=destination_project):
-            raise AssertionError("Test VM name already exists")
-        observation = f"{denied_name} (id={denied_id})"
-        vm_uncertain.add(observation)
-        denied_spec = copy.deepcopy(control_spec)
-        denied_spec["disk_image"] = {"name": visible_image_name, "project": visible_project}
-        try:
-            result = jwt_grpc_tenant1.call(
-                service=f"{PUBLIC_API}.ComputeInstances/Create",
-                data={
-                    "object": {
-                        "id": denied_id,
-                        "metadata": {"name": denied_name, "project": destination_project},
-                        "spec": denied_spec,
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-            status = _rpc_status(detail)
-            if status not in {"permissiondenied", "notfound"}:
-                raise AssertionError("Destination-project request failed for an unexpected reason") from exc
-            key_body = key_path.with_suffix(".pub").read_text(encoding="utf-8").split()[1].lower()
-            if visible["id"].lower() in detail or key_body in detail:
-                raise AssertionError("Destination-project rejection disclosed the key") from None
-        except Exception:
-            vm_uncertain.add(denied_name)
-            raise
+            else:
+                instance_id = result.get("object", {}).get("id")
+                if instance_id:
+                    vm_owned[denied_name] = instance_id
+                    vm_uncertain.remove(observation)
+                raise AssertionError("VM creation in an inaccessible destination project was accepted")
+            if _instances_named(jwt_cli_admin, denied_name, project=destination_project):
+                raise AssertionError("Rejected destination-project request persisted a VM")
+            _assert_rejected_instance_cr_absent(k8s_hub_client, denied_id)
+            vm_uncertain.remove(observation)
         else:
-            instance_id = result.get("object", {}).get("id")
-            if instance_id:
-                vm_owned[denied_name] = instance_id
-                vm_uncertain.remove(observation)
-            raise AssertionError("VM creation in an inaccessible destination project was accepted")
-        if _instances_named(jwt_cli_admin, denied_name, project=destination_project):
-            raise AssertionError("Rejected destination-project request persisted a VM")
-        _assert_rejected_instance_cr_absent(k8s_hub_client, denied_id)
-        vm_uncertain.remove(observation)
+            # TC-08: keep destination access while revoking key-project access.
+            _delete_owned_membership(private_grpc, membership_id)
 
-        # Restore test-owned destination access before exercising TC-08.
-        restore_name = unique_name("e2e-ssh-membership")
-        uncertain_membership = (restore_name, destination_project)
-        try:
-            result = private_grpc.call(
-                service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                data={
-                    "object": {
-                        "metadata": {
-                            "name": restore_name,
-                            "tenant": "tenant1",
-                            "project": destination_project,
-                            "labels": {"e2e-owner": owner},
-                        },
-                        "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_MANAGER", "users": [{"name": "tenant1-user"}]},
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-            if _definite_create_rejection(detail):
-                uncertain_membership = None
-            raise
-        restored_id = result["object"]["id"]
-        memberships[destination_project] = restored_id
-        uncertain_membership = None
-        poll_until(
-            fn=lambda: (
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": restored_id})["object"]
-                .get("status", {})
-                .get("state", "")
-            ),
-            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-            retries=60,
-            delay=2,
-            description="restored destination-project membership",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=restored_id,
-        )
-        jwt_cli_user.relogin()
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
-        private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Delete", data={"id": membership_id})
-
-        def membership_removed() -> bool:
-            try:
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})
-            except subprocess.CalledProcessError as exc:
-                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _rpc_status(detail) == "notfound":
-                    return True
-                raise
-            return False
-
-        poll_until(
-            fn=membership_removed,
-            until=bool,
-            retries=30,
-            delay=2,
-            description=f"Project membership {membership_name} removal",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=membership_id,
-        )
-        membership_id = None
-        memberships.pop(visible_project)
-
-        def access_revoked() -> bool:
-            jwt_cli_user.relogin()
-            try:
-                return not _project_secrets(jwt_cli_user, visible_project, key_name)
-            except subprocess.CalledProcessError as exc:
-                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _rpc_status(detail) in {"permissiondenied", "notfound"}:
-                    return True
-                raise
-
-        poll_until(
-            fn=access_revoked,
-            until=bool,
-            retries=30,
-            delay=2,
-            description=f"Project access revocation for {visible_project}",
-            resource_kind=WaitResourceKind.PROJECT,
-            resource_id=visible_project,
-        )
-        visible_after = _project_secrets(jwt_cli_admin, visible_project, visible["id"])
-        if len(visible_after) != 1 or visible_after[0].get("id") != visible["id"]:
-            raise AssertionError("The project key is missing after access revocation")
-        if visible_after[0].get("data") != visible.get("data"):
-            raise AssertionError("The project key changed after access revocation")
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
-        assert_denied(visible_project)
-        wait_for_running(k8s=k8s_hub_client, name=control_cr)
-        current_cr = k8s_hub_client.get_json(resource="computeinstance", name=control_cr)
-        if current_cr["spec"].get("sshKey") != original_key:
-            raise AssertionError("Existing VM key changed after project access was revoked")
-        if environment is not None:
-            _assert_guest_key_access(
-                current_cr,
-                key_path,
-                unrelated_key,
-                ssh_key_dir,
-                environment,
-                k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
-            )
-
-        # TC-08: restore the key-project Viewer membership and read the same key.
-        restore_name = unique_name("e2e-ssh-membership")
-        uncertain_membership = (restore_name, visible_project)
-        try:
-            result = private_grpc.call(
-                service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                data={
-                    "object": {
-                        "metadata": {
-                            "name": restore_name,
-                            "tenant": "tenant1",
-                            "project": visible_project,
-                            "labels": {"e2e-owner": owner},
-                        },
-                        "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_VIEWER", "users": [{"name": "tenant1-user"}]},
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                uncertain_membership = None
-            raise
-        restored_id = result["object"]["id"]
-        memberships[visible_project] = restored_id
-        uncertain_membership = None
-        poll_until(
-            fn=lambda: (
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": restored_id})["object"]
-                .get("status", {})
-                .get("state", "")
-            ),
-            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-            retries=60,
-            delay=2,
-            description="restored key-project membership",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=restored_id,
-        )
-
-        def access_restored() -> bool:
-            jwt_cli_user.relogin()
-            try:
-                found = _project_secrets(jwt_cli_user, visible_project, key_name)
-            except subprocess.CalledProcessError as exc:
-                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if _rpc_status(detail) in {"permissiondenied", "notfound"}:
-                    return False
-                raise
-            if not found:
+            def membership_removed() -> bool:
+                try:
+                    private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})
+                except subprocess.CalledProcessError as exc:
+                    detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                    if _rpc_status(detail) == "notfound":
+                        return True
+                    raise
                 return False
-            if len(found) != 1 or found[0].get("id") != visible["id"] or found[0].get("data") != visible.get("data"):
-                raise AssertionError("Restored project access returned the wrong key")
-            return True
 
-        poll_until(
-            fn=access_restored,
-            until=bool,
-            retries=30,
-            delay=2,
-            description=f"Project access restoration for {visible_project}",
-            resource_kind=WaitResourceKind.PROJECT,
-            resource_id=visible_project,
-        )
-        if environment is None:
-            pytest.skip(f"API and CR checks passed; guest check skipped: {guest_skip_reason}")
+            poll_until(
+                fn=membership_removed,
+                until=bool,
+                retries=30,
+                delay=2,
+                description=f"Project membership {membership_name} removal",
+                resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
+                resource_id=membership_id,
+            )
+            lifecycle.forget_membership(visible_project)
+
+            def access_revoked() -> bool:
+                jwt_cli_user.relogin()
+                try:
+                    return not _project_secrets(jwt_cli_user, visible_project, key_name)
+                except subprocess.CalledProcessError as exc:
+                    detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                    if _rpc_status(detail) in {"permissiondenied", "notfound"}:
+                        return True
+                    raise
+
+            poll_until(
+                fn=access_revoked,
+                until=bool,
+                retries=30,
+                delay=2,
+                description=f"Project access revocation for {visible_project}",
+                resource_kind=WaitResourceKind.PROJECT,
+                resource_id=visible_project,
+            )
+            visible_after = _project_secrets(jwt_cli_admin, visible_project, visible["id"])
+            if len(visible_after) != 1 or visible_after[0].get("id") != visible["id"]:
+                raise AssertionError("The project key is missing after access revocation")
+            if visible_after[0].get("data") != visible.get("data"):
+                raise AssertionError("The project key changed after access revocation")
+            if not any(
+                item.get("id") == control_id
+                for item in _instances_named(jwt_cli_user, control_name, project=destination_project)
+            ):
+                raise AssertionError("Destination-project access was lost before the TC-08 key check")
+            jwt_grpc_tenant1 = GRPCClient(
+                address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory
+            )
+            assert_denied(visible_project)
+            wait_for_running(k8s=k8s_hub_client, name=control_cr)
+            current_cr = k8s_hub_client.get_json(resource="computeinstance", name=control_cr)
+            if current_cr["spec"].get("sshKey") != original_key:
+                raise AssertionError("Existing VM key changed after project access was revoked")
+            if environment is not None:
+                _assert_guest_key_access(
+                    current_cr,
+                    key_path,
+                    unrelated_key,
+                    ssh_key_dir,
+                    environment,
+                    k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+                )
+
+            # Restore key-project access and confirm the user sees the same key again.
+            lifecycle.create_membership(
+                name=unique_name("e2e-ssh-membership"), project=visible_project, role="PROJECT_MEMBERSHIP_ROLE_VIEWER"
+            )
+
+            def access_restored() -> bool:
+                jwt_cli_user.relogin()
+                try:
+                    found = _project_secrets(jwt_cli_user, visible_project, key_name)
+                except subprocess.CalledProcessError as exc:
+                    detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                    if _rpc_status(detail) in {"permissiondenied", "notfound"}:
+                        return False
+                    raise
+                if not found:
+                    return False
+                if (
+                    len(found) != 1
+                    or found[0].get("id") != visible["id"]
+                    or found[0].get("data") != visible.get("data")
+                ):
+                    raise AssertionError("Restored project access returned the wrong key")
+                return True
+
+            poll_until(
+                fn=access_restored,
+                until=bool,
+                retries=30,
+                delay=2,
+                description=f"Project access restoration for {visible_project}",
+                resource_kind=WaitResourceKind.PROJECT,
+                resource_id=visible_project,
+            )
+
     finally:
         _cleanup_instances(
             jwt_cli_admin, jwt_grpc_tenant1_admin, k8s_hub_client, vm_owned, vm_uncertain, project=destination_project
@@ -904,52 +752,14 @@ def test_project_key_access_controls(
                 )
             except Exception as exc:
                 errors.append(exc)
-        if uncertain_membership:
-            try:
-                name, scope = uncertain_membership
-                memberships[scope] = _recover_owned_membership(private_grpc, name, scope, owner)
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_membership(errors)
         if errors:
             raise ExceptionGroup("Could not remove test resources; preserving projects and memberships", errors)
-        for member_id in memberships.values():
-            try:
-                _delete_owned_membership(private_grpc, member_id)
-            except Exception as exc:
-                errors.append(exc)
-        if uncertain_project:
-            try:
-                recovered = poll_until(
-                    fn=lambda: _owned_project_ids_named(jwt_grpc_tenant1_admin, uncertain_project, owner),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Recover project {uncertain_project}",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=uncertain_project,
-                )
-                project_ids.extend(recovered)
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.delete_memberships(errors)
+        lifecycle.recover_uncertain_projects(errors)
         if errors:
             raise ExceptionGroup("Could not remove test membership or recover project", errors)
-        for project_id in reversed(project_ids):
-            try:
-                project_name = jwt_grpc_tenant1_admin.get_project(project_id=project_id)["object"]["metadata"]["name"]
-                jwt_grpc_tenant1_admin.delete_project(project_id=project_id)
-                poll_until(
-                    fn=lambda project_id=project_id, project_name=project_name: (
-                        project_id not in _project_ids_named(jwt_grpc_tenant1_admin, project_name)
-                    ),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Project {project_name} removal",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=project_id,
-                )
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.delete_projects(errors)
         if errors:
             raise ExceptionGroup("Could not remove all test projects", errors)
 
@@ -1148,11 +958,6 @@ def test_named_project_vm_selects_registered_key(
     image_name = unique_name("e2e-ssh-project-image")
     if _project_ids_named(jwt_grpc_tenant1_admin, project) or _secrets(jwt_cli_admin, key_name):
         raise AssertionError("Test resource name already exists")
-    project_id: str | None = None
-    uncertain_project = False
-    membership_id: str | None = None
-    membership_name = unique_name("e2e-ssh-manager")
-    uncertain_membership = False
     image_id: str | None = None
     uncertain_resource: str | None = None
     default_keys: dict[str, str] = {}
@@ -1160,59 +965,11 @@ def test_named_project_vm_selects_registered_key(
     key_uncertain: set[str] = set()
     vm_owned: dict[str, str] = {}
     vm_uncertain: set[str] = set()
+    lifecycle = _OwnedProjectLifecycle(jwt_grpc_tenant1_admin, private_grpc, owner)
     try:
-        uncertain_project = True
-        try:
-            response = jwt_grpc_tenant1_admin.call(
-                service=f"{PUBLIC_API}.Projects/Create",
-                data={"object": {"metadata": {"name": project, "labels": {"e2e-owner": owner}}}},
-            )
-        except subprocess.CalledProcessError as exc:
-            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
-                uncertain_project = False
-            raise
-        project_id = response["object"]["id"]
-        uncertain_project = False
-        uncertain_membership = True
-        try:
-            response = private_grpc.call(
-                service=f"{PRIVATE_API}.ProjectMemberships/Create",
-                data={
-                    "object": {
-                        "metadata": {
-                            "name": membership_name,
-                            "tenant": "tenant1",
-                            "project": project,
-                            "labels": {"e2e-owner": owner},
-                        },
-                        "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_MANAGER", "users": [{"name": "tenant1-user"}]},
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-            if _definite_create_rejection(detail):
-                uncertain_membership = False
-            raise
-        membership_id = response["object"]["id"]
-        uncertain_membership = False
-        poll_until(
-            fn=lambda: (
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})["object"]
-                .get("status", {})
-                .get("state", "")
-            ),
-            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-            retries=60,
-            delay=2,
-            description=f"Project membership {membership_name} ready",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=membership_id,
-        )
-        jwt_cli_user.relogin()
-        if jwt_grpc_tenant1._token_factory is None:
-            raise AssertionError("A refreshable tenant1 token is required")
-        jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
+        lifecycle.create_project(project)
+        lifecycle.create_membership(name=unique_name("e2e-ssh-manager"), project=project)
+        jwt_grpc_tenant1 = _refreshed_tenant1_client(jwt_cli_user, jwt_grpc_tenant1)
         if key_scope == "default":
             key_id = _create_owned_secret(
                 jwt_cli_admin,
@@ -1351,37 +1108,12 @@ def test_named_project_vm_selects_registered_key(
                 errors.append(exc)
         if uncertain_resource:
             errors.append(RuntimeError(f"Creation outcome uncertain for {uncertain_resource}"))
-        if uncertain_project:
-            try:
-                recovered = poll_until(
-                    fn=lambda: _owned_project_ids_named(jwt_grpc_tenant1_admin, project, owner),
-                    until=bool,
-                    retries=30,
-                    delay=2,
-                    description=f"Recover project {project}",
-                    resource_kind=WaitResourceKind.PROJECT,
-                    resource_id=project,
-                )
-                project_id = recovered[0]
-            except Exception as exc:
-                errors.append(exc)
-        if uncertain_membership:
-            try:
-                membership_id = _recover_owned_membership(private_grpc, membership_name, project, owner)
-            except Exception as exc:
-                errors.append(exc)
+        lifecycle.recover_uncertain_projects(errors)
+        lifecycle.recover_uncertain_membership(errors)
         if errors:
             raise ExceptionGroup("Could not clean all named-project resources; preserving project", errors)
-        if membership_id:
-            _delete_owned_membership(private_grpc, membership_id)
-        if project_id:
-            jwt_grpc_tenant1_admin.delete_project(project_id=project_id)
-            poll_until(
-                fn=lambda: project_id not in _project_ids_named(jwt_grpc_tenant1_admin, project),
-                until=bool,
-                retries=30,
-                delay=2,
-                description=f"Project {project} removal",
-                resource_kind=WaitResourceKind.PROJECT,
-                resource_id=project_id,
-            )
+        remaining: list[Exception] = []
+        lifecycle.delete_memberships(remaining)
+        lifecycle.delete_projects(remaining)
+        if remaining:
+            raise ExceptionGroup("Could not remove the named-project membership or project", remaining)

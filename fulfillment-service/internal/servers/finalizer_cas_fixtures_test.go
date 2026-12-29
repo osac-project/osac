@@ -339,8 +339,11 @@ func (f finalizerAssignmentFixture) expectStored(current *privatev1.TenantBillin
 	for _, expected := range []*privatev1.TenantBillingAssignment{current, f.history} {
 		got, err := billingRPC(f.caller, f.private.Get, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: expected.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred(), "current and historical intervals must remain readable, not archived")
-		Expect(proto.Equal(got.GetObject(), expected)).To(BeTrue(),
-			"stored interval %q must match in metadata, version, spec and status; got %v, want %v", expected.GetId(), got.GetObject(), expected)
+		// Get derives status.reason for the open PENDING fixture interval and never stores it, so the expected
+		// API view is the stored fixture with that projection applied. Every other field is compared as stored.
+		want := withComputedTenantBillingAssignmentReason(expected)
+		Expect(proto.Equal(got.GetObject(), want)).To(BeTrue(),
+			"stored interval %q must match in metadata, version, spec and status; got %v, want %v", expected.GetId(), got.GetObject(), want)
 	}
 	Expect(f.changeCount()).To(Equal(f.changes), "no assignment mutation may enter the changes outbox")
 	var rows int
@@ -371,6 +374,59 @@ func finalizerCases() []finalizerCase {
 			},
 			func(b *GenericServerBuilder[*privatev1.Hub]) {
 				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.WorkloadClusters_ServiceDesc,
+			func() *privatev1.WorkloadCluster {
+				return privatev1.WorkloadCluster_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   finalizerName("workload-cluster"),
+						Tenant: auth.SharedTenant,
+					}.Build(),
+					Spec: privatev1.WorkloadClusterSpec_builder{
+						SourceHub:    privatev1.HubLocalReference_builder{Name: "source-hub"}.Build(),
+						ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_VMAAS},
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.WorkloadCluster]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.Subscriptions_ServiceDesc,
+			func() *privatev1.Subscription {
+				name := finalizerName("subscription")
+				// The database requires every Model the Subscription references to exist.
+				model := finalizerName("model")
+				_, err := fixtureDAO[*privatev1.Model]().Create().SetObject(privatev1.Model_builder{
+					Id:       model,
+					Metadata: privatev1.Metadata_builder{Name: model, Tenant: auth.SharedTenant}.Build(),
+					Spec: privatev1.ModelSpec_builder{
+						Model:    privatev1.ModelSource_builder{Uri: "hf://granite-3b"}.Build(),
+						Replicas: proto.Int32(1),
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return privatev1.Subscription_builder{
+					Id: name,
+					Metadata: privatev1.Metadata_builder{
+						Name: name,
+					}.Build(),
+					Spec: privatev1.SubscriptionSpec_builder{
+						Owner: privatev1.SubscriptionOwner_builder{
+							Groups: []string{"developers"},
+							Users:  []string{"service-account"},
+						}.Build(),
+						ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
+							Name: model,
+							TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{
+								Limit:  1000,
+								Window: "1m",
+							}.Build()},
+						}.Build()},
+						Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+					}.Build(),
+				}.Build()
 			},
 		),
 		newFinalizerCase(privatev1.Roles_ServiceDesc,

@@ -270,6 +270,31 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 		return ctrl.Result{}, nil
 	}
 
+	if bareMetalInstance.Spec.SecureBoot != v1alpha1.SecureBootUnspecified &&
+		bareMetalInstance.Status.SecureBootRequested == nil {
+		decision, rejection := resolveSecureBoot(
+			bareMetalInstance.Spec.SecureBoot,
+			r.ManagementClient.Capabilities().SecureBoot,
+		)
+		if rejection != nil {
+			log.Error(nil, "Rejecting Secure Boot request before backend reconciliation",
+				"secureBoot", bareMetalInstance.Spec.SecureBoot,
+				"reason", rejection.Reason)
+			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+			bareMetalInstance.SetStatusCondition(
+				v1alpha1.HostConditionAllocated,
+				metav1.ConditionFalse,
+				rejection.Reason,
+				rejection.Message,
+			)
+			return ctrl.Result{}, nil
+		}
+
+		bareMetalInstance.Status.SecureBootRequested = decision
+		log.Info("Resolved Secure Boot provider request", "secureBootRequested", *decision)
+		return ctrl.Result{}, nil
+	}
+
 	if bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && r.ProvisioningProvider == nil {
 		log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
@@ -296,6 +321,30 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	}
 
 	return r.reconcileManagement(ctx, bareMetalInstance)
+}
+
+// terminateAllocation records a terminal allocation failure on the
+// BareMetalInstance status and reports whether err was terminal. Terminal
+// errors cannot succeed on retry, so callers stop reconciling without
+// requeue.
+func terminateAllocation(bareMetalInstance *v1alpha1.BareMetalInstance, err error) bool {
+	reason := ""
+	switch {
+	case errors.Is(err, inventory.ErrInvalidSelector):
+		reason = v1alpha1.HostConditionReasonInvalidSelector
+	case errors.Is(err, inventory.ErrInvalidInventoryLabels):
+		reason = v1alpha1.HostConditionReasonInvalidInventoryLabels
+	default:
+		return false
+	}
+	bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+	bareMetalInstance.SetStatusCondition(
+		v1alpha1.HostConditionAllocated,
+		metav1.ConditionFalse,
+		reason,
+		err.Error(),
+	)
+	return true
 }
 
 func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
@@ -343,6 +392,9 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 
 		inventoryHost, err := r.InventoryClient.FindFreeHost(ctx, matchExpressions)
 		if err != nil {
+			if terminateAllocation(bareMetalInstance, err) {
+				return ctrl.Result{}, nil
+			}
 			log.Error(err, "Failed to find a free host", "matchExpressions", matchExpressions)
 			return ctrl.Result{}, err
 		}
@@ -383,27 +435,21 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 	}
 	defer inventory.Unlock(hostID)
 
-	// Build combined labels from spec fields
-	// Persistent labels override non-persistent labels with the same key
-	combinedLabels := make(map[string]string)
-
-	// First, copy inventory labels
-	if bareMetalInstance.Spec.InventoryLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryLabels)
-	}
-
-	// Then copy persistent labels (will override any duplicates)
-	if bareMetalInstance.Spec.InventoryPersistentLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
-	}
+	claimLabels := make(map[string]string)
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryLabels)
+	// Persistent labels override non-persistent labels with the same key.
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
 
 	inventoryHost, err := r.InventoryClient.AssignHost(
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
 		string(bareMetalInstance.UID),
-		combinedLabels,
+		claimLabels,
 	)
 	if err != nil {
+		if terminateAllocation(bareMetalInstance, err) {
+			return ctrl.Result{}, nil
+		}
 		log.Error(err, "Failed to assign host", "InventoryHostID", bareMetalInstance.Spec.ExternalHostID)
 		return ctrl.Result{}, err
 	}
@@ -620,7 +666,12 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	}
 	nics, err := r.InventoryClient.GetHostNICs(ctx, bmi.Spec.ExternalHostID)
 	if err != nil {
-		return err
+		// Preserve the backend error identity so callers can classify it
+		// (transient, permanent, auth, etc.); add context only.
+		return fmt.Errorf("failed to get host NICs: %w", err)
+	}
+	if err := inventory.ValidateHostNICs(nics); err != nil {
+		return fmt.Errorf("failed to validate host NICs for %s: %w", bmi.Spec.ExternalHostID, err)
 	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {
@@ -646,6 +697,9 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	needsPowerUpdate := desiredOn != currentlyOn
 	if !needsPowerUpdate {
 		log.Info("Power state already matches desired", "runStrategy", bareMetalInstance.Spec.RunStrategy, "power_state", powerStatus.State)
+		if err := r.clearPendingPower(ctx, bareMetalInstance, powerStatus); err != nil {
+			log.Info("failed to clear pending power record", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		}
 		return false, nil
 	}
 
@@ -656,8 +710,15 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
+	// The durable record must exist before the write: an unpersisted
+	// fire-and-forget command is invisible to restart recovery and release.
+	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
+		log.Info("failed to record pending power request", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		return false, err
+	}
+
 	log.Info("Powering "+action+" node", "nodeID", bareMetalInstance.Spec.ExternalHostID)
-	if err := r.ManagementClient.SetPowerState(ctx, bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
+	if err := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			log.Info("Node is transitioning (conflict), will retry",
 				"nodeID", bareMetalInstance.Spec.ExternalHostID)
@@ -668,6 +729,46 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	}
 
 	return true, nil
+}
+
+// PendingPowerAnnotation records an outstanding Machine power request so the
+// release flow (OSAC-8778) can wait until the provider can no longer apply it.
+const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
+
+// updateMetadataPreservingStatus updates the BMI and restores the in-memory
+// status that r.Update's response overwrites with the cluster's stored copy.
+func (r *BareMetalInstanceReconciler) updateMetadataPreservingStatus(ctx context.Context, bmi *v1alpha1.BareMetalInstance) error {
+	status := *bmi.Status.DeepCopy()
+	if err := r.Update(ctx, bmi); err != nil {
+		return err
+	}
+	bmi.Status = status
+	return nil
+}
+
+// setPendingPower records the outstanding power target so release can wait
+// until the provider can no longer apply the change.
+func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target management.PowerState) error {
+	value := string(target)
+	if bmi.Annotations[PendingPowerAnnotation] == value {
+		return nil
+	}
+	if bmi.Annotations == nil {
+		bmi.Annotations = map[string]string{}
+	}
+	bmi.Annotations[PendingPowerAnnotation] = value
+	return r.updateMetadataPreservingStatus(ctx, bmi)
+}
+
+// clearPendingPower removes the record only when the observed settled state
+// matches the recorded target; a still-in-flight request must keep it.
+func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
+	recorded, present := bmi.Annotations[PendingPowerAnnotation]
+	if !present || powerStatus.IsTransitioning || string(powerStatus.State) != recorded {
+		return nil
+	}
+	delete(bmi.Annotations, PendingPowerAnnotation)
+	return r.updateMetadataPreservingStatus(ctx, bmi)
 }
 
 // provisionRetryMessagePrefix is the operator-facing prefix for retryable
@@ -865,6 +966,13 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 	}
 	bareMetalInstance.Status.DesiredConfigVersion = desiredVersion
 	previousJobs := slices.Clone(bareMetalInstance.Status.ProvisioningJobs)
+	secureBootRequested := false
+	if bareMetalInstance.Status.SecureBootRequested != nil {
+		secureBootRequested = *bareMetalInstance.Status.SecureBootRequested
+	}
+	ctx = provisioning.WithAAPExtraVars(ctx, map[string]any{
+		"secure_boot_requested": secureBootRequested,
+	})
 
 	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},
@@ -1007,7 +1115,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkHandoffPowerCycle(
 		return ctrl.Result{}, nil
 	}
 
-	setErr := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, target)
+	setErr := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, target)
 	if setErr != nil && !errors.Is(setErr, management.ErrTransitioning) {
 		r.failNetworkHandoff(bmi, fmt.Sprintf("SetPowerState(%s) failed: %v", target, setErr))
 		return ctrl.Result{}, nil
@@ -1017,7 +1125,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkHandoffPowerCycle(
 	if getErr == nil && powerStatus != nil && !powerStatus.IsTransitioning && powerStatus.State == target {
 		if target == management.PowerOff {
 			// Off confirmed: request On now, then wait on the next pass for On.
-			onErr := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, management.PowerOn)
+			onErr := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, management.PowerOn)
 			if onErr != nil && !errors.Is(onErr, management.ErrTransitioning) {
 				r.failNetworkHandoff(bmi, fmt.Sprintf("SetPowerState(%s) failed: %v", management.PowerOn, onErr))
 				return ctrl.Result{}, nil
@@ -1124,7 +1232,7 @@ func (r *BareMetalInstanceReconciler) reconcileNetworkOffboardShutdown(
 		return r.waitForNetworkOffboardPowerState(bmi)
 	}
 
-	if err := r.ManagementClient.SetPowerState(ctx, bmi.Spec.ExternalHostID, management.PowerOff); err != nil {
+	if err := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bmi.UID)), bmi.Spec.ExternalHostID, management.PowerOff); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			return r.waitForNetworkOffboardPowerState(bmi)
 		}
@@ -1307,7 +1415,7 @@ func (r *BareMetalInstanceReconciler) triggerRestart(ctx context.Context, bareMe
 	hostID := bareMetalInstance.Spec.ExternalHostID
 
 	// Trigger restart through management backend
-	if err := r.ManagementClient.TriggerRestart(ctx, hostID); err != nil {
+	if err := r.ManagementClient.TriggerRestart(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), hostID); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			// The host is busy transitioning; the restart was NOT triggered. This is
 			// benign backpressure, not a failure — we swallow the error and requeue to

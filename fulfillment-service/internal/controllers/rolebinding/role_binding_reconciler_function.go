@@ -23,6 +23,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
@@ -80,6 +82,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		roleBindingsClient: privatev1.NewRoleBindingsClient(b.connection),
 		rolesClient:        privatev1.NewRolesClient(b.connection),
 		usersClient:        privatev1.NewUsersClient(b.connection),
+		tenantsClient:      privatev1.NewTenantsClient(b.connection),
 		idpClient:          b.idpClient,
 		maskCalculator: masks.NewCalculator().
 			Build(),
@@ -93,6 +96,7 @@ type function struct {
 	roleBindingsClient privatev1.RoleBindingsClient
 	rolesClient        privatev1.RolesClient
 	usersClient        privatev1.UsersClient
+	tenantsClient      privatev1.TenantsClient
 	idpClient          idp.ClientInterface
 	maskCalculator     *masks.Calculator
 }
@@ -123,9 +127,22 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 			Object:     binding,
 			UpdateMask: updateMask,
 		}.Build())
+		if err != nil {
+			return err
+		}
 	}
 
-	return err
+	// Updating a deleting RoleBinding with no finalizers archives it. Wake the
+	// owning Tenant only after that update commits so tenant deletion does not
+	// wait for its retry interval (OSAC-9011).
+	if oldBinding.HasMetadata() &&
+		oldBinding.GetMetadata().HasDeletionTimestamp() &&
+		slices.Contains(oldBinding.GetMetadata().GetFinalizers(), finalizers.Controller) &&
+		len(binding.GetMetadata().GetFinalizers()) == 0 {
+		task.signalTenant(ctx)
+	}
+
+	return nil
 }
 
 // task contains the data needed to reconcile a single role binding.
@@ -242,10 +259,8 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 	tenantName := t.binding.GetMetadata().GetTenant()
 
 	// Map OSAC role to Keycloak roles
-	keycloakRoles, clientID := t.mapRoleToKeycloak(roleName)
+	keycloakRoles, clientID := t.mapRoleToKeycloak(role)
 	if len(keycloakRoles) == 0 {
-		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
-		t.binding.GetStatus().SetMessage(fmt.Sprintf("Role %s has no Keycloak mapping", roleName))
 		return nil
 	}
 
@@ -391,10 +406,10 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	tenantName := t.binding.GetMetadata().GetTenant()
 
 	// Map OSAC role to Keycloak roles
-	keycloakRoles, clientID := t.mapRoleToKeycloak(roleName)
+	keycloakRoles, clientID := t.mapRoleToKeycloak(role)
 	if len(keycloakRoles) == 0 {
-		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED)
-		t.binding.GetStatus().SetMessage(fmt.Sprintf("Role %s has no Keycloak mapping", roleName))
+		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
+		t.binding.GetStatus().SetMessage("Role does not require a Keycloak mapping")
 		return nil
 	}
 
@@ -467,13 +482,23 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	return nil
 }
 
-// mapRoleToKeycloak maps OSAC role names to Keycloak realm-level roles.
-// All OSAC roles map 1:1 to Keycloak realm roles with the same name.
-// Returns the list of Keycloak roles and an empty client ID (realm-level roles are not client-scoped).
-func (t *task) mapRoleToKeycloak(roleName string) ([]*idp.Role, string) {
-	return []*idp.Role{
-		{Name: roleName, ClientRole: false},
-	}, ""
+// mapRoleToKeycloak limits the temporary realm claims to Roles used by the API or UI.
+func (t *task) mapRoleToKeycloak(role *privatev1.Role) ([]*idp.Role, string) {
+	metadata := role.GetMetadata()
+	name := metadata.GetName()
+	switch name {
+	case auth.CloudProviderAdminRole, auth.CloudProviderReaderRole:
+		if t.binding.GetMetadata().GetTenant() != auth.SystemTenant {
+			return nil, ""
+		}
+	case auth.CloudProviderIDPManagerRole, auth.TenantAdminRole, auth.TenantReaderRole, auth.TenantIDPManagerRole:
+	default:
+		return nil, ""
+	}
+	if !auth.IsBuiltInHumanRole(authz.RoleKey{ID: role.GetId(), Tenant: metadata.GetTenant()}, name) {
+		return nil, ""
+	}
+	return []*idp.Role{{Name: name}}, ""
 }
 
 func (t *task) delete(ctx context.Context) error {
@@ -499,12 +524,8 @@ func (t *task) delete(ctx context.Context) error {
 	tenantName := t.binding.GetMetadata().GetTenant()
 
 	// Map OSAC role to Keycloak roles
-	keycloakRoles, clientID := t.mapRoleToKeycloak(roleName)
+	keycloakRoles, clientID := t.mapRoleToKeycloak(role)
 	if len(keycloakRoles) == 0 {
-		t.r.logger.WarnContext(ctx, "No Keycloak mapping for role during deletion",
-			slog.String("role_binding_id", t.binding.GetId()),
-			slog.String("role", roleName),
-		)
 		t.removeFinalizer()
 		return nil
 	}
@@ -597,5 +618,42 @@ func (t *task) removeFinalizer() {
 			return item == finalizers.Controller
 		})
 		t.binding.GetMetadata().SetFinalizers(list)
+	}
+}
+
+// signalTenant looks up the deleting parent Tenant and signals it so the
+// Tenant reconciler re-runs after this RoleBinding has been archived.
+func (t *task) signalTenant(ctx context.Context) {
+	tenantName := t.binding.GetMetadata().GetTenant()
+	if tenantName == "" {
+		return
+	}
+	listResp, err := t.r.tenantsClient.List(ctx, privatev1.TenantsListRequest_builder{
+		Filter: new(fmt.Sprintf("this.metadata.name == %q", tenantName)),
+		Limit:  new(int32(1)),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to look up tenant for signaling",
+			slog.String("tenant_name", tenantName),
+			slog.Any("error", err),
+		)
+		return
+	}
+	items := listResp.GetItems()
+	if len(items) == 0 {
+		return
+	}
+	tenant := items[0]
+	if !tenant.GetMetadata().HasDeletionTimestamp() {
+		return
+	}
+	_, err = t.r.tenantsClient.Signal(ctx, privatev1.TenantsSignalRequest_builder{
+		Id: tenant.GetId(),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to signal tenant after role binding deletion",
+			slog.String("tenant_id", tenant.GetId()),
+			slog.Any("error", err),
+		)
 	}
 }

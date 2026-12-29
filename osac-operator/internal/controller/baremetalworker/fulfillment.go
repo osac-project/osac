@@ -46,6 +46,10 @@ var ErrFulfillmentServiceUnavailable = errors.New("fulfillment service unavailab
 // fulfillment-service private gRPC API. It is intentionally small so it can be faked in tests
 // without a running fulfillment-service.
 type FulfillmentClient interface {
+	CreateComputeInstance(ctx context.Context, obj *privatev1.ComputeInstance) (*privatev1.ComputeInstance, error)
+	GetComputeInstance(ctx context.Context, id string) (*privatev1.ComputeInstance, error)
+	ListComputeInstances(ctx context.Context, filter string) ([]*privatev1.ComputeInstance, error)
+	DeleteComputeInstance(ctx context.Context, id string) error
 	// CreateBareMetalInstance creates a BareMetalInstance and returns the created object.
 	CreateBareMetalInstance(ctx context.Context, obj *privatev1.BareMetalInstance) (*privatev1.BareMetalInstance, error)
 	// DeleteBareMetalInstance deletes the BareMetalInstance with the given id.
@@ -73,6 +77,7 @@ type FulfillmentClient interface {
 // and applies a per-call deadline. It keeps no cross-call state: each result is classified from
 // that call's own evidence so one order's or operation's outcome never changes another's.
 type fulfillmentClient struct {
+	computes      privatev1.ComputeInstancesClient
 	bmis          privatev1.BareMetalInstancesClient
 	versions      privatev1.ClusterVersionsClient
 	clusters      privatev1.ClustersClient
@@ -89,10 +94,11 @@ func NewFulfillmentClient(
 	diskImages privatev1.DiskImagesClient,
 	catalogItems privatev1.BareMetalInstanceCatalogItemsClient,
 	instanceTypes privatev1.BareMetalInstanceTypesClient,
+	computes privatev1.ComputeInstancesClient,
 ) FulfillmentClient {
 	return &fulfillmentClient{
 		bmis: bmis, versions: versions, clusters: clusters, diskImages: diskImages,
-		catalogItems: catalogItems, instanceTypes: instanceTypes,
+		catalogItems: catalogItems, instanceTypes: instanceTypes, computes: computes,
 	}
 }
 
@@ -106,6 +112,7 @@ func NewFulfillmentClientFromConn(conn grpc.ClientConnInterface) FulfillmentClie
 		privatev1.NewDiskImagesClient(conn),
 		privatev1.NewBareMetalInstanceCatalogItemsClient(conn),
 		privatev1.NewBareMetalInstanceTypesClient(conn),
+		privatev1.NewComputeInstancesClient(conn),
 	)
 }
 
@@ -192,6 +199,58 @@ func (c *fulfillmentClient) ListBareMetalInstances(
 		return nil
 	})
 	return out, err
+}
+
+func (c *fulfillmentClient) CreateComputeInstance(
+	ctx context.Context, obj *privatev1.ComputeInstance,
+) (*privatev1.ComputeInstance, error) {
+	var out *privatev1.ComputeInstance
+	err := c.call(ctx, func(ctx context.Context) error {
+		resp, err := c.computes.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{Object: obj}.Build())
+		if err != nil {
+			return err
+		}
+		out = resp.GetObject()
+		return nil
+	})
+	return out, err
+}
+
+func (c *fulfillmentClient) GetComputeInstance(ctx context.Context, id string) (*privatev1.ComputeInstance, error) {
+	var out *privatev1.ComputeInstance
+	err := c.call(ctx, func(ctx context.Context) error {
+		resp, err := c.computes.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+		if err != nil {
+			return err
+		}
+		out = resp.GetObject()
+		return nil
+	})
+	return out, err
+}
+
+func (c *fulfillmentClient) ListComputeInstances(ctx context.Context, filter string) ([]*privatev1.ComputeInstance, error) {
+	var out []*privatev1.ComputeInstance
+	err := c.call(ctx, func(ctx context.Context) error {
+		req := privatev1.ComputeInstancesListRequest_builder{}
+		if filter != "" {
+			req.Filter = &filter
+		}
+		resp, err := c.computes.List(ctx, req.Build())
+		if err != nil {
+			return err
+		}
+		out = resp.GetItems()
+		return nil
+	})
+	return out, err
+}
+
+func (c *fulfillmentClient) DeleteComputeInstance(ctx context.Context, id string) error {
+	return c.call(ctx, func(ctx context.Context) error {
+		_, err := c.computes.Delete(ctx, privatev1.ComputeInstancesDeleteRequest_builder{Id: id}.Build())
+		return err
+	})
 }
 
 func (c *fulfillmentClient) GetClusterVersion(ctx context.Context, id string) (*privatev1.ClusterVersion, error) {

@@ -50,6 +50,8 @@ warn() { echo "[!] $*" >&2; }
 log "Provisioning tenant '${TENANT}' in namespace '${NS}'..."
 
 PF_PID=""
+FULFILLMENT_PF_PID=""
+FULFILLMENT_PF_LOG=""
 POD_NAME=""
 TOKEN_SECRET_NAME=""
 delete_token_secret() {
@@ -61,6 +63,13 @@ delete_token_secret() {
   fi
 }
 cleanup() {
+  if [[ -n "${FULFILLMENT_PF_PID}" ]]; then
+    kill "${FULFILLMENT_PF_PID}" 2>/dev/null || true
+    wait "${FULFILLMENT_PF_PID}" 2>/dev/null || true
+  fi
+  if [[ -n "${FULFILLMENT_PF_LOG}" ]]; then
+    rm -f "${FULFILLMENT_PF_LOG}"
+  fi
   if [[ -n "${POD_NAME}" ]]; then
     kubectl -n "${NS}" delete pod "${POD_NAME}" --ignore-not-found >/dev/null 2>&1 || true
   fi
@@ -207,6 +216,20 @@ if [[ -z "${org_id}" ]]; then
   exit 1
 fi
 
+forward_fulfillment_roles() {
+  FULFILLMENT_PF_LOG=$(mktemp)
+  kubectl -n "${NS}" port-forward "svc/${INTERNAL_SVC}" ":${INTERNAL_PORT}" >"${FULFILLMENT_PF_LOG}" 2>&1 &
+  FULFILLMENT_PF_PID=$!
+  for _ in $(seq 1 30); do
+    FULFILLMENT_ROLE_PORT=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\).*/\1/p' "${FULFILLMENT_PF_LOG}")
+    [[ -n "${FULFILLMENT_ROLE_PORT}" ]] && return 0
+    kill -0 "${FULFILLMENT_PF_PID}" 2>/dev/null || break
+    sleep 1
+  done
+  warn "Could not forward the private Fulfillment API"
+  return 1
+}
+
 # Add each dev user as an organization member (idempotent).
 IFS=',' read -ra users <<< "${TENANT_USERS}"
 for u in "${users[@]}"; do
@@ -223,7 +246,14 @@ for u in "${users[@]}"; do
   case "${code}" in
     201) log "    member added: ${u}" ;;
     409) log "    member already present: ${u}" ;;
-    *)   warn "    adding member '${u}' returned HTTP ${code}" ;;
+    *)   warn "    adding member '${u}' returned HTTP ${code}"; continue ;;
+  esac
+  case "${u}" in
+    tenant1_admin|tenant2_admin)
+      [[ -n "${FULFILLMENT_PF_PID}" ]] || forward_fulfillment_roles
+      get_fulfillment_service_account_token "${NS}" --cacert "${AUTH_CA_FILE}" | python3 "${SCRIPT_DIR}/../../charts/osac-devstack/files/bind-dev-tenant-admin.py" \
+        "${INTERNAL_SVC}.${NS}.svc.cluster.local" "${INTERNAL_PORT}" "${AUTH_CA_FILE}" "${TENANT}" "${u}" "${uid}" "${FULFILLMENT_ROLE_PORT}"
+      ;;
   esac
 done
 

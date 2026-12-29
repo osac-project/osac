@@ -18,7 +18,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Multitenancy authentication error handling", Label("multitenancy", "autherrors"), func() {
+var _ = Describe("Multitenancy authentication error handling", Label("multitenancy", "autherrors", "area:core"), func() {
 	DescribeTable(
 		"Returns error when authenticating with invalid token",
 		func(ctx context.Context, endpoint string) {
@@ -75,7 +75,7 @@ var _ = Describe("Multitenancy authentication error handling", Label("multitenan
 	)
 })
 
-var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multitenancy", "isolation"), func() {
+var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multitenancy", "isolation", "area:core"), func() {
 	Describe("serviceaccount tenants", func() {
 		var tenantUserMapping map[string][]string
 
@@ -96,7 +96,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 			var (
 				tenantClusterMapping map[string][]string
 				clusterBMIT          string
-				tenantNetworks       map[string]catalogItemNetworkFixture
+				tenantNetworks       map[string]resourceNetworkFixture
 			)
 
 			BeforeAll(func(ctx context.Context) {
@@ -154,14 +154,12 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 						err = nil
 					}
 					Expect(err).ToNot(HaveOccurred())
-					// Cluster creates use the tenant's default networking.
-					ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 				}
-				networkClassID := createCatalogItemNetworkClassFixture(ctx)
-				tenantNetworks = make(map[string]catalogItemNetworkFixture)
+				networkClassID := createNetworkClassFixture(ctx)
+				tenantNetworks = make(map[string]resourceNetworkFixture)
 				for _, tenant := range ServiceAccountTenants {
 					if _, exists := tenantNetworks[tenant]; !exists {
-						tenantNetworks[tenant] = createCatalogItemNetworkInClassFixture(ctx, tenant, "", networkClassID)
+						tenantNetworks[tenant] = createNetworkInClassFixture(ctx, tenant, "", networkClassID)
 					}
 				}
 
@@ -207,7 +205,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					Expect(err).ToNot(HaveOccurred())
 					clusterObject := createResponse.GetObject()
 
-					// Wait for the archive, so the default networking cleanup
+					// Wait for the archive, so explicit network fixture cleanup
 					// doesn't race a cluster that still references it.
 					deferClusterDeletion(clusterObject.GetId(), tool.InternalView().AdminConn())
 
@@ -373,7 +371,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 				tenantClusterMapping map[string][]string
 				clusterTenantMapping map[string][]string
 				clusterBMIT          string
-				tenantNetworks       map[string]catalogItemNetworkFixture
+				tenantNetworks       map[string]resourceNetworkFixture
 			)
 
 			BeforeAll(func(ctx context.Context) {
@@ -404,13 +402,11 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 						err = nil
 					}
 					Expect(err).ToNot(HaveOccurred())
-					// Cluster creates use the tenant's default networking.
-					ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 				}
-				networkClassID := createCatalogItemNetworkClassFixture(ctx)
-				tenantNetworks = make(map[string]catalogItemNetworkFixture, len(uniqueTenants))
+				networkClassID := createNetworkClassFixture(ctx)
+				tenantNetworks = make(map[string]resourceNetworkFixture, len(uniqueTenants))
 				for tenant := range uniqueTenants {
-					tenantNetworks[tenant] = createCatalogItemNetworkInClassFixture(ctx, tenant, "", networkClassID)
+					tenantNetworks[tenant] = createNetworkInClassFixture(ctx, tenant, "", networkClassID)
 				}
 
 				// Create a bare metal instance type for testing
@@ -491,7 +487,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					Expect(err).ToNot(HaveOccurred())
 					clusterObject := createResponse.GetObject()
 
-					// Wait for the archive, so the default networking cleanup
+					// Wait for the archive, so explicit network fixture cleanup
 					// doesn't race a cluster that still references it.
 					deferClusterDeletion(clusterObject.GetId(), tool.InternalView().AdminConn())
 

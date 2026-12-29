@@ -33,9 +33,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -56,10 +56,7 @@ import (
 const objectPrefix = "vm-"
 
 // userDataSecretSuffix is appended to the compute instance ID to form the user data Secret name.
-const userDataSecretSuffix = "-user-data"
-
-// userDataSecretKey is the key used in the Secret's stringData to store the cloud-init user data.
-const userDataSecretKey = "userdata"
+const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
 // errTransientK8sError marks errors from Kubernetes Create/Patch calls that are not permanent
 // validation failures. Reconciliation errors are normally recorded as a FAILED state via
@@ -110,6 +107,8 @@ type function struct {
 	networkingCleanup           controllers.WorkloadNetworkingCleanup
 	computeInstancesClient      privatev1.ComputeInstancesClient
 	volumesClient               privatev1.VolumesClient
+	storageTiersClient          privatev1.StorageTiersClient
+	storageBackendsClient       privatev1.StorageBackendsClient
 	externalIPsClient           privatev1.ExternalIPsClient
 	externalIPAttachmentsClient privatev1.ExternalIPAttachmentsClient
 	hubsClient                  privatev1.HubsClient
@@ -120,14 +119,16 @@ type function struct {
 }
 
 type task struct {
-	r                  *function
-	computeInstance    *privatev1.ComputeInstance
-	registeredVolumes  []*privatev1.ComputeInstanceVolume
-	hubId              string
-	hubNamespace       string
-	hubClient          clnt.Client
-	userDataSecretName string
-	materializedSSHKey string
+	r                      *function
+	computeInstance        *privatev1.ComputeInstance
+	savedDiskHandoffStatus *privatev1.ComputeInstanceStatus
+	diskHandoffRead        *privatev1.ComputeInstance
+	diskHandoffSaveFailed  bool
+	hubId                  string
+	hubNamespace           string
+	hubClient              clnt.Client
+	materializedSSHKey     string
+	userDataSecretFailed   bool
 }
 
 // NewFunction creates a new builder that can then be used to create a new compute instance reconciler function.
@@ -175,6 +176,8 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		networkingCleanup:           controllers.NewWorkloadNetworkingCleanup(b.connection),
 		computeInstancesClient:      privatev1.NewComputeInstancesClient(b.connection),
 		volumesClient:               privatev1.NewVolumesClient(b.connection),
+		storageTiersClient:          privatev1.NewStorageTiersClient(b.connection),
+		storageBackendsClient:       privatev1.NewStorageBackendsClient(b.connection),
 		externalIPsClient:           privatev1.NewExternalIPsClient(b.connection),
 		externalIPAttachmentsClient: privatev1.NewExternalIPAttachmentsClient(b.connection),
 		hubsClient:                  privatev1.NewHubsClient(b.connection),
@@ -207,6 +210,23 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 	} else {
 		reconcileErr = t.update(ctx)
 	}
+	// The handoff is attempted once per task, so success and failure are mutually exclusive.
+	if t.savedDiskHandoffStatus != nil {
+		// Advance the baseline for status saved or observed before the Kubernetes
+		// handoff, so the outer save sends only changes made after that handoff.
+		if !oldComputeInstance.HasStatus() {
+			oldComputeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
+		}
+		oldComputeInstance.GetStatus().SetConditions(t.savedDiskHandoffStatus.GetConditions())
+		oldComputeInstance.GetStatus().SetState(t.savedDiskHandoffStatus.GetState())
+		oldComputeInstance.GetStatus().SetStateTransitionTime(t.savedDiskHandoffStatus.GetStateTransitionTime())
+	} else if t.diskHandoffSaveFailed {
+		// A rejected handoff must not escape through the unguarded outer save.
+		// Restore its status fields, leaving unrelated changes such as hub intact.
+		computeInstance.GetStatus().SetConditions(oldComputeInstance.GetStatus().GetConditions())
+		computeInstance.GetStatus().SetState(oldComputeInstance.GetStatus().GetState())
+		computeInstance.GetStatus().SetStateTransitionTime(oldComputeInstance.GetStatus().GetStateTransitionTime())
+	}
 	var hubResolutionRetryErr error
 	if reconcileErr != nil {
 		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(reconcileErr, t.setPending, t.setFailed)
@@ -217,9 +237,33 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 			reconcileErr = nil
 		}
 	}
-	if reconcileErr != nil {
-		var secretErr *controllers.SSHKeyResolutionError
-		if errors.As(reconcileErr, &secretErr) {
+	if t.userDataSecretFailed {
+		if !oldComputeInstance.HasStatus() {
+			oldComputeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
+		}
+		savedStatus, err := t.persistUserDataSecretFailure(ctx)
+		if err != nil {
+			// Exclude the failure fields, but still attempt to save unrelated
+			// changes such as the hub where the Kubernetes CI was just created.
+			savedStatus = oldComputeInstance.GetStatus()
+			reconcileErr = controllers.RequeueAfter(errors.Join(reconcileErr, err), time.Second)
+		}
+		// Keep the failure fields identical in both copies. After success this
+		// advances their baseline; after failure it excludes them from the outer
+		// save. Neither path can replay stale status over newer feedback.
+		for _, object := range []*privatev1.ComputeInstance{oldComputeInstance, computeInstance} {
+			failureStatus := proto.Clone(savedStatus).(*privatev1.ComputeInstanceStatus)
+			object.GetStatus().SetConditions(failureStatus.GetConditions())
+			object.GetStatus().SetState(failureStatus.GetState())
+			object.GetStatus().SetStateTransitionTime(failureStatus.GetStateTransitionTime())
+			if err == nil {
+				// Placement was saved or observed with the failure. Do not replay
+				// the locally selected hub through the outer save.
+				object.GetStatus().SetHub(failureStatus.GetHub())
+			}
+		}
+	} else if reconcileErr != nil {
+		if secretErr, ok := errors.AsType[*controllers.SSHKeyResolutionError](reconcileErr); ok {
 			if secretErr.Permanent() {
 				t.setReconciliationFailedWithReason(secretErr.Err, secretErr.Reason)
 			} else {
@@ -296,12 +340,13 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if object != nil {
+	workloadExists := object != nil
+	if workloadExists {
 		// SSH-key injection is initial-only. Preserve the key already materialized
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
 	}
-	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
+	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, !workloadExists)
 	if err != nil {
 		return err
 	}
@@ -309,19 +354,14 @@ func (t *task) update(ctx context.Context) error {
 		return nil
 	}
 
-	// Set the user data Secret name if user data is provided (no K8s call yet):
-	if t.computeInstance.GetSpec().GetUserDataSource() != nil {
-		t.userDataSecretName = fmt.Sprintf("%s%s", t.computeInstance.GetId(), userDataSecretSuffix)
-	}
-
 	// Prepare the changes to the spec:
-	spec, err := t.buildSpecWithNetworkAttachments(ctx, object == nil)
+	spec, err := t.buildSpecWithNetworkAttachments(ctx, !workloadExists)
 	if err != nil {
 		return err
 	}
 
 	// Create or update the Kubernetes object:
-	if object == nil {
+	if !workloadExists {
 		objectLabels := map[string]string{
 			labels.ComputeInstanceUuid: t.computeInstance.GetId(),
 		}
@@ -329,15 +369,23 @@ func (t *task) update(ctx context.Context) error {
 			objectLabels[labels.InstanceTypeName] = instanceTypeName.GetName()
 		}
 		object = &osacv1alpha1.ComputeInstance{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels:       objectLabels,
-				Annotations: map[string]string{
-					annotations.Tenant: t.computeInstance.GetMetadata().GetTenant(),
-				},
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels:       objectLabels,
+			Annotations: map[string]string{
+				annotations.Tenant:  t.computeInstance.GetMetadata().GetTenant(),
+				annotations.Project: t.computeInstance.GetMetadata().GetProject(),
 			},
 			Spec: spec,
+		}
+		if t.diskHandoffRead != nil {
+			// Save the disk handoff only after spec preparation succeeds, and
+			// before creating the Kubernetes CI enables operator feedback.
+			if err = t.persistDiskHandoff(ctx); err != nil {
+				t.diskHandoffSaveFailed = true
+				return diskRegistrationRetry(err)
+			}
+			t.savedDiskHandoffStatus = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus)
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
@@ -392,30 +440,140 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create the user data Secret with owner reference to the CR (immutable, created once):
 	if err := t.ensureUserDataSecret(ctx, object); err != nil {
+		t.userDataSecretFailed = true
 		return err
+	}
+	if workloadExists {
+		if err := t.syncOwnedVolumeIDs(ctx); err != nil {
+			return controllers.RequeueAfter(err, time.Second)
+		}
 	}
 
 	return nil
 }
 
+// persistDiskHandoff saves conditions and initializes unset state using the final
+// registration read and its matching version. Conflicts return to the reconciler
+// loop so the next attempt starts from fresh state.
+func (t *task) persistDiskHandoff(ctx context.Context) error {
+	var desired *privatev1.ComputeInstanceCondition
+	for _, condition := range t.computeInstance.GetStatus().GetConditions() {
+		if condition.GetType() == privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED {
+			desired = condition
+			break
+		}
+	}
+	if desired == nil {
+		return errors.New("disk handoff condition is missing")
+	}
+	latest := t.diskHandoffRead
+	if !proto.Equal(latest.GetSpec(), t.computeInstance.GetSpec()) {
+		return status.Error(codes.Aborted, "ComputeInstance spec changed during disk handoff")
+	}
+	handoffStatus := privatev1.ComputeInstanceStatus_builder{
+		Conditions: t.computeInstance.GetStatus().GetConditions(),
+	}.Build()
+	paths := []string{"status.conditions"}
+	state := latest.GetStatus().GetState()
+	transitionTime := latest.GetStatus().GetStateTransitionTime()
+	if state == privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED {
+		state = privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING
+		transitionTime = t.computeInstance.GetStatus().GetStateTransitionTime()
+		handoffStatus.SetState(state)
+		handoffStatus.SetStateTransitionTime(transitionTime)
+		paths = append(paths, "status.state", "status.state_transition_time")
+	}
+	_, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+		Object: privatev1.ComputeInstance_builder{
+			Id:       t.computeInstance.GetId(),
+			Metadata: privatev1.Metadata_builder{Version: latest.GetMetadata().GetVersion()}.Build(),
+			Status:   handoffStatus,
+		}.Build(),
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+		Lock:       true,
+	}.Build())
+	if err == nil {
+		t.computeInstance.GetStatus().SetState(state)
+		t.computeInstance.GetStatus().SetStateTransitionTime(transitionTime)
+	}
+	return err
+}
+
+// persistUserDataSecretFailure applies the failure to freshly read status, so
+// conditions observed after the Kubernetes handoff are preserved. Conflicts
+// return to the reconciler loop for a fresh attempt.
+func (t *task) persistUserDataSecretFailure(ctx context.Context) (*privatev1.ComputeInstanceStatus, error) {
+	response, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
+		Id: t.computeInstance.GetId(),
+	}.Build())
+	if err != nil {
+		return nil, err
+	}
+	latest := response.GetObject()
+	if latest == nil {
+		return nil, errors.New("ComputeInstances Get returned no object while recording user data Secret failure")
+	}
+	failure := task{computeInstance: latest}
+	// Kubernetes errors can contain rejected values. Keep those details out
+	// of public status; the original error is returned to the caller.
+	failure.setReconciliationFailed(errors.New("failed to create user data Secret"))
+	paths := []string{"status.conditions", "status.state", "status.state_transition_time"}
+	if latest.GetStatus().GetHub() == "" {
+		// Record the workload's placement together with the failure, so a
+		// later reconciliation can find it even if the outer save fails.
+		latest.GetStatus().SetHub(t.hubId)
+		paths = append(paths, "status.hub")
+	}
+	_, err = t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+		Object: privatev1.ComputeInstance_builder{
+			Id: latest.GetId(),
+			Metadata: privatev1.Metadata_builder{
+				Version: latest.GetMetadata().GetVersion(),
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				Hub:                 latest.GetStatus().GetHub(),
+				Conditions:          latest.GetStatus().GetConditions(),
+				State:               latest.GetStatus().GetState(),
+				StateTransitionTime: latest.GetStatus().GetStateTransitionTime(),
+			}.Build(),
+		}.Build(),
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+		Lock:       true,
+	}.Build())
+	if err != nil {
+		return nil, err
+	}
+	return latest.GetStatus(), nil
+}
+
 func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
-	reconcileRegistration := workloadAbsent && t.computeInstance.GetSpec().GetBootDisk() != nil
-	if !reconcileRegistration && len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
+	var required map[string]bool
+	if workloadAbsent && t.computeInstance.GetSpec().HasBootDisk() {
+		var err error
+		required, err = t.diskRegistrationOwners(ctx)
+		if err != nil {
+			return false, diskRegistrationRetry(err)
+		}
+	} else if len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
+		// Only the disks Fulfillment actually registered need to be revisited.
+		// The live catalog can change after the workload is created.
+		required = diskRegistrationIntentKeys(t.computeInstance)
 		prepared, err := prepareDiskRegistrations(t.computeInstance)
 		if err != nil {
 			return false, err
 		}
-		complete, err := diskRegistrationsComplete(t.computeInstance, prepared)
+		complete, _, _, err := diskRegistrationProgress(t.computeInstance, selectDiskRegistrations(prepared, required))
 		if err != nil {
 			return false, err
 		}
-		reconcileRegistration = !complete
-	}
-	if !reconcileRegistration {
+		if complete {
+			return true, nil
+		}
+	} else {
 		return true, nil
 	}
-	registrationErr := ReconcileDiskRegistrations(
-		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId())
+	registrationErr := reconcileDiskRegistrations(
+		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId(), required)
 	latest, err := getComputeInstanceForDiskRegistration(ctx, t.r.computeInstancesClient, t.computeInstance.GetId())
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -426,13 +584,18 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
 	}
-	complete, reason, message, err := diskRegistrationProgress(latest)
+	prepared, err := prepareDiskRegistrations(latest)
+	if err != nil {
+		return false, diskRegistrationRetry(err)
+	}
+	complete, reason, message, err := diskRegistrationProgress(latest, selectDiskRegistrations(prepared, required))
 	if err != nil {
 		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending",
 			"Disk registration status is unavailable; retrying.")
 		return false, diskRegistrationRetry(err)
 	}
+	t.diskHandoffRead = latest
 	// The registration helper commits IDs and conditions independently. Copy
 	// only the latest conditions so the outer field mask cannot resend stale
 	// registration state or Volume IDs.
@@ -445,7 +608,6 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !complete {
 		return false, diskRegistrationRetry(nil)
 	}
-	t.registeredVolumes = latest.GetStatus().GetVolumes()
 	return true, nil
 }
 
@@ -971,16 +1133,23 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		if t.materializedSSHKey != "" {
 			spec.SSHKey = t.materializedSSHKey
 		} else {
-			publicKey, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, sshKeyRef)
+			publicKey, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, sshKeyRef,
+				t.computeInstance.GetMetadata().GetTenant())
 			if err != nil {
 				return err
 			}
 			spec.SSHKey = publicKey
 		}
 	}
-	if t.userDataSecretName != "" {
+	source := ciSpec.GetUserDataSource()
+	if ref := source.GetSecret(); ref != nil {
+		if ref.GetId() == "" {
+			return errors.New("user_data_source.secret must have an id")
+		}
+		spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: ref.GetId()}
+	} else if source.HasInline() {
 		spec.UserDataSecretRef = &corev1.LocalObjectReference{
-			Name: t.userDataSecretName,
+			Name: t.computeInstance.GetId() + userDataSecretSuffix,
 		}
 	}
 	diskImageRef := ciSpec.GetDiskImage()
@@ -994,8 +1163,9 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		diSpec := diResponse.GetObject().GetSpec()
 		spec.Image = osacv1alpha1.ImageSpec{
-			SourceType: mapSourceType(diSpec.GetSourceType()),
-			SourceRef:  diSpec.GetSourceRef(),
+			SourceType:   mapSourceType(diSpec.GetSourceType()),
+			SourceRef:    diSpec.GetSourceRef(),
+			SHA256Digest: diSpec.GetSha256Digest(),
 		}
 		spec.GuestOSFamily = mapGuestOSFamily(diSpec.GetGuestOsFamily())
 	}
@@ -1015,34 +1185,6 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		spec.AdditionalDisks = operatorDisks
 	}
-	if err := t.addDiskVolumeIDs(spec); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
-	volumeEntries := t.computeInstance.GetStatus().GetVolumes()
-	if t.registeredVolumes != nil {
-		volumeEntries = t.registeredVolumes
-	}
-	volumes, err := diskVolumesByKey(volumeEntries)
-	if err != nil {
-		return err
-	}
-	if len(volumes) == 0 {
-		return nil
-	}
-
-	diskVolumeIDs := make(map[string]string, len(volumes))
-	for key, volume := range volumes {
-		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
-		}
-		diskVolumeIDs[key] = volume.GetVolumeId()
-	}
-	spec.DiskVolumeIDs = diskVolumeIDs
 	return nil
 }
 
@@ -1050,77 +1192,31 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 // provided via the fulfillment API. The Secret is owned by the ComputeInstance CR so that
 // Kubernetes garbage collection handles cleanup automatically on deletion.
 func (t *task) ensureUserDataSecret(ctx context.Context, owner *osacv1alpha1.ComputeInstance) error {
-	if t.userDataSecretName == "" {
+	// Secret-backed user data is delivered to the provisioning job as a
+	// fulfillment Secret reference, so it is never fetched during reconciliation.
+	// Only inline data is materialized into a hub Secret.
+	source := t.computeInstance.GetSpec().GetUserDataSource()
+	if !source.HasInline() {
 		return nil
 	}
-
-	userData, err := t.resolveUserData(ctx)
-	if err != nil {
-		return err
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: t.hubNamespace,
-			Name:      t.userDataSecretName,
-			Labels: map[string]string{
-				labels.ComputeInstanceUuid: t.computeInstance.GetId(),
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: osacv1alpha1.GroupVersion.String(),
-					Kind:       "ComputeInstance",
-					Name:       owner.GetName(),
-					UID:        owner.GetUID(),
-				},
-			},
-		},
-		StringData: map[string]string{
-			userDataSecretKey: userData,
-		},
-	}
-
-	err = t.hubClient.Create(ctx, secret)
-	if apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	t.r.logger.DebugContext(
-		ctx,
-		"Created user data secret",
-		slog.String("namespace", secret.GetNamespace()),
-		slog.String("name", secret.GetName()),
-	)
-	return nil
-}
-
-func (t *task) resolveUserData(ctx context.Context) (string, error) {
-	ref := t.computeInstance.GetSpec().GetUserDataSource().GetSecret()
-	if ref == nil {
-		return t.computeInstance.GetSpec().GetUserDataSource().GetInline(), nil
-	}
-	if t.r.secretsClient == nil {
-		return "", errors.New("secrets client is required to resolve user_data_source.secret")
-	}
-	if ref.GetId() == "" {
-		return "", errors.New("user_data_source.secret must have an id")
-	}
-	response, err := t.r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch user_data_source.secret: %w", err)
-	}
-	value, ok := response.GetObject().GetData()[userDataSecretKey]
-	if !ok || len(value) == 0 {
-		return "", fmt.Errorf("secret %q is missing non-empty data[%q]", ref.GetId(), userDataSecretKey)
-	}
-	return string(value), nil
+	return controllers.EnsureUserDataSecret(ctx, controllers.UserDataSecretRequest{
+		Client:     t.hubClient,
+		Logger:     t.r.logger,
+		Namespace:  t.hubNamespace,
+		Name:       t.computeInstance.GetId() + userDataSecretSuffix,
+		LabelKey:   labels.ComputeInstanceUuid,
+		LabelValue: t.computeInstance.GetId(),
+		Owner:      owner,
+		Source:     source,
+	})
 }
 
 func mapSourceType(st privatev1.SourceType) osacv1alpha1.ImageSourceType {
 	switch st {
 	case privatev1.SourceType_SOURCE_TYPE_REGISTRY:
 		return osacv1alpha1.ImageSourceTypeRegistry
+	case privatev1.SourceType_SOURCE_TYPE_HTTP_URL:
+		return osacv1alpha1.ImageSourceTypeHTTPURL
 	default:
 		return osacv1alpha1.ImageSourceTypeRegistry
 	}

@@ -75,7 +75,7 @@ def run_tasks(
     variables = {
         "hosted_cluster_name": "order-a",
         "hosted_cluster_namespace": "osac",
-        "cluster_order_label": "osac.openshift.io/clusterorder",
+        "cluster_order_label": "osac.openshift.io/cluster-order",
         "hosted_cluster_enable_acm_registration": opt_in,
         "cluster_order": {"metadata": {"name": "order-a", "namespace": "osac", "annotations": {TENANT: tenant}}},
     }

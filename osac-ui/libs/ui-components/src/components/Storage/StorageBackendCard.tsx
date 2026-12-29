@@ -15,7 +15,6 @@ import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCar
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 
 import StorageBackendActionsMenu from './StorageBackendActionsMenu';
-import StorageBackendStatusLabel from './StorageBackendStatusLabel';
 import { storageBackendDetailsPath } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
@@ -34,7 +33,6 @@ const StorageBackendCard = ({ backend }: StorageBackendCardProps) => {
         <ResourceNameField resource={backend} detailsUrl={storageBackendDetailsPath(backend.id)} />
       }
       icon={<RhUiStorageDomainIcon />}
-      statusLabel={<StorageBackendStatusLabel state={backend.status?.state} />}
       actionMenu={<StorageBackendActionsMenu backend={backend} />}
     >
       <CardBody>

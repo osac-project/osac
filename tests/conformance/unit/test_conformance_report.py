@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -11,6 +12,9 @@ from tests.conformance.model import (
     Check,
     CheckResult,
     Classification,
+    CreationPath,
+    ObjectRecord,
+    ObjectState,
     ProfileResult,
     Report,
     Result,
@@ -75,6 +79,7 @@ def test_report_has_the_exact_top_level_keys(tmp_path: Path) -> None:
     assert list(data) == [
         "osacRelease",
         "suiteImageDigest",
+        "releaseCheckSkipped",
         "selectors",
         "profiles",
         "tests",
@@ -83,6 +88,7 @@ def test_report_has_the_exact_top_level_keys(tmp_path: Path) -> None:
         "complete",
         "result",
     ]
+    assert data["releaseCheckSkipped"] is False
     assert data["tests"][0]["id"] == "TC-1"
     assert data["checks"][0]["message"] == "1 blocking test passed"
     assert data["tests"][0]["durationSeconds"] == 1.5
@@ -158,11 +164,48 @@ def test_junit_failure_body_uses_the_test_log(tmp_path: Path) -> None:
     assert failure.text == "captured log body"
 
 
+def test_report_serializes_leftover_objects(tmp_path: Path) -> None:
+    leftover = ObjectRecord(
+        record_id="op-1",
+        creation_path=CreationPath.JOB,
+        object="create_subnet",
+        name="",
+        owner="TC-1",
+        state=ObjectState.FAILED,
+        api_id="api-1",
+    )
+    report = _report()
+    report = Report(**{**report.__dict__, "leftovers": (leftover,)})
+
+    data = yaml.safe_load(write_report(report, tmp_path, Redactor()).read_text())
+
+    assert data["leftovers"] == [
+        {
+            "recordId": "op-1",
+            "creationPath": "job",
+            "object": "create_subnet",
+            "name": "",
+            "owner": "TC-1",
+            "state": "failed",
+            "apiId": "api-1",
+        }
+    ]
+
+
 def test_report_redacts_check_messages_and_leftovers(tmp_path: Path) -> None:
     marker = "redaction-marker-z"
     report = _report()
     check = Check("extra", "extra", "rule", "remedy", CheckResult.FAIL, f"failed {marker}")
-    report = Report(**{**report.__dict__, "checks": (*report.checks, check), "leftovers": (f"kind/{marker}",)})
+    leftover = ObjectRecord(
+        record_id="op-1",
+        creation_path=CreationPath.API,
+        object="Tenant",
+        name=f"osac-conformance-{marker}",
+        owner="run-setup",
+        state=ObjectState.KEPT,
+        api_id=f"api-{marker}",
+    )
+    report = Report(**{**report.__dict__, "checks": (*report.checks, check), "leftovers": (leftover,)})
 
     path = write_report(report, tmp_path, Redactor(secrets=(marker,)))
 
@@ -205,3 +248,11 @@ def test_junit_redacts_a_secret_split_by_a_control_character(tmp_path: Path) -> 
     failure = ElementTree.parse(path).getroot().find("testcase/failure")
     assert failure is not None
     assert failure.text == "<redacted>"
+
+
+def test_report_records_a_skipped_release_check(tmp_path: Path) -> None:
+    report = replace(_report(), release_check_skipped=True)
+
+    data = yaml.safe_load(write_report(report, tmp_path, Redactor()).read_text())
+
+    assert data["releaseCheckSkipped"] is True

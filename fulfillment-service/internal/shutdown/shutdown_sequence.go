@@ -340,10 +340,7 @@ func (b *SequenceBuilder) Build() (result *Sequence, err error) {
 	}
 
 	// Set the default delay if needed:
-	delay := b.delay
-	if b.delay <= 0 {
-		delay = 0
-	}
+	delay := max(b.delay, 0)
 
 	// Set the default timeout if needed:
 	timeout := b.timeout
@@ -560,11 +557,9 @@ func (s *Sequence) runPriority(ctx context.Context, priority int) error {
 	// Run the actions:
 	var wg sync.WaitGroup
 	for _, action := range actions {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			s.runAction(ctx, action)
-		}()
+		})
 	}
 	done := make(chan struct{})
 	go func() {

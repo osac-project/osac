@@ -40,12 +40,11 @@ it belongs in the PRD. If no, it belongs in the design.
   [design_template.md](https://github.com/osac-project/enhancement-proposals/blob/main/guidelines/design_template.md),
   named in `AGENTS.md`. Its rules live in the section guidance that ships with
   the workflow.
-- A required section that does not apply gets one line, "N/A: {reason}". An
-  optional section is omitted.
+- A section that does not apply gets one line, "N/A: {reason}".
 - A feature dimension that does not apply is skipped silently, as
   `osac-dimensions.md` says, and adds no line
-- In that layout the detailed test plan is `testplan.md`, not a section of the
-  design
+- The detailed test plan is `testplan.md`, not a section of the design.
+  Open questions must be empty before the design merges
 
 ### Clarity
 - Technical terms should be defined upfront (see Networking EP's Terminology section)

@@ -4,7 +4,7 @@ import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_l
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   createStorageTier,
-  expectStorageBackendReady,
+  expectStorageBackendProvider,
   expectStorageBackendSelectable,
   expectStorageTierConfiguration,
   expectStorageTierListed,
@@ -34,8 +34,8 @@ test('creates a storage tier from Storage > Storage Tiers', async ({ page }) => 
     ),
   );
 
-  await testStep('storage-tier-create', 'Verify the LVMS backend is ready', () =>
-    expectStorageBackendReady(page, storageTierTestData.backend, 'lvms'),
+  await testStep('storage-tier-create', 'Verify the configured backend uses LVMS', () =>
+    expectStorageBackendProvider(page, storageTierTestData.backend, 'lvms'),
   );
 
   await testStep(

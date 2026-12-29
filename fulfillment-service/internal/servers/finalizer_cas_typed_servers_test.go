@@ -947,8 +947,42 @@ func publicFinalizerCases() []publicFinalizerCase {
 				server.Get, server.Update, (*publicv1.TenantsGetResponse).GetObject,
 			)
 		}},
+		{privatev1.Models_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewModelsServer().
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetWorkloadClustersServer(&eligibleModelsWorkloadClustersServer{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+			ops := newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.ModelsGetResponse).GetObject,
+			)
+			// Models reject a maskless update instead of replacing the whole object, so send the
+			// labels mask that matches the change made by withPublicLabel.
+			update := ops.update
+			ops.update = func(ctx context.Context, object proto.Message, mask *fieldmaskpb.FieldMask) error {
+				if mask == nil {
+					mask = &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}}
+				}
+				return update(ctx, object, mask)
+			}
+			return ops
+		}},
 		{privatev1.Volumes_ServiceDesc.ServiceName, newPublicVolumesOps},
 		{privatev1.Clusters_ServiceDesc.ServiceName, newPublicClustersOps},
+		{privatev1.Subscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewSubscriptionsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetTenantsServer(subscriptionTestTenantsServer{}).
+				SetModelsServer(subscriptionTestModelsServer{object: testSubscriptionModel()}).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			return newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.SubscriptionsGetResponse).GetObject,
+			)
+		}},
 		{privatev1.QuotaLimits_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewQuotaLimitsServer().
@@ -1125,6 +1159,16 @@ func publicFinalizerCases() []publicFinalizerCase {
 				server.Get, server.Update, (*publicv1.NotificationsGetResponse).GetObject,
 			)
 		}},
+		{privatev1.NotificationSubscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewNotificationSubscriptionsServer().
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetSecretsServer(&mockPrivateSecretsServer{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+			return newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.NotificationSubscriptionsGetResponse).GetObject,
+			)
+		}},
 		{privatev1.Secrets_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewSecretsServer().
@@ -1161,7 +1205,8 @@ func catalogItemFinalizerCases() []publicFinalizerCase {
 		{privatev1.ComputeInstanceCatalogItems_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewComputeInstanceCatalogItemsServer().
-				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 			return newPublicFinalizerOps(
 				server.Get, server.Update, (*publicv1.ComputeInstanceCatalogItemsGetResponse).GetObject,
@@ -1170,7 +1215,8 @@ func catalogItemFinalizerCases() []publicFinalizerCase {
 		{privatev1.ClusterCatalogItems_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewClusterCatalogItemsServer().
-				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 			return newPublicFinalizerOps(
 				server.Get, server.Update, (*publicv1.ClusterCatalogItemsGetResponse).GetObject,

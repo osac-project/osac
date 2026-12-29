@@ -1,29 +1,54 @@
+import type { SecurityGroup } from '@osac/types';
 import { SecurityGroupState } from '@osac/types';
 
+import { isSecurityGroupApplyingRules } from './securityGroupRuleUtils';
+import { useTranslation } from '../../hooks/useTranslation';
 import { ResourceStatusLabel, type StatusKind } from '../Resource/ResourceStatusLabel';
 
 interface SecurityGroupStatusLabelProps {
-  state?: SecurityGroupState;
+  securityGroup?: SecurityGroup;
 }
 
-const SECURITY_GROUP_STATUS_MAP: Record<SecurityGroupState, { status: StatusKind; text: string }> =
-  {
-    [SecurityGroupState.UNSPECIFIED]: { status: 'unspecified', text: 'Unknown' },
-    [SecurityGroupState.PENDING]: { status: 'progressing', text: 'Provisioning' },
-    [SecurityGroupState.READY]: { status: 'ready', text: 'Ready' },
-    [SecurityGroupState.FAILED]: { status: 'failed', text: 'Failed' },
-    [SecurityGroupState.DELETING]: { status: 'progressing', text: 'Deleting' },
-  };
+const SECURITY_GROUP_STATUS_MAP: Record<SecurityGroupState, StatusKind> = {
+  [SecurityGroupState.UNSPECIFIED]: 'unspecified',
+  [SecurityGroupState.PENDING]: 'progressing',
+  [SecurityGroupState.READY]: 'ready',
+  [SecurityGroupState.FAILED]: 'failed',
+  [SecurityGroupState.DELETING]: 'progressing',
+};
 
 const resolveSecurityGroupStatus = (
-  state?: SecurityGroupState,
-): { status: StatusKind; text: string } =>
-  state !== undefined && state in SECURITY_GROUP_STATUS_MAP
-    ? SECURITY_GROUP_STATUS_MAP[state]
-    : SECURITY_GROUP_STATUS_MAP[SecurityGroupState.UNSPECIFIED];
+  securityGroup: SecurityGroup | undefined,
+  t: ReturnType<typeof useTranslation>['t'],
+): { status: StatusKind; text: string } => {
+  if (securityGroup && isSecurityGroupApplyingRules(securityGroup)) {
+    return { status: 'progressing', text: t('Applying rules') };
+  }
 
-export const SecurityGroupStatusLabel = ({ state }: SecurityGroupStatusLabelProps) => {
-  const { status, text } = resolveSecurityGroupStatus(state);
+  const state = securityGroup?.status?.state;
+  const status =
+    state !== undefined && state in SECURITY_GROUP_STATUS_MAP
+      ? SECURITY_GROUP_STATUS_MAP[state]
+      : SECURITY_GROUP_STATUS_MAP[SecurityGroupState.UNSPECIFIED];
+
+  switch (state) {
+    case SecurityGroupState.PENDING:
+      return { status, text: t('Provisioning') };
+    case SecurityGroupState.READY:
+      return { status, text: t('Ready') };
+    case SecurityGroupState.FAILED:
+      return { status, text: t('Failed') };
+    case SecurityGroupState.DELETING:
+      return { status, text: t('Deleting') };
+    case SecurityGroupState.UNSPECIFIED:
+    default:
+      return { status, text: t('Unknown') };
+  }
+};
+
+export const SecurityGroupStatusLabel = ({ securityGroup }: SecurityGroupStatusLabelProps) => {
+  const { t } = useTranslation();
+  const { status, text } = resolveSecurityGroupStatus(securityGroup, t);
 
   return <ResourceStatusLabel status={status} text={text} />;
 };

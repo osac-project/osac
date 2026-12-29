@@ -20,7 +20,8 @@ For a tenant-owned pull Secret or an inherited provider pull Secret, see
 3. Wait for the cluster to become ready
 4. Access the cluster (kubeconfig, console, admin password)
 5. Scale nodes as needed
-6. Delete the cluster when done
+6. Upgrade the cluster to a newer whole-cluster target when needed
+7. Delete the cluster when done
 
 ## Browse Cluster Catalog Items
 
@@ -74,6 +75,9 @@ osac get clusterversions
 Cluster versions follow a lifecycle: **Active** (available for new clusters), **Deprecated**
 (a newer version should be preferred), and **Obsolete** (blocked for new clusters). The `version`
 and `image` fields are immutable after creation.
+
+To upgrade an existing cluster to a new target version, see
+[Upgrade a Cluster with Cluster-as-a-Service](../../docs/guides/caas-cluster-upgrade.md).
 
 ## Create a Cluster
 

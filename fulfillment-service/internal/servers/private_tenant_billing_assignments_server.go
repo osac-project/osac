@@ -90,6 +90,7 @@ type PrivateTenantBillingAssignmentsServer struct {
 	bindings    *dao.GenericDAO[*privatev1.TenantBillingAssignment]
 	accounts    *dao.GenericDAO[*privatev1.BillingAccount]
 	tenants     *dao.GenericDAO[*privatev1.Tenant]
+	attribution *TenantBillingAttribution
 	// assignProviderDeadline bounds all provider I/O in a request, before authoritative locks.
 	assignProviderDeadline time.Duration
 	// assignSem caps concurrent assigns in their provider-I/O window, see maxConcurrentAssigns.
@@ -152,11 +153,20 @@ func (b *PrivateTenantBillingAssignmentsServerBuilder) Build() (
 	if err != nil {
 		return nil, err
 	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(bindings).
+		SetAccounts(accounts).
+		SetTenants(tenants).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateTenantBillingAssignmentsServer{
 		logger:      b.logger,
 		provider:    b.provider,
 		validator:   validator,
 		assignments: assignments, bindings: bindings, accounts: accounts, tenants: tenants,
+		attribution:            attribution,
 		assignProviderDeadline: defaultAssignProviderDeadline,
 		assignSem:              make(chan struct{}, maxConcurrentAssigns),
 	}
@@ -184,6 +194,15 @@ func (s *PrivateTenantBillingAssignmentsServer) List(ctx context.Context,
 	if limit == 0 {
 		limit = 100
 	}
+	// status.reason is computed after the DAO reads rows, so a predicate on the stored JSON could never match.
+	// A filter that does not parse is left to listAssignments, which reports it as an invalid filter.
+	if fields, parseErr := filterReferencedFields(request.GetFilter()); parseErr == nil {
+		for field := range fields {
+			if fieldMatchesPrefix(field, "this.status.reason") {
+				return nil, status.Error(codes.InvalidArgument, "status.reason is computed and cannot be used in a filter")
+			}
+		}
+	}
 	page, err := s.listAssignments(ctx, request.GetFilter(), request.GetOffset(), limit)
 	if err != nil {
 		var invalid *dao.ErrValidation
@@ -194,13 +213,16 @@ func (s *PrivateTenantBillingAssignmentsServer) List(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to list tenant billing assignments", slog.Any("error", err))
 		return nil, status.Errorf(codes.Internal, "failed to list tenant billing assignments")
 	}
+	items := make([]*privatev1.TenantBillingAssignment, len(page.GetItems()))
+	for i, item := range page.GetItems() {
+		items[i] = withComputedTenantBillingAssignmentReason(item)
+	}
 	return privatev1.TenantBillingAssignmentsListResponse_builder{
-		Size: page.GetSize(), Total: page.GetTotal(), Items: page.GetItems(),
+		Size: page.GetSize(), Total: page.GetTotal(), Items: items,
 	}.Build(), nil
 }
 
-// Get returns one assignment interval. Only is_admin callers reach this method (authz.rego's explicit billing
-// allow-list; there is no tenant self-service path).
+// Get returns one assignment interval through the private billing API.
 func (s *PrivateTenantBillingAssignmentsServer) Get(ctx context.Context,
 	request *privatev1.TenantBillingAssignmentsGetRequest) (
 	response *privatev1.TenantBillingAssignmentsGetResponse, err error) {
@@ -226,7 +248,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Get(ctx context.Context,
 		return nil, status.Errorf(codes.Internal, "failed to get tenant billing assignment")
 	}
 	return privatev1.TenantBillingAssignmentsGetResponse_builder{
-		Object: stored,
+		Object: withComputedTenantBillingAssignmentReason(stored),
 	}.Build(), nil
 }
 
@@ -335,7 +357,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Create(ctx context.Context,
 	}
 
 	return privatev1.TenantBillingAssignmentsCreateResponse_builder{
-		Object: row,
+		Object: withComputedTenantBillingAssignmentReason(row),
 	}.Build(), nil
 }
 
@@ -417,7 +439,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assignmentSnapshot(
 		}
 		snapshot.previous = previous.GetObject()
 	}
-	active, err := s.activeTenantAssignments(ctx, in.TenantID)
+	active, err := s.attribution.ActiveAssignments(ctx, in.TenantID)
 	if err != nil {
 		return snapshot, err
 	}
@@ -501,7 +523,9 @@ func (s *PrivateTenantBillingAssignmentsServer) Update(ctx context.Context,
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	if emptyMask {
-		return privatev1.TenantBillingAssignmentsUpdateResponse_builder{Object: existing}.Build(), nil
+		return privatev1.TenantBillingAssignmentsUpdateResponse_builder{
+			Object: withComputedTenantBillingAssignmentReason(existing),
+		}.Build(), nil
 	}
 	merged, err = s.canonicalAssignment(ctx, merged)
 	if err != nil {
@@ -516,7 +540,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Update(ctx context.Context,
 	}
 
 	return privatev1.TenantBillingAssignmentsUpdateResponse_builder{
-		Object: row,
+		Object: withComputedTenantBillingAssignmentReason(row),
 	}.Build(), nil
 }
 
@@ -573,21 +597,17 @@ func (s *PrivateTenantBillingAssignmentsServer) Signal(ctx context.Context,
 	return &privatev1.TenantBillingAssignmentsSignalResponse{}, nil
 }
 
-// activeTenantAssignments reads the tenant's zero or one active assignment across all scopes.
-func (s *PrivateTenantBillingAssignmentsServer) activeTenantAssignments(ctx context.Context,
-	tenantID string,
-) ([]*privatev1.TenantBillingAssignment, error) {
-	page, err := s.bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
-		"this.metadata.tenant == %q && !has(this.status.effective_to_timestamp)", tenantID)).Do(ctx)
+func (s *PrivateTenantBillingAssignmentsServer) syncTenantExternalBillingID(ctx context.Context,
+	tenant *privatev1.Tenant) error {
+	assignment, account, err := s.attribution.ConnectedActiveAccount(ctx, tenant.GetId())
 	if err != nil {
-		return nil, err
+		return err
 	}
-	items := page.GetItems()
-	// The count and page are separate statements. Do not proceed on conflicting evidence.
-	if int(page.GetTotal()) != len(items) {
-		return nil, errAssignChanged
+	var externalBillingAccountID string
+	if assignment != nil && account != nil && assignmentAccountState(account) == billing.AccountActive {
+		externalBillingAccountID = account.GetStatus().GetExternalBillingAccountId()
 	}
-	return items, nil
+	return s.attribution.PersistExternalBillingID(ctx, tenant, externalBillingAccountID)
 }
 
 // rejectIfAccountAlreadyBound fails with ACCOUNT_ALREADY_BOUND when accountID already has an active assignment.
@@ -657,7 +677,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		return row, status.Error(codes.PermissionDenied, "tenant is outside the authorized billing assignment scope")
 	}
 	// Reserved platform tenants never have billing accounts or correlation IDs. Reject before
-	// generating a correlation ID, or performing any provider I/O, including Update/Signal of a legacy row.
+	// resolving a correlation value or performing provider I/O, including Update/Signal of a legacy row.
 	if in.TenantID == auth.SharedTenant || in.TenantID == auth.SystemTenant {
 		return row, status.Error(codes.InvalidArgument, "reserved tenants cannot have billing assignments")
 	}
@@ -716,7 +736,9 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 			}
 			var duplicate bool
 			if err := tx.QueryRow(dupCtx, `select exists (select 1 from billing_accounts
-				where data->'status'->>'external_billing_account_id' = $1 and id <> $2)`, value, excludeAccountID).
+				where data->'status'->>'external_billing_account_id' = $1 and id <> $2)
+				or exists (select 1 from tenants where data #>> '{spec,external_billing_id}' = $1 and id <> $3)`,
+				value, excludeAccountID, in.TenantID).
 				Scan(&duplicate); err != nil {
 				return false, err
 			}
@@ -746,8 +768,10 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		state = tbaStateConnected
 	case 0:
 		state = tbaStatePending
-		message = billing.ReasonProviderCorrelationWriteUnsupported +
-			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
+		message = billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"
+		if resolution.Value != "" {
+			message += " to the external_billing_account_id shown by BillingAccounts.List"
+		}
 	default:
 		return nil, &billing.CorrelationResolutionError{
 			Reason: billing.ReasonAccountAmbiguous,
@@ -770,6 +794,9 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 		return nil, err
 	}
 	defer tx.ReportError(&err)
+	if err = s.attribution.LockAttribution(txCtx); err != nil {
+		return nil, err
+	}
 	latest, err := s.assignmentSnapshot(txCtx, accountID, closeID, in, &snapshot)
 	if err != nil {
 		return row, err
@@ -789,7 +816,9 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 	if strings.TrimSpace(storedToken) != "" && storedToken != resolution.Value {
 		return nil, errAssignChanged
 	}
-	mergedAccount.GetStatus().SetExternalBillingAccountId(resolution.Value)
+	if resolution.Value != "" {
+		mergedAccount.GetStatus().SetExternalBillingAccountId(resolution.Value)
+	}
 	if !proto.Equal(mergedAccount, latest.account) {
 		if _, err = s.accounts.Update().SetObject(mergedAccount).Do(txCtx); err != nil {
 			return nil, err
@@ -800,13 +829,18 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 		updated.GetStatus().SetConnectionState(mapTenantBillingAssignmentConnectionState(state))
 		updated.GetStatus().SetMessage(message)
 		if proto.Equal(updated, latest.current) {
-			return latest.current, nil
+			row = latest.current
+		} else {
+			result, updateErr := s.assignments.Update().SetObject(updated).Do(txCtx)
+			if updateErr != nil {
+				return nil, updateErr
+			}
+			row = result.GetObject()
 		}
-		result, updateErr := s.assignments.Update().SetObject(updated).Do(txCtx)
-		if updateErr != nil {
-			return nil, updateErr
+		if err = s.syncTenantExternalBillingID(txCtx, latest.tenant); err != nil {
+			return nil, err
 		}
-		return result.GetObject(), nil
+		return row, nil
 	}
 	// The destination account is already locked, so its closed history cannot advance under us.
 	accountFloor, err := database.BillingAccountHistoryFloor(txCtx, accountID)
@@ -849,6 +883,9 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 	}.Build())
 	created, err := s.assignments.Create().SetObject(candidate).Do(txCtx)
 	if err != nil {
+		return nil, err
+	}
+	if err = s.syncTenantExternalBillingID(txCtx, latest.tenant); err != nil {
 		return nil, err
 	}
 	return created.GetObject(), nil
@@ -1027,6 +1064,26 @@ func mapTenantBillingAssignmentConnectionState(state string) privatev1.TenantBil
 	}
 }
 
+func withComputedTenantBillingAssignmentReason(
+	assignment *privatev1.TenantBillingAssignment,
+) *privatev1.TenantBillingAssignment {
+	if assignment == nil {
+		return nil
+	}
+	result := proto.Clone(assignment).(*privatev1.TenantBillingAssignment)
+	assignmentStatus := result.GetStatus()
+	if assignmentStatus == nil {
+		return result
+	}
+	reason := privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
+	if assignmentStatus.GetConnectionState() == privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING &&
+		assignmentStatus.GetEffectiveToTimestamp() == nil {
+		reason = privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION
+	}
+	assignmentStatus.SetReason(reason)
+	return result
+}
+
 // failedPreconditionWithReason builds a FAILED_PRECONDITION status carrying reason in its ErrorInfo detail.
 func failedPreconditionWithReason(reason, format string, args ...any) error {
 	return billingFailure(codes.FailedPrecondition, fmt.Sprintf(format, args...), reason)
@@ -1068,6 +1125,10 @@ func (s *PrivateTenantBillingAssignmentsServer) mapTenantBillingAssignmentError(
 	}
 	if errors.Is(err, errAssignBusy) {
 		return status.Error(codes.ResourceExhausted, errAssignBusy.Error())
+	}
+	var validationErr *protovalidate.ValidationError
+	if errors.As(err, &validationErr) {
+		return status.Error(codes.InvalidArgument, validationErr.Error())
 	}
 	var resErr *billing.CorrelationResolutionError
 	if errors.As(err, &resErr) {

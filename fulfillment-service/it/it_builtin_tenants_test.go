@@ -17,6 +17,7 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 
@@ -24,7 +25,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Builtin tenants", func() {
+var _ = Describe("Builtin tenants", Label("area:core"), func() {
 	var client privatev1.TenantsClient
 
 	BeforeEach(func() {

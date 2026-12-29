@@ -30,8 +30,7 @@ func main() {
 	// Execute the main command:
 	err := run(ctx)
 	if err != nil {
-		var exitErr exit.Error
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[exit.Error](err); ok {
 			os.Exit(exitErr.Code())
 		} else {
 			fmt.Fprintf(os.Stderr, "Error: %s\n", err)

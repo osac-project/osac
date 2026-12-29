@@ -113,7 +113,7 @@ type generalSettings struct {
 type secretSettings struct {
 	AccessToken  string    `json:"access_token,omitempty"`
 	RefreshToken string    `json:"refresh_token,omitempty"`
-	TokenExpiry  time.Time `json:"token_expiry,omitempty"`
+	TokenExpiry  time.Time `json:"token_expiry"`
 	ClientId     string    `json:"client_id,omitempty"`
 	ClientSecret string    `json:"client_secret,omitempty"`
 	User         string    `json:"user,omitempty"`

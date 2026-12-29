@@ -83,12 +83,15 @@ def _create_owned_secret(
     field: str,
     path: Path,
     captured: list[str] | None = None,
+    project: str | None = None,
 ) -> str:
     __tracebackhide__ = True
     already_uncertain = name in uncertain
     uncertain.add(name)
     try:
         args = ("create", "secret", "--name", name, "--type", secret_type, "--from-file", f"{field}={path}")
+        if project is not None:
+            args = ("--project", project, *args)
         if captured is None:
             output = cli._run(*args)
         else:
@@ -491,6 +494,176 @@ def _delete_owned_membership(private_grpc: GRPCClient, membership_id: str) -> No
         resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
         resource_id=membership_id,
     )
+
+
+class _OwnedProjectLifecycle:
+    """Run-owned tenant projects and project memberships with safe cleanup.
+
+    The SSH-key authorization cases and the Windows user-data Secret isolation
+    cases both create tenant projects, grant the tenant1 user a membership and
+    must afterwards delete exactly what they created, including when a create
+    fails without a definite rejection and its outcome is uncertain. The
+    creation methods record ids and uncertain-create candidates; the cleanup
+    methods recover uncertain creates, delete what was created and append
+    failures to a caller-owned error list, so every caller keeps its own
+    preserve-on-error grouping and ordering.
+    """
+
+    def __init__(self, admin_grpc: GRPCClient, private_grpc: GRPCClient, owner: str) -> None:
+        self._admin_grpc = admin_grpc
+        self._private_grpc = private_grpc
+        self._owner = owner
+        self._project_ids: list[str] = []
+        self._projects_uncertain: str | None = None
+        self._memberships: dict[str, str] = {}
+        self._membership_order: list[str] = []
+        self._membership_uncertain: tuple[str, str] | None = None
+
+    def create_project(self, name: str) -> str:
+        """Create a project labeled with this run's owner, or raise."""
+        self._projects_uncertain = name
+        try:
+            response = self._admin_grpc.call(
+                service=f"{PUBLIC_API}.Projects/Create",
+                data={"object": {"metadata": {"name": name, "labels": {"e2e-owner": self._owner}}}},
+            )
+        except subprocess.CalledProcessError as exc:
+            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
+                self._projects_uncertain = None
+            raise
+        project_id = str(response["object"]["id"])
+        self._project_ids.append(project_id)
+        self._projects_uncertain = None
+        return project_id
+
+    def create_membership(
+        self, *, name: str, project: str, role: str = "PROJECT_MEMBERSHIP_ROLE_MANAGER", user: str = "tenant1-user"
+    ) -> str:
+        """Grant *user* the role in *project* and wait for the READY state."""
+        self._membership_uncertain = (name, project)
+        try:
+            response = self._private_grpc.call(
+                service=f"{PRIVATE_API}.ProjectMemberships/Create",
+                data={
+                    "object": {
+                        "metadata": {
+                            "name": name,
+                            "tenant": "tenant1",
+                            "project": project,
+                            "labels": {"e2e-owner": self._owner},
+                        },
+                        "spec": {"role": role, "users": [{"name": user}]},
+                    }
+                },
+            )
+        except subprocess.CalledProcessError as exc:
+            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
+                self._membership_uncertain = None
+            raise
+        membership_id = str(response["object"]["id"])
+        self._memberships[project] = membership_id
+        self._membership_order.append(project)
+        self._membership_uncertain = None
+        poll_until(
+            fn=lambda: (
+                self._private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})[
+                    "object"
+                ]
+                .get("status", {})
+                .get("state", "")
+            ),
+            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
+            retries=60,
+            delay=2,
+            description=f"Project membership {name} ready",
+            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
+            resource_id=membership_id,
+        )
+        return membership_id
+
+    def membership_id(self, project: str) -> str:
+        """The tracked membership id for *project*."""
+        return self._memberships[project]
+
+    def forget_membership(self, project: str) -> None:
+        """Stop tracking a membership the caller already deleted."""
+        self._memberships.pop(project, None)
+        if project in self._membership_order:
+            self._membership_order.remove(project)
+
+    def recover_uncertain_membership(self, errors: list[Exception]) -> None:
+        """Recover an ambiguous membership create so cleanup can delete it."""
+        if self._membership_uncertain is None:
+            return
+        name, project = self._membership_uncertain
+        self._membership_uncertain = None
+        try:
+            membership_id = _recover_owned_membership(self._private_grpc, name, project, self._owner)
+        except Exception as exc:
+            errors.append(exc)
+            return
+        self._memberships[project] = membership_id
+        self._membership_order.append(project)
+
+    def delete_memberships(self, errors: list[Exception]) -> None:
+        """Delete the tracked memberships, newest first."""
+        for project in reversed(self._membership_order):
+            membership_id = self._memberships.pop(project)
+            try:
+                _delete_owned_membership(self._private_grpc, membership_id)
+            except Exception as exc:
+                errors.append(exc)
+        self._membership_order.clear()
+
+    def recover_uncertain_projects(self, errors: list[Exception]) -> None:
+        """Recover an ambiguous project create so cleanup can delete it."""
+        if self._projects_uncertain is None:
+            return
+        name = self._projects_uncertain
+        self._projects_uncertain = None
+        try:
+            self._project_ids.extend(
+                poll_until(
+                    fn=lambda: _owned_project_ids_named(self._admin_grpc, name, self._owner),
+                    until=bool,
+                    retries=30,
+                    delay=2,
+                    description=f"Recover project {name}",
+                    resource_kind=WaitResourceKind.PROJECT,
+                    resource_id=name,
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    def delete_projects(self, errors: list[Exception]) -> None:
+        """Delete the tracked projects, newest first."""
+        for project_id in reversed(self._project_ids):
+            try:
+                project_name = self._admin_grpc.get_project(project_id=project_id)["object"]["metadata"]["name"]
+                self._admin_grpc.delete_project(project_id=project_id)
+                poll_until(
+                    fn=lambda project_id=project_id, project_name=project_name: (
+                        project_id not in _project_ids_named(self._admin_grpc, project_name)
+                    ),
+                    until=bool,
+                    retries=30,
+                    delay=2,
+                    description=f"Project {project_name} removal",
+                    resource_kind=WaitResourceKind.PROJECT,
+                    resource_id=project_id,
+                )
+            except Exception as exc:
+                errors.append(exc)
+        self._project_ids.clear()
+
+
+def _refreshed_tenant1_client(jwt_cli_user: OsacCLI, jwt_grpc_tenant1: GRPCClient) -> GRPCClient:
+    """Relogin the CLI user and rebuild the tenant1 gRPC client it refreshes."""
+    jwt_cli_user.relogin()
+    if jwt_grpc_tenant1._token_factory is None:
+        raise AssertionError("A refreshable tenant1 token is required")
+    return GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
 
 
 def _shared_secrets(private_grpc: GRPCClient, name: str) -> list[dict[str, Any]]:

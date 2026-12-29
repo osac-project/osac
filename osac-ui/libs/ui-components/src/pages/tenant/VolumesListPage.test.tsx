@@ -172,7 +172,7 @@ describe('VolumesListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 
@@ -212,18 +212,19 @@ describe('VolumesListPage', () => {
   });
 
   describe('filters', () => {
-    it('sends a CEL filter when filtering volumes by state', async () => {
+    it.each([
+      ['Failed', VolumeState.FAILED],
+      ['Pending', VolumeState.PENDING],
+    ])('sends a CEL filter when filtering volumes by %s', async (label, state) => {
       const { user } = renderPage();
 
       await screen.findByRole('link', { name: 'web-vol' });
 
-      await user.click(screen.getByRole('button', { name: 'All states' }));
-      await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
-
-      const expected = buildVolumeListFilter(undefined, [VolumeState.FAILED], '');
+      await user.click(screen.getByRole('button', { name: 'State' }));
+      await user.click(screen.getByRole('checkbox', { name: label }));
 
       await waitFor(() => {
-        expect(getVolumeListFilter()).toBe(expected);
+        expect(getVolumeListFilter()).toBe(`this.status.state in [${state}]`);
       });
     });
 
@@ -246,7 +247,7 @@ describe('VolumesListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search volumes' })).toHaveValue('db-vol');
-        expect(screen.getByRole('button', { name: 'Creating' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const expected = buildVolumeListFilter(undefined, [VolumeState.CREATING], 'db-vol');
@@ -257,11 +258,23 @@ describe('VolumesListPage', () => {
     });
 
     it('clears search and state filters together', async () => {
+      mockListResource([], 1);
+
       const { user } = renderPage(['/?search=no-such&state=available']);
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search volumes' })).toHaveValue('no-such');
-        expect(screen.getByRole('button', { name: 'Available' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
+      });
+
+      const expectedBeforeClear = buildVolumeListFilter(
+        undefined,
+        [VolumeState.AVAILABLE],
+        'no-such',
+      );
+
+      await waitFor(() => {
+        expect(getVolumeListFilter()).toBe(expectedBeforeClear);
       });
 
       const clearFiltersButtons = await screen.findAllByRole('button', {
@@ -276,7 +289,7 @@ describe('VolumesListPage', () => {
         expect(getVolumeListFilter()).toBeUndefined();
       });
 
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 });

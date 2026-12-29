@@ -43,7 +43,7 @@ func Find(ctx context.Context, client publicv1.ClusterVersionsClient,
 		ref,
 	)
 	response, err := client.List(ctx, publicv1.ClusterVersionsListRequest_builder{
-		Filter: proto.String(filter),
+		Filter: new(filter),
 		Limit:  proto.Int32(2),
 	}.Build())
 	if err != nil {

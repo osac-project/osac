@@ -8,41 +8,46 @@ import { useTranslation } from '../../hooks/useTranslation';
 
 interface TenantExternalBillingIdProps {
   tenant: Tenant;
+  display?: 'all' | 'value' | 'action';
 }
 
-const TenantExternalBillingId = ({ tenant }: TenantExternalBillingIdProps) => {
+const TenantExternalBillingId = ({ tenant, display = 'all' }: TenantExternalBillingIdProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const externalBillingId = tenant.spec?.externalBillingId;
   const tenantName = tenant.metadata?.name ?? tenant.id;
   const openBillingStep = () => navigate(tenantBillingStepPath(tenant.id));
+  const action = (
+    <Button
+      variant="link"
+      isInline
+      onClick={openBillingStep}
+      aria-label={
+        externalBillingId
+          ? t('Edit external billing ID for {{name}}', { name: tenantName })
+          : t('Add external billing ID for {{name}}', { name: tenantName })
+      }
+    >
+      {externalBillingId ? t('Edit') : t('Add external billing ID')}
+    </Button>
+  );
+
+  if (display === 'action') {
+    return action;
+  }
 
   if (!externalBillingId) {
-    return (
-      <Button
-        variant="link"
-        isInline
-        onClick={openBillingStep}
-        aria-label={t('Add external billing ID for {{name}}', { name: tenantName })}
-      >
-        {t('Add external billing ID')}
-      </Button>
-    );
+    return display === 'value' ? null : action;
+  }
+
+  if (display === 'value') {
+    return externalBillingId;
   }
 
   return (
     <Stack>
       <StackItem>{externalBillingId}</StackItem>
-      <StackItem>
-        <Button
-          variant="link"
-          isInline
-          onClick={openBillingStep}
-          aria-label={t('Edit external billing ID for {{name}}', { name: tenantName })}
-        >
-          {t('Edit')}
-        </Button>
-      </StackItem>
+      <StackItem>{action}</StackItem>
     </Stack>
   );
 };

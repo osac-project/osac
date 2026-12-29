@@ -5,6 +5,7 @@ package baremetalworker
 
 import (
 	"context"
+	"math"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -37,6 +39,95 @@ func (f *teardownReadClient) DeleteBareMetalInstance(context.Context, string) er
 	return nil
 }
 
+var _ = DescribeTable("deletes owned workers despite invalid desired requests",
+	func(requests []v1alpha1.NodeRequest, desired int32) {
+		ctx := context.Background()
+		r, base, co := workerReadHarness()
+		provider := &teardownReadClient{workerReadClient: base}
+		r.fulfillment = provider
+		worker := co.Status.Workers[0]
+		provider.returned = ownedBMIFixture(co, worker.Instance.Name, worker.Instance.ID)
+		co.Spec.NodeRequests = requests
+		Expect(r.Update(ctx, co)).To(Succeed())
+		Expect(r.Delete(ctx, co)).To(Succeed())
+		key := client.ObjectKeyFromObject(co)
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(ValidateNodeSets(co)).To(HaveOccurred())
+
+		_, err := r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(co.Status.Workers).To(HaveLen(1))
+		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseUnbinding))
+		Expect(co.Status.Workers[0].Instance).To(Equal(worker.Instance))
+		assertWorkerCounts(co, desired, 0, 0)
+		Expect(provider.deletes).To(BeZero())
+
+		_, err = r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.apiReader.Get(ctx, key, co)).To(Succeed())
+		Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseDeleting))
+		Expect(co.Status.Workers[0].Instance).To(Equal(worker.Instance))
+		Expect(provider.deletes).To(Equal(1))
+
+		provider.returned = nil
+		base.getErr = status.Error(codes.NotFound, "deleted")
+		_, err = r.handleClusterDeletion(ctx, co)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(r.apiReader.Get(ctx, key, co))).To(BeTrue())
+		Expect(provider.deletes).To(Equal(1))
+	},
+	Entry("duplicate NodeSet", []v1alpha1.NodeRequest{nodeRequest("standard", 1), nodeRequest("standard", 1)}, int32(2)),
+	Entry("saved worker kind differs", []v1alpha1.NodeRequest{computeNodeRequest("standard", 1)}, int32(1)),
+	Entry("overflowing VM capacity", []v1alpha1.NodeRequest{computeNodeRequest("a", math.MaxInt32), computeNodeRequest("b", 1)}, int32(math.MaxInt32)),
+)
+
+var _ = It("reconciles deletion of a VM worker order with overflowing capacity", func(ctx SpecContext) {
+	r, fc, co, _ := computeStageHarness()
+	co.Finalizers = []string{bmWorkerFinalizer}
+	co.Spec.NodeRequests[0].NumberOfNodes = math.MaxInt32
+	co.Spec.NodeRequests = append(co.Spec.NodeRequests, computeNodeRequest("batch", 1))
+	Expect(r.Update(ctx, co)).To(Succeed())
+
+	worker := &co.Status.Workers[0]
+	worker.Instance.ID = "compute-1"
+	worker.CreateState = v1alpha1.WorkerCreateStateAttempted
+	instance := ownedComputeFixture(co, worker.Instance.Name, worker.Instance.ID)
+	fc.instances = []*privatev1.ComputeInstance{instance}
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+	Expect(r.Delete(ctx, co)).To(Succeed())
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)}
+
+	_, err := r.Reconcile(ctx, req)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(r.Get(ctx, req.NamespacedName, co)).To(Succeed())
+	Expect(co.Status.Workers).To(HaveLen(1))
+	Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseUnbinding))
+	assertWorkerCounts(co, math.MaxInt32, 0, 0)
+	Expect(fc.deletes).To(BeZero())
+
+	_, err = r.Reconcile(ctx, req)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(r.Get(ctx, req.NamespacedName, co)).To(Succeed())
+	Expect(co.Status.Workers).To(HaveLen(1))
+	Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseDeleting))
+	Expect(co.Status.Workers[0].Instance.ID).To(Equal(instance.GetId()))
+	Expect(fc.deletes).To(Equal(1))
+	Expect((computeInstance{instance}).IsDeleting()).To(BeTrue())
+
+	_, err = r.Reconcile(ctx, req)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(r.Get(ctx, req.NamespacedName, co)).To(Succeed())
+	Expect(co.Finalizers).To(ContainElement(bmWorkerFinalizer))
+	Expect(fc.deletes).To(Equal(1))
+
+	fc.instances = nil
+	_, err = r.Reconcile(ctx, req)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(apierrors.IsNotFound(r.Get(ctx, req.NamespacedName, co))).To(BeTrue())
+	Expect(fc.deletes).To(Equal(1))
+})
+
 var _ = Describe("teardown uses one fresh owned read without inventing absence", func() {
 	for _, state := range []string{"present", "absent", "error", "foreign", "wrong-id"} {
 		It(state, func() {
@@ -45,7 +136,7 @@ var _ = Describe("teardown uses one fresh owned read without inventing absence",
 			r.fulfillment = provider
 			w := co.Status.Workers[0]
 			w.Phase = workerPhaseDeleting
-			provider.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+			provider.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 			switch state {
 			case "absent":
 				provider.returned = nil
@@ -58,7 +149,7 @@ var _ = Describe("teardown uses one fresh owned read without inventing absence",
 			case "wrong-id":
 				provider.returned.SetId("different-id")
 			}
-			observed := indexWorkerBMIs(nil)
+			observed := indexWorkerBMIs(r, co, nil)
 			observed.agents = &unstructured.UnstructuredList{}
 			kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
 			wantDeletes := 0
@@ -99,7 +190,7 @@ var _ = It("retains the finalizer when another writer appends a worker", func() 
 		Expect(kube.Status().Update(context.Background(), latest)).To(Succeed())
 	}}
 	r.Client = c
-	o := indexWorkerBMIs(nil)
+	o := indexWorkerBMIs(r, co, nil)
 	o.agents = &unstructured.UnstructuredList{}
 	res, err := r.handleClusterDeletion(context.Background(), co)
 	Expect(apierrors.IsConflict(err)).To(BeTrue(), "result=%+v err=%v, want one-shot conflict", res, err)
@@ -119,10 +210,10 @@ var _ = It("retains a failed worker slot during scale-down", func() {
 	r.fulfillment = fc
 	w := co.Status.Workers[0]
 	w.Phase = workerPhaseFailed
-	fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+	fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 	kept := r.handleScaleDown(context.Background(), co, nil, []v1alpha1.WorkerStatus{w})
 	Expect(kept).To(HaveLen(1), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
-	Expect(kept[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
+	Expect(kept[0].Instance).To(Equal(w.Instance), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 	Expect(kept[0].Phase).To(Equal(workerPhaseUnbinding), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 	Expect(fc.deletes).To(Equal(0), "retirement must precede external cleanup: workers=%+v deletes=%d", kept, fc.deletes)
 })
@@ -141,20 +232,20 @@ var _ = Describe("Worker retention when cleanup evidence is unknown", func() {
 			case "denied":
 				base.getErr = status.Error(codes.PermissionDenied, "denied")
 			case "foreign-tenant", "foreign-owner":
-				fc.returned = ownedBMIFixture(co, w.BareMetalInstance.Name, w.BareMetalInstance.ID)
+				fc.returned = ownedBMIFixture(co, w.Instance.Name, w.Instance.ID)
 				if scenario == "foreign-tenant" {
 					fc.returned.GetMetadata().SetTenant("foreign")
 				} else {
 					fc.returned.GetMetadata().SetAnnotations(map[string]string{ownerReferenceAnnotation: "ClusterOrder/foreign"})
 				}
 			case "idless":
-				w.BareMetalInstance.ID = ""
+				w.Instance.ID = ""
 			}
-			o := indexWorkerBMIs(nil)
+			o := indexWorkerBMIs(r, co, nil)
 			o.agents = &unstructured.UnstructuredList{}
 			kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{w})
 			Expect(kept).To(HaveLen(1), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
-			Expect(kept[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
+			Expect(kept[0].Instance).To(Equal(w.Instance), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
 			Expect(fc.deletes).To(Equal(0), "unknown released: workers=%+v deletes=%d", kept, fc.deletes)
 		})
 	}

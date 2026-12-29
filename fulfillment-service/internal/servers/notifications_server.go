@@ -180,7 +180,7 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 			return "", grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
 		}
 	}
-	subject, ok := auth.SubjectPresent(ctx)
+	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {
 		return userFilter, nil
 	}
@@ -286,8 +286,8 @@ func (s *NotificationsServer) validatePublicCreate(ctx context.Context, object *
 	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.scope' is required for announcements")
 	}
-	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM && auth.IsTenantAdmin(ctx) {
-		return grpcstatus.Error(grpccodes.PermissionDenied, "tenant admins cannot create platform announcements")
+	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM && auth.SubjectFromContext(ctx).Tenants.Finite() {
+		return grpcstatus.Error(grpccodes.PermissionDenied, "only platform administrators can create platform announcements")
 	}
 	return nil
 }
@@ -409,7 +409,7 @@ func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 	notification *privatev1.Notification) error {
 	spec := notification.GetSpec()
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
-		if !s.canManageAnnouncement(ctx, spec.GetScope()) {
+		if !s.canManageAnnouncement(ctx, spec.GetScope(), notification.GetMetadata().GetTenant()) {
 			return grpcstatus.Error(grpccodes.PermissionDenied, "announcement delete is not allowed")
 		}
 	}
@@ -418,13 +418,13 @@ func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 
 // canManageAnnouncement reports whether the caller may delete an announcement of the given scope.
 func (s *NotificationsServer) canManageAnnouncement(ctx context.Context,
-	scope privatev1.NotificationScope) bool {
+	scope privatev1.NotificationScope, tenant string) bool {
 	subject := auth.SubjectFromContext(ctx)
 	isPlatformAdmin := !subject.Tenants.Finite()
 	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
 		return isPlatformAdmin
 	}
-	return isPlatformAdmin || auth.IsTenantAdmin(ctx)
+	return isPlatformAdmin || auth.IsTenantAdmin(ctx, tenant)
 }
 
 // isRecipientVisible reports whether the caller may see this inbox row or announcement.
@@ -435,7 +435,7 @@ func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
 		return true
 	}
-	subject, ok := auth.SubjectPresent(ctx)
+	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {
 		return false
 	}

@@ -41,7 +41,7 @@ type reservationStatusWriter struct {
 
 func (w *reservationStatusWriter) Patch(ctx context.Context, obj client.Object, p client.Patch, opts ...client.SubResourcePatchOption) error {
 	co, ok := obj.(*v1alpha1.ClusterOrder)
-	if !ok || len(co.Status.Workers) == 0 || co.Status.Workers[0].BMICreateState != v1alpha1.WorkerBMICreateStateAttempted {
+	if !ok || len(co.Status.Workers) == 0 || co.Status.Workers[0].CreateState != v1alpha1.WorkerCreateStateAttempted {
 		return w.SubResourceWriter.Patch(ctx, obj, p, opts...)
 	}
 	if w.c.before != nil {
@@ -51,7 +51,7 @@ func (w *reservationStatusWriter) Patch(ctx context.Context, obj client.Object, 
 	}
 	if w.c.stripState {
 		// Model an apiserver using a schema that prunes the new status field.
-		co.Status.Workers[0].BMICreateState = ""
+		co.Status.Workers[0].CreateState = ""
 	}
 	if err := w.SubResourceWriter.Patch(ctx, obj, p, opts...); err != nil {
 		return err
@@ -142,7 +142,7 @@ var _ = It("retains the reservation when Create intent wins the cancellation rac
 		latest := &v1alpha1.ClusterOrder{}
 		key := client.ObjectKeyFromObject(co)
 		Expect(kube.Get(ctx, key, latest)).To(Succeed())
-		Expect(latest.Status.Workers[0].BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted), "attempt not durable before Create")
+		Expect(latest.Status.Workers[0].CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "attempt not durable before Create")
 		Expect(kube.Delete(ctx, latest)).To(Succeed())
 		for range 2 {
 			Expect(kube.Get(ctx, key, latest)).To(Succeed())
@@ -163,15 +163,15 @@ var _ = It("retains the reservation when Create intent wins the cancellation rac
 	gone, err := cleanup.cleanupWorker(ctx, co, &w)
 	Expect(err).NotTo(HaveOccurred(), "lost identity not recovered: worker=%+v gone=%v err=%v", w, gone, err)
 	Expect(gone).To(BeFalse(), "lost identity not recovered: worker=%+v gone=%v err=%v", w, gone, err)
-	Expect(w.BareMetalInstance.ID).To(Equal(fc.bmis[0].GetId()), "lost identity not recovered: worker=%+v gone=%v err=%v", w, gone, err)
+	Expect(w.Instance.ID).To(Equal(fc.bmis[0].GetId()), "lost identity not recovered: worker=%+v gone=%v err=%v", w, gone, err)
 })
 
 var _ = Describe("Conservative cleanup of ID-less workers", func() {
-	for _, state := range []string{"", v1alpha1.WorkerBMICreateStateAttempted, "unknown"} {
-		It("state="+state, func() {
+	for _, state := range []v1alpha1.WorkerCreateState{"", v1alpha1.WorkerCreateStateAttempted, "unknown"} {
+		It("state="+string(state), func() {
 			r, fc, co := workerReadHarness()
-			co.Status.Workers[0].BareMetalInstance.ID = ""
-			co.Status.Workers[0].BMICreateState = state
+			co.Status.Workers[0].Instance.ID = ""
+			co.Status.Workers[0].CreateState = state
 			co.Status.Workers[0].Phase = workerPhaseUnbinding
 			Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 			w := co.Status.Workers[0]
@@ -179,7 +179,7 @@ var _ = Describe("Conservative cleanup of ID-less workers", func() {
 				gone, err := r.cleanupWorker(context.Background(), co, &w)
 				Expect(err).To(HaveOccurred(), "empty List released unknown outcome: gone=%v err=%v worker=%+v", gone, err, w)
 				Expect(gone).To(BeFalse(), "empty List released unknown outcome: gone=%v err=%v worker=%+v", gone, err, w)
-				Expect(w.BareMetalInstance.ID).To(Equal(""), "empty List released unknown outcome: gone=%v err=%v worker=%+v", gone, err, w)
+				Expect(w.Instance.ID).To(Equal(""), "empty List released unknown outcome: gone=%v err=%v worker=%+v", gone, err, w)
 			}
 			Expect(fc.lists).To(Equal(2), "lists=%d creates=%v", fc.lists, fc.names)
 			Expect(fc.names).To(BeEmpty(), "lists=%d creates=%v", fc.lists, fc.names)
@@ -194,7 +194,7 @@ func (f *lostReservationCreateClient) CreateBareMetalInstance(ctx context.Contex
 	if err := f.kube.Get(ctx, f.order, co); err != nil {
 		return nil, err
 	}
-	if co.Status.Workers[0].BMICreateState != v1alpha1.WorkerBMICreateStateAttempted {
+	if co.Status.Workers[0].CreateState != v1alpha1.WorkerCreateStateAttempted {
 		return nil, errors.New("Create without durable authorization")
 	}
 	if _, err := f.nodeSetClient.CreateBareMetalInstance(ctx, bmi); err != nil {
@@ -213,8 +213,8 @@ var _ = It("retains and recovers identity after a lost Create acknowledgement", 
 	}
 	Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
 	w := co.Status.Workers[0]
-	Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateAttempted), "missing durable unknown outcome: %+v", w)
-	Expect(w.BareMetalInstance.ID).To(Equal(""), "missing durable unknown outcome: %+v", w)
+	Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateAttempted), "missing durable unknown outcome: %+v", w)
+	Expect(w.Instance.ID).To(Equal(""), "missing durable unknown outcome: %+v", w)
 	// Restart after a lost response; delayed visibility cannot authorize release.
 	for range 2 {
 		gone, err := r.cleanupWorker(ctx, co, &w)
@@ -225,7 +225,7 @@ var _ = It("retains and recovers identity after a lost Create acknowledgement", 
 	gone, err := r.cleanupWorker(ctx, co, &w)
 	Expect(err).NotTo(HaveOccurred(), "owned recovery: gone=%v err=%v worker=%+v", gone, err, w)
 	Expect(gone).To(BeFalse(), "owned recovery: gone=%v err=%v worker=%+v", gone, err, w)
-	Expect(w.BareMetalInstance.ID).To(Equal(fc.bmis[0].GetId()), "owned recovery: gone=%v err=%v worker=%+v", gone, err, w)
+	Expect(w.Instance.ID).To(Equal(fc.bmis[0].GetId()), "owned recovery: gone=%v err=%v worker=%+v", gone, err, w)
 	Expect(fc.names).To(HaveLen(1), "cleanup created another incarnation: %v", fc.names)
 })
 
@@ -241,13 +241,13 @@ var _ = It("requires persisted Create intent in the status patch response", func
 
 var _ = It("resets Create authorization only after retry cleanup confirms absence", func() {
 	r, fc, co := workerReadHarness()
-	co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+	co.Status.Workers[0].CreateState = v1alpha1.WorkerCreateStateAttempted
 	co.Status.Workers[0].Phase = workerPhaseFailed
 	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
 	fc.getErr = status.Error(codes.NotFound, "old incarnation gone")
 	Expect(r.handleFailedWorkers(context.Background(), co)).To(Succeed())
 	w := co.Status.Workers[0]
-	Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "retry not safely reserved: %+v", w)
-	Expect(w.BareMetalInstance.ID).To(Equal(""), "retry not safely reserved: %+v", w)
+	Expect(w.CreateState).To(Equal(v1alpha1.WorkerCreateStateReserved), "retry not safely reserved: %+v", w)
+	Expect(w.Instance.ID).To(Equal(""), "retry not safely reserved: %+v", w)
 	Expect(w.NextRetryTime).NotTo(BeNil(), "retry not safely reserved: %+v", w)
 })

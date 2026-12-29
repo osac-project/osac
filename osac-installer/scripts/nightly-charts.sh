@@ -46,6 +46,7 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
 readonly NIGHTLY_CI_OVERLAY_VALUES=(
     osac-installer/values/dev/instance.yaml
     osac-installer/values/vmaas-ci/instance.yaml
+    osac-installer/values/vmaas-ci/source-csi-driver.yaml
     osac-installer/values/bmaas-ci/instance.yaml
     osac-installer/values/full-ci/instance.yaml
     osac-installer/values/full-ci/netris.yaml
@@ -381,6 +382,48 @@ stamp_umbrella_nested_field() {
     fi
 }
 
+# Usage: stamp_csi_chart_refs <umbrella_values> <driver_ref> <backends_ref> <version>
+# Stamps the OSAC CSI charts that AAP's storage and CSI install jobs deploy:
+# csiCharts in osac-aap's own values.yaml and aap.csiCharts in the umbrella
+# values. <version> is osac-csi-driver's, which publishes both charts, not
+# osac-aap's. The umbrella keeps its formatting (awk, same reason as
+# stamp_umbrella_nested_field); the version is quoted so "1.0" stays a string.
+stamp_csi_chart_refs() {
+    local umbrella_values="$1" driver_ref="$2" backends_ref="$3" version="$4"
+    local chart ref tmp
+
+    DRIVER_REF="${driver_ref}" BACKENDS_REF="${backends_ref}" CHART_VERSION="${version}" yq -i '
+        .csiCharts.driver.ref = strenv(DRIVER_REF) |
+        .csiCharts.driver.version = strenv(CHART_VERSION) |
+        .csiCharts.backends.ref = strenv(BACKENDS_REF) |
+        .csiCharts.backends.version = strenv(CHART_VERSION)' "osac-aap/charts/aap/values.yaml"
+
+    for chart in driver backends; do
+        ref="${driver_ref}"
+        [[ "${chart}" == backends ]] && ref="${backends_ref}"
+        tmp="$(mktemp)"
+        if ! awk -v chart="${chart}" -v ref="${ref}" -v ver="${version}" '
+            BEGIN { depth=0; stamped=0 }
+            /^aap:/ { depth=1; print; next }
+            depth>=1 && /^[^ #]/ { depth=0 }
+            depth>=2 && /^  [^ #]/ { depth=1 }
+            depth==3 && /^    [^ #]/ { depth=2 }
+            depth==1 && /^  csiCharts:/ { depth=2; print; next }
+            depth==2 && $0 ~ "^    " chart ":" { depth=3; print; next }
+            depth==3 && /^      ref:/ { print "      ref: \"" ref "\""; stamped++; next }
+            depth==3 && /^      version:/ { print "      version: \"" ver "\""; stamped++; next }
+            { print }
+            END { exit(stamped == 2 ? 0 : 1) }
+        ' "${umbrella_values}" > "${tmp}"; then
+            rm -f "${tmp}"
+            echo "::error::aap.csiCharts.${chart} ref and version not found in ${umbrella_values}" >&2
+            return 1
+        fi
+        chmod --reference="${umbrella_values}" "${tmp}"
+        mv "${tmp}" "${umbrella_values}"
+    done
+}
+
 # Usage: stamp_ci_overlay_if_present <values_yaml> <yq_path> <new_value>
 # Stamps an arbitrary-depth field (e.g. .metering.echoAdapter.image.tag) in a
 # CI overlay file (osac-installer/values/*/instance.yaml or netris.yaml), only if that path
@@ -400,6 +443,21 @@ stamp_ci_overlay_if_present() {
     if yq -e "${yq_path}" "${values_yaml}" > /dev/null 2>&1; then
         VALUE="${new_value}" yq -i "${yq_path} = strenv(VALUE)" "${values_yaml}"
     fi
+}
+
+# Usage: stamp_ci_overlay_csi_driver <values_yaml> <needs_build> <provisional_tag> <final_version> <chart_ref>
+# A rebuilt csi-driver keeps the overlay's source chart and runs this run's
+# provisional image. A pinned one has no source build to match, so it runs
+# its published chart (chart_ref at final_version) and image together.
+stamp_ci_overlay_csi_driver() {
+    local values_yaml="$1" needs_build="$2" provisional_tag="$3" final_version="$4" chart_ref="$5"
+    if [[ "${needs_build}" == "true" ]]; then
+        stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${provisional_tag}"
+        return
+    fi
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.ref' "${chart_ref}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.version' "${final_version}"
+    stamp_ci_overlay_if_present "${values_yaml}" '.aap.csiCharts.driver.image.tag' "${final_version}"
 }
 
 # Usage: _chart_slack_rank <chart_name>
@@ -669,7 +727,7 @@ _osac_ui_source_from_manifest() {
 # rationale as build_slack_charts_published_summary's table: unfenced,
 # Slack reflows the plain-text list into a proportional font and long
 # image refs wrap awkwardly. This is the one place a nightly's exact,
-# already-promoted image tags show up without downloading the run
+# digest-pinned image references show up without downloading the run
 # artifact -- the Slack message a nightly success already sends to
 # everyone, rather than something you have to know to go look for.
 build_slack_images_published_summary() {

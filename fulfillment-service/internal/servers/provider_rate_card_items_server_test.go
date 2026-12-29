@@ -27,9 +27,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
@@ -117,7 +120,7 @@ var _ = Describe("Private provider rate card items server", func() {
 		Expect(fake.Calls()).To(BeEmpty())
 	})
 
-	DescribeTable("validates currency_code before calling the provider", func(currency *string, want codes.Code) {
+	DescribeTable("accepts optional currency_code and passes supplied values through", func(currency *string, want codes.Code) {
 		scenario := widgetScenario()
 		if currency != nil && *currency != "" {
 			scenario.Services[0].Rates = map[string]billingfake.RateCardSpec{
@@ -136,18 +139,22 @@ var _ = Describe("Private provider rate card items server", func() {
 				return server.List(ctx, request.(*privatev1.ProviderRateCardItemsListRequest))
 			})
 		Expect(status.Code(err)).To(Equal(want))
-		if want == codes.InvalidArgument {
-			Expect(err.Error()).To(ContainSubstring("currency_code"))
-			Expect(fake.Calls()).To(BeEmpty())
+		Expect(err).ToNot(HaveOccurred())
+		if currency == nil || *currency == "" {
+			Expect(fake.Succeeded("ListServiceRateCards")).To(Equal(1))
 		} else {
 			Expect(fake.Succeeded("GetServiceRateCard")).To(Equal(1))
-			items := response.(*privatev1.ProviderRateCardItemsListResponse).GetItems()
-			Expect(items).To(HaveLen(1), "the provider must receive the exact currency used as the rate-card key")
-			Expect(items[0].GetCurrencyCode()).To(Equal(*currency))
 		}
+		items := response.(*privatev1.ProviderRateCardItemsListResponse).GetItems()
+		Expect(items).To(HaveLen(1))
+		wantCurrency := "USD"
+		if currency != nil && *currency != "" {
+			wantCurrency = *currency
+		}
+		Expect(items[0].GetCurrencyCode()).To(Equal(wantCurrency))
 	},
-		Entry("omitted", nil, codes.InvalidArgument),
-		Entry("empty", proto.String(""), codes.InvalidArgument),
+		Entry("omitted", nil, codes.OK),
+		Entry("empty", proto.String(""), codes.OK),
 		Entry("one character", proto.String("X"), codes.OK),
 		Entry("two characters", proto.String("US"), codes.OK),
 		Entry("four characters", proto.String("USDX"), codes.OK),
@@ -159,6 +166,118 @@ var _ = Describe("Private provider rate card items server", func() {
 		Entry("no OSAC character policy", proto.String("12!"), codes.OK),
 		Entry("no trimming", proto.String(" USD "), codes.OK),
 	)
+
+	It("lists all provider services and currencies when both selectors are omitted", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{
+				ID: "svc-vm", Name: "VMaaS",
+				Attributes: []billing.PriceableAttribute{{ID: "vm-dim", Name: "cpu_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "vm-dim", PriceMethod: "QUANTITY", UnitRate: "0.25"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "vm-dim", PriceMethod: "QUANTITY", UnitRate: "0.5"}}},
+				},
+			},
+			{
+				ID: "svc-gpu", Name: "GPU Compute - H100",
+				Attributes: []billing.PriceableAttribute{{ID: "gpu-dim", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "gpu-dim", PriceMethod: "QUANTITY", UnitRate: "1.25"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "gpu-dim", PriceMethod: "QUANTITY", UnitRate: "1.5"}}},
+				},
+			},
+		}}
+		fake := billingfake.New(scenario)
+		server := build(fake.Provider(), prometheus.NewRegistry())
+		response, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetItems()).To(HaveLen(4))
+		Expect(response.GetTotal()).To(Equal(int32(4)))
+		var pairs []string
+		for _, item := range response.GetItems() {
+			pairs = append(pairs, item.GetService()+"/"+item.GetCurrencyCode())
+			Expect(item.GetCatalogItemMatches()).To(BeEmpty())
+		}
+		Expect(pairs).To(ConsistOf("VMaaS/EUR", "VMaaS/USD", "GPU Compute - H100/EUR", "GPU Compute - H100/USD"))
+		Expect(fake.Succeeded("ListServices")).To(Equal(1))
+		Expect(fake.Succeeded("ListServiceRateCards")).To(Equal(2))
+	})
+
+	It("keeps the rows of provider services that share a display name separate in an unfiltered List", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "svc-a", Name: "GPU Compute", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}}},
+				}},
+			{ID: "svc-b", Name: "GPU Compute", Attributes: []billing.PriceableAttribute{{ID: "d2", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "2"}}},
+				}},
+		}}
+		server := build(billingfake.New(scenario).Provider(), prometheus.NewRegistry())
+		response, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			CurrencyCode: proto.String("USD"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		var amounts []string
+		for _, item := range response.GetItems() {
+			Expect(item.GetService()).To(Equal("GPU Compute"))
+			amounts = append(amounts, item.GetRate().GetAmount())
+		}
+		Expect(amounts).To(ConsistOf("1", "2"))
+	})
+
+	DescribeTable("keys provider rate-card reads so that distinct reads never share a singleflight key",
+		func(a, b rateCardKey, same bool) {
+			if same {
+				Expect(flightKey(a)).To(Equal(flightKey(b)))
+			} else {
+				Expect(flightKey(a)).ToNot(Equal(flightKey(b)))
+			}
+		},
+		Entry("identical reads share a key", rateCardKey{service: "x", serviceID: "y", currency: "z"},
+			rateCardKey{service: "x", serviceID: "y", currency: "z"}, true),
+		Entry("same service name with different provider IDs", rateCardKey{service: "GPU", serviceID: "svc-a", currency: "USD"},
+			rateCardKey{service: "GPU", serviceID: "svc-b", currency: "USD"}, false),
+		Entry("a NUL byte in one field cannot imitate a field boundary",
+			rateCardKey{service: "x", serviceID: "y\x00z", currency: "w"},
+			rateCardKey{service: "x", serviceID: "y", currency: "z\x00w"}, false),
+		Entry("the same text in different fields stays distinct",
+			rateCardKey{service: "a", serviceID: "b", currency: ""},
+			rateCardKey{service: "a", serviceID: "", currency: "b"}, false),
+	)
+
+	It("allows provider service and currency to be filtered independently", func() {
+		scenario := billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "svc-a", Name: "VMaaS", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "instance_type"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "2"}}},
+				}},
+			{ID: "svc-b", Name: "GPU Compute - H100", Attributes: []billing.PriceableAttribute{{ID: "d2", Name: "tensor_hours"}},
+				Rates: map[string]billingfake.RateCardSpec{
+					"USD": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "3"}}},
+					"EUR": {Rows: []billing.RateRow{{DimensionID: "d2", PriceMethod: "QUANTITY", UnitRate: "4"}}},
+				}},
+		}}
+		server := build(billingfake.New(scenario).Provider(), prometheus.NewRegistry())
+		byService, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String("GPU Compute - H100"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(byService.GetItems()).To(HaveLen(2))
+		for _, item := range byService.GetItems() {
+			Expect(item.GetService()).To(Equal("GPU Compute - H100"))
+		}
+
+		byCurrency, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
+			CurrencyCode: proto.String("EUR"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(byCurrency.GetItems()).To(HaveLen(2))
+		for _, item := range byCurrency.GetItems() {
+			Expect(item.GetCurrencyCode()).To(Equal("EUR"))
+		}
+	})
 
 	It("returns only the documented fields and omits an unsupported row, counting it by reason", func() {
 		fake := billingfake.New(widgetScenario())
@@ -276,7 +395,7 @@ var _ = Describe("Private provider rate card items server", func() {
 				Expect(response.GetTotal()).To(Equal(int32(2)))
 				Expect(count()).To(Equal(want))
 			}
-			Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
+			Expect(fake.Count("ListServiceRateCards")).To(Equal(2))
 		},
 		Entry("invalid syntax", `this.rate.amount ==`, nil),
 		Entry("non-boolean filter", `this.service`, nil),
@@ -284,30 +403,7 @@ var _ = Describe("Private provider rate card items server", func() {
 		Entry("negative limit", "", proto.Int32(-1)),
 	)
 
-	DescribeTable("rejects every nonempty tenant_id as unsupported before any provider call",
-		func(tenantID string, state billing.AccountState, configured bool) {
-			scenario := widgetScenario()
-			scenario.Accounts = []billingfake.AccountSpec{{ID: "acct-1", ExternalID: "tenant-a", State: state}}
-			fake := billingfake.New(scenario)
-			provider := fake.Provider()
-			if !configured {
-				provider = billing.NewProvider("", fake, nil)
-			}
-			server := build(provider, prometheus.NewRegistry())
-			_, err := server.List(ctx, privatev1.ProviderRateCardItemsListRequest_builder{
-				Service: proto.String("widget_service"), CurrencyCode: proto.String("USD"), TenantId: proto.String(tenantID),
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.Unimplemented))
-			Expect(fake.Calls()).To(BeEmpty())
-		},
-		Entry("unknown tenant", "no-such-tenant", billing.AccountActive, true),
-		Entry("inactive provider account", "tenant-a", billing.AccountInactive, true),
-		Entry("active provider account", "tenant-a", billing.AccountActive, true),
-		Entry("whitespace is still nonempty", " ", billing.AccountUnknown, true),
-		Entry("billing disabled", "tenant-a", billing.AccountActive, false),
-	)
-
-	DescribeTable("lists every mapped service when service is omitted, independently of catalog inventory",
+	DescribeTable("lists every provider service when service is omitted, independently of catalog inventory",
 		func(inventoryServices []string) {
 			scenario := billingfake.Scenario{}
 			for _, service := range []string{serviceComputeInstance, serviceCluster} {
@@ -340,7 +436,7 @@ var _ = Describe("Private provider rate card items server", func() {
 				services = append(services, item.GetService())
 			}
 			Expect(services).To(ConsistOf(serviceComputeInstance, serviceCluster))
-			Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
+			Expect(fake.Count("ListServiceRateCards")).To(Equal(2))
 			Expect(fake.Count("ListAccounts")).To(BeZero())
 		},
 		Entry("empty inventory from both catalog DAOs", nil),
@@ -949,5 +1045,241 @@ var _ = Describe("Provider rate card items server catalog cross-reference", func
 		Expect(err).ToNot(HaveOccurred())
 		Expect(response.GetItems()).To(HaveLen(1))
 		Expect(response.GetItems()[0].GetCatalogItemMatches()).To(ConsistOf("caas-large"))
+	})
+})
+
+var _ = Describe("Tenant-scoped provider rate card lookup", func() {
+	const serviceName = "widget_service"
+
+	var (
+		admin                                            context.Context
+		accountSpecs                                     []billingfake.AccountSpec
+		fake                                             *billingfake.Fake
+		server                                           *PrivateProviderRateCardItemsServer
+		connectedTenant, pendingTenant, unassignedTenant string
+		inactiveTenant, unknownStateTenant, closedTenant string
+	)
+
+	// seedAccount inserts a system-tenant billing account row, as discovery does, and returns its id.
+	seedAccount := func(state privatev1.BillingAccountState) string {
+		id := uuid.NewString()
+		name, err := billingAccountName(id)
+		Expect(err).ToNot(HaveOccurred())
+		accounts, err := dao.NewGenericDAO[*privatev1.BillingAccount]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).ToNot(HaveOccurred())
+		_, err = accounts.Create().SetObject(privatev1.BillingAccount_builder{Id: id,
+			Metadata: privatev1.Metadata_builder{Name: name, Tenant: auth.SystemTenant, Creator: "system"}.Build(),
+			Spec:     &privatev1.BillingAccountSpec{},
+			Status: privatev1.BillingAccountStatus_builder{ProviderKey: billingfake.Key, ProviderAccountReference: id,
+				State: state, StateObservationTimestamp: timestamppb.Now()}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		return id
+	}
+
+	// setAccountState changes the stored state of an account, as a later discovery refresh would.
+	setAccountState := func(id string, state privatev1.BillingAccountState) {
+		accounts, err := dao.NewGenericDAO[*privatev1.BillingAccount]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).ToNot(HaveOccurred())
+		current, err := accounts.Get().SetId(id).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		object := proto.Clone(current.GetObject()).(*privatev1.BillingAccount)
+		object.GetStatus().SetState(state)
+		_, err = accounts.Update().SetObject(object).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	createTenant := func() string {
+		id := uuid.NewString()
+		tenants, err := dao.NewGenericDAO[*privatev1.Tenant]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).ToNot(HaveOccurred())
+		_, err = tenants.Create().SetObject(privatev1.Tenant_builder{Id: id,
+			Metadata: privatev1.Metadata_builder{Name: id, Tenant: id}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		return id
+	}
+
+	// assign drives the real TenantBillingAssignments.Create path and returns the stored assignment.
+	assign := func(assignments *PrivateTenantBillingAssignmentsServer, tenantID, accountID string,
+	) *privatev1.TenantBillingAssignment {
+		response, err := assignments.Create(admin, privatev1.TenantBillingAssignmentsCreateRequest_builder{
+			Object: privatev1.TenantBillingAssignment_builder{
+				Metadata: privatev1.Metadata_builder{Name: "asg-" + tenantID, Tenant: tenantID}.Build(),
+				Spec: privatev1.TenantBillingAssignmentSpec_builder{
+					BillingAccount: privatev1.BillingAccountReference_builder{Id: accountID}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		return response.GetObject()
+	}
+
+	// closeInterval ends an assignment's effective interval, as reassignment does, leaving no current assignment.
+	closeInterval := func(object *privatev1.TenantBillingAssignment) {
+		assignments, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().SetLogger(logger).
+			SetTableName("tenant_billing_assignments").SetTenancyLogic(tenancy).Build()
+		Expect(err).ToNot(HaveOccurred())
+		closed := proto.Clone(object).(*privatev1.TenantBillingAssignment)
+		closed.GetStatus().SetEffectiveToTimestamp(timestamppb.New(time.Now().UTC().Truncate(time.Microsecond)))
+		_, err = assignments.Update().SetObject(closed).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	list := func(tenantID string) (*privatev1.ProviderRateCardItemsListResponse, error) {
+		return server.List(admin, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"), TenantId: proto.String(tenantID),
+		}.Build())
+	}
+
+	reasonOf := func(err error) string {
+		st, ok := status.FromError(err)
+		Expect(ok).To(BeTrue())
+		for _, detail := range st.Details() {
+			if info, ok := detail.(*errdetails.ErrorInfo); ok {
+				return info.GetReason()
+			}
+		}
+		return ""
+	}
+
+	BeforeEach(func() {
+		admin = auth.ContextWithSubject(ctx, &auth.Subject{User: "admin", Tenants: auth.AllTenants})
+
+		connectedAccount := seedAccount(privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		pendingAccount := seedAccount(privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		inactiveAccount := seedAccount(privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		unknownStateAccount := seedAccount(privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		closedAccount := seedAccount(privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		accountSpecs = []billingfake.AccountSpec{
+			{ID: connectedAccount, ExternalID: "ext-connected", State: billing.AccountActive},
+			{ID: pendingAccount, ExternalID: "", State: billing.AccountActive},
+			{ID: inactiveAccount, ExternalID: "ext-inactive", State: billing.AccountActive},
+			{ID: unknownStateAccount, ExternalID: "ext-unknown", State: billing.AccountActive},
+			{ID: closedAccount, ExternalID: "ext-closed", State: billing.AccountActive},
+		}
+		scenario := widgetScenario()
+		scenario.Accounts = accountSpecs
+		fake = billingfake.New(scenario)
+		assignments, err := NewPrivateTenantBillingAssignmentsServer().SetLogger(logger).SetProvider(fake.Provider()).Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		connectedTenant, pendingTenant = createTenant(), createTenant()
+		unassignedTenant, inactiveTenant, unknownStateTenant = createTenant(), createTenant(), createTenant()
+		closedTenant = createTenant()
+		connected := assign(assignments, connectedTenant, connectedAccount)
+		Expect(connected.GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+		pending := assign(assignments, pendingTenant, pendingAccount)
+		Expect(pending.GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+		Expect(assign(assignments, inactiveTenant, inactiveAccount).GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+		Expect(assign(assignments, unknownStateTenant, unknownStateAccount).GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+		closeInterval(assign(assignments, closedTenant, closedAccount))
+		setAccountState(inactiveAccount, privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_INACTIVE)
+		setAccountState(unknownStateAccount, privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_UNKNOWN)
+
+		server, err = NewPrivateProviderRateCardItemsServer().
+			SetLogger(logger).SetProvider(fake.Provider()).SetTenancyLogic(tenancy).
+			SetMetricsRegisterer(prometheus.NewRegistry()).Build()
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	It("returns the provider's global rates for a connected tenant, identical to the unfiltered rows", func() {
+		global, err := server.List(admin, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		tenant, err := list(connectedTenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(tenant.GetItems()).ToNot(BeEmpty())
+		Expect(tenant.GetTotal()).To(Equal(global.GetTotal()))
+		Expect(tenant.GetItems()).To(HaveLen(len(global.GetItems())))
+		for i := range global.GetItems() {
+			Expect(proto.Equal(tenant.GetItems()[i], global.GetItems()[i])).To(BeTrue())
+		}
+	})
+
+	It("never sends the OSAC tenant identifier to the provider", func() {
+		_, err := list(connectedTenant)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(fake.Count("GetServiceRateCard")).To(BeNumerically(">", 0))
+		for _, call := range fake.Calls() {
+			Expect(call.Account).ToNot(Equal(connectedTenant))
+			Expect(call.Value).ToNot(Equal(connectedTenant))
+		}
+	})
+
+	It("keeps the tenant-less list global when unassigned tenants exist", func() {
+		accountReads := fake.Count("ListAccounts")
+		response, err := server.List(admin, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"), TenantId: proto.String(""),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetItems()).To(HaveLen(1))
+		Expect(fake.Count("ListAccounts")).To(Equal(accountReads))
+	})
+
+	DescribeTable("fails with a stable reason and makes no provider call for an invalid tenant context",
+		func(tenantID func() string, reason string) {
+			calls := len(fake.Calls())
+			_, err := list(tenantID())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			Expect(reasonOf(err)).To(Equal(reason))
+			Expect(fake.Calls()).To(HaveLen(calls))
+		},
+		Entry("pending assignment", func() string { return pendingTenant }, billingAccountUnavailableReason),
+		Entry("only a closed interval", func() string { return closedTenant }, billingAccountUnavailableReason),
+		Entry("tenant with no assignment", func() string { return unassignedTenant }, billingAccountUnavailableReason),
+		Entry("unknown tenant id", func() string { return uuid.NewString() }, billingAccountUnavailableReason),
+		Entry("whitespace is a nonempty, unknown tenant", func() string { return " " }, billingAccountUnavailableReason),
+		Entry("inactive linked account", func() string { return inactiveTenant }, tbaAccountInactiveReason),
+		Entry("unknown linked account state", func() string { return unknownStateTenant }, tbaAccountStateUnknownReason),
+	)
+
+	It("treats a tenant outside the caller's scope as unavailable without disclosing it", func() {
+		scoped := auth.ContextWithSubject(ctx, &auth.Subject{User: "scoped", Tenants: collections.NewSet(uuid.NewString())})
+		calls := len(fake.Calls())
+		_, err := server.List(scoped, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"), TenantId: proto.String(connectedTenant),
+		}.Build())
+		Expect(reasonOf(err)).To(Equal(billingAccountUnavailableReason))
+		Expect(status.Convert(err).Message()).ToNot(ContainSubstring(connectedTenant))
+		Expect(fake.Calls()).To(HaveLen(calls))
+	})
+
+	It("keeps a provider rate-card failure classified and sanitized for a connected tenant", func() {
+		scenario := widgetScenario()
+		scenario.Accounts = accountSpecs
+		scenario.Failures = map[string]billingfake.Failure{"GetServiceRateCard": {Reason: billing.ReasonTimeout}}
+		failing := billingfake.New(scenario)
+		failingServer, err := NewPrivateProviderRateCardItemsServer().
+			SetLogger(logger).SetProvider(failing.Provider()).SetTenancyLogic(tenancy).
+			SetMetricsRegisterer(prometheus.NewRegistry()).Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = failingServer.List(admin, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"), TenantId: proto.String(connectedTenant),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.Unavailable))
+		Expect(reasonOf(err)).To(Equal(string(billing.ReasonTimeout)))
+		Expect(status.Convert(err).Message()).ToNot(ContainSubstring(connectedTenant))
+	})
+
+	It("fails with FAILED_PRECONDITION/BILLING_NOT_CONFIGURED and makes no provider call when billing is off", func() {
+		disabled, err := NewPrivateProviderRateCardItemsServer().
+			SetLogger(logger).SetProvider(billing.NewProvider("", fake, nil)).SetTenancyLogic(tenancy).
+			SetMetricsRegisterer(prometheus.NewRegistry()).Build()
+		Expect(err).ToNot(HaveOccurred())
+		calls := len(fake.Calls())
+		_, err = disabled.List(admin, privatev1.ProviderRateCardItemsListRequest_builder{
+			Service: proto.String(serviceName), CurrencyCode: proto.String("USD"), TenantId: proto.String(connectedTenant),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		Expect(reasonOf(err)).To(Equal(billingNotConfiguredReason))
+		Expect(fake.Calls()).To(HaveLen(calls))
 	})
 })

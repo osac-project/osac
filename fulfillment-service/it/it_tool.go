@@ -16,6 +16,7 @@ package it
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,6 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -96,6 +96,7 @@ type Tool struct {
 	kubeClient      crclient.Client
 	kubeClientSet   *kubernetes.Clientset
 	caPool          *trust.CertPool
+	caFiles         []string
 	kubeConfig      clientcmd.ClientConfig
 	internalView    *ToolView
 	externalView    *ToolView
@@ -215,9 +216,7 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // Setup prepares the integration test environment. Assumes a pre-existing Kind cluster with
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
-func (t *Tool) Setup(ctx context.Context) error {
-	var err error
-
+func (t *Tool) Setup(ctx context.Context) (err error) {
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
 	if err != nil {
@@ -316,7 +315,6 @@ func (t *Tool) Setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-
 	// Create the test tenants:
 	err = t.createTenants(ctx)
 	if err != nil {
@@ -552,10 +550,8 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 			t.secret = uuid.New()
 		}
 		secretObject = &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: secretKey.Namespace,
-				Name:      secretKey.Name,
-			},
+			Namespace: secretKey.Namespace,
+			Name:      secretKey.Name,
 			Data: map[string][]byte{
 				randomSecretKey: []byte(t.secret),
 			},
@@ -603,7 +599,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 	}
 	caBundleMap := &corev1.ConfigMap{}
 	var err error
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		err = t.kubeClient.Get(ctx, caBundleKey, caBundleMap)
 		if err == nil {
 			break
@@ -627,6 +623,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 		}
 		caFiles = append(caFiles, caFile)
 	}
+	t.caFiles = caFiles
 
 	// Create the CA pool:
 	t.caPool, err = trust.NewCertPool().
@@ -860,6 +857,59 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 		t.logger.InfoContext(ctx, "Created Keycloak test user", "!user", username)
 	}
 	return nil
+}
+
+// ensureUserRole creates test fixture grants through the API, independently of production bootstrap.
+func (t *Tool) ensureUserRole(ctx context.Context, conn *grpc.ClientConn, tenant, username, role string) error {
+	userID, err := t.ensureUser(ctx, conn, tenant, username)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(userID + "\x00" + role))
+	name := fmt.Sprintf("it-user-role-%x", digest[:16])
+	_, err = createUserRoleBinding(ctx, conn, tenant, userID, role, name)
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		return nil
+	}
+	return err
+}
+
+func (t *Tool) ensureUser(ctx context.Context, conn *grpc.ClientConn, tenant, username string) (string, error) {
+	users := privatev1.NewUsersClient(conn)
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.spec.username == %q", tenant, username)
+	page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+	if err != nil {
+		return "", err
+	}
+	if len(page.GetItems()) > 0 {
+		return page.GetItems()[0].GetId(), nil
+	}
+	keycloakID, err := t.keycloakUserID(ctx, username)
+	if err != nil {
+		return "", err
+	}
+	response, err := users.Create(ctx, privatev1.UsersCreateRequest_builder{
+		Object: privatev1.User_builder{
+			Metadata: privatev1.Metadata_builder{Name: strings.ReplaceAll(username, "_", "-"), Tenant: tenant}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: username, Enabled: true}.Build(),
+			Status:   privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
+		}.Build(),
+	}.Build())
+	return response.GetObject().GetId(), err
+}
+
+func createUserRoleBinding(ctx context.Context, conn *grpc.ClientConn, tenant, userID, role, name string) (string, error) {
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	response, err := bindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: role, Tenant: auth.SharedTenant}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	return response.GetObject().GetId(), err
 }
 
 // keycloakEnsureUserReady updates a Keycloak user to have email, emailVerified, and resets
@@ -1242,9 +1292,7 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 	for user, group := range ServiceAccountTenants {
 		if !slices.Contains(tenantNamespaces, group) {
 			err := t.kubeClient.Create(ctx, &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: group,
-				},
+				Name: group,
 			})
 
 			if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1254,10 +1302,8 @@ func (t *Tool) createUserServiceAccounts(ctx context.Context) error {
 			tenantNamespaces = append(tenantNamespaces, group)
 		}
 		err := t.kubeClient.Create(ctx, &corev1.ServiceAccount{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      user,
-				Namespace: group,
-			},
+			Name:      user,
+			Namespace: group,
 		})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("failed to create service account '%s': %w", user, err)
@@ -1611,9 +1657,7 @@ func (t *Tool) waitForRestGatewayReady(ctx context.Context) error {
 func (t *Tool) createHubNamespace(ctx context.Context) error {
 	t.logger.DebugContext(ctx, "Creating hub namespace")
 	hubNamespaceObject := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: hubNamespace,
-		},
+		Name: hubNamespace,
 	}
 	err := t.kubeClient.Create(ctx, hubNamespaceObject)
 	if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -1794,8 +1838,7 @@ func (t *Tool) runCLI(ctx context.Context, homeDir string, extraEnv []string, ar
 	err := cmd.Run()
 	exitCode = 0
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
 			exitCode = -1
@@ -2009,6 +2052,10 @@ func (t *Tool) UserTokenSource() auth.TokenSource {
 // CaPool returns the CA pool used by the integration clients.
 func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
+}
+
+func (t *Tool) CAFiles() []string {
+	return t.caFiles
 }
 
 // Names of the command line tools:

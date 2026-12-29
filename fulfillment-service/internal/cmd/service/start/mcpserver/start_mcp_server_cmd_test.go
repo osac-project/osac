@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -104,7 +106,7 @@ var _ = Describe("newServer", func() {
 
 		response, err := clientSession.ListTools(ctx, nil)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(response.Tools).To(HaveLen(17))
+		Expect(response.Tools).To(HaveLen(18))
 
 		tools := make(map[string]*mcp.Tool, len(response.Tools))
 		for _, tool := range response.Tools {
@@ -121,6 +123,8 @@ var _ = Describe("newServer", func() {
 		))
 		Expect(tools).To(HaveKey("list_resources"))
 		Expect(tools).To(HaveKey("get_resource"))
+		Expect(tools).To(HaveKey("get_resource_outcome"))
+		expectResourceTypeSchema(tools["get_resource_outcome"].InputSchema, newResourceRegistry(ServerDeps{}).resourceTypes())
 		Expect(tools).To(HaveKey("create_network_resource"))
 		Expect(tools).To(HaveKey("expose_network_resource"))
 		Expect(tools).To(HaveKey("delete_network_resource"))
@@ -370,9 +374,9 @@ var _ = Describe("newServer", func() {
 				Annotations: &mcp.ToolAnnotations{
 					Title:           name,
 					ReadOnlyHint:    false,
-					DestructiveHint: toolAnnotationBool(true),
+					DestructiveHint: new(true),
 					IdempotentHint:  false,
-					OpenWorldHint:   toolAnnotationBool(true),
+					OpenWorldHint:   new(true),
 				},
 				InputSchema:  compatibleToolSchema[DeleteComputeInstanceInput](),
 				OutputSchema: compatibleToolSchema[DeleteComputeInstanceOutput](),
@@ -404,9 +408,9 @@ var _ = Describe("newServer", func() {
 				Annotations: &mcp.ToolAnnotations{
 					Title:           "Delete",
 					ReadOnlyHint:    false,
-					DestructiveHint: toolAnnotationBool(true),
+					DestructiveHint: new(true),
 					IdempotentHint:  false,
-					OpenWorldHint:   toolAnnotationBool(true),
+					OpenWorldHint:   new(true),
 				},
 				InputSchema:  compatibleToolSchema[DeleteComputeInstanceInput](),
 				OutputSchema: compatibleToolSchema[DeleteComputeInstanceOutput](),
@@ -430,7 +434,7 @@ var _ = Describe("newServer", func() {
 				tool.Annotations.ReadOnlyHint = true
 			}),
 			Entry("destructive write marked non-destructive", func(tool *mcp.Tool) {
-				tool.Annotations.DestructiveHint = toolAnnotationBool(false)
+				tool.Annotations.DestructiveHint = new(false)
 			}),
 			Entry("missing input schema", func(tool *mcp.Tool) {
 				tool.InputSchema = nil
@@ -479,10 +483,8 @@ func hasMultiTypeSchema(value any) bool {
 			}
 		}
 	case []any:
-		for _, child := range typed {
-			if hasMultiTypeSchema(child) {
-				return true
-			}
+		if slices.ContainsFunc(typed, hasMultiTypeSchema) {
+			return true
 		}
 	}
 	return false
@@ -793,6 +795,35 @@ var _ = Describe("forwardAPIToken", func() {
 		md, ok := metadata.FromOutgoingContext(result)
 		Expect(ok).To(BeTrue())
 		Expect(md.Get("authorization")).To(Equal([]string{"Bearer api-bearer-value"}))
+	})
+
+	It("logs a safe exchange failure reason correlated with the tool error", func() {
+		var output bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&output, nil))
+		delegate := TokenExchangerFunc(func(context.Context, string, *jwt.Token) (string, error) {
+			return "", errOAuthTokenExchangeCallerPermissionsChanged
+		})
+		exchanger := withTokenExchangeLogging(delegate, logger)
+		req := &mcp.CallToolRequest{
+			Extra: &mcp.RequestExtra{
+				TokenInfo: &sdkauth.TokenInfo{
+					Extra: map[string]any{
+						exchangeTokenExtraKey: apiTokenSource(func(ctx context.Context) (string, error) {
+							return exchanger.Exchange(ctx, "sensitive-subject-token", nil)
+						}),
+					},
+				},
+			},
+		}
+
+		_, err := forwardAPIToken(context.Background(), req)
+		Expect(err).To(HaveOccurred())
+		envelope := decodeToolError(err)
+		Expect(envelope.Message).To(Equal("MCP authentication failed. Sign in again and retry."))
+		Expect(output.String()).To(ContainSubstring(`"request_id":"` + envelope.RequestID + `"`))
+		Expect(output.String()).To(ContainSubstring(`"reason_category":"caller_permissions_mismatch"`))
+		Expect(output.String()).NotTo(ContainSubstring("sensitive-subject-token"))
+		Expect(output.String()).NotTo(ContainSubstring("OAuth token exchange changed the caller permissions"))
 	})
 
 	It("Fails closed when the request has no Extra", func() {

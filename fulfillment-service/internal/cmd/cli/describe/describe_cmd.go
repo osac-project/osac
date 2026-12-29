@@ -28,12 +28,15 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/instancetype"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/role"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/storagebackend"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/storagetier"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/subnet"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/virtualnetwork"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/workloadcluster"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
 )
 
@@ -57,12 +60,15 @@ func Cmd() *cobra.Command {
 	result.AddCommand(fabricdomain.Cmd())
 	result.AddCommand(instancetype.Cmd())
 	result.AddCommand(natgateway.Cmd())
+	result.AddCommand(role.Cmd())
+	result.AddCommand(rolebinding.Cmd())
 	result.AddCommand(virtualnetwork.Cmd())
 	result.AddCommand(subnet.Cmd())
 	result.AddCommand(secret.Cmd())
 	result.AddCommand(securitygroup.Cmd())
 	result.AddCommand(help.MarkPrivateAPI(storagebackend.Cmd()))
 	result.AddCommand(storagetier.Cmd())
+	result.AddCommand(help.MarkPrivateAPI(workloadcluster.Cmd()))
 	return result
 }
 

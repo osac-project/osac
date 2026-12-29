@@ -264,6 +264,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	if err != nil {
 		return err
 	}
+	exchanger = withTokenExchangeLogging(exchanger, c.logger)
 
 	// Calculate the user agent:
 	userAgent := fmt.Sprintf("%s/%s", userAgent, version.Get())
@@ -386,6 +387,7 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 	resources := newResourceRegistry(deps)
 	listResourceTypes := resources.listResourceTypes()
 	getResourceTypes := resources.getResourceTypes()
+	outcomeResourceTypes := resources.resourceTypes()
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "osac-deployment-mcp",
 		Version: version.Get(),
@@ -404,9 +406,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Check OSAC MCP connection",
 			ReadOnlyHint:    true,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  true,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[CheckConnectionInput](),
 		OutputSchema: compatibleToolSchema[CheckConnectionOutput](),
@@ -421,9 +423,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "List OSAC deployment resources",
 			ReadOnlyHint:    true,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  true,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  resourceToolSchema[ListResourcesInput](listResourceTypes),
 		OutputSchema: compatibleToolSchema[ListResourcesOutput](),
@@ -436,14 +438,29 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get OSAC deployment resource",
 			ReadOnlyHint:    true,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  true,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  resourceToolSchema[GetResourceInput](getResourceTypes),
 		OutputSchema: compatibleToolSchema[GetResourceOutput](),
 	}
 	registerGetResourceTool(registry, getResourceTool, resources)
+	registerReadTool(registry, &mcp.Tool{
+		Name: "get_resource_outcome",
+		Description: "Use this tool to inspect the current public outcome of one selected resource after a session ends. " +
+			"It reports normalized lifecycle state, public conditions, timing, safe facts, explicit unknowns, and next actions. " +
+			"Acceptance of an earlier request is never reported as readiness.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Get OSAC resource outcome",
+			ReadOnlyHint:    true,
+			DestructiveHint: new(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   new(true),
+		},
+		InputSchema:  resourceToolSchema[GetResourceOutcomeInput](outcomeResourceTypes),
+		OutputSchema: compatibleToolSchema[GetResourceOutcomeOutput](),
+	}, handleGetResourceOutcome(resources))
 	registerWriteTool(registry, &mcp.Tool{
 		Name: "create_network_resource",
 		Description: "Use this tool only after the user confirms the requested resource. Create a virtual_network with ipv4_cidr, " +
@@ -459,9 +476,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC network resource",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  networkCreateToolSchema(),
 		OutputSchema: compatibleToolSchema[CreateNetworkResourceOutput](),
@@ -479,9 +496,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Expose OSAC network resource",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[ExposeNetworkResourceInput](),
 		OutputSchema: compatibleToolSchema[ExposeNetworkResourceOutput](),
@@ -498,9 +515,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Delete OSAC network resource",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[DeleteNetworkResourceInput](),
 		OutputSchema: compatibleToolSchema[DeleteNetworkResourceOutput](),
@@ -521,9 +538,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC compute instance",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[CreateComputeInstanceInput](),
 		OutputSchema: compatibleToolSchema[CreateComputeInstanceOutput](),
@@ -538,9 +555,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update OSAC compute instance",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  computeInstanceUpdateToolSchema(),
 		OutputSchema: compatibleToolSchema[UpdateComputeInstanceOutput](),
@@ -553,9 +570,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Set OSAC compute instance power",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  true,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  computeInstancePowerToolSchema(),
 		OutputSchema: compatibleToolSchema[SetComputeInstancePowerOutput](),
@@ -569,9 +586,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Restart OSAC compute instance",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  computeInstanceRestartToolSchema(),
 		OutputSchema: compatibleToolSchema[RestartComputeInstanceOutput](),
@@ -583,9 +600,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Delete OSAC compute instance",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[DeleteComputeInstanceInput](),
 		OutputSchema: compatibleToolSchema[DeleteComputeInstanceOutput](),
@@ -597,9 +614,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC project",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[CreateProjectInput](),
 		OutputSchema: compatibleToolSchema[ProjectOutput](),
@@ -613,9 +630,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update OSAC project",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  compatibleToolSchema[UpdateProjectInput](),
 		OutputSchema: compatibleToolSchema[ProjectOutput](),
@@ -630,9 +647,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC catalog offering",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(false),
+			DestructiveHint: new(false),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  catalogOfferingToolSchema[CreateCatalogOfferingInput](),
 		OutputSchema: compatibleToolSchema[CatalogOfferingOutput](),
@@ -645,9 +662,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update OSAC catalog offering",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  catalogOfferingToolSchema[UpdateCatalogOfferingInput](),
 		OutputSchema: compatibleToolSchema[CatalogOfferingOutput](),
@@ -659,9 +676,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Publish OSAC catalog offering",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  catalogOfferingToolSchema[PublishCatalogOfferingInput](),
 		OutputSchema: compatibleToolSchema[CatalogOfferingOutput](),
@@ -672,9 +689,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Delete OSAC catalog offering",
 			ReadOnlyHint:    false,
-			DestructiveHint: toolAnnotationBool(true),
+			DestructiveHint: new(true),
 			IdempotentHint:  false,
-			OpenWorldHint:   toolAnnotationBool(true),
+			OpenWorldHint:   new(true),
 		},
 		InputSchema:  catalogOfferingToolSchema[DeleteCatalogOfferingInput](),
 		OutputSchema: compatibleToolSchema[DeleteCatalogOfferingOutput](),
@@ -786,10 +803,6 @@ func toolSchemaPresent(schema any) bool {
 		return len(rawSchema) != 0
 	}
 	return true
-}
-
-func toolAnnotationBool(value bool) *bool {
-	return &value
 }
 
 // compatibleToolSchema converts inferred multi-type schemas to anyOf branches.
@@ -1065,19 +1078,24 @@ func newTokenVerifier(validator auth.JwtValidator, exchanger TokenExchanger) sdk
 
 // forwardAPIToken exchanges the caller's MCP token once for this tool call and attaches only the API token.
 func forwardAPIToken(ctx context.Context, req *mcp.CallToolRequest) (context.Context, error) {
+	requestID := newToolRequestID()
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
-		return nil, safeTokenExchangeError(errors.New("MCP caller token is missing"))
+		return nil, safeTokenExchangeErrorWithRequestID(errors.New("MCP caller token is missing"), requestID)
 	}
 	source, ok := req.Extra.TokenInfo.Extra[exchangeTokenExtraKey].(apiTokenSource)
 	if !ok || source == nil {
-		return nil, safeTokenExchangeError(errors.New("MCP caller token exchange is unavailable"))
+		return nil, safeTokenExchangeErrorWithRequestID(
+			errors.New("MCP caller token exchange is unavailable"), requestID,
+		)
 	}
-	apiToken, err := source(ctx)
+	apiToken, err := source(withToolRequestID(ctx, requestID))
 	if err != nil {
-		return nil, safeTokenExchangeError(err)
+		return nil, safeTokenExchangeErrorWithRequestID(err, requestID)
 	}
 	if apiToken == "" {
-		return nil, safeTokenExchangeError(errors.New("OAuth token exchange returned no API token"))
+		return nil, safeTokenExchangeErrorWithRequestID(
+			errors.New("OAuth token exchange returned no API token"), requestID,
+		)
 	}
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+apiToken), nil
 }

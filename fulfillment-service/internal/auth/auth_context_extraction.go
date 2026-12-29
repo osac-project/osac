@@ -14,15 +14,48 @@ language governing permissions and limitations under the License.
 package auth
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
 
+// ResolveBootstrapAdminIssuer selects the configured issuer or defaults to the
+// sole trusted OIDC issuer. An empty result disables platform admin bootstrap.
+func ResolveBootstrapAdminIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	return resolveTrustedIssuer(trustedIssuers, configuredIssuer)
+}
+
+// BootstrapAdminKeycloakID returns the verified Keycloak identity eligible for the
+// one-time cloud provider admin binding.
+func BootstrapAdminKeycloakID(ctx context.Context, issuer, username string) string {
+	token := TokenFromContext(ctx)
+	if token == nil || issuer == "" || username == "" || strings.HasPrefix(username, "service-account-") {
+		return ""
+	}
+	identity, err := ExtractAuthContext(token)
+	if err != nil || identity.AuthMethod != "jwt" || identity.ManagedServiceAccountCandidate ||
+		identity.ClientID != "" || identity.Username != username ||
+		!slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || !slices.Contains(identity.Audiences, Audience) {
+		return ""
+	}
+	tokenIssuer, err := normalizeIssuerURL(identity.Issuer)
+	if err != nil || tokenIssuer != issuer {
+		return ""
+	}
+	subject, err := token.Claims.GetSubject()
+	if err != nil {
+		return ""
+	}
+	return subject
+}
+
 // ExtractAuthContext extracts an AuthContext from the validated JWT token.
-// This preserves all identity claims needed for OPA policy evaluation.
+// This preserves the claims needed for Role assignment.
 // This function is used by both GrpcAuthzInterceptor (for actual operations) and
 // SelfSubjectAccessReviews.Create (for hypothetical permission checks) to ensure
 // consistent identity extraction.
@@ -45,7 +78,16 @@ func ExtractAuthContext(token *jwt.Token) (*AuthContext, error) {
 		authContext.Groups = claimAsAnySlice(claims, "groups")
 	} else {
 		authContext.AuthMethod = "jwt"
-		authContext.Issuer, _ = claims["iss"].(string)
+		issuer, err := claims.GetIssuer()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read JWT issuer: %w", err)
+		}
+		subject, err := claims.GetSubject()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read JWT subject: %w", err)
+		}
+		authContext.Issuer = issuer
+		authContext.TokenSubject = subject
 		authContext.AuthorizedParty, _ = claims["azp"].(string)
 		authContext.ClientID, _ = claims["client_id"].(string)
 		if audiences, err := claims.GetAudience(); err == nil {
@@ -74,8 +116,6 @@ func ExtractAuthContext(token *jwt.Token) (*AuthContext, error) {
 		if authContext.Organization == nil && tenant != "" {
 			authContext.Organization = []any{tenant}
 		}
-
-		authContext.Organizations = claimAsAnySlice(claims, "organizations")
 
 		if realmAccess, ok := claims["realm_access"].(map[string]any); ok {
 			authContext.RealmAccess = realmAccess

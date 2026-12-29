@@ -1,0 +1,343 @@
+suite: "gatewayapi ingress driver: chart rendering"
+templates:
+  - charts/service/templates/gateway-api/gateway.yaml
+  - charts/service/templates/gateway-api/certificate.yaml
+  - charts/service/templates/gateway-api/httproute-external.yaml
+  - charts/service/templates/gateway-api/httproute-internal.yaml
+  - charts/service/templates/gateway-api/httproute-gateway-service.yaml
+  - charts/service/templates/gateway-api/backendtlspolicy.yaml
+  - charts/service/templates/gateway-api/backend-ca-bundle.yaml
+  - charts/service/templates/gateway-api/bridge.yaml
+  - charts/service/templates/ingress-proxy/deployment.yaml
+  - charts/service/templates/ingress-proxy/service.yaml
+values:
+  - ../ci/default-values.yaml
+release:
+  name: osac
+  namespace: osac
+tests:
+  - it: renders no gateway-api objects in envoy mode (default)
+    set:
+      service.ingress.driver: envoy
+    # Scoped: without this list the suite-level templates (which include the
+    # envoy ingress-proxy deployment and Service) inherit the count: 0
+    # assertion and fail on their correct, non-empty envoy-mode output.
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+      - charts/service/templates/gateway-api/certificate.yaml
+      - charts/service/templates/gateway-api/httproute-external.yaml
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+      - charts/service/templates/gateway-api/httproute-gateway-service.yaml
+      - charts/service/templates/gateway-api/backendtlspolicy.yaml
+      - charts/service/templates/gateway-api/backend-ca-bundle.yaml
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no bridge slices in envoy mode
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: keeps the envoy deployment in envoy mode
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/ingress-proxy/deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: fulfillment-ingress-proxy
+
+  - it: keeps the envoy selector on the api services in envoy mode
+    set:
+      service.ingress.driver: envoy
+    templates:
+      - charts/service/templates/ingress-proxy/service.yaml
+    asserts:
+      - matchRegex:
+          path: spec.selector.app
+          pattern: "fulfillment-ingress-proxy"
+
+  - it: renders the Gateway in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: kind
+          value: Gateway
+      - equal:
+          path: spec.gatewayClassName
+          value: openshift-default
+      - equal:
+          path: metadata.namespace
+          value: openshift-ingress
+
+  - it: uses the release-qualified default Gateway name
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: osac-gateway-osac
+
+  - it: honors an explicit gatewayName override
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.gatewayName: my-gateway
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: my-gateway
+
+  - it: drops the envoy selector on the api services in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/ingress-proxy/service.yaml
+    asserts:
+      - isNull:
+          path: spec.selector
+
+  - it: renders no envoy deployment in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/ingress-proxy/deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders three BackendTLSPolicies in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/backendtlspolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+
+  - it: references the namespace-qualified backend CA ConfigMap
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/backendtlspolicy.yaml
+    asserts:
+      - matchRegex:
+          path: spec.validation.caCertificateRefs[0].name
+          pattern: "^osac-backend-ca-osac$"
+
+  - it: renders the backend CA Bundle from the ClusterIssuer secret
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.kind: ClusterIssuer
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/backend-ca-bundle.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.sources[0].secret.name
+          value: test-ca
+      - equal:
+          path: spec.sources[0].secret.key
+          value: ca.crt
+
+  - it: renders no bridge slices without a gatewayAddress
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders bridge slices with a static gatewayAddress
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.gatewayAddress: 192.0.2.10
+    templates:
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: addressType
+          value: IPv4
+
+  - it: derives IPv6 addressType from the gatewayAddress
+    set:
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.gatewayAddress: "fd00::10"
+    templates:
+      - charts/service/templates/gateway-api/bridge.yaml
+    asserts:
+      - equal:
+          path: addressType
+          value: IPv6
+
+  - it: renders both HTTPRoutes in gatewayapi mode
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: kind
+          value: HTTPRoute
+
+  - it: renders the second frontend Certificate into the gateway namespace
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.secretName
+          value: fulfillment-api-tls-osac
+      - equal:
+          path: metadata.namespace
+          value: openshift-ingress
+
+  - it: serves the namespace-qualified Service hostnames as listeners
+    # Envoy matched any Host; the certificate carries the FQDN SANs, so the
+    # gateway must route them like the external hostname.
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: spec.listeners[4].name
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.listeners[4].hostname
+          value: fulfillment-api.osac.svc.cluster.local
+      - equal:
+          path: spec.listeners[5].name
+          value: int-svc-fqdn
+      - equal:
+          path: spec.listeners[5].hostname
+          value: fulfillment-internal-api.osac.svc.cluster.local
+
+  - it: attaches the external route to the FQDN listener
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - equal:
+          path: spec.parentRefs[2].sectionName
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.hostnames[2]
+          value: fulfillment-api.osac.svc.cluster.local
+
+  - it: attaches the internal route to the FQDN listener
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+    asserts:
+      - equal:
+          path: spec.parentRefs[2].sectionName
+          value: int-svc-fqdn
+      - equal:
+          path: spec.hostnames[2]
+          value: fulfillment-internal-api.osac.svc.cluster.local
+
+  - it: serves the Gateway Service hostname as a listener
+    # OSAC-9197: callers dial the CIO-managed Gateway's own Service, so the
+    # Gateway needs a listener (SNI match) for that hostname.
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: spec.listeners[6].name
+          value: ext-gw-svc
+      - equal:
+          path: spec.listeners[6].hostname
+          value: osac-gateway-osac-openshift-default.openshift-ingress.svc
+
+  - it: carries the Gateway Service SANs on the frontend certificate
+    set:
+      service.ingress.driver: gatewayapi
+      service.certs.issuerRef.name: test-ca
+    templates:
+      - charts/service/templates/gateway-api/certificate.yaml
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: osac-gateway-osac-openshift-default.openshift-ingress.svc
+      - contains:
+          path: spec.dnsNames
+          content: osac-gateway-osac-openshift-default.openshift-ingress.svc.cluster.local
+
+  - it: routes the Gateway Service hostname with a dedicated route
+    # One hostname, one route: the gateway-service route is the only one
+    # carrying the Gateway Service DNS name, so no implementation-defined
+    # precedence applies to it.
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-gateway-service.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: ext-gw-svc
+      - equal:
+          path: spec.hostnames[0]
+          value: osac-gateway-osac-openshift-default.openshift-ingress.svc
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: fulfillment-console-proxy
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 8090
+      - equal:
+          path: spec.rules[1].backendRefs[0].name
+          value: fulfillment-rest-gateway
+      - equal:
+          path: spec.rules[1].timeouts.request
+          value: "300s"
+      - equal:
+          path: spec.rules[1].timeouts.backendRequest
+          value: "300s"
+
+  - it: keeps the public and private routes off the Gateway Service hostname
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+    asserts:
+      - notContains:
+          path: spec.hostnames
+          content: osac-gateway-osac-openshift-default.openshift-ingress.svc

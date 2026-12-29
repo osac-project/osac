@@ -1,15 +1,58 @@
 import type { TFunction } from 'i18next';
 
-import type {
+import {
   BareMetalInstanceCatalogItem,
+  BareMetalInstanceCatalogItems,
   ClusterCatalogItem,
+  ClusterCatalogItems,
   ComputeInstanceCatalogItem,
+  ComputeInstanceCatalogItems,
+  ServiceTier,
 } from '@osac/types';
+
+export const CATALOG_ITEMS_VIEW_KEY = 'catalog-items';
+export const PUBLISHED_FILTER_PARAM = 'published';
+export const TENANT_FILTER_PARAM = 'tenant';
 
 export const isCatalogItemKind = (value: string | undefined): value is CatalogItemKind =>
   value === 'vm' || value === 'cluster' || value === 'bm';
 
 export type CatalogItemKind = 'vm' | 'bm' | 'cluster';
+
+const CATALOG_SERVICE_TIER_PRIORITY: ServiceTier[] = [
+  ServiceTier.BMAAS,
+  ServiceTier.CAAS,
+  ServiceTier.VMAAS,
+];
+
+export const catalogKindForServiceTier = (tier: ServiceTier): CatalogItemKind | undefined => {
+  switch (tier) {
+    case ServiceTier.BMAAS:
+      return 'bm';
+    case ServiceTier.CAAS:
+      return 'cluster';
+    case ServiceTier.VMAAS:
+      return 'vm';
+    default:
+      return undefined;
+  }
+};
+
+export const catalogCreateLabelForKind = (kind: CatalogItemKind, t: TFunction): string => {
+  switch (kind) {
+    case 'bm':
+      return t('Create bare metal catalog item');
+    case 'cluster':
+      return t('Create cluster catalog item');
+    case 'vm':
+      return t('Create VM catalog item');
+  }
+};
+
+export const enabledCatalogCreateKinds = (enabledServices: ServiceTier[]): CatalogItemKind[] =>
+  CATALOG_SERVICE_TIER_PRIORITY.filter((tier) => enabledServices.includes(tier))
+    .map((tier) => catalogKindForServiceTier(tier))
+    .filter((kind): kind is CatalogItemKind => kind !== undefined);
 
 export type CatalogItem =
   | ClusterCatalogItem
@@ -56,19 +99,6 @@ export const selectCatalogItemValue = <TVm, TBm, TCluster>(
   }
 };
 
-export const catalogItemMetadataLabelEntries = (
-  item: CatalogItem,
-): Array<{ key: string; value: string }> => {
-  const labels = item.metadata?.labels;
-  if (!labels) {
-    return [];
-  }
-  return Object.entries(labels)
-    .map(([key, value]) => ({ key, value: value.trim() }))
-    .filter(({ value }) => value.length > 0)
-    .sort((a, b) => a.key.localeCompare(b.key));
-};
-
 export const searchableCatalogItemText = (item: CatalogItem): string => {
   const labels = item.metadata?.labels ?? {};
 
@@ -86,10 +116,12 @@ export const filterCatalogItemsBySearch = (items: CatalogItem[], search: string)
   return items.filter((item) => searchableCatalogItemText(item).includes(searchTerm));
 };
 
-export type CatalogPublishedFilter = 'published' | 'unpublished';
+export const PUBLISHED_FILTER_VALUES = ['published', 'unpublished'] as const;
+
+export type CatalogPublishedFilter = (typeof PUBLISHED_FILTER_VALUES)[number];
 
 export const isCatalogPublishedFilter = (value: string): value is CatalogPublishedFilter =>
-  value === 'published' || value === 'unpublished';
+  PUBLISHED_FILTER_VALUES.includes(value as CatalogPublishedFilter);
 
 export const GLOBAL_TENANT_VALUE = 'shared';
 
@@ -123,3 +155,17 @@ export const catalogItemEditPath = (item: CatalogItem): string => {
   const kind = getCatalogItemKind(item);
   return kind ? `/catalog/${kind}/${item.id}/edit` : '#';
 };
+
+export const getCatalogItemRef = (catalogItemKind: CatalogItemKind) => {
+  switch (catalogItemKind) {
+    case 'vm':
+      return ComputeInstanceCatalogItems;
+    case 'cluster':
+      return ClusterCatalogItems;
+    case 'bm':
+      return BareMetalInstanceCatalogItems;
+  }
+};
+
+export const isCatalogItemList = (value: unknown): value is { items: CatalogItem[] } =>
+  value !== null && typeof value === 'object' && 'items' in value && Array.isArray(value.items);

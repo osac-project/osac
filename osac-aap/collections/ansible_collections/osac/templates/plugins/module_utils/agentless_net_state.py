@@ -25,6 +25,7 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_netwo
     ensure_ipv4_forwarding,
     ensure_veth_pair,
     link_details,
+    move_chain_hook,
     NetworkCommandError,
     namespace_exists,
     parse_canonical_ipv4_network,
@@ -55,6 +56,10 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_subne
 SCHEMA_VERSION = 1
 STATE_CONTRACT = "network-manager-api-id-v1"
 EXTERNAL_IP_ALLOCATOR_PROBE_LIMIT = 256
+# The transit pool must hold at least one /31 for every VLAN the provider can
+# assign: MIN_VLAN_ID through MAX_VLAN_ID (4094) is 8188 addresses, so /19 is
+# the longest (smallest) pool that cannot be outgrown by the VLAN range.
+TRANSIT_POOL_MIN_PREFIX = 19
 SCHEMA_TABLES = {
     "virtual_networks",
     "subnets",
@@ -94,6 +99,10 @@ SAFE_INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 SUBNET_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_CONTEXT_KEYS = {"external_ip", "destination"}
+ATTACHMENT_ROUTING_DOMAIN_TENANT = "tenant_virtual_network"
+ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT = "provider_management"
+TENANT_ATTACHMENT_DOMAIN_KEYS = {"type", "virtual_network_id", "subnet_id"}
+MANAGEMENT_ATTACHMENT_DOMAIN_KEYS = {"type"}
 ATTACHMENT_PROVIDER_KEYS = {
     "namespace_name",
     "namespace_interface",
@@ -113,6 +122,55 @@ ATTACHMENT_KEYS = {
     "context",
     "provider",
 }
+ATTACHMENT_TABLE_COLUMNS = {
+    "uid",
+    "fulfillment_id",
+    "tenant_id",
+    "external_ip_uid",
+    "virtual_network_uid",
+    "subnet_uid",
+    "external_address",
+    "phase",
+    "payload",
+}
+ATTACHMENTS_TENANT_ONLY_LAYOUT = "tenant-only"
+ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT = "management-capable"
+ATTACHMENTS_TENANT_KEY_PAIR_CHECK = (
+    "CHECK ((virtual_network_uid IS NULL) = (subnet_uid IS NULL))"
+)
+ATTACHMENT_INDEX_STATEMENTS = (
+    "CREATE INDEX attachments_by_vn ON attachments(virtual_network_uid)",
+    "CREATE INDEX attachments_by_subnet ON attachments(subnet_uid)",
+)
+
+
+def _attachment_table_ddl(table_name: str, *, management_capable: bool) -> str:
+    if management_capable:
+        tenant_key_columns = (
+            "virtual_network_uid TEXT REFERENCES virtual_networks(uid),\n"
+            "                subnet_uid TEXT REFERENCES subnets(uid)"
+        )
+        key_pair_check = f",\n                {ATTACHMENTS_TENANT_KEY_PAIR_CHECK}"
+    else:
+        tenant_key_columns = (
+            "virtual_network_uid TEXT NOT NULL REFERENCES virtual_networks(uid),\n"
+            "                subnet_uid TEXT NOT NULL REFERENCES subnets(uid)"
+        )
+        key_pair_check = ""
+    return (
+        f"CREATE TABLE {table_name} (\n"
+        "                uid TEXT NOT NULL PRIMARY KEY,\n"
+        "                fulfillment_id TEXT NOT NULL UNIQUE,\n"
+        "                tenant_id TEXT NOT NULL,\n"
+        "                external_ip_uid TEXT NOT NULL UNIQUE"
+        " REFERENCES external_ips(uid),\n"
+        f"                {tenant_key_columns},\n"
+        "                external_address TEXT NOT NULL UNIQUE,\n"
+        "                phase TEXT NOT NULL,\n"
+        "                payload TEXT NOT NULL"
+        f"{key_pair_check}\n"
+        "            )"
+    )
 NAT_GATEWAY_CONTEXT_KEYS = {"external_ip", "virtual_network"}
 NAT_GATEWAY_PHASES = {"provisioning", "ready", "deleting"}
 NAT_GATEWAY_PROVIDER_KEYS = {
@@ -175,6 +233,10 @@ class PublicStateError(StateError):
     MESSAGES = {
         "pool_exhausted": "ExternalIPPool has no available addresses",
         "pool_not_registered": "ExternalIPPool is not registered",
+        "transit_pool_exhausted": "AgentlessNet transit pool has no available /31 block",
+        "subnet_vlan_exhausted": (
+            "No VLAN is available for this Subnet. Contact your cloud administrator."
+        ),
         "attachment_conflict": "physical address or switch port was reserved concurrently",
     }
 
@@ -210,6 +272,26 @@ def _parse_canonical_ipv4_network(value: Any) -> ipaddress.IPv4Network:
         context="VirtualNetwork CIDR",
         wrong_family_message="AgentlessNet VirtualNetworks require IPv4 CIDRs",
     )
+
+
+def _parse_transit_pool(value: Any) -> ipaddress.IPv4Network:
+    """Validate the provider-owned AgentlessNet transit pool."""
+    if not isinstance(value, str) or not value:
+        raise StateError("AgentlessNet transit pool CIDR is required")
+    try:
+        pool = parse_canonical_ipv4_network(
+            value,
+            context="AgentlessNet transit pool CIDR",
+            wrong_family_message="AgentlessNet transit pool must be an IPv4 CIDR",
+        )
+    except (TypeError, ValueError) as error:
+        raise StateError(f"AgentlessNet transit pool CIDR is invalid: {error}") from error
+    if pool.prefixlen > TRANSIT_POOL_MIN_PREFIX:
+        raise StateError(
+            "AgentlessNet transit pool CIDR must be /"
+            f"{TRANSIT_POOL_MIN_PREFIX} or shorter to cover every provider VLAN"
+        )
+    return pool
 
 
 def _normalize_ipam(value: Any, subnet: ipaddress.IPv4Network) -> dict[str, Any]:
@@ -328,6 +410,38 @@ def _external_ip_entry(
     return {**identity, "address": address}
 
 
+def _first_free_external_ip(
+    reserved_addresses: list[int],
+    excluded_addresses: set[int],
+    lower: int,
+    upper: int,
+) -> int | None:
+    """Return the first address in ``[lower, upper)`` free of both sets.
+
+    ``reserved_addresses`` must be sorted ascending. An excluded attachment
+    destination is skipped exactly like a reserved address, so the result is
+    never an address the caller would fail to insert or would blackhole.
+    """
+    if lower >= upper:
+        return None
+    candidate = lower
+    for reserved in reserved_addresses:
+        while candidate < reserved and candidate in excluded_addresses:
+            candidate += 1
+        if candidate < reserved:
+            break
+        if candidate == reserved:
+            candidate += 1
+    else:
+        while candidate in excluded_addresses:
+            candidate += 1
+    return candidate if candidate < upper else None
+
+
+def _external_ip_attachment_routing_type(context: dict[str, Any]) -> str:
+    return context["destination"]["routing_domain"]["type"]
+
+
 def _external_ip_attachment_context(value: Any, tenant_id: str) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != ATTACHMENT_CONTEXT_KEYS:
         raise StateError("ExternalIPAttachment context has an invalid shape")
@@ -340,15 +454,25 @@ def _external_ip_attachment_context(value: Any, tenant_id: str) -> dict[str, Any
     if not isinstance(destination, dict) or set(destination) != {"address", "routing_domain"}:
         raise StateError("ExternalIPAttachment destination has an invalid shape")
     domain = destination["routing_domain"]
-    if not isinstance(domain, dict) or set(domain) != {
-        "type", "virtual_network_id", "subnet_id"
-    }:
-        raise StateError("AgentlessNet supports only tenant VirtualNetwork destinations")
-    if domain["type"] != "tenant_virtual_network":
-        raise StateError("AgentlessNet supports only tenant VirtualNetwork destinations")
-    for key in ("virtual_network_id", "subnet_id"):
-        if not _is_canonical_uuid(domain[key]):
-            raise StateError(f"ExternalIPAttachment {key} must be a canonical API ID")
+    if not isinstance(domain, dict) or "type" not in domain:
+        raise StateError("ExternalIPAttachment routing domain has an invalid shape")
+    if domain["type"] == ATTACHMENT_ROUTING_DOMAIN_TENANT:
+        if set(domain) != TENANT_ATTACHMENT_DOMAIN_KEYS:
+            raise StateError(
+                "ExternalIPAttachment tenant VirtualNetwork destination has an invalid shape"
+            )
+        for key in ("virtual_network_id", "subnet_id"):
+            if not _is_canonical_uuid(domain[key]):
+                raise StateError(f"ExternalIPAttachment {key} must be a canonical API ID")
+        normalized_domain = dict(domain)
+    elif domain["type"] == ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT:
+        if set(domain) != MANAGEMENT_ATTACHMENT_DOMAIN_KEYS:
+            raise StateError(
+                "ExternalIPAttachment provider management destination has an invalid shape"
+            )
+        normalized_domain = {"type": ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT}
+    else:
+        raise StateError("AgentlessNet ExternalIPAttachment routing domain type is unsupported")
     try:
         external_address = validate_ipv4_address(
             external_ip["address"],
@@ -375,9 +499,34 @@ def _external_ip_attachment_context(value: Any, tenant_id: str) -> dict[str, Any
         "external_ip": {"id": external_ip["id"], "address": str(external_address)},
         "destination": {
             "address": str(destination_address),
-            "routing_domain": dict(domain),
+            "routing_domain": normalized_domain,
         },
     }
+
+
+def _tenant_attachment_provider(provider: Any) -> dict[str, str]:
+    if not isinstance(provider, dict) or set(provider) != ATTACHMENT_PROVIDER_KEYS:
+        raise StateError("ExternalIPAttachment provider state has an invalid shape")
+    for key in ("namespace_name", "namespace_interface", "host_interface", "external_interface", "next_hop"):
+        if not isinstance(provider[key], str) or not provider[key] or provider[key] != provider[key].strip():
+            raise StateError(f"ExternalIPAttachment provider {key} is required")
+    for key in ("namespace_interface", "host_interface", "external_interface"):
+        if not SAFE_INTERFACE_NAME.fullmatch(provider[key]):
+            raise StateError(f"ExternalIPAttachment provider {key} is invalid")
+    try:
+        next_hop = ipaddress.ip_interface(provider["next_hop"])
+    except ValueError as error:
+        raise StateError("ExternalIPAttachment transit next hop is invalid") from error
+    if not isinstance(next_hop, ipaddress.IPv4Interface) or next_hop.network.prefixlen != 31:
+        raise StateError("ExternalIPAttachment transit next hop must be on an IPv4 /31")
+    return dict(provider)
+
+
+def _management_attachment_provider(provider: Any) -> dict[str, Any]:
+    try:
+        return agentless_net_external_ip.normalize_management_provider(provider)
+    except agentless_net_external_ip.ExternalIPProviderError as error:
+        raise StateError(str(error)) from error
 
 
 def _external_ip_attachment_entry(
@@ -394,34 +543,29 @@ def _external_ip_attachment_entry(
         raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
     if not _is_valid_tenant_id(tenant_id):
         raise StateError("ExternalIPAttachment tenant ID is required")
-    if not isinstance(provider, dict) or set(provider) != ATTACHMENT_PROVIDER_KEYS:
-        raise StateError("ExternalIPAttachment provider state has an invalid shape")
-    for key in ("namespace_name", "namespace_interface", "host_interface", "external_interface", "next_hop"):
-        if not isinstance(provider[key], str) or not provider[key] or provider[key] != provider[key].strip():
-            raise StateError(f"ExternalIPAttachment provider {key} is required")
-    for key in ("namespace_interface", "host_interface", "external_interface"):
-        if not SAFE_INTERFACE_NAME.fullmatch(provider[key]):
-            raise StateError(f"ExternalIPAttachment provider {key} is invalid")
-    try:
-        next_hop = ipaddress.ip_interface(provider["next_hop"])
-    except ValueError as error:
-        raise StateError("ExternalIPAttachment transit next hop is invalid") from error
-    if not isinstance(next_hop, ipaddress.IPv4Interface) or next_hop.network.prefixlen != 31:
-        raise StateError("ExternalIPAttachment transit next hop must be on an IPv4 /31")
     if phase not in ATTACHMENT_PHASES:
         raise StateError("ExternalIPAttachment provider phase is invalid")
     normalized_context = _external_ip_attachment_context(context, tenant_id)
+    domain = normalized_context["destination"]["routing_domain"]
+    if domain["type"] == ATTACHMENT_ROUTING_DOMAIN_TENANT:
+        normalized_provider = _tenant_attachment_provider(provider)
+        virtual_network_uid = domain["virtual_network_id"]
+        subnet_uid = domain["subnet_id"]
+    else:
+        normalized_provider = _management_attachment_provider(provider)
+        virtual_network_uid = None
+        subnet_uid = None
     entry = {
         "uid": uid,
         "fulfillment_id": fulfillment_id,
         "tenant_id": tenant_id,
         "external_ip_uid": normalized_context["external_ip"]["id"],
-        "virtual_network_uid": normalized_context["destination"]["routing_domain"]["virtual_network_id"],
-        "subnet_uid": normalized_context["destination"]["routing_domain"]["subnet_id"],
+        "virtual_network_uid": virtual_network_uid,
+        "subnet_uid": subnet_uid,
         "external_address": normalized_context["external_ip"]["address"],
         "phase": phase,
         "context": normalized_context,
-        "provider": dict(provider),
+        "provider": normalized_provider,
     }
     return entry
 
@@ -429,7 +573,7 @@ def _external_ip_attachment_entry(
 def _validate_external_ip_attachment_entry(entry: Any) -> None:
     if not isinstance(entry, dict) or set(entry) != ATTACHMENT_KEYS:
         raise StateCorrupt("ExternalIPAttachment state entry has an invalid shape")
-    for key in ("uid", "fulfillment_id", "external_ip_uid", "virtual_network_uid", "subnet_uid"):
+    for key in ("uid", "fulfillment_id", "external_ip_uid"):
         if not _is_canonical_uuid(entry[key]):
             raise StateCorrupt(f"ExternalIPAttachment {key} must be a canonical UUID")
     if not _is_valid_tenant_id(entry["tenant_id"]):
@@ -450,29 +594,36 @@ def _validate_external_ip_attachment_entry(entry: Any) -> None:
         context = _external_ip_attachment_context(entry["context"], entry["tenant_id"])
     except StateError as error:
         raise StateCorrupt("ExternalIPAttachment context is malformed") from error
+    domain = context["destination"]["routing_domain"]
+    if domain["type"] == ATTACHMENT_ROUTING_DOMAIN_TENANT:
+        for key in ("virtual_network_uid", "subnet_uid"):
+            if not _is_canonical_uuid(entry[key]):
+                raise StateCorrupt(f"ExternalIPAttachment {key} must be a canonical UUID")
+        if (entry["virtual_network_uid"], entry["subnet_uid"]) != (
+            domain["virtual_network_id"],
+            domain["subnet_id"],
+        ):
+            raise StateCorrupt(
+                "ExternalIPAttachment indexed tenant identity does not match its context"
+            )
+        try:
+            _tenant_attachment_provider(entry["provider"])
+        except StateError as error:
+            raise StateCorrupt("ExternalIPAttachment provider state is malformed") from error
+    else:
+        if entry["virtual_network_uid"] is not None or entry["subnet_uid"] is not None:
+            raise StateCorrupt(
+                "ExternalIPAttachment management state must not reference tenant resources"
+            )
+        try:
+            _management_attachment_provider(entry["provider"])
+        except StateError as error:
+            raise StateCorrupt("ExternalIPAttachment provider state is malformed") from error
     if (
         entry["external_ip_uid"] != context["external_ip"]["id"]
-        or entry["virtual_network_uid"] != context["destination"]["routing_domain"]["virtual_network_id"]
-        or entry["subnet_uid"] != context["destination"]["routing_domain"]["subnet_id"]
         or entry["external_address"] != context["external_ip"]["address"]
     ):
         raise StateCorrupt("ExternalIPAttachment indexed identity does not match its context")
-    provider = entry["provider"]
-    if not isinstance(provider, dict) or set(provider) != ATTACHMENT_PROVIDER_KEYS:
-        raise StateCorrupt("ExternalIPAttachment provider state is malformed")
-    if (
-        not all(isinstance(value, str) and value for value in provider.values())
-        or any(not SAFE_INTERFACE_NAME.fullmatch(provider[key]) for key in (
-            "namespace_interface", "host_interface", "external_interface"
-        ))
-    ):
-        raise StateCorrupt("ExternalIPAttachment provider interface state is invalid")
-    try:
-        next_hop = ipaddress.ip_interface(provider["next_hop"])
-    except (TypeError, ValueError) as error:
-        raise StateCorrupt("ExternalIPAttachment transit next hop is invalid") from error
-    if not isinstance(next_hop, ipaddress.IPv4Interface) or next_hop.network.prefixlen != 31:
-        raise StateCorrupt("ExternalIPAttachment transit next hop must use an IPv4 /31")
 
 
 def _nat_gateway_context(value: Any, tenant_id: str) -> dict[str, Any]:
@@ -582,8 +733,8 @@ def _validate_nat_gateway_entry(entry: Any) -> None:
         )
     except ValueError as error:
         raise StateCorrupt("NATGateway VirtualNetwork CIDR is invalid") from error
-    if not next_hop.network.subnet_of(virtual_network):
-        raise StateCorrupt("NATGateway transit next hop is outside its VirtualNetwork")
+    if next_hop.network.overlaps(virtual_network):
+        raise StateCorrupt("NATGateway transit next hop overlaps its VirtualNetwork")
 
 
 def _validate_dhcp_supervisor(value: Any) -> str:
@@ -820,7 +971,15 @@ class StateStore:
             self._validate_subnet_table(connection)
             self._validate_external_ip_pool_schema(connection)
             self._validate_external_ip_schema(connection)
-            self._validate_external_ip_attachment_schema(connection)
+            if read_only:
+                connection.execute("BEGIN")
+                try:
+                    self._validate_external_ip_attachment_schema(connection)
+                finally:
+                    if connection.in_transaction:
+                        connection.rollback()
+            else:
+                self._validate_external_ip_attachment_schema(connection)
             self._validate_nat_gateway_schema(connection)
             self._validate_network_attachment_schema(connection)
             self._validate_network_attachment_ports_schema(connection)
@@ -834,6 +993,64 @@ class StateStore:
         except BaseException:
             connection.close()
             raise
+
+    def prepare_management_attachment_state(self) -> bool:
+        """Rebuild the attachment table so management rows need no tenant keys.
+
+        This is an explicit, opt-in migration. Ordinary opens and new databases
+        keep the tenant-only layout until the caller activates management state.
+        """
+        with self._locked_database(create=False) as connection:
+            if connection is None:
+                raise StateError("AgentlessNet state database is missing")
+            if self._attachments_layout(connection) == ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT:
+                return False
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if self._attachments_layout(connection) == ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT:
+                    connection.rollback()
+                    return False
+                row_count = connection.execute(
+                    "SELECT count(*) FROM attachments"
+                ).fetchone()[0]
+                connection.execute(
+                    _attachment_table_ddl(
+                        "attachments_management_capable",
+                        management_capable=True,
+                    )
+                )
+                connection.execute(
+                    """INSERT INTO attachments_management_capable
+                       (uid, fulfillment_id, tenant_id, external_ip_uid,
+                        virtual_network_uid, subnet_uid, external_address, phase, payload)
+                       SELECT uid, fulfillment_id, tenant_id, external_ip_uid,
+                              virtual_network_uid, subnet_uid, external_address, phase, payload
+                       FROM attachments"""
+                )
+                if connection.execute(
+                    "SELECT count(*) FROM attachments_management_capable"
+                ).fetchone()[0] != row_count:
+                    raise StateCorrupt(
+                        "AgentlessNet ExternalIPAttachment rebuild changed the row count"
+                    )
+                connection.execute("DROP TABLE attachments")
+                connection.execute(
+                    "ALTER TABLE attachments_management_capable RENAME TO attachments"
+                )
+                for statement in ATTACHMENT_INDEX_STATEMENTS:
+                    connection.execute(statement)
+                self._validate_external_ip_attachment_schema(connection)
+                self._validate_attachment_payloads(connection)
+                if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise StateCorrupt(
+                        "AgentlessNet ExternalIPAttachment rebuild broke a foreign-key reference"
+                    )
+                connection.commit()
+                return True
+            except BaseException:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
 
     @staticmethod
     def _create_subnet_schema(connection: sqlite3.Connection) -> None:
@@ -890,24 +1107,10 @@ class StateStore:
     @staticmethod
     def _create_external_ip_attachment_schema(connection: sqlite3.Connection) -> None:
         connection.execute(
-            """CREATE TABLE attachments (
-                uid TEXT NOT NULL PRIMARY KEY,
-                fulfillment_id TEXT NOT NULL UNIQUE,
-                tenant_id TEXT NOT NULL,
-                external_ip_uid TEXT NOT NULL UNIQUE REFERENCES external_ips(uid),
-                virtual_network_uid TEXT NOT NULL REFERENCES virtual_networks(uid),
-                subnet_uid TEXT NOT NULL REFERENCES subnets(uid),
-                external_address TEXT NOT NULL UNIQUE,
-                phase TEXT NOT NULL,
-                payload TEXT NOT NULL
-            )"""
+            _attachment_table_ddl("attachments", management_capable=False)
         )
-        connection.execute(
-            "CREATE INDEX attachments_by_vn ON attachments(virtual_network_uid)"
-        )
-        connection.execute(
-            "CREATE INDEX attachments_by_subnet ON attachments(subnet_uid)"
-        )
+        for statement in ATTACHMENT_INDEX_STATEMENTS:
+            connection.execute(statement)
 
     @staticmethod
     def _create_nat_gateway_schema(connection: sqlite3.Connection) -> None:
@@ -1023,7 +1226,9 @@ class StateStore:
         resource_name: str,
         expected_columns: set[str],
         required_unique_indexes: set[tuple[str, ...]],
+        nullable_columns: set[str] | None = None,
     ) -> None:
+        nullable = nullable_columns or set()
         column_info = {
             row[1]: row
             for row in connection.execute(f"PRAGMA table_info({table_name})")
@@ -1033,7 +1238,8 @@ class StateStore:
                 f"AgentlessNet {table_name} table has an invalid schema"
             )
         if any(
-            column_info[name][2].upper() != "TEXT" or column_info[name][3] != 1
+            column_info[name][2].upper() != "TEXT"
+            or (column_info[name][3] != 1 and name not in nullable)
             for name in expected_columns
         ):
             raise StateCorrupt(
@@ -1097,24 +1303,57 @@ class StateStore:
         )
 
     @staticmethod
+    def _attachments_layout(connection: sqlite3.Connection) -> str:
+        column_info = {
+            row[1]: row
+            for row in connection.execute("PRAGMA table_info(attachments)")
+        }
+        if set(column_info) != ATTACHMENT_TABLE_COLUMNS:
+            raise StateCorrupt(
+                "AgentlessNet attachments table has an invalid schema"
+            )
+        nullable = {
+            name: column_info[name][3] == 0
+            for name in ("virtual_network_uid", "subnet_uid")
+        }
+        if nullable == {"virtual_network_uid": False, "subnet_uid": False}:
+            return ATTACHMENTS_TENANT_ONLY_LAYOUT
+        if nullable == {"virtual_network_uid": True, "subnet_uid": True}:
+            return ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT
+        raise StateCorrupt("AgentlessNet attachments table has an invalid schema")
+
+    @staticmethod
+    def _require_management_attachment_layout(connection: sqlite3.Connection) -> None:
+        if StateStore._attachments_layout(connection) != ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT:
+            raise StateError(
+                "AgentlessNet management attachment state is not prepared"
+            )
+
+    @staticmethod
     def _validate_external_ip_attachment_schema(connection: sqlite3.Connection) -> None:
+        layout = StateStore._attachments_layout(connection)
+        nullable = (
+            {"virtual_network_uid", "subnet_uid"}
+            if layout == ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT
+            else set()
+        )
         StateStore._validate_external_ip_identity_table_schema(
             connection,
             "attachments",
             "ExternalIPAttachment",
-            {
-                "uid",
-                "fulfillment_id",
-                "tenant_id",
-                "external_ip_uid",
-                "virtual_network_uid",
-                "subnet_uid",
-                "external_address",
-                "phase",
-                "payload",
-            },
+            ATTACHMENT_TABLE_COLUMNS,
             {("fulfillment_id",), ("external_ip_uid",), ("external_address",)},
+            nullable_columns=nullable,
         )
+        if layout == ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT:
+            table_row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'attachments'"
+            ).fetchone()
+            table_sql = re.sub(r"\s+", " ", (table_row or ("",))[0] or "")
+            if ATTACHMENTS_TENANT_KEY_PAIR_CHECK not in table_sql:
+                raise StateCorrupt(
+                    "AgentlessNet ExternalIPAttachment tenant key pair constraint is missing"
+                )
         foreign_keys = {
             (row[2], row[3], row[4])
             for row in connection.execute("PRAGMA foreign_key_list(attachments)")
@@ -1282,8 +1521,7 @@ class StateStore:
             self._external_ip_pool_for_uid(connection, uid)
         for (uid,) in connection.execute("SELECT uid FROM external_ips"):
             self._external_ip_for_uid(connection, uid)
-        for (uid,) in connection.execute("SELECT uid FROM attachments"):
-            self._attachment_for_uid(connection, uid)
+        self._validate_attachment_payloads(connection)
         for (uid,) in connection.execute("SELECT uid FROM nat_gateways"):
             self._nat_gateway_for_uid(connection, uid)
 
@@ -1493,8 +1731,10 @@ class StateStore:
             )
         except (TypeError, ValueError) as error:
             raise StateCorrupt(f"VirtualNetwork CIDR is invalid: {error}") from error
-        if not transit_cidr.subnet_of(virtual_network_cidr):
-            raise StateCorrupt("VirtualNetwork transit CIDR is outside its CR CIDR")
+        if transit_cidr.overlaps(virtual_network_cidr):
+            raise StateCorrupt(
+                "VirtualNetwork transit CIDR overlaps its CR CIDR; it must come from the transit pool"
+            )
         if transit["gateway"] != transit["host_ip"].split("/", 1)[0]:
             raise StateCorrupt("VirtualNetwork gateway does not match host IP")
         if transit["namespace_ip"] != f"{transit_cidr.network_address + 1}/{transit_cidr.prefixlen}":
@@ -1727,6 +1967,28 @@ class StateStore:
         return parent, subnet
 
     @staticmethod
+    def _attachment_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+        try:
+            entry = json.loads(row[8])
+        except (json.JSONDecodeError, TypeError) as error:
+            raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
+        _validate_external_ip_attachment_entry(entry)
+        if tuple(row) != StateStore._row_for_attachment_entry(entry):
+            raise StateCorrupt(
+                "ExternalIPAttachment indexed state does not match its payload"
+            )
+        return entry
+
+    @staticmethod
+    def _validate_attachment_payloads(connection: sqlite3.Connection) -> None:
+        for row in connection.execute(
+            """SELECT uid, fulfillment_id, tenant_id, external_ip_uid,
+                      virtual_network_uid, subnet_uid, external_address, phase, payload
+               FROM attachments"""
+        ):
+            StateStore._attachment_from_row(row)
+
+    @staticmethod
     def _attachment_for_uid(connection: sqlite3.Connection, uid: str):
         row = connection.execute(
             """SELECT uid, fulfillment_id, tenant_id, external_ip_uid,
@@ -1736,14 +1998,46 @@ class StateStore:
         ).fetchone()
         if row is None:
             return None
-        try:
-            entry = json.loads(row[8])
-        except (json.JSONDecodeError, TypeError) as error:
-            raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
-        _validate_external_ip_attachment_entry(entry)
-        if row != StateStore._row_for_attachment_entry(entry) or entry["uid"] != uid:
+        entry = StateStore._attachment_from_row(row)
+        if entry["uid"] != uid:
             raise StateCorrupt("ExternalIPAttachment indexed state does not match its payload")
         return entry
+
+    @staticmethod
+    def _attachment_destination_addresses(connection: sqlite3.Connection) -> set[str]:
+        """Attachment destination addresses that ExternalIPs must not reuse.
+
+        A management attach publishes a null0 ``/32`` for its ExternalIP, so
+        an address equal to any attachment's destination would override the
+        covering route and silently blackhole that destination.
+        """
+        addresses = set()
+        for (payload,) in connection.execute("SELECT payload FROM attachments"):
+            try:
+                address = json.loads(payload)["context"]["destination"]["address"]
+            except (TypeError, ValueError, KeyError) as error:
+                raise StateCorrupt(
+                    "malformed ExternalIPAttachment state payload"
+                ) from error
+            if not isinstance(address, str):
+                raise StateCorrupt("malformed ExternalIPAttachment state payload")
+            addresses.add(address)
+        return addresses
+
+    def _load_management_attachment(
+        self,
+        connection: sqlite3.Connection,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+    ) -> dict[str, Any] | None:
+        existing = self._attachment_for_uid(connection, uid)
+        if existing is None:
+            return None
+        self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
+        if existing["virtual_network_uid"] is not None:
+            raise StateError("ExternalIPAttachment is not a management attachment")
+        return existing
 
     @staticmethod
     def _nat_gateway_for_uid(connection: sqlite3.Connection, uid: str):
@@ -2443,7 +2737,7 @@ class StateStore:
                     None,
                 )
                 if vlan_id is None:
-                    raise StateError("AgentlessNet Subnet VLAN range is exhausted")
+                    raise PublicStateError("subnet_vlan_exhausted")
                 entry = _subnet_payload(
                     uid,
                     virtual_network_uid,
@@ -2872,28 +3166,49 @@ class StateStore:
         return virtual_network, external_ip
 
     @staticmethod
+    def _require_external_ip_consumer_exclusive(
+        connection: sqlite3.Connection,
+        owner_table: str,
+        owner_uid: str,
+        external_ip_uid: str,
+        external_address: str,
+    ) -> None:
+        checks = (
+            (
+                "attachments",
+                "ExternalIP is already reserved by an ExternalIPAttachment",
+            ),
+            (
+                "nat_gateways",
+                "ExternalIP is already reserved by another NATGateway",
+            ),
+        )
+        for table, message in checks:
+            query = (
+                f"SELECT uid FROM {table} "
+                "WHERE (external_ip_uid = ? OR external_address = ?)"
+            )
+            parameters: list[Any] = [external_ip_uid, external_address]
+            if table == owner_table:
+                query += " AND uid <> ?"
+                parameters.append(owner_uid)
+            if connection.execute(f"{query} LIMIT 1", parameters).fetchone() is not None:
+                raise StateError(message)
+
+    @staticmethod
     def _require_nat_gateway_external_ip_exclusive(
         connection: sqlite3.Connection,
         external_ip_uid: str,
         external_address: str,
         nat_gateway_uid: str,
     ) -> None:
-        attachment = connection.execute(
-            """SELECT uid FROM attachments
-               WHERE uid <> ? AND (external_ip_uid = ? OR external_address = ?)
-               LIMIT 1""",
-            (nat_gateway_uid, external_ip_uid, external_address),
-        ).fetchone()
-        if attachment is not None:
-            raise StateError("ExternalIP is already reserved by an ExternalIPAttachment")
-        other_gateway = connection.execute(
-            """SELECT uid FROM nat_gateways
-               WHERE uid <> ? AND (external_ip_uid = ? OR external_address = ?)
-               LIMIT 1""",
-            (nat_gateway_uid, external_ip_uid, external_address),
-        ).fetchone()
-        if other_gateway is not None:
-            raise StateError("ExternalIP is already reserved by another NATGateway")
+        StateStore._require_external_ip_consumer_exclusive(
+            connection,
+            "nat_gateways",
+            nat_gateway_uid,
+            external_ip_uid,
+            external_address,
+        )
 
     @staticmethod
     def _require_unique_nat_gateway_fulfillment_id(
@@ -2951,6 +3266,126 @@ class StateStore:
             return False
         return existing["context"] == requested["context"]
 
+    @staticmethod
+    def _require_attachment_ownership(
+        existing: dict[str, Any], fulfillment_id: str, tenant_id: str
+    ) -> None:
+        if any(
+            existing[key] != value
+            for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
+        ):
+            raise StateError("ExternalIPAttachment identity does not match saved state")
+
+    @classmethod
+    def _require_attachment_identity(
+        cls, existing: dict[str, Any], requested: dict[str, Any]
+    ) -> None:
+        if not cls._attachment_identity_matches(existing, requested):
+            raise StateError("ExternalIPAttachment identity does not match saved state")
+        if existing["phase"] == "deleting":
+            raise StateError("ExternalIPAttachment is already deleting")
+
+    def _require_new_attachment_row(
+        self,
+        connection: sqlite3.Connection,
+        requested: dict[str, Any],
+        *,
+        existing: dict[str, Any] | None = None,
+    ) -> None:
+        self._require_unique_attachment_fulfillment_id(
+            connection, requested["uid"], requested["fulfillment_id"]
+        )
+        self._require_external_ip_consumer_exclusive(
+            connection,
+            "attachments",
+            requested["uid"],
+            requested["external_ip_uid"],
+            requested["external_address"],
+        )
+        if existing is not None:
+            self._require_attachment_identity(existing, requested)
+
+    @staticmethod
+    def _insert_attachment_row(
+        connection: sqlite3.Connection, requested: dict[str, Any]
+    ) -> None:
+        connection.execute(
+            """INSERT INTO attachments
+               (uid, fulfillment_id, tenant_id, external_ip_uid,
+                virtual_network_uid, subnet_uid, external_address,
+                phase, payload)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            StateStore._row_for_attachment_entry(requested),
+        )
+
+    @staticmethod
+    def _write_attachment_phase(
+        connection: sqlite3.Connection,
+        uid: str,
+        entry: dict[str, Any],
+        phase: str,
+    ) -> dict[str, Any]:
+        updated = {**entry, "phase": phase}
+        connection.execute(
+            "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
+            (
+                updated["phase"],
+                json.dumps(updated, sort_keys=True, separators=(",", ":")),
+                uid,
+            ),
+        )
+        return updated
+
+    @staticmethod
+    def _reject_management_attachment(
+        normalized_context: dict[str, Any] | None = None,
+        existing: dict[str, Any] | None = None,
+    ) -> None:
+        if (
+            normalized_context is not None
+            and _external_ip_attachment_routing_type(normalized_context)
+            != ATTACHMENT_ROUTING_DOMAIN_TENANT
+        ) or (existing is not None and existing["virtual_network_uid"] is None):
+            raise StateError(
+                "ExternalIPAttachment management attachments use the management state actions"
+            )
+
+    def _require_management_external_ip_reservation(
+        self,
+        connection: sqlite3.Connection,
+        external_ip_uid: str,
+        tenant_id: str,
+        external_address: str,
+    ) -> None:
+        external_ip = self._external_ip_for_uid(connection, external_ip_uid)
+        if external_ip is None:
+            raise StateError("ExternalIPAttachment ExternalIP state is missing")
+        if external_ip["tenant_id"] != tenant_id:
+            raise StateError(
+                "ExternalIPAttachment tenant does not match the ExternalIP reservation"
+            )
+        if external_ip["address"] != external_address:
+            raise StateError(
+                "ExternalIPAttachment context does not match the ExternalIP reservation"
+            )
+
+    def _reject_management_destination_collision(
+        self, connection: sqlite3.Connection, destination_address: str
+    ) -> None:
+        """Reject a destination equal to a reserved ExternalIP address.
+
+        A management attach publishes a null0 ``/32`` for its ExternalIP; an
+        ExternalIP later allocated at this destination would win over the
+        VIP's covering route and blackhole an existing attachment.
+        """
+        if connection.execute(
+            "SELECT 1 FROM external_ips WHERE address = ? LIMIT 1",
+            (destination_address,),
+        ).fetchone() is not None:
+            raise StateError(
+                "ExternalIPAttachment destination collides with a reserved ExternalIP address"
+            )
+
     def ensure_external_ip_attachment(
         self,
         uid: str,
@@ -2968,6 +3403,7 @@ class StateStore:
         if not _is_valid_tenant_id(tenant_id):
             raise StateError("ExternalIPAttachment tenant ID is required")
         normalized_context = _external_ip_attachment_context(context, tenant_id)
+        self._reject_management_attachment(normalized_context=normalized_context)
         virtual_network_uid = normalized_context["destination"]["routing_domain"]["virtual_network_id"]
 
         with self._resource_locked(virtual_network_uid):
@@ -3001,24 +3437,11 @@ class StateStore:
                 self._validate_attachment_dependencies(
                     connection, requested, require_ready=True
                 )
-                self._require_nat_gateway_external_ip_exclusive(
-                    connection,
-                    requested["external_ip_uid"],
-                    requested["external_address"],
-                    uid,
-                )
                 existing = self._attachment_for_uid(connection, uid)
                 self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
-                self._require_unique_attachment_fulfillment_id(
-                    connection, uid, fulfillment_id
+                self._require_new_attachment_row(
+                    connection, requested, existing=existing
                 )
-                if existing is not None:
-                    if not self._attachment_identity_matches(existing, requested):
-                        raise StateError(
-                            "ExternalIPAttachment identity does not match saved state"
-                        )
-                    if existing["phase"] == "deleting":
-                        raise StateError("ExternalIPAttachment is already deleting")
                 if check_mode:
                     return requested, existing is None
 
@@ -3033,20 +3456,8 @@ class StateStore:
                         self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                         if current != existing:
                             raise StateError("ExternalIPAttachment state changed during reservation")
-                        self._require_nat_gateway_external_ip_exclusive(
-                            connection,
-                            requested["external_ip_uid"],
-                            requested["external_address"],
-                            uid,
-                        )
-                        connection.execute(
-                            """INSERT INTO attachments
-                               (uid, fulfillment_id, tenant_id, external_ip_uid,
-                                virtual_network_uid, subnet_uid, external_address,
-                                phase, payload)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            self._row_for_attachment_entry(requested),
-                        )
+                        self._require_new_attachment_row(connection, requested)
+                        self._insert_attachment_row(connection, requested)
                         connection.commit()
                     except sqlite3.IntegrityError as error:
                         connection.rollback()
@@ -3064,7 +3475,6 @@ class StateStore:
             except NetworkCommandError as error:
                 raise RetryableStateError(str(error)) from error
 
-            ready = {**requested, "phase": "ready"}
             with self._locked_database(create=False) as connection:
                 if connection is None:
                     raise StateCorrupt("AgentlessNet state disappeared after attachment setup")
@@ -3074,13 +3484,8 @@ class StateStore:
                     current = self._attachment_for_uid(connection, uid)
                     if current is None or current["context"] != normalized_context:
                         raise StateError("ExternalIPAttachment state changed during provider reconciliation")
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            ready["phase"],
-                            json.dumps(ready, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                    ready = self._write_attachment_phase(
+                        connection, uid, requested, "ready"
                     )
                     connection.commit()
                 except BaseException:
@@ -3113,15 +3518,16 @@ class StateStore:
             if context is not None
             else None
         )
+        self._reject_management_attachment(normalized_context=normalized_context)
         with self._locked_database(create=not check_mode, read_only=check_mode) as connection:
             if connection is None:
                 return None, False
             existing = self._attachment_for_uid(connection, uid)
-            if existing is not None and any(
-                existing[key] != value
-                for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-            ):
-                raise StateError("ExternalIPAttachment identity does not match saved state")
+            self._reject_management_attachment(existing=existing)
+            if existing is not None:
+                self._require_attachment_ownership(
+                    existing, fulfillment_id, tenant_id
+                )
             if existing is None and normalized_context is None:
                 if check_mode:
                     return None, False
@@ -3145,24 +3551,17 @@ class StateStore:
             with self._locked_database(create=True) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    self._record_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                     deleting = self._attachment_for_uid(connection, uid)
+                    self._reject_management_attachment(existing=deleting)
+                    self._record_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                     if deleting is None:
                         connection.commit()
                         return None, False
-                    if any(
-                        deleting[key] != value
-                        for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-                    ):
-                        raise StateError("ExternalIPAttachment identity does not match saved state")
-                    deleting = {**deleting, "phase": "deleting"}
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            deleting["phase"],
-                            json.dumps(deleting, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                    self._require_attachment_ownership(
+                        deleting, fulfillment_id, tenant_id
+                    )
+                    deleting = self._write_attachment_phase(
+                        connection, uid, deleting, "deleting"
                     )
                     connection.commit()
                 except BaseException:
@@ -3191,6 +3590,530 @@ class StateStore:
                         connection.rollback()
                     raise
             return deleting, True
+
+    def reserve_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        context: Any,
+        provider: Any,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        """Save a management attachment and its ExternalIP claim before any provider work."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        normalized_context = _external_ip_attachment_context(context, tenant_id)
+        if (
+            _external_ip_attachment_routing_type(normalized_context)
+            != ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT
+        ):
+            raise StateError(
+                "ExternalIPAttachment management state requires a provider management destination"
+            )
+        requested = _external_ip_attachment_entry(
+            uid,
+            fulfillment_id,
+            tenant_id,
+            normalized_context,
+            provider,
+            "provisioning",
+        )
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            return self._reserve_management_attachment_row(
+                requested, check_mode=check_mode
+            )
+
+    def _reserve_management_attachment_row(
+        self,
+        requested: dict[str, Any],
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        """Insert a validated management row; the caller holds the resource lock."""
+        uid = requested["uid"]
+        tenant_id = requested["tenant_id"]
+        with self._locked_database(create=False, read_only=check_mode) as connection:
+            if connection is None:
+                raise StateError("AgentlessNet state database is missing")
+            self._require_management_attachment_layout(connection)
+            if not check_mode:
+                connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
+                self._require_management_external_ip_reservation(
+                    connection,
+                    requested["external_ip_uid"],
+                    tenant_id,
+                    requested["external_address"],
+                )
+                # Repeat inside the write transaction: an allocation that
+                # reserved this destination after the early check must not
+                # coexist with this row.
+                self._reject_management_destination_collision(
+                    connection,
+                    requested["context"]["destination"]["address"],
+                )
+                existing = self._attachment_for_uid(connection, uid)
+                self._require_new_attachment_row(
+                    connection, requested, existing=existing
+                )
+                if check_mode:
+                    if existing is not None:
+                        return existing, False
+                    return requested, True
+                if existing is not None:
+                    connection.rollback()
+                    return existing, False
+                self._insert_attachment_row(connection, requested)
+                connection.commit()
+                return requested, True
+            except sqlite3.IntegrityError as error:
+                if not check_mode and connection.in_transaction:
+                    connection.rollback()
+                raise StateError(
+                    "ExternalIP is already reserved by an attachment"
+                ) from error
+            except BaseException:
+                if not check_mode and connection.in_transaction:
+                    connection.rollback()
+                raise
+
+    def get_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+    ) -> dict[str, Any] | None:
+        """Read a saved management attachment without re-resolving its path."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        with self._locked_database(create=False, read_only=True) as connection:
+            if connection is None:
+                return None
+            return self._load_management_attachment(
+                connection, uid, fulfillment_id, tenant_id
+            )
+
+    def mark_management_external_ip_attachment_ready(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        """Confirm a management reservation after the provider path succeeds."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            return self._mark_management_attachment_ready(
+                uid, fulfillment_id, tenant_id, check_mode=check_mode
+            )
+
+    def _mark_management_attachment_ready(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        """Write the ready phase; the caller holds the resource lock."""
+        with self._locked_database(create=False, read_only=check_mode) as connection:
+            if connection is None:
+                raise StateError("AgentlessNet state database is missing")
+            if not check_mode:
+                connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._load_management_attachment(
+                    connection, uid, fulfillment_id, tenant_id
+                )
+                if existing is None:
+                    self._reject_deleted(
+                        connection, "ExternalIPAttachment", uid, tenant_id
+                    )
+                    raise StateError("ExternalIPAttachment state is missing")
+                if existing["phase"] == "deleting":
+                    raise StateError("ExternalIPAttachment is already deleting")
+                if check_mode or existing["phase"] == "ready":
+                    if not check_mode:
+                        connection.rollback()
+                    return {**existing, "phase": "ready"}, existing["phase"] != "ready"
+                ready = self._write_attachment_phase(
+                    connection, uid, existing, "ready"
+                )
+                connection.commit()
+                return ready, True
+            except BaseException:
+                if not check_mode and connection.in_transaction:
+                    connection.rollback()
+                raise
+
+    def begin_delete_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Keep the saved path and external address claim for retried cleanup."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            return self._begin_delete_management_attachment(
+                uid, fulfillment_id, tenant_id, check_mode=check_mode
+            )
+
+    def _begin_delete_management_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Tombstone and mark deleting; the caller holds the resource lock."""
+        with self._locked_database(create=not check_mode, read_only=check_mode) as connection:
+            if connection is None:
+                return None, False
+            if not check_mode:
+                connection.execute("BEGIN IMMEDIATE")
+            try:
+                if not check_mode:
+                    self._record_deleted(
+                        connection, "ExternalIPAttachment", uid, tenant_id
+                    )
+                existing = self._load_management_attachment(
+                    connection, uid, fulfillment_id, tenant_id
+                )
+                if existing is None:
+                    if not check_mode:
+                        connection.commit()
+                    return None, False
+                if check_mode:
+                    return {**existing, "phase": "deleting"}, True
+                deleting = self._write_attachment_phase(
+                    connection, uid, existing, "deleting"
+                )
+                connection.commit()
+                return deleting, True
+            except BaseException:
+                if not check_mode and connection.in_transaction:
+                    connection.rollback()
+                raise
+
+    def finish_delete_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Drop the management row only after the caller confirms provider cleanup."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            return self._finish_delete_management_attachment(
+                uid, fulfillment_id, tenant_id, check_mode=check_mode
+            )
+
+    def _finish_delete_management_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """Drop the deleting row; the caller holds the resource lock."""
+        with self._locked_database(create=False, read_only=check_mode) as connection:
+            if connection is None:
+                return None, False
+            if not check_mode:
+                connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._load_management_attachment(
+                    connection, uid, fulfillment_id, tenant_id
+                )
+                if existing is None:
+                    if not check_mode:
+                        connection.rollback()
+                    return None, False
+                if existing["phase"] != "deleting":
+                    raise StateError("ExternalIPAttachment is not ready for cleanup")
+                if check_mode:
+                    return existing, True
+                connection.execute("DELETE FROM attachments WHERE uid = ?", (uid,))
+                connection.commit()
+                return existing, True
+            except BaseException:
+                if not check_mode and connection.in_transaction:
+                    connection.rollback()
+                raise
+
+    def _management_tenant_network_links(
+        self,
+        connection: sqlite3.Connection,
+        tenant_id: str,
+    ) -> list[tuple[str, str]]:
+        """Live VirtualNetwork API IDs and host uplinks owned by the tenant.
+
+        One tenant-scoped snapshot; VirtualNetworks with a deletion
+        tombstone are excluded because their uplinks are being removed.
+        """
+        return [
+            (row[0], row[1])
+            for row in connection.execute(
+                """SELECT uid, host_interface FROM virtual_networks
+                   WHERE tenant_id = ?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM deleted_resources
+                         WHERE kind = 'VirtualNetwork' AND uid = virtual_networks.uid
+                     )
+                   ORDER BY uid""",
+                (tenant_id,),
+            ).fetchall()
+        ]
+
+    def ensure_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        context: Any,
+        external_interface: str,
+        host_name: str,
+        *,
+        check_mode: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        """Resolve and verify the management path, then attach and publish."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        normalized_context = _external_ip_attachment_context(context, tenant_id)
+        if (
+            _external_ip_attachment_routing_type(normalized_context)
+            != ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT
+        ):
+            raise StateError(
+                "ExternalIPAttachment tenant attachments use the tenant state actions"
+            )
+        if (
+            not isinstance(host_name, str)
+            or not host_name
+            or host_name != host_name.strip()
+            or agentless_net_external_ip.SAFE_HOST_NAME.fullmatch(host_name) is None
+        ):
+            raise StateError("ExternalIPAttachment net-node host name is invalid")
+        if not isinstance(external_interface, str) or SAFE_INTERFACE_NAME.fullmatch(external_interface) is None:
+            raise StateError("AgentlessNet external interface is invalid")
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            with self._locked_database(create=False, read_only=True) as connection:
+                if connection is None:
+                    raise StateError("AgentlessNet state database is missing")
+                self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
+                self._require_management_external_ip_reservation(
+                    connection,
+                    normalized_context["external_ip"]["id"],
+                    tenant_id,
+                    normalized_context["external_ip"]["address"],
+                )
+                self._reject_management_destination_collision(
+                    connection, normalized_context["destination"]["address"]
+                )
+                existing = self._attachment_for_uid(connection, uid)
+                if existing is not None:
+                    self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
+                    if existing["virtual_network_uid"] is not None:
+                        raise StateError("ExternalIPAttachment is not a management attachment")
+                    if existing["context"] != normalized_context:
+                        raise StateError("ExternalIPAttachment identity does not match saved state")
+                    if existing["phase"] == "deleting":
+                        raise StateError("ExternalIPAttachment is already deleting")
+                    if existing["provider"]["host_name"] != host_name:
+                        raise StateError("ExternalIPAttachment net-node does not match saved state")
+                    if existing["provider"]["external_interface"] != external_interface:
+                        raise StateError("ExternalIPAttachment identity does not match saved state")
+                tenant_links = self._management_tenant_network_links(connection, tenant_id)
+
+            vip = normalized_context["destination"]["address"]
+            try:
+                egress = agentless_net_external_ip.resolve_management_egress(vip)
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
+            if existing is not None and egress != existing["provider"]["host_interface"]:
+                raise RetryableStateError(
+                    "ExternalIPAttachment management route no longer uses its saved egress interface"
+                )
+            retired_interfaces: list[str] = []
+            if existing is None:
+                provider = {
+                    "host_name": host_name,
+                    "host_interface": egress,
+                    "external_interface": external_interface,
+                    "tenant_interfaces": _verify_management_tenant_links(tenant_links),
+                }
+                requested = _external_ip_attachment_entry(
+                    uid,
+                    fulfillment_id,
+                    tenant_id,
+                    normalized_context,
+                    provider,
+                    "provisioning",
+                )
+                reconcile_attachment = requested
+            else:
+                requested = existing
+                saved_interfaces = existing["provider"]["tenant_interfaces"]
+                live_pairs = [
+                    (vn_uid, host_interface)
+                    for vn_uid, host_interface in tenant_links
+                    if host_interface in saved_interfaces
+                ]
+                active_interfaces = (
+                    _verify_management_tenant_links(live_pairs) if live_pairs else []
+                )
+                retired_interfaces = [
+                    interface
+                    for interface in saved_interfaces
+                    if interface not in active_interfaces
+                ]
+                reconcile_attachment = {
+                    **existing,
+                    "provider": {
+                        **existing["provider"],
+                        "tenant_interfaces": active_interfaces,
+                    },
+                }
+            try:
+                agentless_net_external_ip.preflight_management_external_ip_attachment(
+                    reconcile_attachment
+                )
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
+
+            if check_mode:
+                with self._locked_database(create=False, read_only=True) as connection:
+                    if connection is None:
+                        raise StateError("AgentlessNet state database is missing")
+                    self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
+                    self._require_new_attachment_row(
+                        connection, requested, existing=existing
+                    )
+                return requested, existing is None or existing["phase"] != "ready"
+
+            if existing is None:
+                self.prepare_management_attachment_state()
+                self._reserve_management_attachment_row(requested)
+            try:
+                with _with_firewall_lock(self.firewall_lock_path):
+                    try:
+                        egress_recheck = agentless_net_external_ip.resolve_management_egress(vip)
+                    except NetworkCommandError as error:
+                        raise RetryableStateError(str(error)) from error
+                    if egress_recheck != requested["provider"]["host_interface"]:
+                        raise RetryableStateError(
+                            "ExternalIPAttachment management route no longer uses its saved egress interface"
+                        )
+                    provider_changed = agentless_net_external_ip.reconcile_management_external_ip_attachment(
+                        reconcile_attachment,
+                        retired_interfaces,
+                    )
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
+            ready, ready_changed = self._mark_management_attachment_ready(
+                uid, fulfillment_id, tenant_id
+            )
+            return ready, ready_changed or provider_changed
+
+    def delete_management_external_ip_attachment(
+        self,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+        context: Any = None,
+        *,
+        check_mode: bool = False,
+    ) -> bool:
+        """Clean up a management attachment through its saved provider path."""
+        if not _is_canonical_uuid(uid):
+            raise StateError("ExternalIPAttachment UID must be a canonical UUID")
+        if not _is_canonical_uuid(fulfillment_id):
+            raise StateError("ExternalIPAttachment Fulfillment UUID must be a canonical UUID")
+        if not _is_valid_tenant_id(tenant_id):
+            raise StateError("ExternalIPAttachment tenant ID is required")
+        normalized_context = (
+            _external_ip_attachment_context(context, tenant_id)
+            if context is not None
+            else None
+        )
+        if normalized_context is not None and (
+            _external_ip_attachment_routing_type(normalized_context)
+            != ATTACHMENT_ROUTING_DOMAIN_MANAGEMENT
+        ):
+            raise StateError(
+                "ExternalIPAttachment tenant attachments use the tenant state actions"
+            )
+        operation_lock = (
+            contextlib.nullcontext() if check_mode else self._resource_locked(uid)
+        )
+        with operation_lock:
+            deleting, _began = self._begin_delete_management_attachment(
+                uid, fulfillment_id, tenant_id, check_mode=check_mode
+            )
+            if check_mode:
+                return deleting is not None
+            if deleting is None:
+                return False
+            try:
+                with _with_firewall_lock(self.firewall_lock_path):
+                    agentless_net_external_ip.delete_management_external_ip_attachment(deleting)
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
+            self._finish_delete_management_attachment(uid, fulfillment_id, tenant_id)
+            return True
 
     def _write_nat_gateway_entry(
         self,
@@ -3623,6 +4546,19 @@ class StateStore:
                             + 1
                         ) % host_count
                     address = None
+                    # A published management ExternalIP installs a null0 /32,
+                    # so an attachment destination is never assigned as an
+                    # ExternalIP address: that route would blackhole the VIP.
+                    excluded_addresses = self._attachment_destination_addresses(connection)
+                    try:
+                        excluded_values = {
+                            int(ipaddress.IPv4Address(value))
+                            for value in excluded_addresses
+                        }
+                    except ValueError as error:
+                        raise StateCorrupt(
+                            "malformed ExternalIPAttachment destination address"
+                        ) from error
                     # Keep the common path to a small number of indexed checks.
                     # For fragmented, nearly full pools, find a gap from the
                     # reservation set instead of querying every candidate address.
@@ -3633,6 +4569,8 @@ class StateStore:
                                 first_host + ((start + offset) % host_count)
                             )
                         )
+                        if candidate in excluded_addresses:
+                            continue
                         if connection.execute(
                             "SELECT 1 FROM external_ips "
                             "WHERE pool_uid = ? AND address = ?",
@@ -3652,31 +4590,26 @@ class StateStore:
                         start_address = first_host + (
                             (start + probe_count) % host_count
                         )
-
-                        def first_gap(lower: int, upper: int) -> int | None:
-                            if lower >= upper:
-                                return None
-                            address_value_sql = self._external_ip_address_value_sql()
-                            reservations = connection.execute(
+                        address_value_sql = self._external_ip_address_value_sql()
+                        reservations = [
+                            reserved
+                            for (reserved,) in connection.execute(
                                 f"""SELECT {address_value_sql}
                                     FROM external_ips
                                     WHERE pool_uid = ?
                                       AND {address_value_sql} >= ?
                                       AND {address_value_sql} < ?
                                     ORDER BY {address_value_sql}""",
-                                (pool_uid, lower, upper),
+                                (pool_uid, first_host, pool_end),
                             )
-                            candidate = lower
-                            for (reserved,) in reservations:
-                                if reserved > candidate:
-                                    return candidate
-                                if reserved == candidate:
-                                    candidate += 1
-                            return candidate if candidate < upper else None
-
-                        available_address = first_gap(start_address, pool_end)
+                        ]
+                        available_address = _first_free_external_ip(
+                            reservations, excluded_values, start_address, pool_end
+                        )
                         if available_address is None and start_address > first_host:
-                            available_address = first_gap(first_host, start_address)
+                            available_address = _first_free_external_ip(
+                                reservations, excluded_values, first_host, start_address
+                            )
                         if available_address is None:
                             raise PublicStateError("pool_exhausted")
                         address = str(ipaddress.IPv4Address(available_address))
@@ -3797,6 +4730,7 @@ class StateStore:
         uid: str,
         virtual_network_cidr: str,
         tenant_id: str,
+        transit_pool_cidr: str,
         *,
         reconcile: bool = False,
     ) -> tuple[dict[str, Any], bool, bool]:
@@ -3807,9 +4741,10 @@ class StateStore:
         except (TypeError, ValueError) as error:
             raise StateError(f"invalid VirtualNetwork IPv4 CIDR: {error}") from error
         network_cidr = str(network)
-        slot_count = network.num_addresses // 2
-        if slot_count < 1:
-            raise StateError("VirtualNetwork CIDR is too small for a /31 transit link")
+        transit_pool = _parse_transit_pool(transit_pool_cidr)
+        if transit_pool.overlaps(network):
+            raise StateError("AgentlessNet transit pool overlaps the VirtualNetwork CIDR")
+        slot_count = transit_pool.num_addresses // 2
 
         with self._resource_locked(uid):
             with self._locked_database(create=True) as connection:
@@ -3821,6 +4756,12 @@ class StateStore:
                         self._require_tenant_ownership(entry, tenant_id)
                         if entry["virtual_network_cidr"] != network_cidr:
                             raise StateError("VirtualNetwork CIDR does not match saved state")
+                        if not ipaddress.ip_network(
+                            entry["transit"]["cidr"]
+                        ).subnet_of(transit_pool):
+                            raise StateError(
+                                "saved VirtualNetwork transit is outside the AgentlessNet transit pool"
+                            )
                         state_changed = False
                     else:
                         identity = self._identity_entry(uid)
@@ -3843,25 +4784,36 @@ class StateStore:
                             )
 
                         seed = int.from_bytes(
-                            hashlib.sha256(f"{uid}:{network_cidr}".encode()).digest()[:8],
+                            hashlib.sha256(f"{uid}:{transit_pool}".encode()).digest()[:8],
                             "big",
                         ) % slot_count
+                        # Fetch occupancy for the pool in one statement: probing
+                        # one indexed lookup per slot would hold the global
+                        # state lock for a scan proportional to the pool size.
+                        occupied_starts = {
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT transit_start FROM virtual_networks"
+                                " WHERE transit_start BETWEEN ? AND ?",
+                                (
+                                    int(transit_pool.network_address),
+                                    int(transit_pool.broadcast_address),
+                                ),
+                            )
+                        }
+                        # Occupancy is an in-memory set, so scanning the whole
+                        # ring costs one set lookup per slot and never reports a
+                        # false exhaustion while a free slot remains.
                         transit_network = None
                         for offset in range(slot_count):
                             slot = (seed + offset) % slot_count
-                            address = network.network_address + (slot * 2)
-                            candidate = ipaddress.ip_network((address, 31))
-                            occupied = connection.execute(
-                                "SELECT 1 FROM virtual_networks WHERE transit_start = ?",
-                                (int(candidate.network_address),),
-                            ).fetchone()
-                            if occupied is None:
-                                transit_network = candidate
-                                break
+                            address = int(transit_pool.network_address) + (slot * 2)
+                            if address in occupied_starts:
+                                continue
+                            transit_network = ipaddress.ip_network((address, 31))
+                            break
                         if transit_network is None:
-                            raise StateError(
-                                "no free /31 transit block remains in the VirtualNetwork CIDR"
-                            )
+                            raise PublicStateError("transit_pool_exhausted")
 
                         namespace_ip = transit_network.network_address + 1
                         host_ip = transit_network.network_address
@@ -3909,11 +4861,13 @@ class StateStore:
         uid: str,
         virtual_network_cidr: str,
         tenant_id: str,
+        transit_pool_cidr: str,
     ) -> tuple[dict[str, Any], bool, bool]:
         return self._ensure_virtual_network(
             uid,
             virtual_network_cidr,
             tenant_id,
+            transit_pool_cidr,
             reconcile=True,
         )
 
@@ -4025,11 +4979,40 @@ class StateStore:
             return True
 
 
-def _run(command: list[str], check: bool = True):
+def _run(
+    command: list[str],
+    check: bool = True,
+    input_text: str | None = None,
+):
     try:
-        return run_command(command, check=check)
+        if input_text is None:
+            return run_command(command, check=check)
+        return run_command(command, check=check, input_text=input_text)
     except NetworkCommandError as error:
         raise RetryableStateError(str(error)) from error
+
+
+def _verify_management_tenant_links(
+    links: list[tuple[str, str]],
+) -> list[str]:
+    """Confirm each saved tenant uplink is an owned, ready veth before use."""
+    interfaces: set[str] = set()
+    for uid, host_interface in links:
+        try:
+            link = link_details(None, host_interface)
+        except NetworkCommandError as error:
+            raise RetryableStateError(str(error)) from error
+        if (
+            link is None
+            or "UP" not in link.get("flags", [])
+            or str(link.get("ifalias", "")) != f"osac-vn:{uid}"
+            or link.get("linkinfo", {}).get("info_kind") != "veth"
+        ):
+            raise RetryableStateError(
+                "AgentlessNet VirtualNetwork host uplink is not ready"
+            )
+        interfaces.add(host_interface)
+    return sorted(interfaces)
 
 
 def _assert_transit_route_available(entry: dict[str, Any]) -> None:
@@ -4096,43 +5079,91 @@ def _nat_gateway_forwarding_chain_hook() -> str:
     return f"-A FORWARD -j {agentless_net_nat_gateway.SNAT_FORWARD_CHAIN}"
 
 
-def _valid_host_isolation_prefix(rule: str) -> bool:
-    return rule in {
+def _management_forwarding_chain_hook() -> str:
+    return f"-A FORWARD -j {agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN}"
+
+
+def _host_forwarding_hook_rules() -> list[str]:
+    """Allow-chain hooks in the relative order the shared anchors require."""
+    return [
         _external_forwarding_chain_hook(),
         _nat_gateway_forwarding_chain_hook(),
-    } or _is_unconditional_forward_drop(rule)
+        _management_forwarding_chain_hook(),
+    ]
+
+
+def _present_forwarding_hooks(rules: list[str]) -> list[str]:
+    return [chain_hook for chain_hook in _host_forwarding_hook_rules() if chain_hook in rules]
+
+
+def _reject_duplicate_forwarding_hooks(rules: list[str]) -> None:
+    for label, chain_hook in (
+        ("ExternalIP", _external_forwarding_chain_hook()),
+        ("NATGateway", _nat_gateway_forwarding_chain_hook()),
+        ("management", _management_forwarding_chain_hook()),
+    ):
+        if rules.count(chain_hook) > 1:
+            raise StateError(f"duplicate {label} forwarding chain hooks exist")
+
+
+def _reposition_forward_hook(
+    rules: list[str], chain_name: str, expected_index: int
+) -> None:
+    """Move a FORWARD chain hook back to its required slot.
+
+    The move runs as one no-flush iptables-restore transaction, so a
+    rejected move leaves the live hook in place instead of removing it.
+    """
+    move_chain_hook(_run, "filter", "FORWARD", chain_name, expected_index + 1)
+    chain_hook = f"-A FORWARD -j {chain_name}"
+    rules.remove(chain_hook)
+    rules.insert(expected_index, chain_hook)
+
+
+def _valid_host_isolation_prefix(rule: str) -> bool:
+    return rule in set(_host_forwarding_hook_rules()) or _is_unconditional_forward_drop(rule)
 
 
 def _verify_host_forwarding_isolation() -> None:
     rules = _host_forwarding_rules()
     hook = _external_forwarding_chain_hook()
     nat_gateway_hook = _nat_gateway_forwarding_chain_hook()
-    hook_count = rules.count(hook)
-    if hook_count > 1:
-        raise StateError("duplicate ExternalIP forwarding chain hooks exist")
-    nat_gateway_hook_count = rules.count(nat_gateway_hook)
-    if nat_gateway_hook_count > 1:
-        raise StateError("duplicate NATGateway forwarding chain hooks exist")
-    if hook_count == 1:
+    management_hook = _management_forwarding_chain_hook()
+    _reject_duplicate_forwarding_hooks(rules)
+    if hook in rules:
         if rules[0] != hook:
             raise StateError("ExternalIP forwarding chain hook is below host isolation rules")
         try:
             agentless_net_external_ip.verify_external_forwarding_chain()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
-    if nat_gateway_hook_count == 1:
+    if nat_gateway_hook in rules:
         try:
             agentless_net_nat_gateway.verify_snat_forwarding_hook()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
+    if management_hook in rules:
+        try:
+            agentless_net_external_ip.verify_management_forward_chain()
+        except NetworkCommandError as error:
+            raise RetryableStateError(str(error)) from error
+    present_hooks = _present_forwarding_hooks(rules)
+    if [rule for rule in rules if rule in present_hooks] != present_hooks:
+        raise StateError("AgentlessNet forwarding chain hooks are out of order")
+    drop_indices = []
     for direction in ("-i", "-o"):
         expected = _host_forwarding_isolation_rule(direction)
         try:
             index = rules.index(expected)
         except ValueError as error:
             raise StateError("host VirtualNetwork forwarding isolation rule is absent") from error
+        drop_indices.append(index)
         if any(not _valid_host_isolation_prefix(rule) for rule in rules[:index]):
             raise StateError("host VirtualNetwork forwarding isolation rule is below an allow rule")
+    first_drop_index = min(drop_indices)
+    for chain_hook in present_hooks:
+        if rules.index(chain_hook) >= first_drop_index:
+            raise StateError("AgentlessNet forwarding chain hook is below host isolation rules")
 
 
 def _ensure_host_forwarding_isolation() -> bool:
@@ -4140,37 +5171,50 @@ def _ensure_host_forwarding_isolation() -> bool:
     rules = _host_forwarding_rules()
     hook = _external_forwarding_chain_hook()
     nat_gateway_hook = _nat_gateway_forwarding_chain_hook()
-    if rules.count(hook) > 1:
-        raise StateError("duplicate ExternalIP forwarding chain hooks exist")
+    management_hook = _management_forwarding_chain_hook()
+    _reject_duplicate_forwarding_hooks(rules)
     if hook in rules:
         try:
             agentless_net_external_ip.verify_external_forwarding_chain()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
         if rules[0] != hook:
-            _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN])
-            _run(["iptables", "-w", "-t", "filter", "-I", "FORWARD", "1", "-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN])
-            rules.remove(hook)
-            rules.insert(0, hook)
+            _reposition_forward_hook(
+                rules, agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN, 0
+            )
             changed = True
     if nat_gateway_hook in rules:
         try:
-            agentless_net_nat_gateway.verify_snat_forwarding_hook()
+            agentless_net_nat_gateway.verify_snat_forward_chain_contents()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
         expected_index = 1 if hook in rules else 0
         if rules.index(nat_gateway_hook) != expected_index:
-            _run([
-                "iptables", "-w", "-t", "filter", "-D", "FORWARD",
-                "-j", agentless_net_nat_gateway.SNAT_FORWARD_CHAIN,
-            ])
-            _run([
-                "iptables", "-w", "-t", "filter", "-I", "FORWARD",
-                str(expected_index + 1), "-j", agentless_net_nat_gateway.SNAT_FORWARD_CHAIN,
-            ])
-            rules.remove(nat_gateway_hook)
-            rules.insert(expected_index, nat_gateway_hook)
+            _reposition_forward_hook(
+                rules, agentless_net_nat_gateway.SNAT_FORWARD_CHAIN, expected_index
+            )
             changed = True
+            try:
+                agentless_net_nat_gateway.verify_snat_forwarding_hook()
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
+    present_hooks = _present_forwarding_hooks(rules)
+    management_expected_index = len(
+        [chain_hook for chain_hook in present_hooks if chain_hook != management_hook]
+    )
+    if management_hook in rules:
+        try:
+            agentless_net_external_ip.verify_management_forward_chain()
+        except NetworkCommandError as error:
+            raise RetryableStateError(str(error)) from error
+        if rules.index(management_hook) != management_expected_index:
+            _reposition_forward_hook(
+                rules,
+                agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
+                management_expected_index,
+            )
+            changed = True
+    hook_count = len(present_hooks)
     for direction in ("-i", "-o"):
         expected = _host_forwarding_isolation_rule(direction)
         needs_reorder = expected not in rules or rules.count(expected) > 1
@@ -4201,7 +5245,7 @@ def _ensure_host_forwarding_isolation() -> bool:
                 error_message="too many duplicate host forwarding isolation rules",
                 error_type=StateError,
             )
-            insert_index = "2" if hook in rules else "1"
+            insert_index = str(hook_count + 1)
             insert_rule = [
                 "iptables",
                 "-w",
@@ -4218,7 +5262,7 @@ def _ensure_host_forwarding_isolation() -> bool:
             _run(insert_rule)
             changed = True
             rules = [rule for rule in rules if rule != expected]
-            rules.insert(1 if hook in rules else 0, expected)
+            rules.insert(hook_count, expected)
     _verify_host_forwarding_isolation()
     return changed
 
@@ -4354,13 +5398,15 @@ def reconcile_virtual_network(
         _run(established_rule)
 
     try:
-        _verify_virtual_network(entry)
+        _verify_virtual_network(entry, firewall_lock_path=firewall_lock_path)
     except NetworkCommandError as error:
         raise RetryableStateError(str(error)) from error
     return changed
 
 
-def _verify_virtual_network(entry: dict[str, Any]) -> None:
+def _verify_virtual_network(
+    entry: dict[str, Any], *, firewall_lock_path: Path | None = None
+) -> None:
     namespace = entry["namespace_name"]
     namespace_interface = entry["uplink"]["namespace_interface"]
     host_interface = entry["uplink"]["host_interface"]
@@ -4415,7 +5461,11 @@ def _verify_virtual_network(entry: dict[str, Any]) -> None:
     )
     if rule.returncode != 0:
         raise StateError("VirtualNetwork established/related forwarding rule is absent")
-    _verify_host_forwarding_isolation()
+    # The final FORWARD listing and its hooked-chain reads must observe one
+    # firewall state, so they share a lock hold with each other -- not with
+    # the namespace checks above, which stay outside the lock.
+    with _with_firewall_lock(firewall_lock_path):
+        _verify_host_forwarding_isolation()
 
 
 def delete_virtual_network(

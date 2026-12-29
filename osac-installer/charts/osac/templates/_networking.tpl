@@ -24,7 +24,10 @@ Returns JSON {overlay, fabric, lbVip, explicit}.
 {{- else -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $derived := list 0.0 1.0 0.0 -}}
-{{- if $networking.k8sManager -}}
+{{- if and $networking.k8sManager (not $networking.fabricManager) -}}
+  {{- /* Kubernetes-only profile: VMaaS only, no Fabric share. */ -}}
+  {{- $derived = list 1.0 0.0 0.0 -}}
+{{- else if $networking.k8sManager -}}
   {{- if $services.caas -}}{{- $derived = list 0.5 0.25 0.25 -}}
   {{- else if $services.bmaas -}}{{- $derived = list 0.5 0.5 0.0 -}}
   {{- else -}}{{- $derived = list 0.75 0.25 0.0 -}}
@@ -77,8 +80,28 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $networking := .Values.global.networking -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $nc := $networking.networkClass | default dict -}}
+{{- /* The Kubernetes-only profile is derived, never typed: an empty Fabric
+Manager with k8sManager k8s_only is the only selector (design IC-1). */}}
+{{- $standalone := and (not $networking.fabricManager) (eq ($networking.k8sManager | default "") "k8s_only") -}}
 {{- if not $networking.fabricManager -}}
-  {{- fail "global.networking.fabricManager is required: set it to the name in the Fabric Manager registration" -}}
+  {{- if not $standalone -}}
+    {{- fail "global.networking.fabricManager is required unless the installation is Kubernetes-only: set it to the name in the Fabric Manager registration, or set global.networking.k8sManager: k8s_only with an empty global.networking.fabricManager" -}}
+  {{- end -}}
+{{- else if eq ($networking.k8sManager | default "") "k8s_only" -}}
+  {{- fail "global.networking.k8sManager: k8s_only is the Kubernetes-only profile and requires an empty global.networking.fabricManager" -}}
+{{- end -}}
+{{- if $standalone -}}
+  {{- if not $networking.provisioningEnabled -}}
+    {{- fail "the Kubernetes-only profile requires global.networking.provisioningEnabled=true" -}}
+  {{- end -}}
+  {{- if $services.bmaas -}}
+    {{- fail "the Kubernetes-only profile does not support BMaaS: set global.services.bmaas.enabled=false" -}}
+  {{- end -}}
+  {{- if $services.caas -}}
+    {{- fail "the Kubernetes-only profile does not support CaaS: set global.services.caas.enabled=false" -}}
+  {{- end -}}
+{{- else if $networking.kubernetesOnly -}}
+  {{- fail "global.networking.kubernetesOnly applies only to the Kubernetes-only profile: set an empty global.networking.fabricManager with global.networking.k8sManager: k8s_only" -}}
 {{- end -}}
 {{- if and $services.vmaas (not $networking.k8sManager) -}}
   {{- fail "global.networking.k8sManager is required when VMaaS is enabled (set cudn_evpn)" -}}
@@ -141,6 +164,45 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- if gt (int $subnet.prefix) $limit -}}
   {{- fail (printf "%s.subnetIPv4CIDR prefix /%d is longer than the address plan's prefix limit /%d" $defaultsPath (int $subnet.prefix) $limit) -}}
 {{- end -}}
+{{- $agentlessPath := "global.networking.agentlessNet.transitPoolCidr" -}}
+{{- $agentless := $networking.agentlessNet | default dict -}}
+{{- if eq ($networking.fabricManager | default "") "agentless_net" -}}
+  {{- if and $networking.provisioningEnabled (not $agentless.transitPoolCidr) -}}
+    {{- fail (printf "%s is required when global.networking.fabricManager is agentless_net and provisioningEnabled is true" $agentlessPath) -}}
+  {{- end -}}
+  {{- with $agentless.transitPoolCidr -}}
+    {{- $pool := include "osac.networking.parseCidr" . | fromJson -}}
+    {{- if not $pool.canonical -}}
+      {{- fail (printf "%s must be a canonical IPv4 CIDR (host bits must be zero)" $agentlessPath) -}}
+    {{- end -}}
+    {{- if gt (int $pool.prefix) 19 -}}
+      {{- fail (printf "%s must be /19 or shorter: it needs two addresses for each of the 4094 AgentlessNet VLANs" $agentlessPath) -}}
+    {{- end -}}
+    {{- $poolStart := int64 $pool.address -}}
+    {{- $poolEnd := sub (add $poolStart (int64 $pool.size)) 1 -}}
+    {{- $vnStart := int64 $vn.address -}}
+    {{- $vnEnd := sub (add $vnStart (int64 $vn.size)) 1 -}}
+    {{- if and (le $poolStart $vnEnd) (le $vnStart $poolEnd) -}}
+      {{- fail (printf "%s overlaps the tenant address plan in %s.virtualNetworkIPv4CIDR" $agentlessPath $defaultsPath) -}}
+    {{- end -}}
+    {{- range $excluded := ($networking.excludedIpv4Cidrs | default list) -}}
+      {{- $other := include "osac.networking.parseCidr" $excluded | fromJson -}}
+      {{- $otherStart := int64 $other.address -}}
+      {{- $otherEnd := sub (add $otherStart (int64 $other.size)) 1 -}}
+      {{- if and (le $poolStart $otherEnd) (le $otherStart $poolEnd) -}}
+        {{- fail (printf "%s overlaps an entry of global.networking.excludedIpv4Cidrs" $agentlessPath) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- else if $agentless.transitPoolCidr -}}
+  {{- fail (printf "%s applies only when global.networking.fabricManager is agentless_net" $agentlessPath) -}}
+{{- end -}}
+{{- $networkInstanceGroup := (((.Values.aap | default dict).instanceGroups | default dict).networkFulfillment | default dict) -}}
+{{- range $map := list "config" "secret" -}}
+  {{- if hasKey ((index $networkInstanceGroup $map) | default dict) "AGENTLESS_NET_TRANSIT_POOL" -}}
+    {{- fail (printf "AGENTLESS_NET_TRANSIT_POOL must not be set through aap.instanceGroups.networkFulfillment.%s; use global.networking.agentlessNet.transitPoolCidr" $map) -}}
+  {{- end -}}
+{{- end -}}
 {{- range $direction := list "ingressRules" "egressRules" -}}
   {{- range $i, $rule := (index $defaults $direction | default list) -}}
     {{- if and (hasKey $rule "portFrom") (hasKey $rule "portTo") (gt (int $rule.portFrom) (int $rule.portTo)) -}}
@@ -171,6 +233,22 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- toJson $rules -}}
 {{- end -}}
 
+{{/*
+Inbound protocol and port pairs of a Kubernetes-only installation. The
+Kubernetes-only profile defaults to TCP/22; a Fabric-backed installation
+carries none. The list is rendered, not read from the schema default, because
+Helm applies no JSON Schema defaults.
+*/}}
+{{- define "osac.networking.externalIPProtocolPorts" -}}
+{{- $networking := .Values.global.networking -}}
+{{- $pairs := (($networking.kubernetesOnly | default dict).externalIPProtocolPorts) -}}
+{{- $standalone := and (not $networking.fabricManager) (eq ($networking.k8sManager | default "") "k8s_only") -}}
+{{- if and $standalone (not $pairs) -}}
+  {{- $pairs = list (dict "protocol" "TCP" "port" 22) -}}
+{{- end -}}
+{{- toJson ($pairs | default list) -}}
+{{- end -}}
+
 {{/* Input of the installer's NetworkClass step (files/network-class-step.py). */}}
 {{- define "osac.networking.stepInput" -}}
 {{- $networking := .Values.global.networking -}}
@@ -180,6 +258,7 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $input := dict
   "fabric_manager" $networking.fabricManager
   "k8s_manager" ($networking.k8sManager | default "")
+  "external_ip_protocol_ports" (include "osac.networking.externalIPProtocolPorts" . | fromJsonArray)
   "defaults" (dict
     "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR
     "subnet_ipv4_cidr" $nc.defaults.subnetIPv4CIDR

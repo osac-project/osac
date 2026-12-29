@@ -19,6 +19,10 @@ selectors:
     type: marker
     markers:
       - conformance_netris
+  - id: networking
+    type: marker
+    markers:
+      - conformance_networking
 
 profiles:
   - id: generic
@@ -36,3 +40,6 @@ profiles:
   - id: netris
     selectors:
       - netris
+  - id: networking
+    selectors:
+      - networking

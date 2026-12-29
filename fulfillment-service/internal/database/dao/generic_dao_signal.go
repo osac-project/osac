@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -56,7 +57,7 @@ func (r *SignalRequest[O]) do(ctx context.Context) (response *SignalResponse, er
 	}
 
 	// Check visibility:
-	ok, err := r.addVisibilityFilter(ctx)
+	ok, err := r.addVisibilityFilter(auth.ContextForMutationTarget(ctx))
 	if err != nil {
 		return
 	}
@@ -128,8 +129,6 @@ type SignalResponse struct {
 // Signal creates and returns a new signal request.
 func (d *GenericDAO[O]) Signal() *SignalRequest[O] {
 	return &SignalRequest[O]{
-		request: request[O]{
-			dao: d,
-		},
+		dao: d,
 	}
 }

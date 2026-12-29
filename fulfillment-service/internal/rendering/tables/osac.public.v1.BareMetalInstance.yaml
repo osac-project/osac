@@ -26,6 +26,13 @@ columns:
 - header: DISK IMAGE
   value: "has(this.spec.disk_image) ? this.spec.disk_image.name : '-'"
 
+- header: SECURE BOOT INTENTION
+  value: this.spec.secure_boot
+  type: osac.public.v1.BareMetalInstanceSecureBootIntention
+
+- header: SECURE BOOT PROVISIONING REQUEST
+  value: "has(this.status.secure_boot_requested) ? (this.status.secure_boot_requested ? 'requested' : 'not requested') : 'not reported'"
+
 - header: STATE
   value: this.status.state
   type: osac.public.v1.BareMetalInstanceState

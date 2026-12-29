@@ -117,6 +117,15 @@ describe('VmDetailsCard', () => {
     expect(screen.getAllByText('-').length).toBeGreaterThan(0);
   });
 
+  it('shows Root when the VM has no project', () => {
+    renderCard({
+      ...vm,
+      metadata: { ...vm.metadata, project: '' },
+    } as ComputeInstance);
+
+    expect(screen.getByText('Root')).toBeInTheDocument();
+  });
+
   it('expands inline user data from the Cloud-init row', async () => {
     const { user } = renderCard();
 
@@ -149,7 +158,9 @@ describe('VmDetailsCard', () => {
   ])('enables the instance type pencil when the VM is %s', (state) => {
     renderCard({ ...vm, status: { state } } as ComputeInstance);
 
-    expect(screen.getByRole('button', { name: 'Edit instance type' })).toBeEnabled();
+    const button = screen.getByRole('button', { name: 'Edit instance type' });
+    expect(button).toBeEnabled();
+    expect(button).toHaveClass('pf-m-link');
   });
 
   it('disables the pencil while the VM is starting', async () => {

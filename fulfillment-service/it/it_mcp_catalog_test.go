@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -15,7 +16,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP catalog offering administration", func() {
+var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), func() {
 	It("creates, updates, publishes, and deletes as the authorized caller", func(ctx context.Context) {
 		tenant, _, tokenSource := createMCPTenantAdmin(ctx)
 		publicConn, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
@@ -27,11 +28,11 @@ var _ = Describe("MCP catalog offering administration", func() {
 		session := connectMCPTokenSource(ctx, httpServer.URL, "tenant-admin", tokenSource)
 		DeferCleanup(func() { Expect(session.Close()).To(Succeed()) })
 
-		templateID := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		templateID := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		created, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 			ctx, session, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
 				Kind:           mcpserver.CatalogOfferingKindComputeInstance,
-				Name:           catalogItemFixtureName(),
+				Name:           resourceFixtureName(),
 				Title:          "Original offering",
 				Description:    "Original description",
 				TemplateID:     templateID,
@@ -46,7 +47,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(created.Published).To(BeFalse())
 
 		adminOfferings := privatev1.NewComputeInstanceCatalogItemsClient(tool.InternalView().AdminConn())
-		deferCatalogItemFixtureDeletion(
+		deferResourceFixtureDeletion(
 			func(ctx context.Context) error {
 				_, err := adminOfferings.Delete(ctx, privatev1.ComputeInstanceCatalogItemsDeleteRequest_builder{
 					Id: created.ID,
@@ -82,7 +83,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindComputeInstance,
 				ID:      created.ID,
 				Version: initial.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Should not persist"),
+				Title:   new("Should not persist"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -103,7 +104,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindComputeInstance,
 				ID:      created.ID,
 				Version: afterDenial.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Updated offering"),
+				Title:   new("Updated offering"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -167,7 +168,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 	})
 
 	It("isolates ComputeInstance offering mutations between tenant admins", func(ctx context.Context) {
-		templateID := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		templateID := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		assertMcpCatalogOfferingTenantIsolation(
 			ctx, mcpserver.CatalogOfferingKindComputeInstance, templateID,
 		)
@@ -224,7 +225,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		))
 
 		clusterItem := createClusterCatalogItemFixture(ctx, publicConn, publicv1.ClusterCatalogItem_builder{
-			Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+			Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 			Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 			Title:    "Original cluster offering",
 		}.Build())
@@ -248,7 +249,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindCluster,
 				ID:      clusterItem.GetId(),
 				Version: clusterItem.GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Stale cluster update"),
+				Title:   new("Stale cluster update"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -296,7 +297,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindCluster,
 				ID:      clusterItem.GetId(),
 				Version: clusterBefore.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Cluster retry succeeded"),
+				Title:   new("Cluster retry succeeded"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -401,7 +402,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 
 		bareMetalItem := createBareMetalInstanceCatalogItemFixture(
 			ctx, publicConn, publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalTemplateID, Tenant: "shared"}.Build(),
 				Title:    "Original bare metal offering",
 			}.Build(),
@@ -426,7 +427,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindBareMetalInstance,
 				ID:      bareMetalItem.GetId(),
 				Version: bareMetalItem.GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Stale bare metal update"),
+				Title:   new("Stale bare metal update"),
 			},
 		)
 		Expect(err).To(HaveOccurred())
@@ -474,7 +475,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 				Kind:    mcpserver.CatalogOfferingKindBareMetalInstance,
 				ID:      bareMetalItem.GetId(),
 				Version: bareMetalBefore.GetObject().GetMetadata().GetVersion(),
-				Title:   projectStringPointer("Bare metal retry succeeded"),
+				Title:   new("Bare metal retry succeeded"),
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -549,7 +550,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 
 	createdA, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionA, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
-			Kind: kind, Name: catalogItemFixtureName(), Title: "Tenant A offering",
+			Kind: kind, Name: resourceFixtureName(), Title: "Tenant A offering",
 			Description: "Tenant A description", TemplateID: templateID, TemplateTenant: "shared",
 		},
 	)
@@ -557,7 +558,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	deferMcpCatalogOfferingDeletion(accessA, createdA.ID)
 	createdB, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
-			Kind: kind, Name: catalogItemFixtureName(), Title: "Tenant B offering",
+			Kind: kind, Name: resourceFixtureName(), Title: "Tenant B offering",
 			Description: "Tenant B description", TemplateID: templateID, TemplateTenant: "shared",
 		},
 	)
@@ -628,7 +629,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	updatedOwnOffering, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "update_catalog_offering", mcpserver.UpdateCatalogOfferingInput{
 			Kind: kind, ID: createdB.ID, Version: ownOffering.Version,
-			Title: projectStringPointer("Tenant B updated offering"),
+			Title: new("Tenant B updated offering"),
 		},
 	)
 	Expect(err).ToNot(HaveOccurred())
@@ -665,7 +666,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	_, err = callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "update_catalog_offering", mcpserver.UpdateCatalogOfferingInput{
 			Kind: kind, ID: createdA.ID, Version: foreignOffering.Version,
-			Title: projectStringPointer("Should not persist"),
+			Title: new("Should not persist"),
 		},
 	)
 	expectSafeMcpCatalogOfferingDenial(err, createdA.ID)
@@ -763,7 +764,7 @@ func mcpCatalogOfferingAccessFor(kind mcpserver.CatalogOfferingKind, conn *grpc.
 
 func deferMcpCatalogOfferingDeletion(access mcpCatalogOfferingAccess, id string) {
 	GinkgoHelper()
-	deferCatalogItemFixtureDeletion(
+	deferResourceFixtureDeletion(
 		func(ctx context.Context) error { return access.delete(ctx, id) },
 		func(ctx context.Context) (bool, error) {
 			_, err := access.get(ctx, id)

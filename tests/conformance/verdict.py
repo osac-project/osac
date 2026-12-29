@@ -9,6 +9,7 @@ from tests.conformance.model import (
     Check,
     CheckResult,
     Classification,
+    ObjectRecord,
     Plan,
     ProfileResult,
     Report,
@@ -38,14 +39,20 @@ def _outcome_for(plan: Plan, by_id: dict[str, TestOutcome], test_id: str) -> Tes
     return TestOutcome(identity, Result.SKIP, 0.0, "did not run", Path())
 
 
+def _leftover_ref(record: ObjectRecord) -> str:
+    identifier = record.api_id or record.record_id
+    return f"{record.object}/{identifier}"
+
+
 def evaluate(
     plan: Plan,
     outcomes: Sequence[TestOutcome],
     profiles: Sequence[ProfileResult],
-    leftovers: Sequence[str],
+    leftovers: Sequence[ObjectRecord],
     *,
     osac_release: str,
     suite_image_digest: str,
+    release_check_skipped: bool = False,
 ) -> Report:
     by_id = {outcome.identity.id: outcome for outcome in outcomes}
     tests = tuple(_outcome_for(plan, by_id, test.id) for test in plan.tests)
@@ -65,7 +72,8 @@ def evaluate(
         blocking_message = f"{len(blocking)} blocking {_plural(len(blocking), 'test')} passed"
 
     if leftovers:
-        leftovers_message = f"{len(leftovers)} {_plural(len(leftovers), 'leftover')}: {_summary(list(leftovers))}"
+        refs = [_leftover_ref(item) for item in leftovers]
+        leftovers_message = f"{len(leftovers)} {_plural(len(leftovers), 'leftover')}: {_summary(refs)}"
     else:
         leftovers_message = "no leftovers"
 
@@ -101,7 +109,12 @@ def evaluate(
             message=complete_message,
         ),
     ]
-    overall = Verdict.CONFORMANT if all(check.result is CheckResult.PASS for check in checks) else Verdict.IN_PROGRESS
+    if release_check_skipped:
+        overall = Verdict.UNVERIFIED
+    elif all(check.result is CheckResult.PASS for check in checks):
+        overall = Verdict.CONFORMANT
+    else:
+        overall = Verdict.IN_PROGRESS
     return Report(
         osac_release=osac_release,
         suite_image_digest=suite_image_digest,
@@ -112,12 +125,15 @@ def evaluate(
         leftovers=tuple(leftovers),
         complete=plan.complete,
         result=overall,
+        release_check_skipped=release_check_skipped,
     )
 
 
 def exit_code(report: Report, *, focused: bool = False) -> int:
     if report.result is Verdict.CONFORMANT:
         return 0
+    if report.result is Verdict.UNVERIFIED:
+        return 1
     if focused and not report.leftovers:
         selected_blocking = [test for test in report.tests if test.identity.classification is Classification.BLOCKING]
         if selected_blocking and all(test.result is Result.PASS for test in selected_blocking):

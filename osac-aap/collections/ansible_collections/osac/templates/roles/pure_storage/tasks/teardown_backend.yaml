@@ -1,0 +1,318 @@
+---
+# Pure Storage teardown_backend: release Realm allocation only.
+# Deletes the hub Secret for the backend this dispatch is scoped to
+# (<prefix><tenant>) and the Lease that claims its Realm, releasing
+# the Realm back to the pool.
+#
+# Receives from the dispatcher:
+#   _provider_tiers                — tiers with provider: pure
+#   _provider_backend_connections  — connection details for backend_id
+#   tenant_name                    — tenant identifier
+#
+# Does NOT delete:
+#   - The Realm itself (part of the pool, reused by other tenants)
+#   - Realm credential Secret (pure-realm-<realm>)
+#   - Cluster-side K8s resources (StorageClasses, CSI Secret) — use teardown_cluster_storage
+
+- name: Validate tenant_name is a valid DNS label
+  ansible.builtin.fail:
+    msg: >-
+      tenant_name '{{ tenant_name }}' is not a valid DNS label.
+      Must be 1-63 lowercase alphanumeric characters or hyphens,
+      cannot start or end with a hyphen.
+  when: tenant_name is not regex('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+
+- name: Resolve the backend_id this dispatch is scoped to
+  ansible.builtin.include_tasks: _resolve_backend_id.yaml
+
+# Serialize with setup for this tenant+backend: without this, teardown can
+# release the Realm while a concurrent setup is still publishing its allocation.
+- name: Acquire the tenant/backend operation lock
+  ansible.builtin.include_tasks: _acquire_operation_lock.yaml
+
+- name: Release Realm allocation
+  block:
+    - name: Read tenant config Secret from hub cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_teardown_config
+      no_log: true
+      failed_when: false
+
+    # Setup may have written the tenant-only Secret but failed to delete the
+    # pre-rename copy. Read it too, and delete it below only when this tenant
+    # and backend own it.
+    - name: Read the pre-rename allocation Secret from the hub cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_teardown_legacy_config
+      no_log: true
+      failed_when: false
+
+    # A tenant named "<other-tenant>-<backend-id>" resolves to the same Secret
+    # name as that other tenant's pre-rename allocation. Ignore such a foreign
+    # primary rather than failing on it: this tenant may still own a legacy
+    # allocation that teardown must release. Only a foreign primary with no
+    # owned legacy record left to fall back on is an error worth reporting.
+    - name: Record whether the primary hub Secret is owned by this tenant
+      ansible.builtin.set_fact:
+        _pure_teardown_primary_owned: >-
+          {{ (_pure_teardown_config.resources | length > 0)
+             and ((_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+                   | default('')) == tenant_name) }}
+        _pure_teardown_legacy_owned: >-
+          {{ (_pure_teardown_legacy_config.resources | length > 0)
+             and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+                   | default('')) == tenant_name)
+             and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+                   | default('')) == _pure_backend_id) }}
+
+    - name: Warn when the primary hub Secret name collides with another tenant
+      when:
+        - _pure_teardown_config.resources | length > 0
+        - not (_pure_teardown_primary_owned | bool)
+      ansible.builtin.debug:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          is labelled for tenant
+          '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('unknown') }}',
+          not '{{ tenant_name }}'. Ignoring it; this teardown will act only on
+          an allocation labelled for '{{ tenant_name }}'.
+
+    - name: Fail when no allocation Secret is owned by this tenant
+      when:
+        - _pure_teardown_config.resources | length > 0
+        - not (_pure_teardown_primary_owned | bool)
+        - not (_pure_teardown_legacy_owned | bool)
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          belongs to another tenant and no allocation labelled for
+          '{{ tenant_name }}' on backend '{{ _pure_backend_id }}' was found.
+          Refusing to release another tenant's Realm.
+
+    - name: Select the allocation Secret owned by this tenant and backend
+      ansible.builtin.set_fact:
+        _pure_teardown_allocation: >-
+          {{ _pure_teardown_config.resources[0]
+             if (_pure_teardown_primary_owned | bool)
+             else (_pure_teardown_legacy_config.resources[0]
+                   if (_pure_teardown_legacy_owned | bool)
+                   else {}) }}
+      no_log: true
+
+    - name: Extract Realm name from the allocation Secret (if available)
+      when:
+        - _pure_teardown_allocation.get('data', {}).get('realm_name') is not none
+      ansible.builtin.set_fact:
+        _pure_teardown_realm_name: "{{ _pure_teardown_allocation.data.realm_name | b64decode }}"
+      no_log: true
+
+    - name: Fail when the hub Secret belongs to a different backend
+      when:
+        - _pure_teardown_primary_owned | bool
+        - >-
+          (_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) != _pure_backend_id
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          belongs to Pure backend
+          '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
+          not '{{ _pure_backend_id }}'.
+
+    # setup.yaml derives the same tenant hash for the controller and its identity.
+    - name: Derive the tenant controller resource names
+      ansible.builtin.set_fact:
+        _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+
+    - name: Set flag for whether an allocation Secret existed
+      ansible.builtin.set_fact:
+        _pure_secret_existed: "{{ _pure_teardown_allocation | length > 0 }}"
+
+    # Remove the per-tenant controller before releasing the Realm, so a Realm
+    # returned to the pool is not still being served by a controller holding
+    # the previous tenant's credentials.
+    - name: Remove the tenant's controller resources
+      when: _pure_secret_existed | bool
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      loop:
+        - {kind: Deployment, api_version: apps/v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: Service, api_version: v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: NetworkPolicy, api_version: networking.k8s.io/v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: Secret, api_version: v1,
+           name: "px-pure-secret-{{ _pure_tenant_hash }}"}
+        - {kind: RoleBinding, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: Role, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: ServiceAccount, api_version: v1,
+           name: "{{ pure_storage_controller_service_account }}-{{ _pure_tenant_hash }}"}
+      loop_control:
+        label: "{{ item.kind }}"
+      register: _pure_teardown_controller_delete
+      # Keep going so the summary below names every resource that failed, then
+      # fail before the hub Secret and claim are released.
+      ignore_errors: true  # noqa: ignore-errors
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Remove the tenant's controller ClusterRoleBinding
+      when: _pure_secret_existed | bool
+      kubernetes.core.k8s:
+        state: absent
+        api_version: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        name: "pure-vendor-crb-{{ _pure_tenant_hash }}"
+      register: _pure_teardown_controller_crb_delete
+      ignore_errors: true  # noqa: ignore-errors
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Fail when a controller resource could not be deleted
+      vars:
+        _pure_teardown_delete_failures: >-
+          {{ (_pure_teardown_controller_delete.results | default([])
+              | selectattr('failed', 'defined') | selectattr('failed')
+              | map(attribute='item.kind') | list)
+             + (['ClusterRoleBinding']
+                if (_pure_teardown_controller_crb_delete is defined
+                    and _pure_teardown_controller_crb_delete.failed | default(false))
+                else []) }}
+      ansible.builtin.fail:
+        msg: >-
+          Failed to delete controller resources for tenant '{{ tenant_name }}':
+          {{ _pure_teardown_delete_failures | join(', ') }}. The hub Secret and
+          Realm claim are kept so teardown can be retried; a partial delete
+          followed by releasing the Realm would let another tenant reuse the
+          credentials this controller still holds.
+      when: _pure_teardown_delete_failures | length > 0
+
+    - name: Wait for the tenant's controller Pods to stop
+      when: _pure_secret_existed | bool
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ pure_storage_backends_namespace }}"
+        label_selectors:
+          - "osac.openshift.io/tenant={{ tenant_name }}"
+      register: _pure_teardown_controller_pods
+      until: _pure_teardown_controller_pods.resources | length == 0
+      retries: 30
+      delay: 2
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+
+    # TODO(OSAC-8112): Revoke or rotate the Realm API token before releasing
+    # the Realm. Deleting Kubernetes Secrets does not invalidate retained
+    # copies, so a leaked pure.json can still authenticate to the next tenant's
+    # Realm. This needs a Pure API token-revocation call in the provisioning
+    # job; tracked as a follow-up to the per-tenant controller work.
+
+    # Only when this tenant owns it: the same name can resolve to another
+    # tenant's pre-rename allocation.
+    - name: Delete tenant config Secret from hub cluster
+      when: _pure_teardown_primary_owned | bool
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      no_log: true
+
+    # A setup that wrote the tenant-only Secret but failed to remove the
+    # pre-rename copy would otherwise leave its pure-realm label behind and
+    # keep this Realm out of the pool forever. Delete only the owned object.
+    - name: Delete the owned pre-rename allocation Secret from the hub cluster
+      when:
+        - _pure_teardown_legacy_config.resources | length > 0
+        - >-
+          (_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+           | default('')) == tenant_name
+        - >-
+          (_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) == _pure_backend_id
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+        delete_options:
+          preconditions:
+            uid: "{{ _pure_teardown_legacy_config.resources[0].metadata.uid }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      no_log: true
+
+    # The Lease goes after the Secret, so the Realm never looks free while a
+    # Secret still records it. Without the Secret there is no way to learn which
+    # Realm to release; a stale Lease from such a run has to be removed by hand.
+    - name: Derive the claim Lease name for the released Realm
+      when: _pure_teardown_realm_name | default('') | length > 0
+      ansible.builtin.include_tasks: _realm_claim_lease_name.yaml
+      vars:
+        _pure_realm_lease_realm: "{{ _pure_teardown_realm_name }}"
+
+    - name: Release the Realm claim Lease
+      when: _pure_teardown_realm_name | default('') | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ _pure_realm_lease_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Report backend teardown summary
+      ansible.builtin.debug:
+        msg: >-
+          Backend teardown for tenant '{{ tenant_name }}' complete.
+          Hub Secret: {{ 'deleted' if (_pure_secret_existed | bool) else 'not found (already deleted)' }}.
+          Realm '{{ _pure_teardown_realm_name | default("N/A") }}' released back to pool
+          (claim Lease: {{ _pure_realm_lease_name | default("not derived") }}).
+          Note: Filesystems created by CSI driver are NOT deleted (managed by PVC lifecycle).
+
+  always:
+    - name: Release the tenant/backend operation lock
+      ansible.builtin.include_tasks: _release_operation_lock.yaml
+
+    - name: Clear all credential facts from play scope
+      ansible.builtin.set_fact:
+        _pure_teardown_config: {}
+        _pure_teardown_realm_name: ""
+        _pure_realm_lease_name: ""
+        _pure_secret_existed: false
+        _pure_tenant_hash: ""
+      no_log: true

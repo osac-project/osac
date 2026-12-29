@@ -16,8 +16,8 @@ describe('buildClusterListFilter', () => {
   });
 
   it('builds a status filter', () => {
-    const filter = buildClusterListFilter(undefined, { status: 'ready' });
-    expect(filter).toBe(`this.status.state == ${ClusterState.READY}`);
+    const filter = buildClusterListFilter(undefined, { status: ['ready'] });
+    expect(filter).toBe(`this.status.state in [${ClusterState.READY}]`);
   });
 
   it('builds a filter for the observed cluster version', () => {
@@ -34,11 +34,11 @@ describe('buildClusterListFilter', () => {
   it('combines search, status, and version filters', () => {
     const filter = buildClusterListFilter(undefined, {
       search: 'dev',
-      status: 'progressing',
+      status: ['progressing'],
       observedVersions: ['4.17.0'],
     });
     expect(filter).toContain('this.metadata.name.contains("dev")');
-    expect(filter).toContain(`this.status.state == ${ClusterState.PROGRESSING}`);
+    expect(filter).toContain(`this.status.state in [${ClusterState.PROGRESSING}]`);
     expect(filter).toContain('this.status.observed_version in ["4.17.0"]');
     expect(filter).toContain(' && ');
   });

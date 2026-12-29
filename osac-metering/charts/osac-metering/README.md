@@ -101,6 +101,16 @@ metering; never by editing an existing one. The admission policy
 `osac-metering-protect-rules` denies deleting a revision, because metering
 refuses to start when a revision it has used is missing.
 
+Under the shipped rules, a VM worker inherits its Cluster's READY gate; a
+standalone VM still bills while RUNNING. New custom revisions must include a
+Cluster meter when a VM inherits its gate, or select
+`turns_billable_once_from: self` to use the VM's own confirmation states.
+
+An unchanged compute-only revision already recorded in the metering database
+before VM ownership was introduced keeps using its original VM gate. No
+ConfigMap edit is needed. On restore, the database must contain that record
+to distinguish the legacy revision from a new rule with an undefined gate.
+
 ## Escape hatch: removing a backdated revision
 
 Metering refuses to start when a newly added revision would take effect in

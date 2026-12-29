@@ -20,6 +20,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -32,6 +33,8 @@ import (
 func validateAndCanonicalizeClusterCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
+	currentSSHKeyPolicy *privatev1.FullSecretReferenceFieldPolicy,
+	tenancyLogic auth.TenancyLogic,
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
 	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	clusterVersionsDao *dao.GenericDAO[*privatev1.ClusterVersion],
@@ -57,7 +60,7 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 		return err
 	}
 
-	if err := validateCatalogItemSSHKeyPolicy(ctx, scope, fields.GetSshKey(), secretsDao); err != nil {
+	if err := validateCatalogItemSSHKeyPolicyWithAuthorization(ctx, tenancyLogic, scope, fields.GetSshKey(), currentSSHKeyPolicy, secretsDao); err != nil {
 		return err
 	}
 
@@ -82,8 +85,8 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 // applyClusterCatalogItemPolicies merges the offering's field rules into a new Cluster spec.
 // It rejects caller values for locked fields, keeps caller values for editable fields, and copies
 // locked/default values into omitted fields. Explicit zero, false, and empty strings count as
-// supplied; empty collections follow their existing omitted-input behavior. The caller discards
-// this spec on error and resolves copied references and Template defaults afterward.
+// supplied. A present add-on operator wrapper counts as supplied even with no items.
+// The caller discards this spec on error and resolves copied references and Template defaults afterward.
 func applyClusterCatalogItemPolicies(spec *privatev1.ClusterSpec, fields *privatev1.ClusterCatalogItemFields) error {
 	if spec == nil || fields == nil {
 		return nil
@@ -106,10 +109,9 @@ func applyClusterCatalogItemPolicies(spec *privatev1.ClusterSpec, fields *privat
 	if err := applyPolicy(fields.GetNodeSets(), len(spec.GetNodeSets()) > 0, spec.SetNodeSets, decodeClusterNodeSetMapPolicy, cloneClusterNodeSets); err != nil {
 		return fmt.Errorf("node_sets: %w", err)
 	}
-	if err := applyPolicy(fields.GetAddOnOperators(), len(spec.GetAddOnOperators()) > 0, func(value *privatev1.AddOnOperatorReferenceList) {
-		spec.SetAddOnOperators(value.GetItems())
-	}, decodeAddOnOperatorReferenceListPolicy, cloneMessage[*privatev1.AddOnOperatorReferenceList]); err != nil {
-		return fmt.Errorf("add_on_operators: %w", err)
+	if err := applyPolicy(fields.GetAddOnOperators(), spec.HasAddOnOperators(), spec.SetAddOnOperators,
+		decodeAddOnOperatorReferenceListPolicy, cloneMessage[*privatev1.AddOnOperatorReferenceList]); err != nil {
+		return addOnOperatorFieldError("spec.add_on_operators", fmt.Sprintf("add_on_operators: %s", err))
 	}
 	return applyClusterCatalogItemNetworkPolicies(spec, fields.GetNetwork())
 }
@@ -410,8 +412,9 @@ func validateClusterCatalogItemNodeSetPolicy(
 		if node.HasVirtualMachine() {
 			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
 			ref := node.GetVirtualMachine().GetInstanceType()
-			resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
-				"instance type", " in "+field, grpccodes.InvalidArgument)
+			// OSAC-8315: share this lock with VM writes, which may lock networking afterward.
+			resolved, err := resolveFullResourceReferenceWithGet(ctx, instanceTypes, catalogItemScope(item), ref,
+				"instance type", " in "+field, grpccodes.InvalidArgument, getShareLockedReferenceResource[*privatev1.InstanceType])
 			if err != nil {
 				return err
 			}

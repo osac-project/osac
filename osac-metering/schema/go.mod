@@ -1,6 +1,6 @@
 module github.com/osac-project/osac-metering/schema
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/onsi/ginkgo/v2 v2.33.1

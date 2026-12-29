@@ -58,10 +58,9 @@ func SetSessionCookies(w http.ResponseWriter, r *http.Request, data TokenData, e
 	secure := IsSecure(r, baseUIURL)
 	setTokenCookie(w, accessTokenCookieName, data.AccessToken, expiresIn, secure)
 	if data.RefreshToken != "" {
-		refreshMaxAge := expiresIn * 12
-		if refreshMaxAge < 3600 {
-			refreshMaxAge = 3600 // at least 1 hour
-		}
+		refreshMaxAge := max(expiresIn*12,
+			// at least 1 hour
+			3600)
 		setTokenCookie(w, refreshTokenCookieName, data.RefreshToken, refreshMaxAge, secure)
 	}
 	if data.IDToken != "" {

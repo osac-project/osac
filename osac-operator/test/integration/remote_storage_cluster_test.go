@@ -1082,7 +1082,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 			waitForOperatorContainerRestart(initialPod, restrictedIdentity)
 
 			By("configuring csp-storage-fixture with csp-gold and creating StorageClasses + Tenant while RBAC is forbidden")
-			setCSPFixtureState(cspFixtureState{
+			goldCSPState := cspFixtureState{
 				Tiers: []cspFixtureTier{
 					{ID: "tier-csp-gold", Name: "csp-gold", BackendID: "backend-csp-netapp", Protocol: "block"},
 				},
@@ -1095,7 +1095,8 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 						PasswordSecretID: "csp-secret-never-fetched",
 					},
 				},
-			})
+			}
+			setCSPFixtureState(goldCSPState)
 			resetCSPFixtureStats()
 
 			_, err = runKubectlWithStdin(
@@ -1186,7 +1187,11 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 			Expect(scRevokedErr).To(HaveOccurred())
 			Expect(lastNonEmptyLine(string(scRevokedOut))).To(Equal("no"))
 
-			setCSPFixtureState(cspFixtureState{FailTiers: true})
+			// Keep the tiers and backends: a catalog sync that listed the tiers just
+			// before the outage must still find their backend.
+			outageState := goldCSPState
+			outageState.FailTiers = true
+			setCSPFixtureState(outageState)
 			Eventually(func(g Gomega) {
 				status := fetchTenantStatus(g, cspTenantForbiddenName)
 				backendCond := findCondition(status.Conditions, "StorageBackendReady")
@@ -1203,20 +1208,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 				}))
 			}, 60*time.Second, 2*time.Second).Should(Succeed())
 
-			setCSPFixtureState(cspFixtureState{
-				Tiers: []cspFixtureTier{
-					{ID: "tier-csp-gold", Name: "csp-gold", BackendID: "backend-csp-netapp", Protocol: "block"},
-				},
-				Backends: []cspFixtureBackend{
-					{
-						ID:               "backend-csp-netapp",
-						Name:             "backend-csp-netapp",
-						Provider:         "netapp",
-						CspManaged:       true,
-						PasswordSecretID: "csp-secret-never-fetched",
-					},
-				},
-			})
+			setCSPFixtureState(goldCSPState)
 			Eventually(func(g Gomega) {
 				status := fetchTenantStatus(g, cspTenantForbiddenName)
 				g.Expect(findCondition(status.Conditions, "StorageBackendReady")).To(BeNil())
@@ -1907,7 +1899,7 @@ func runKubectlWithStdin(kubeconfigPath, manifest string, args ...string) ([]byt
 
 // containsLine reports whether output contains a line equal to target.
 func containsLine(output, target string) bool {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) == target {
 			return true
 		}
@@ -1919,8 +1911,8 @@ func containsLine(output, target string) bool {
 // warnings emitted by kubectl before stdout do not break single-token checks.
 func lastNonEmptyLine(output string) string {
 	lines := strings.Split(output, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
+	for _, line := range slices.Backward(lines) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			return trimmed
 		}
 	}

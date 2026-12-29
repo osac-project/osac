@@ -110,10 +110,7 @@ func (b *InstanceTypesServerBuilder) Build() (result *InstanceTypesServer, err e
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.InstanceType, *publicv1.InstanceType]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.InstanceType, *publicv1.InstanceType](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -142,6 +139,7 @@ func (b *InstanceTypesServerBuilder) Build() (result *InstanceTypesServer, err e
 
 func (s *InstanceTypesServer) List(ctx context.Context,
 	request *publicv1.InstanceTypesListRequest) (response *publicv1.InstanceTypesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.InstanceTypesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -163,6 +161,10 @@ func (s *InstanceTypesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process instance types")
+	}
 	publicItems := make([]*publicv1.InstanceType, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.InstanceType{}
@@ -219,6 +221,7 @@ func (s *InstanceTypesServer) Get(ctx context.Context,
 
 func (s *InstanceTypesServer) Create(ctx context.Context,
 	request *publicv1.InstanceTypesCreateRequest) (response *publicv1.InstanceTypesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public instance type to private format:
 	publicInstanceType := request.GetObject()
 	if publicInstanceType == nil {
@@ -283,6 +286,7 @@ func (s *InstanceTypesServer) Update(ctx context.Context,
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
 		return
 	}
+	ctx = trackPublicSecretReferenceInputs(ctx, publicInstanceType, nil)
 
 	// Get the existing object from the private server:
 	getRequest := &privatev1.InstanceTypesGetRequest{}
@@ -341,12 +345,25 @@ func (s *InstanceTypesServer) Delete(ctx context.Context,
 	privateRequest.SetId(request.GetId())
 
 	// Delegate to private server:
-	_, err = s.delegate.Delete(ctx, privateRequest)
+	privateResponse, err := s.delegate.Delete(ctx, privateRequest)
 	if err != nil {
 		return nil, err
 	}
 
+	privateInstanceType := privateResponse.GetObject()
+	publicInstanceType := &publicv1.InstanceType{}
+	err = s.outMapper.Copy(ctx, privateInstanceType, publicInstanceType)
+	if err != nil {
+		s.logger.ErrorContext(
+			ctx,
+			"Failed to map private instance type to public",
+			slog.Any("error", err),
+		)
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process instance type")
+	}
+
 	// Create the public response:
 	response = &publicv1.InstanceTypesDeleteResponse{}
+	response.SetObject(publicInstanceType)
 	return
 }

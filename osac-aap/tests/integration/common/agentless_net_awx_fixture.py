@@ -22,6 +22,7 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_state
 )
 
 CONTRACT_VIRTUAL_NETWORK_ID = "a0000000-0000-4000-8000-000000000001"
+TRANSIT_POOL = "100.64.0.0/16"
 CONTRACT_SUBNET_ID = "a0000000-0000-4000-8000-000000000002"
 FIXTURE_MARKER = ".agentless-net-awx-fixture"
 FIXTURE_MARKER_VERSION = 1
@@ -67,9 +68,14 @@ def _inventory() -> dict[str, object]:
             "children": {
                 "net_nodes": {
                     "hosts": {
-                        "network-node": {
+                        # AWX's checked-in inventory defines localhost with
+                        # ansible_connection=local. Reuse that host so the
+                        # state module runs in the worker against the mounted
+                        # fixture path; fake SSH remains for switch commands.
+                        "localhost": {
                             "ansible_host": "127.0.0.1",
                             "ansible_user": "contract-test",
+                            "ansible_become": False,
                         }
                     }
                 },
@@ -112,6 +118,7 @@ def prepare_agentless_net_contract_state(
         CONTRACT_VIRTUAL_NETWORK_ID,
         "10.20.0.0/16",
         tenant,
+        TRANSIT_POOL,
         reconcile=False,
     )
     subnet, _ = store.reserve_subnet(
@@ -140,6 +147,24 @@ def prepare_agentless_net_contract_state(
         )
 
 
+def upgrade_agentless_switch_state(switch_path: Path) -> None:
+    """Seed missing test-owned BMaaS ports with the provisioning VLAN."""
+    if switch_path.is_symlink() or not switch_path.is_file():
+        raise ValueError("switch state must be an existing regular file")
+    try:
+        state = json.loads(switch_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("switch state is invalid") from error
+    if not isinstance(state, dict) or not isinstance(state.get("ports"), dict):
+        raise ValueError("switch state must contain a ports mapping")
+
+    ports = state["ports"]
+    for number in range(4, 12):
+        ports.setdefault(f"swp{number}", [30])
+
+    switch_path.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def _record_owned_files(workspace: Path) -> None:
     files = {
         path.name for path in workspace.iterdir() if path.name != FIXTURE_MARKER
@@ -150,6 +175,9 @@ def _record_owned_files(workspace: Path) -> None:
             "network.sqlite3-shm",
             "network.sqlite3-wal",
             "switch-failed-once",
+            "mgmt-reconcile-failed",
+            "mgmt-delete-failed",
+            "mgmt-preflight-failed",
         }
     )
     files.update(
@@ -161,6 +189,7 @@ def _record_owned_files(workspace: Path) -> None:
             "dhcp",
             "dhcp/.initialized",
             "dhcp/dnsmasq.leases",
+            "dhcp/.caas-dhcp.lock",
             "network.sqlite3.firewall.lock",
         }
     )
@@ -209,6 +238,7 @@ def prepare_agentless_net_awx_fixture(
             inventory, sort_keys=True, separators=(",", ":")
         ),
         "AGENTLESS_NET_STATE_FILE": str(job_state_file),
+        "AGENTLESS_NET_TRANSIT_POOL": TRANSIT_POOL,
         "AGENTLESS_NET_SSH_PRIVATE_KEY": "",
         "ANSIBLE_SSH_EXECUTABLE": str(fake_ssh_directory / "ssh"),
         "OSAC_AGENTLESS_SWITCH_STATE_FILE": str(job_switch_state),
@@ -232,10 +262,13 @@ def prepare_agentless_net_awx_fixture(
         prepare_agentless_net_contract_state(
             fixture_workspace / "network.sqlite3", tenant
         )
+        # Keep access ports for the four-process CaaS BMaaS inventory in provisioning VLAN 30.
+        switch_ports = {"swp1": [30], "swp2": [30], "swp3": [200]}
+        switch_ports.update({f"swp{number}": [30] for number in range(4, 12)})
         (fixture_workspace / "switch.json").write_text(
             json.dumps(
                 {
-                    "ports": {"swp1": [30], "swp2": [30], "swp3": [200]},
+                    "ports": switch_ports,
                     "tombstones": [],
                 },
                 sort_keys=True,
@@ -323,7 +356,24 @@ def _main() -> None:
     parser.add_argument("--tenant")
     parser.add_argument("--fixture-name")
     parser.add_argument("--cleanup-workspace", type=Path)
+    parser.add_argument("--upgrade-switch-state", type=Path)
     args = parser.parse_args()
+
+    if args.upgrade_switch_state is not None:
+        if any(
+            value is not None
+            for value in (
+                args.workspace,
+                args.job_workspace,
+                args.project_root_in_job,
+                args.tenant,
+                args.fixture_name,
+                args.cleanup_workspace,
+            )
+        ):
+            parser.error("--upgrade-switch-state cannot be combined with other options")
+        upgrade_agentless_switch_state(args.upgrade_switch_state)
+        return
 
     if args.cleanup_workspace is not None:
         if any(

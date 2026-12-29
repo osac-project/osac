@@ -71,14 +71,13 @@ on:
   workflow_dispatch:
     inputs:
       test-suite:
-        description: "Suite relative to tests/e2e (bmaas/sanity, bmaas/regression, bmaas/serial, or bmaas for all)"
+        description: "Suite relative to tests/e2e (bmaas/sanity, bmaas/regression, or bmaas for all)"
         required: false
         type: choice
         default: "bmaas/sanity"
         options:
           - "bmaas/sanity"
           - "bmaas/regression"
-          - "bmaas/serial"
           - "bmaas"
       test-filter:
         description: "pytest -k filter"
@@ -110,7 +109,7 @@ jobs:
     uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-full-install.yml@main
     with:
       # PR/merge queue: service root with the sanity marker. Schedule: full
-      # service suite, including serial and reference coverage. The service
+      # service suite, including regression and reference coverage. The service
       # root forces -n 0 in tests/e2e/conftest.py. Manual: selected tier.
       inventory-backend: ${{ inputs.inventory-backend || 'metal3' }}
       test-suite: >-
@@ -125,13 +124,12 @@ jobs:
       test-filter: ${{ inputs.test-filter || '' }}
       test-marker: >-
         ${{
-          inputs.sha != '' && inputs.tier == 'full' && 'sanity or regression or serial or requires_bmaas or reference_common or reference_networking' ||
+          inputs.sha != '' && inputs.tier == 'full' && 'sanity or regression or requires_bmaas or reference_common or reference_networking' ||
           inputs.sha != '' && 'sanity' ||
           inputs.test-marker != '' && inputs.test-marker ||
           inputs.test-suite == 'bmaas/regression' && 'regression' ||
-          inputs.test-suite == 'bmaas/serial' && 'serial' ||
           inputs.test-suite == 'bmaas/sanity' && 'sanity' ||
-          'sanity or regression or serial or requires_bmaas or reference_common or reference_networking'
+          'sanity or regression or requires_bmaas or reference_common or reference_networking'
         }}
       # osac-installer now lives as a subdirectory of this same monorepo checkout
       # (its Chart.yaml deps resolve fulfillment-service/osac-operator/osac-aap/BMF

@@ -7,6 +7,11 @@
 # concrete host, because a literal "*" label is not resolvable by all resolvers.
 #
 # Each wait requires the exact A-record value supplied by its caller.
+- name: Reject RFC 2136 for legacy DNS publication
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 - name: Create DNS records
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])

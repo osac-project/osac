@@ -123,10 +123,7 @@ func (b *ClustersServerBuilder) Build() (result *ClustersServer, err error) {
 	if err != nil {
 		return
 	}
-	outMapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.Cluster, *publicv1.Cluster](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}
@@ -158,6 +155,7 @@ func (b *ClustersServerBuilder) Build() (result *ClustersServer, err error) {
 
 func (s *ClustersServer) List(ctx context.Context,
 	request *publicv1.ClustersListRequest) (response *publicv1.ClustersListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ClustersListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -174,6 +172,10 @@ func (s *ClustersServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process clusters")
+	}
 	publicItems := make([]*publicv1.Cluster, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.Cluster{}
@@ -230,6 +232,7 @@ func (s *ClustersServer) Get(ctx context.Context,
 
 func (s *ClustersServer) Create(ctx context.Context,
 	request *publicv1.ClustersCreateRequest) (response *publicv1.ClustersCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public cluster to private format:
 	publicCluster := request.GetObject()
 	if publicCluster == nil {
@@ -314,6 +317,7 @@ func (s *ClustersServer) Update(ctx context.Context,
 	// database object, which correctly applies field mask semantics.
 	var privateCluster *privatev1.Cluster
 	updateMask := request.GetUpdateMask()
+	ctx = trackPublicSecretReferenceInputs(ctx, publicCluster, updateMask)
 	if len(updateMask.GetPaths()) > 0 {
 		privateCluster = &privatev1.Cluster{}
 		privateCluster.SetId(id)
@@ -375,12 +379,25 @@ func (s *ClustersServer) Delete(ctx context.Context,
 	privateRequest.SetId(request.GetId())
 
 	// Delegate to private server:
-	_, err = s.private.Delete(ctx, privateRequest)
+	privateResponse, err := s.private.Delete(ctx, privateRequest)
 	if err != nil {
 		return nil, err
 	}
 
+	privateCluster := privateResponse.GetObject()
+	publicCluster := &publicv1.Cluster{}
+	err = s.outMapper.Copy(ctx, privateCluster, publicCluster)
+	if err != nil {
+		s.logger.ErrorContext(
+			ctx,
+			"Failed to map private cluster to public",
+			slog.Any("error", err),
+		)
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster")
+	}
+
 	// Create the public response:
 	response = &publicv1.ClustersDeleteResponse{}
+	response.SetObject(publicCluster)
 	return
 }

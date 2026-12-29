@@ -41,9 +41,16 @@ class InterruptGate:
         self.child: _Signalable | None = None
         self._old: dict[int, signal.Handlers] = {}
         self._deferring = False
+        self._absorbing = False
         self._pending: list[int] = []
 
     def trigger(self, signum: int = signal.SIGINT) -> None:
+        if self._absorbing:
+            if self.first:
+                self.second = True
+                raise KeyboardInterrupt
+            self.first = True
+            return
         if self._deferring:
             # Queue every signal: two of them are the escalation path, so
             # keeping only the last one would swallow the second.
@@ -95,6 +102,20 @@ class InterruptGate:
             pending, self._pending = self._pending, []
             for signum in pending:
                 self._activate(signum)
+
+    @contextlib.contextmanager
+    def absorb_first(self) -> Iterator[None]:
+        """Keep the first signal and escalate only on a second.
+
+        For phases with no child process where the first signal must not abort
+        the remaining work.
+        """
+        previous = self._absorbing
+        self._absorbing = True
+        try:
+            yield
+        finally:
+            self._absorbing = previous
 
     def install(self) -> None:
         for signum in (signal.SIGINT, signal.SIGTERM):

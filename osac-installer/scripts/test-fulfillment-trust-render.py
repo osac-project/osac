@@ -311,6 +311,10 @@ def check_profile_emergency_service_accounts() -> None:
             "service.externalHostname=fulfillment.test",
             "--set",
             "service.mcp.externalHostname=mcp.osac.localhost",
+            "--set",
+            "aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=example.com",
+            "--set",
+            "aap.instanceGroups.clusterFulfillment.config.HOSTED_CLUSTER_BASE_DOMAIN=example.com",
         ]
         manifest = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
         docs = [doc for doc in manifest.split("\n---\n") if doc.strip()]

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.conformance import cli, release
 from tests.conformance.catalog import Catalog, ProfileDefinition
 from tests.conformance.cli import Runtime, main
 from tests.conformance.config import load_config
@@ -19,13 +20,25 @@ from tests.conformance.testtree import PytestTestTree
 _REDACTION_MARKER = "redaction-marker"
 
 
+@pytest.fixture(autouse=True)
+def _target_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The synthetic tree has no live target; every other check stays real.
+    monkeypatch.setattr(release, "installed_release", lambda *_args, **_kwargs: "1.4.0")
+    monkeypatch.setattr(cli, "suite_image_release", lambda *_args, **_kwargs: "1.4.0")
+
+
 def _config(path: Path, token: Path, hub: Path) -> Path:
     path.write_text(
         yaml.safe_dump(
             {
                 "osacRelease": "1.4.0",
                 "profiles": ["vm"],
-                "target": {"kubeconfig": str(hub), "apiURL": "http://target.example.test", "tokenFile": str(token)},
+                "target": {
+                    "kubeconfig": str(hub),
+                    "apiURL": "https://target.example.test",
+                    "publicApiURL": "https://public.example.test",
+                    "tokenFile": str(token),
+                },
             },
             sort_keys=False,
         )
@@ -64,7 +77,7 @@ def _tree(path: Path) -> Path:
     return path
 
 
-def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
+def _runtime(tmp_path: Path, results: Path, tree_dir: Path, *, child_cwd: Path | None = None) -> Runtime:
     token = tmp_path / "token"
     token.write_text("admin")
     hub = tmp_path / "hub"
@@ -74,11 +87,12 @@ def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
     return Runtime(
         config=config,
         catalog=_catalog(),
-        tree=PytestTestTree(root=tree_dir),
+        tree=PytestTestTree(root=tree_dir, cwd=child_cwd),
         results=results,
         redactor=redactor,
         output=OutputSink(results, redactor),
         suite_image_digest="sha256:test",
+        suite_image_release="1.4.0",
     )
 
 
@@ -134,6 +148,73 @@ def test_empty_plan_is_a_config_error(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "no tests" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("cleanup", "state"), [("removed", "deleted"), ("failed", "created"), ("lost", "pending")])
+def test_child_networking_fixture_cleanup_controls_verdict(
+    tmp_path: Path, cleanup: str, state: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = _tree(tmp_path / "tree")
+    tree.joinpath("test_networking.py").write_text(
+        "import subprocess\n"
+        "import pytest\n"
+        "from tests.e2e.core.grpc_client import GRPCClient\n"
+        "from tests.e2e.networking.conftest import bmi_disk_image\n"
+        f"cleanup = {cleanup!r}\n"
+        "def call(*, service, data):\n"
+        "    match service.rsplit('/', 1)[1]:\n"
+        "        case 'Create':\n"
+        "            if cleanup == 'lost':\n"
+        "                raise TimeoutError('lost response')\n"
+        "            return {'object': {'id': 'test-disk-image'}}\n"
+        "        case 'Delete':\n"
+        "            if cleanup == 'failed':\n"
+        "                raise RuntimeError('backend refused the delete')\n"
+        "            return {}\n"
+        "        case 'Get':\n"
+        "            raise subprocess.CalledProcessError(1, ['grpcurl'], stderr='  Code: NotFound')\n"
+        "@pytest.fixture(scope='session')\n"
+        "def private_grpc():\n"
+        "    client = GRPCClient(address='example.test:443')\n"
+        "    client.call = call\n"
+        "    return client\n"
+        "@pytest.fixture(scope='session')\n"
+        "def net_test_run_id():\n"
+        "    return 'fixture-id'\n"
+        "@pytest.mark.conformance_generic\n"
+        "@pytest.mark.conformance_vmaas\n"
+        "def test_session_image(request):\n"
+        "    if cleanup == 'lost':\n"
+        "        with pytest.raises(TimeoutError):\n"
+        "            request.getfixturevalue('bmi_disk_image')\n"
+        "    else:\n"
+        "        assert request.getfixturevalue('bmi_disk_image') == 'e2e-netris-bmi-di-fixture-id'\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    child_cwd = tmp_path / "child"
+    child_cwd.mkdir()
+    results = Path("results")
+    results.mkdir()
+    runtime = _runtime(tmp_path, results, tree, child_cwd=child_cwd)
+    assert main(["run"], runtime=runtime) == (0 if state == "deleted" else 1)
+    report = yaml.safe_load((results / "conformance-report.yaml").read_text())
+    check = next(check for check in report["checks"] if check["id"] == "no-leftovers")
+    assert all(test["result"] == "pass" for test in report["tests"])
+    journal = yaml.safe_load((results / "object-journal.yaml").read_text())
+    assert not (child_cwd / results).exists()
+    assert f"run {journal['runId']}:" in (results / "conformance.log").read_text()
+    [record] = journal["objects"]
+    assert record["creationPath"] == "e2e"
+    assert record["object"] == "DiskImage"
+    assert record["state"] == state
+    if state == "deleted":
+        assert check["result"] == "pass"
+        assert report["leftovers"] == []
+        assert report["result"] == "conformant"
+    else:
+        assert check["result"] == "fail"
+        assert report["leftovers"] == [record]
+        assert report["result"] == "in progress"
+
+
 def test_unknown_profile_is_a_config_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     token = tmp_path / "token"
     token.write_text("admin")
@@ -145,7 +226,7 @@ def test_unknown_profile_is_a_config_error(tmp_path: Path, capsys: pytest.Captur
             {
                 "osacRelease": "1.4.0",
                 "profiles": ["frobnicate"],
-                "target": {"kubeconfig": str(hub), "apiURL": "http://target.example.test", "tokenFile": str(token)},
+                "target": {"kubeconfig": str(hub), "apiURL": "https://target.example.test", "tokenFile": str(token)},
             },
             sort_keys=False,
         )

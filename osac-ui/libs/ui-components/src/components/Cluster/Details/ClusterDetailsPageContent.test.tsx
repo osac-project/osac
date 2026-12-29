@@ -34,8 +34,24 @@ const cluster = create(ClusterSchema, {
   spec: {
     catalogItem: { id: 'catalog-1', name: 'Standard' },
     nodeSets: {
-      compute: { size: 3, baremetalInstanceType: { name: 'standard-host' } },
-      gpu: { size: 2, baremetalInstanceType: { name: 'accelerated-host' } },
+      compute: {
+        size: 3,
+        worker: {
+          case: 'bareMetal',
+          value: {
+            instanceType: { name: 'standard-host' },
+          },
+        },
+      },
+      gpu: {
+        size: 2,
+        worker: {
+          case: 'bareMetal',
+          value: {
+            instanceType: { name: 'accelerated-host' },
+          },
+        },
+      },
     },
     networkAttachment: {
       subnet: { name: 'tenant-subnet' },
@@ -64,7 +80,7 @@ const cluster = create(ClusterSchema, {
 
 const externalIp = create(ExternalIPSchema, {
   id: 'eip-1',
-  metadata: { name: 'edge-ip' },
+  metadata: { name: 'edge-ip', project: 'project-a' },
   status: {
     state: ExternalIPState.EXTERNAL_IP_STATE_ALLOCATED,
     attached: false,
@@ -113,6 +129,7 @@ describe('ClusterDetailsPageContent', () => {
       'Overview',
       'Lifecycle',
       'Networking',
+      'Add-on operators',
       'Conditions',
       'Cluster version',
       'External IP endpoints',
@@ -143,11 +160,11 @@ describe('ClusterDetailsPageContent', () => {
     expect(grid?.children).toHaveLength(2);
     expect(grid?.firstElementChild).toBe(mainColumn);
     expect(grid?.lastElementChild).toBe(rail);
-    for (const name of ['Overview', 'Lifecycle', 'Networking', 'Conditions']) {
+    for (const name of ['Overview', 'Lifecycle', 'Networking', 'Add-on operators', 'Conditions']) {
       expect(mainColumn).toContainElement(screen.getByRole('heading', { name }));
       expect(rail).not.toContainElement(screen.getByRole('heading', { name }));
     }
-    expect(mainColumn?.querySelectorAll('hr')).toHaveLength(2);
+    expect(mainColumn?.querySelectorAll('hr')).toHaveLength(3);
     expect(rail?.querySelectorAll('hr')).toHaveLength(4);
     for (const card of cards) {
       expect(rail).toContainElement(card);
@@ -184,8 +201,9 @@ describe('ClusterDetailsPageContent', () => {
     expect(screen.getByText('Created')).toBeInTheDocument();
     expect(container.querySelector('time')).toHaveAttribute('datetime', '2025-01-01T00:00:00.000Z');
     expect(screen.getByText('4.17.0')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
-    expect(screen.getByText('Upgrade eligibility is unavailable.')).toBeInTheDocument();
+    const upgrade = screen.getByRole('button', { name: 'Upgrade cluster' });
+    expect(upgrade).toHaveAttribute('aria-disabled', 'true');
+    expect(upgrade).toHaveAccessibleDescription('Upgrade eligibility is unavailable.');
     const networking = screen.getByRole('grid', { name: 'Cluster network attachment' });
     expect(within(networking).getByRole('cell', { name: 'tenant-subnet' })).toBeInTheDocument();
     expect(within(networking).getByRole('cell', { name: 'tenant-security' })).toBeInTheDocument();
@@ -231,22 +249,26 @@ describe('ClusterDetailsPageContent', () => {
   it('starts one real attachment list request on entry, without duplicating it when dialogs open and close', async () => {
     const transport = createMockConnectTransport({ externalIps: [externalIp] });
     const unary = vi.spyOn(transport, 'unary');
-    const attachmentRequests = () =>
-      unary.mock.calls.filter(([method]) => method === ExternalIPAttachments.method.list);
+    const scopedAttachmentRequests = () =>
+      unary.mock.calls
+        .filter(([method]) => method === ExternalIPAttachments.method.list)
+        .filter(
+          (call) =>
+            (call[4] as { filter?: string }).filter === 'this.spec.cluster.id == "cluster-1"',
+        );
     const { user } = renderWithProviders(<ClusterDetailsPageContent cluster={cluster} />, {
       transport,
     });
 
     await screen.findByText('api.example.com');
-    expect(attachmentRequests()).toHaveLength(1);
-    expect(attachmentRequests()[0][4]).toMatchObject({
-      filter: 'this.spec.cluster.id == "cluster-1"',
-    });
+    expect(scopedAttachmentRequests()).toHaveLength(1);
     await user.click(screen.getAllByRole('button', { name: 'Attach External IP' })[0]);
     await screen.findByRole('heading', { name: 'Attach external IP to API endpoint' });
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(attachmentRequests()).toHaveLength(1);
+    // The section's scoped list is never duplicated; the eligibility lookup
+    // inside the dialog is a separate unscoped request.
+    expect(scopedAttachmentRequests()).toHaveLength(1);
   });
 
   it.each(endpoints)(

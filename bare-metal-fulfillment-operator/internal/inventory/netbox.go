@@ -78,10 +78,9 @@ type NetBoxAPI interface {
 
 // NetBoxClientConfig contains the mounted-file and endpoint settings for NetBox.
 type NetBoxClientConfig struct {
-	URL                     string `json:"url"`
-	TokenFile               string `json:"tokenFile"`
-	CAFile                  string `json:"caFile"`
-	ClientAllowInsecureHTTP bool   `json:"clientAllowInsecureHTTP"`
+	URL       string `json:"url"`
+	TokenFile string `json:"tokenFile"`
+	CAFile    string `json:"caFile"`
 	// EnableBMCCertificateVerification defaults BMC certificate verification for
 	// created BareMetalHosts. A nil pointer resolves to enabled; the per-device
 	// osac_bmc_certificate_verification field overrides it.
@@ -152,10 +151,9 @@ func NewNetBoxAPI(config *Config) (NetBoxAPI, error) {
 	}
 
 	api, err := netboxclient.New(netboxclient.Config{
-		Endpoint:                netBoxConfig.URL,
-		TokenFile:               netBoxConfig.TokenFile,
-		CAFile:                  netBoxConfig.CAFile,
-		ClientAllowInsecureHTTP: netBoxConfig.ClientAllowInsecureHTTP,
+		Endpoint:  netBoxConfig.URL,
+		TokenFile: netBoxConfig.TokenFile,
+		CAFile:    netBoxConfig.CAFile,
 	})
 	if err != nil {
 		return nil, err
@@ -459,7 +457,7 @@ func (c *NetBoxClient) claimNetBoxDevice(ctx context.Context, namespace, deviceI
 	active := netBoxStatusActive
 	claimed, err := c.api.PatchDevice(ctx, deviceID, netboxclient.DevicePatch{
 		Status:       &active,
-		CustomFields: map[string]interface{}{"osac_instance_id": bareMetalInstanceID},
+		CustomFields: map[string]any{"osac_instance_id": bareMetalInstanceID},
 	}, etag)
 	if err != nil {
 		var apiErr *netboxclient.APIError
@@ -643,7 +641,7 @@ func (c *NetBoxClient) cleanupAndReleaseNetBoxDevice(ctx context.Context, device
 func (c *NetBoxClient) stageNetBoxDevice(ctx context.Context, deviceID, etag string) error {
 	staged := netBoxStatusStaged
 	patch := netboxclient.DevicePatch{
-		Status: &staged, CustomFields: map[string]interface{}{"osac_instance_id": nil},
+		Status: &staged, CustomFields: map[string]any{"osac_instance_id": nil},
 	}
 	_, err := c.api.PatchDevice(ctx, deviceID, patch, etag)
 	if netBoxDeviceNotFound(err) {
@@ -655,7 +653,7 @@ func (c *NetBoxClient) stageNetBoxDevice(ctx context.Context, deviceID, etag str
 	return nil
 }
 
-// GetHostNICs reads inspected NICs from the allocated BareMetalHost.
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	_, deviceID, err := c.parseNetBoxHostID(inventoryHostID)
 	if err != nil {
@@ -666,14 +664,7 @@ func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	if err != nil {
 		return nil, err
 	}
-	if len(macs) == 0 {
-		return nil, fmt.Errorf("BareMetalHost %s has no NIC inventory despite being allocated", bmhName)
-	}
-	nics := make([]HostNIC, len(macs))
-	for i, mac := range macs {
-		nics[i] = HostNIC{MAC: strings.ToLower(mac)}
-	}
-	return nics, nil
+	return HostNICsFromMACs(macs), nil
 }
 
 // GetHostLogicalPortMACs returns the logical-port MAC mapping for a NetBox device.
@@ -699,12 +690,8 @@ func (c *NetBoxClient) GetHostLogicalPortMACs(ctx context.Context, inventoryHost
 
 func mergeLogicalPortMACs(nativeMACs, customMACs map[string]string) map[string]string {
 	macs := make(map[string]string)
-	for name, mac := range nativeMACs {
-		macs[name] = mac
-	}
-	for name, mac := range customMACs {
-		macs[name] = mac
-	}
+	maps.Copy(macs, nativeMACs)
+	maps.Copy(macs, customMACs)
 	return macs
 }
 
@@ -760,7 +747,7 @@ type netBoxConnectionData struct {
 	EnableCertificateVerification *bool
 }
 
-func netBoxConnection(customFields map[string]interface{}) (*netBoxConnectionData, error) {
+func netBoxConnection(customFields map[string]any) (*netBoxConnectionData, error) {
 	address, err := netBoxBMCAddress(customFields)
 	if err != nil {
 		return nil, err
@@ -781,7 +768,7 @@ func netBoxConnection(customFields map[string]interface{}) (*netBoxConnectionDat
 }
 
 // netBoxBMCAddress validates the required BMC address custom field.
-func netBoxBMCAddress(customFields map[string]interface{}) (string, error) {
+func netBoxBMCAddress(customFields map[string]any) (string, error) {
 	address, ok := netBoxStringField(customFields, netBoxBMCAddressField)
 	if !ok ||
 		strings.TrimSpace(address) != address ||
@@ -793,7 +780,7 @@ func netBoxBMCAddress(customFields map[string]interface{}) (string, error) {
 
 // netBoxBootMAC validates the required boot MAC custom field and returns it in
 // canonical lowercase form.
-func netBoxBootMAC(customFields map[string]interface{}) (string, error) {
+func netBoxBootMAC(customFields map[string]any) (string, error) {
 	bootMAC, ok := netBoxStringField(customFields, netBoxBootMACField)
 	if !ok {
 		return "", errors.New("NetBox device has a missing or invalid boot MAC")
@@ -807,7 +794,7 @@ func netBoxBootMAC(customFields map[string]interface{}) (string, error) {
 
 // netBoxCertificateVerification reads the per-device BMC verification override.
 // A nil result means the field is unset and the inventory-wide default applies.
-func netBoxCertificateVerification(customFields map[string]interface{}) (*bool, error) {
+func netBoxCertificateVerification(customFields map[string]any) (*bool, error) {
 	raw, ok := customFields[netBoxCertificateVerificationField]
 	if !ok || raw == nil {
 		return nil, nil
@@ -819,7 +806,7 @@ func netBoxCertificateVerification(customFields map[string]interface{}) (*bool, 
 	return &value, nil
 }
 
-func netBoxStringField(fields map[string]interface{}, key string) (string, bool) {
+func netBoxStringField(fields map[string]any, key string) (string, bool) {
 	value, ok := fields[key].(string)
 	return value, ok
 }

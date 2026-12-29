@@ -37,7 +37,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     cluster_template: str,
-    caas_disk_image_version: str,
+    caas_cluster_version: dict[str, str],
     pull_secret_name: str,
     ssh_key_secret: str,
     metering: MeteringCollector,
@@ -63,7 +63,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     uuid = cli.create_cluster(
         name=name,
         template=cluster_template,
-        version=caas_disk_image_version,
+        version=caas_cluster_version["name"],
         node_sets=node_sets,
         pull_secret=pull_secret_name,
         ssh_key=ssh_key_secret,

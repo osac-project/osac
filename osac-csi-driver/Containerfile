@@ -1,6 +1,6 @@
 # Build context: mono-repo root (not osac-csi-driver/ alone).
 # Invoke with: podman build -f osac-csi-driver/Containerfile .
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26.10-1793622842 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27.4-1796900342 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -19,6 +19,7 @@ COPY --chown=1001:1001 osac-metering/schema/go.mod osac-metering/schema/go.sum o
 COPY --chown=1001:1001 osac-metering/metering-service/go.mod osac-metering/metering-service/go.sum osac-metering/metering-service/
 COPY --chown=1001:1001 osac-metering/adapters/go.mod osac-metering/adapters/go.sum osac-metering/adapters/
 COPY --chown=1001:1001 osac-ui/proxy/go.mod osac-ui/proxy/go.sum osac-ui/proxy/
+COPY --chown=1001:1001 osac-notifications/go.mod osac-notifications/go.sum osac-notifications/
 # [ -f /cachi2/cachi2.env ] && . ... sources Hermeto/Cachi2's generated env
 # (GOPROXY/GOFLAGS pointed at the prefetched module cache) when present --
 # i.e. a hermetic Konflux build. Absent entirely for local/non-hermetic
@@ -49,7 +50,7 @@ FROM registry.access.redhat.com/ubi10-minimal:10.2-1793642335
 # Separate from the main.version ldflags above (that one is baked into
 # the binary; this is the registry/OCI-level label).
 ARG VERSION=0.1.0
-LABEL name="cloud-extensions/osac-csi-driver-rhel10"
+LABEL name="cloud-extensions/rhce-csi-driver-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"
 COPY --from=builder /opt/app-root/src/osac-csi-driver/osac-csi-driver /usr/local/bin/

@@ -5,6 +5,8 @@ global:
   osacDeploymentId: "ci/osac"
   fulfillmentTrust:
     enabled: false
+  quota:
+    enabled: true
   services:
     caas:
       enabled: false
@@ -33,6 +35,12 @@ operator:
     provider: "aap"
   vendorControllers:
     lvms: none
+  # Install the OSAC CSI driver on the hub during tenant onboarding: the
+  # storage controller passes csi_driver_install_enabled to the Tenant
+  # storage-dispatch AAP jobs, whose csi_driver_install role Helm-installs
+  # the csi-driver chart.
+  vmaasCsiDriverInstall:
+    enabled: true
   aap:
     insecureSkipVerify: "true"
     tokenSecret:
@@ -178,6 +186,9 @@ aap:
     eeImage: "ghcr.io/osac-project/osac-aap:latest"
     projectGitUri: "https://github.com/osac-project/osac"
     projectGitBranch: "main"
+  # The hub csi-driver chart and image of a source install are set in
+  # source-csi-driver.yaml, which the Makefile adds only without
+  # OSAC_CHART_OCI_REF: a published chart keeps its own stamped csiCharts.
   instanceGroups:
     storageFulfillment:
       enabled: true

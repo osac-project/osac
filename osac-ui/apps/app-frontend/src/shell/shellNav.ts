@@ -52,7 +52,11 @@ const getAdminNav = (t: TFunction): NavRow[] => [
     kind: 'section',
     id: 'nav-administration',
     label: t('Administration'),
-    children: [{ kind: 'link', id: 'tenant', label: t('Tenants'), path: '/admin/tenants' }],
+    children: [
+      { kind: 'link', id: 'tenant', label: t('Tenants'), path: '/admin/tenants' },
+      { kind: 'link', id: 'quotas', label: t('Quotas'), path: '/admin/quotas' },
+      { kind: 'link', id: 'billing', label: t('Billing'), path: '/admin/billing' },
+    ],
   },
   {
     kind: 'section',
@@ -113,6 +117,12 @@ const getAdminNav = (t: TFunction): NavRow[] => [
 
 const getTenantAdminNav = (t: TFunction): NavRow[] => [
   ...getBaseNav(t),
+  {
+    kind: 'section',
+    id: 'nav-administration',
+    label: t('Administration'),
+    children: [{ kind: 'link', id: 'quotas', label: t('Quotas'), path: '/quotas' }],
+  },
   getStorageNav(t),
   ...getIdpLinks(t),
   getNetworkNav(t),
@@ -218,6 +228,12 @@ const getNetworkNav = (t: TFunction): NavRow => ({
       id: 'external-ips',
       label: t('External IPs'),
       path: '/networking/external-ips',
+    },
+    {
+      kind: 'link',
+      id: 'nat-gateways',
+      label: t('NAT gateways'),
+      path: '/networking/nat-gateways',
     },
   ],
 });

@@ -78,8 +78,8 @@ test('creates the external IP pool the networking suite allocates from', async (
 });
 
 test('refuses to create a pool when the ownership pre-flight lookup fails', async ({ page }) => {
-  // Regression: same contract as for the External IP; the pool wizard must not
-  // reach its Create request when the pre-flight lookup fails.
+  // Regression: same contract as for the External IP; the pool create form
+  // must not reach its Create request when the pre-flight lookup fails.
   test.setTimeout(300_000);
   const flow = 'external-ip-pool-create-preflight';
 

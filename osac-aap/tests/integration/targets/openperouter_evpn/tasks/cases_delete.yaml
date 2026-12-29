@@ -1,0 +1,223 @@
+---
+# delete_subnet and delete_virtual_network: leftovers of attachments, a network
+# or a policy that is held in deletion, a node that is behind, and objects of someone else.
+- name: Leave policies and an exposed namespace, and hold the network of sn1 and a policy of sn6
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    _policy: {apiVersion: k8s.cni.cncf.io/v1beta1, kind: MultiNetworkPolicy}
+    ce_hub_steps:
+      - state: patched
+        def:
+          apiVersion: v1
+          kind: Namespace
+          metadata: {name: "{{ ope_namespace }}", labels: "{{ {'subnet.osac.openshift.io/' ~ ope_id.sn1: 'true'} }}"}
+      - def: >-
+          {{ _policy | combine({'metadata': {'name': 'ope-baseline', 'namespace': ope_namespace, 'labels': {
+               'osac.openshift.io/owner-kind': 'subnet', 'osac.openshift.io/owner-id': ope_id.sn1}}}) }}
+      - def: >-
+          {{ _policy | combine({'metadata': {'name': 'ope-other', 'namespace': ope_namespace, 'labels': {
+               'osac.openshift.io/owner-kind': 'subnet', 'osac.openshift.io/owner-id': ope_id.sn2}}}) }}
+      - def: >-
+          {{ _policy | combine({'metadata': {'name': 'ope-held', 'namespace': ope_namespace, 'finalizers': ['osac.openshift.io/test-hold'],
+               'labels': {'osac.openshift.io/owner-kind': 'subnet', 'osac.openshift.io/owner-id': ope_id.sn6}}}) }}
+      - def: >-
+          {{ _policy | combine({'metadata': {'name': 'ope-foreign', 'namespace': ope_namespace, 'labels': {
+               'osac.openshift.io/owner-kind': 'subnet', 'osac.openshift.io/owner-id': ope_id.sn7,
+               'osac.openshift.io/k8s-manager': 'cudn_evpn'}}}) }}
+      - state: patched
+        def:
+          apiVersion: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          metadata: {name: "osac-sn-{{ ope_id.sn1 }}", finalizers: [osac.openshift.io/test-hold]}
+
+- name: Keep the enactment of a node for sn3 as it is
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: "{{ {'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn3: {'enactments': {'ope-node-b': none}}} }}"
+
+- name: Give the network of sn2 to another Subnet
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: patched
+        def:
+          apiVersion: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          metadata: {name: "osac-sn-{{ ope_id.sn2 }}", labels: {osac.openshift.io/owner-id: "{{ ope_id.sn10 }}"}}
+
+- name: Delete five Subnets and two resources that never existed
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn1-delete-held
+        expect: retryable
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn1 }} is not gone after 3 seconds"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn1) }}"
+      - label: sn2-delete-foreign
+        expect: final
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn2 }} exists and is not owned by Subnet {{ ope_id.sn2 }}"
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn2) }}"
+      - label: sn3-delete-node-behind
+        expect: retryable
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn3 }} is not applied: node ope-node-b"
+        env: {OPE_RETRIES: "6"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn3) }}"
+      - label: sn6-delete-policy-held
+        expect: retryable
+        error: "MultiNetworkPolicy ope-held is not gone after 3 seconds"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn6) }}"
+      - label: sn7-delete-foreign-policy
+        expect: final
+        error: "MultiNetworkPolicy {{ ope_namespace }}/ope-foreign exists and is not owned by Subnet {{ ope_id.sn7 }}"
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn7) }}"
+      - {label: sn10-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn10) }}"}
+      - {label: vn4-delete-again, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vn4) }}"}
+
+- name: Read what is left
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Check each delete stopped where it had to
+  vars:
+    _sn1: "osac-sn-{{ ope_id.sn1 }}"
+    _sn3: "osac-sn-{{ ope_id.sn3 }}"
+    _kinds: [L2VNI, NodeNetworkConfigurationPolicy]
+  ansible.builtin.assert:
+    that:
+      - >-
+        ope_writes | reject('search', _sn3 ~ '|/ope-held') | list
+        == ['PATCH namespaces/' ~ ope_namespace, 'DELETE multi-networkpolicies/ope-baseline', 'DELETE clusteruserdefinednetworks/' ~ _sn1]
+      - >-
+        ope_writes | select('search', _sn3) | list
+        == ['DELETE clusteruserdefinednetworks/' ~ _sn3, 'PATCH nodenetworkconfigurationpolicies/' ~ _sn3]
+      - ope_writes | select('search', '/ope-held') | list == ['DELETE multi-networkpolicies/ope-held']
+      - _kinds | difference(ope_objects | selectattr('metadata.name', 'equalto', _sn1) | map(attribute='kind')) | length == 0
+      - _kinds | difference(ope_objects | selectattr('metadata.name', 'equalto', _sn3) | map(attribute='kind')) | length == 0
+      - ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn2) | length == 3
+      - ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn6) | length == 3
+      - ope_objects | selectattr('metadata.name', 'equalto', 'osac-sn-' ~ ope_id.sn7) | length == 3
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Let the node of sn3 see the policy but not apply it
+  ansible.builtin.include_tasks: hold.yaml
+  vars:
+    ope_holds: >-
+      {{ {'NodeNetworkConfigurationPolicy/osac-sn-' ~ ope_id.sn3: {
+            'enactments': {'ope-node-b': [{'type': 'Available', 'status': 'False'}]}}} }}
+
+- name: Try again, and create sn1 while its network is being deleted
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn1-create-while-deleted
+        expect: retryable
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn1 }} is still being deleted"
+        job: "{{ ope_jobs.create_subnet | combine(ope_sn.sn1) }}"
+      - label: sn1-delete-still-held
+        expect: retryable
+        error: "ClusterUserDefinedNetwork osac-sn-{{ ope_id.sn1 }} is not gone after 3 seconds"
+        env: {OPE_RETRIES: "3"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn1) }}"
+      - label: sn3-delete-node-not-available
+        expect: retryable
+        error: "NodeNetworkConfigurationPolicy osac-sn-{{ ope_id.sn3 }} is not applied: node ope-node-b"
+        env: {OPE_RETRIES: "6"}
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn3) }}"
+
+- name: Check they changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: deletes-still-held, ope_reviews: 3}
+
+- name: Release everything
+  ansible.builtin.include_tasks: hold.yaml
+  vars: {ope_holds: {}}
+
+- name: Release the network of sn1 and the policy of sn6, give sn2 its network back and remove the foreign policy
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - {finalize: {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, name: "osac-sn-{{ ope_id.sn1 }}"}}
+      - json:
+          api: k8s.cni.cncf.io/v1beta1
+          kind: MultiNetworkPolicy
+          name: ope-held
+          ns: "{{ ope_namespace }}"
+          patch: [{op: remove, path: /metadata/finalizers}]
+      - state: patched
+        def:
+          apiVersion: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          metadata: {name: "osac-sn-{{ ope_id.sn2 }}", labels: {osac.openshift.io/owner-id: "{{ ope_id.sn2 }}"}}
+      - {state: absent, def: {apiVersion: k8s.cni.cncf.io/v1beta1, kind: MultiNetworkPolicy, metadata: {name: ope-foreign, namespace: "{{ ope_namespace }}"}}}
+
+- name: Delete every Subnet but sn7
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn1-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn1) }}"}
+      - {label: sn2-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn2) }}"}
+      - {label: sn3-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn3) }}"}
+      - {label: sn6-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn6) }}"}
+      - {label: sn11-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn11) }}"}
+
+- name: Remove the NMState API
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: absent
+        def:
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: nodenetworkconfigurationpolicies.nmstate.io}
+
+- name: Wait until it is no longer served
+  kubernetes.core.k8s_cluster_info:
+  register: _ope_info
+  until: "'NodeNetworkConfigurationPolicy' not in (_ope_info.apis.values() | map('list') | flatten)"
+  retries: 30
+  delay: 1
+
+- name: Delete sn7 without it
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: sn7-delete-no-nmstate
+        expect: retryable
+        error: "NMState is not installed on cluster {{ ope_cluster }}, so the bridge mapping of Subnet {{ ope_id.sn7 }} cannot be removed"
+        job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn7) }}"
+
+- name: Check the L2VNI was kept
+  ansible.builtin.assert:
+    that: ope_writes == ['DELETE clusteruserdefinednetworks/osac-sn-' ~ ope_id.sn7]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Install the NMState API again
+  ansible.builtin.include_tasks: prepare_cluster.yaml
+
+- name: Delete sn7
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: sn7-delete, expect: success, job: "{{ ope_jobs.delete_subnet | combine(ope_sn.sn7) }}"}
+
+- name: Delete their VirtualNetwork
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - {label: vn1-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vn1) }}"}
+
+- name: Read what is left at the end
+  ansible.builtin.include_tasks: read_objects.yaml
+
+# cases_prerequisites.yaml created the L3VNI of ope_id.vn; the one of vn5 is not ours.
+- name: Check nothing of them is left
+  ansible.builtin.assert:
+    that:
+      - ope_writes == ['DELETE l3vnis/osac-vn-' ~ ope_id.vn1]
+      - ope_objects | rejectattr('kind', 'equalto', 'L3VNI') | length == 0
+      - ope_objects | map(attribute='metadata.name') | sort == ['osac-vn-' ~ ope_id.vn, 'osac-vn-' ~ ope_id.vn5] | sort
+    fail_msg: "{{ ope_objects | map(attribute='metadata.name') }}"
+    quiet: true

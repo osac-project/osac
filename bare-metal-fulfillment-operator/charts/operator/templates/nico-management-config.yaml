@@ -1,0 +1,29 @@
+{{- if .Values.nico.enabled }}
+{{- if .Values.metal3.enabled }}
+{{- fail "nico.enabled and metal3.enabled are mutually exclusive" }}
+{{- end }}
+{{- if .Values.netbox.enabled }}
+{{- fail "nico.enabled and netbox.enabled are mutually exclusive" }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.secrets.managementConfig }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  client-secret: {{ required "nico.credentials.clientSecret is required" .Values.nico.credentials.clientSecret | quote }}
+  management.yaml: |
+    name: nico-management
+    type: nico
+    options:
+      nico:
+        url: {{ required "nico.url is required" .Values.nico.url | quote }}
+        org: {{ required "nico.org is required" .Values.nico.org | quote }}
+        credentials:
+          tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
+          clientId: {{ required "nico.credentials.clientId is required" .Values.nico.credentials.clientId | quote }}
+          clientSecretFile: "/etc/osac/management/client-secret"
+{{- end }}

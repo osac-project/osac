@@ -37,6 +37,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/defaultnetworking"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
@@ -241,6 +242,14 @@ func (t *task) update(ctx context.Context) error {
 
 // validateAndActivate validates the project hierarchy and transitions to ACTIVE or FAILED state.
 func (t *task) validateAndActivate(ctx context.Context) error {
+	metadata := t.project.GetMetadata()
+	if auth.IsReservedSystemProject(metadata.GetTenant(), metadata.GetName(), metadata.GetProject()) ||
+		auth.IsInReservedSystemProjectScope(metadata.GetTenant(), metadata.GetProject()) {
+		t.project.GetStatus().SetState(privatev1.ProjectState_PROJECT_STATE_ACTIVE)
+		t.project.GetStatus().ClearMessage()
+		return nil
+	}
+
 	t.project.GetStatus().SetState(privatev1.ProjectState_PROJECT_STATE_PENDING)
 
 	// Validate parent project if specified via metadata.project

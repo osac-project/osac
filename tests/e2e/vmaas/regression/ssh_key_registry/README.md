@@ -39,7 +39,8 @@ exercised by this suite.
 | TC-03, TC-04 | Named-project VM selects a default-project or named-project SSH key | Regression: [test_authorization.py](test_authorization.py), `test_named_project_vm_selects_registered_key` |
 | TC-05 | Same-name project keys and cross-project VM selection | Regression: [test_authorization.py](test_authorization.py), `test_same_key_name_in_different_projects` |
 | TC-06 | Catalog default, override, locked and absent SSH-key policies through gRPC and CLI | Regression: [test_ssh_key_vm_lifecycle.py](test_ssh_key_vm_lifecycle.py), `test_catalog_ssh_key_policy_observation` |
-| TC-07a, TC-08 | Project key access, revocation and restoration | Regression: [test_authorization.py](test_authorization.py), `test_project_key_access_controls` |
+| TC-07a | VM creation is denied after destination-project access is revoked while key-project access remains | Regression: [test_authorization.py](test_authorization.py), `test_destination_project_access_is_required_for_vm_creation` (skipped for OSAC-8682) |
+| TC-08 | VM creation with an inaccessible project-owned key is denied while destination-project access remains; restored key-project access returns the same key | Regression: [test_authorization.py](test_authorization.py), `test_inaccessible_project_key_is_denied_with_destination_access` |
 | TC-07b | Cross-tenant key isolation and non-disclosing errors | Regression: [test_authorization.py](test_authorization.py), `test_cross_tenant_keys_are_not_disclosed` |
 | TC-07c | Shared-tenant Secret and shared VM key reference rejection | Regression: [test_secret_registry.py](test_secret_registry.py), `test_shared_tenant_rejects_ssh_key`; [test_ssh_key_vm_lifecycle.py](test_ssh_key_vm_lifecycle.py), `test_shared_ssh_key_reference_is_rejected` |
 | TC-09a | Invalid SSH-key Secret payloads | Regression: [test_secret_registry.py](test_secret_registry.py), `test_invalid_ssh_key_secret_is_rejected` |
@@ -49,4 +50,4 @@ exercised by this suite.
 | TC-12 | SSH-key injection, tunnel and direct-network login, unrelated-key denial | Regression: [test_guest_access.py](test_guest_access.py), `test_registered_key_authenticates_to_guest` |
 | TC-13 | SSH-key update observations and old/new VM injection (policy pending) | Regression: [test_ssh_key_vm_lifecycle.py](test_ssh_key_vm_lifecycle.py), `test_key_update_observation` |
 | NFR-SSH-01 | SSH-key injection and material in CLI, available service and the test VM's AAP provision-job output | Regression: [test_secret_registry.py](test_secret_registry.py), `test_cli_output_hides_private_key_and_invalid_payload`; [test_ssh_key_vm_lifecycle.py](test_ssh_key_vm_lifecycle.py), `test_deployed_logs_hide_ssh_key_material` |
-| NFR-SSH-02 | Non-disclosing errors for inaccessible and missing keys | Regression: [test_authorization.py](test_authorization.py), `test_project_key_access_controls`, `test_cross_tenant_keys_are_not_disclosed` |
+| NFR-SSH-02 | Non-disclosing errors for inaccessible and missing keys | Regression: [test_authorization.py](test_authorization.py), `test_inaccessible_project_key_is_denied_with_destination_access`, `test_cross_tenant_keys_are_not_disclosed` |

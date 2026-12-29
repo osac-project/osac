@@ -22,7 +22,9 @@ import (
 )
 
 const (
-	workerKindBMI = "BareMetalInstance"
+	// pendingTimestamp is the tenant-safe placeholder for a retry or stall time
+	// that has not been recorded yet.
+	pendingTimestamp = "pending"
 
 	workerPhaseProvisioning    = "Provisioning"
 	workerPhaseWaitingForAgent = "WaitingForAgent"
@@ -32,8 +34,10 @@ const (
 	workerPhaseUnbinding       = "Unbinding"
 	workerPhaseDeleting        = "Deleting"
 
-	reasonWorkersFailed        = "WorkersRetrying"
-	reasonWorkersFailedCleared = "AllWorkersHealthy"
+	reasonWorkersFailed         = "WorkersRetrying"
+	reasonWorkersFailedCleared  = "AllWorkersHealthy"
+	reasonWorkersStalled        = "WorkersRegistrationStalled"
+	reasonWorkersStalledCleared = "NoStalledWorkers"
 
 	reasonFulfillmentUnavailable = "FulfillmentServiceUnavailable"
 	reasonFulfillmentAvailable   = "FulfillmentServiceAvailable"
@@ -42,6 +46,7 @@ const (
 
 var errWorkerObservationChanged = errors.New("worker observation changed; reconcile again")
 var errWorkerRecoveryPending = errors.New("worker recovery pending")
+var errWorkerStatusUpdateFailed = errors.New("worker status update failed")
 
 // patchStatusFromBase applies a single optimistic status patch. The caller must
 // have obtained base from an authoritative read before making its observation or
@@ -52,7 +57,10 @@ func (r *Reconciler) patchStatusFromBase(
 	if reflect.DeepEqual(base.Status, next.Status) {
 		return nil
 	}
-	return r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
+	}
+	return nil
 }
 
 // patchStatus reads the authoritative order before applying a status-only
@@ -63,10 +71,10 @@ func (r *Reconciler) patchStatus(
 ) error {
 	latest := co.DeepCopy()
 	if err := r.readAuthoritativeOrder(ctx, latest); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, err)
 	}
 	if !sameWorkerOrder(co, latest) {
-		return errWorkerObservationChanged
+		return fmt.Errorf("%w: %w", errWorkerStatusUpdateFailed, errWorkerObservationChanged)
 	}
 	base := latest.DeepCopy()
 	mutate(latest)
@@ -95,16 +103,16 @@ func (r *Reconciler) updateWorkerStatus(
 	// with every worker write instead of lagging one reconcile behind it. The
 	// failure summary follows the same rule: a retired failed record stops
 	// reporting as soon as its retirement intent is durable.
-	if err := setWorkerSummary(next); err != nil {
-		return err
-	}
+	setWorkerSummary(next)
 	setWorkersFailedCondition(next)
+	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
 }
 
 // updateWorkerStatusWithAgent patches status.workers, aggregate counts, and the
-// WorkersFailed condition on the ClusterOrder. It also resets attemptCount for
-// workers that have been Ready for MinHealthyDuration.
+// WorkersFailed condition on the ClusterOrder. It also clears retry history for
+// workers that have been Ready for MinHealthyDuration; attempt identity remains
+// monotonic.
 func (r *Reconciler) updateWorkerStatusWithAgent(
 	ctx context.Context, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus,
 ) error {
@@ -115,10 +123,9 @@ func (r *Reconciler) updateWorkerStatusWithAgent(
 	resetHealthyWorkers(log, co, workers, now)
 	next := co.DeepCopy()
 	next.Status.Workers = workers
-	if err := setWorkerSummary(next); err != nil {
-		return err
-	}
+	setWorkerSummary(next)
 	setWorkersFailedCondition(next)
+	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
 }
 
@@ -134,6 +141,21 @@ func setWorkersFailedCondition(co *v1alpha1.ClusterOrder) {
 	case apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionWorkersFailed):
 		co.SetStatusCondition(v1alpha1.ConditionWorkersFailed,
 			metav1.ConditionFalse, "all workers healthy", reasonWorkersFailedCleared)
+	}
+}
+
+// setWorkersStalledCondition reports waiting workers that exceeded their
+// registration bound without being replaced. The host is retained, so this is a
+// distinct condition from WorkersFailed and never implies a retry.
+func setWorkersStalledCondition(co *v1alpha1.ClusterOrder) {
+	stalledMsg := FormatWorkersStalled(co.Status.Workers)
+	switch {
+	case stalledMsg != "":
+		co.SetStatusCondition(v1alpha1.ConditionWorkersStalled,
+			metav1.ConditionTrue, stalledMsg, reasonWorkersStalled)
+	case apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionWorkersStalled):
+		co.SetStatusCondition(v1alpha1.ConditionWorkersStalled,
+			metav1.ConditionFalse, "no stalled workers", reasonWorkersStalledCleared)
 	}
 }
 
@@ -191,9 +213,7 @@ func (r *Reconciler) setFulfillmentServiceUnavailable(
 	})
 }
 
-// errWorkerCountOverflow reports a requested capacity that cannot be represented
-// in the status int32 count fields. Current schema limits keep this unreachable,
-// but the conversion is checked instead of silently wrapping.
+// errWorkerCountOverflow reports requested capacity beyond the int32 limit.
 var errWorkerCountOverflow = errors.New("requested worker capacity overflows int32")
 
 // workerCountSummary is the single desired/current/ready derivation shared by
@@ -206,36 +226,41 @@ type workerCountSummary struct {
 
 // setWorkerSummary stores the summary derived from the order's intent and its
 // own worker journal. It is the only place the three count fields are written.
-func setWorkerSummary(co *v1alpha1.ClusterOrder) error {
-	summary, err := summarizeWorkerCounts(co, co.Status.Workers)
-	if err != nil {
-		return err
-	}
+func setWorkerSummary(co *v1alpha1.ClusterOrder) {
+	summary := summarizeWorkerCounts(co, co.Status.Workers)
 	co.Status.DesiredWorkers = &summary.desired
 	co.Status.CurrentWorkers = &summary.current
 	co.Status.ReadyWorkers = &summary.ready
-	return nil
 }
 
-// summarizeWorkerCounts derives desired capacity from the requested bare-metal
-// NodeSets and current/ready availability from the retained worker slots.
+// summarizeWorkerCounts derives desired capacity from the requested NodeSets
+// and current/ready availability from the retained worker slots.
 //
 // Desired is the user's intent, independent of the status journal, so it is
-// visible before any reservation exists. Current counts retained slots that hold
-// a verified BMI identity in an active provisioning/binding/ready phase; ready
+// visible before any reservation exists. It saturates at MaxInt32 so cleanup can
+// persist progress for overflowing requests. Current counts retained slots that hold
+// a verified instance identity in an active provisioning/binding/ready phase; ready
 // is the Ready subset. Identity-less reservations, Failed records, retiring
 // entries and capacity surplus never count, and readiness is partitioned per
 // NodeSet so surplus in one set cannot compensate for another.
-func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) (workerCountSummary, error) {
-	desired, err := sumBareMetalNodeRequests(co)
-	if err != nil {
-		return workerCountSummary{}, err
+func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) workerCountSummary {
+	// Cleanup uses saved workers even when desired requests are invalid.
+	var desired int32
+	for _, request := range co.Spec.NodeRequests {
+		if request.NumberOfNodes <= 0 {
+			continue
+		}
+		if request.NumberOfNodes > math.MaxInt32-int(desired) {
+			desired = math.MaxInt32
+			break
+		}
+		desired += int32(request.NumberOfNodes)
 	}
 	summary := workerCountSummary{desired: desired}
 	plan := planWorkerSlotsFor(co, workers)
 	for i := range plan.selected {
 		w := &plan.selected[i]
-		if w.BareMetalInstance.ID == "" {
+		if w.Instance.ID == "" {
 			continue
 		}
 		switch w.Phase {
@@ -246,25 +271,7 @@ func summarizeWorkerCounts(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerS
 			summary.ready++
 		}
 	}
-	return summary, nil
-}
-
-// sumBareMetalNodeRequests sums the positive requested capacity for bare-metal
-// NodeSets with a checked int32 conversion. Non-bare-metal and non-positive
-// requests are ignored; request validation owns rejecting them elsewhere.
-func sumBareMetalNodeRequests(co *v1alpha1.ClusterOrder) (int32, error) {
-	total := 0
-	for i := range co.Spec.NodeRequests {
-		nr := &co.Spec.NodeRequests[i]
-		if !nr.IsBareMetal() || nr.NumberOfNodes <= 0 {
-			continue
-		}
-		if total > math.MaxInt32-nr.NumberOfNodes {
-			return 0, errWorkerCountOverflow
-		}
-		total += nr.NumberOfNodes
-	}
-	return int32(total), nil
+	return summary
 }
 
 // FormatWorkersFailed builds tenant-safe retry details from failed workers.
@@ -275,7 +282,7 @@ func FormatWorkersFailed(workers []v1alpha1.WorkerStatus) string {
 		if w.Phase != workerPhaseFailed {
 			continue
 		}
-		retry := "pending"
+		retry := pendingTimestamp
 		if w.NextRetryTime != nil {
 			retry = w.NextRetryTime.UTC().Format(time.RFC3339)
 		}
@@ -284,26 +291,32 @@ func FormatWorkersFailed(workers []v1alpha1.WorkerStatus) string {
 	return strings.Join(parts, "; ")
 }
 
-func newWorkerStatus(nodeSet, instanceType, name, resourceID, phase string) v1alpha1.WorkerStatus {
-	now := metav1.Now()
-	return v1alpha1.WorkerStatus{
-		NodeSet:           nodeSet,
-		InstanceType:      instanceType,
-		Name:              name,
-		Kind:              workerKindBMI,
-		BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: name, ID: resourceID},
-		Phase:             phase,
-		CreationTimestamp: now,
-		// A freshly constructed slot starts its attempt now; the origin is part of
-		// the reservation write, so it is durable before any external Create.
-		AttemptStartedAt: &now,
+// FormatWorkersStalled builds tenant-safe stall details from waiting workers that
+// exceeded their registration bound without a replacement.
+func FormatWorkersStalled(workers []v1alpha1.WorkerStatus) string {
+	var parts []string
+	for i := range workers {
+		w := &workers[i]
+		if w.Phase != workerPhaseWaitingForAgent || w.StallReason == "" {
+			continue
+		}
+		since := pendingTimestamp
+		if w.StalledSince != nil {
+			since = w.StalledSince.UTC().Format(time.RFC3339)
+		}
+		parts = append(parts, fmt.Sprintf("stalled worker %d: %s since %s", len(parts)+1, w.StallReason, since))
 	}
+	return strings.Join(parts, "; ")
 }
 
 // workerCreated preserves the slot's history while recording the external identity.
 func workerCreated(w *v1alpha1.WorkerStatus, name, id string) {
-	w.BareMetalInstance = v1alpha1.BareMetalInstanceReference{Name: name, ID: id}
+	w.Instance = v1alpha1.WorkerInstanceReference{Name: name, ID: id}
 	w.Phase = workerPhaseWaitingForAgent
+	w.Agent = nil
+	w.RegistrationDeadline = nil
+	w.StallReason = ""
+	w.StalledSince = nil
 	w.NextRetryTime = nil
 	if w.CreationTimestamp.IsZero() {
 		w.CreationTimestamp = metav1.Now()

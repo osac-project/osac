@@ -97,6 +97,7 @@ message ProjectStatus {
   // - "Failed to delete child projects"
   // - "Resources still attached to project"
   optional string message = 2;
+
 }
 
 // Lifecycle states for Project resources.

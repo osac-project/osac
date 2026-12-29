@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -46,9 +45,9 @@ func (f *fakeNetworkClassHubResolver) Resolve(context.Context) (controllers.Netw
 	f.calls++
 	if f.result.State == privatev1.NetworkClassState_NETWORK_CLASS_STATE_UNSPECIFIED {
 		f.result = controllers.NetworkingHubResolution{
-			NetworkingHub: controllers.NetworkingHub{ID: "hub-a"},
-			HubID:         "hub-a",
-			State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+			ID:    "hub-a",
+			HubID: "hub-a",
+			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 		}
 	}
 	return f.result, f.err
@@ -198,8 +197,10 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(list.Items).To(HaveLen(1))
 		object := list.Items[0]
 		Expect(object.Labels).To(HaveKeyWithValue(labels.NetworkClassUuid, "nc-a"))
+		Expect(object.Annotations).To(HaveKeyWithValue(labels.VMCluster, "hub-a"))
 		Expect(object.Spec.FabricManager).To(Equal("netris"))
 		Expect(object.Spec.K8sManager).To(Equal("cudn"))
+		Expect(object.Spec.SecondaryK8sManager).To(BeEmpty())
 		Expect(object.Spec.AddressPlan).To(Equal(osacv1alpha1.SubnetAddressPlan{Overlay: 12, Fabric: 2, LBVIP: 2}))
 		Expect(object.Spec.Defaults.VirtualNetworkIPv4CIDR).To(Equal("10.0.0.0/16"))
 		Expect(object.Spec.Defaults.SubnetIPv4CIDR).To(Equal("10.0.0.0/24"))
@@ -207,6 +208,26 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(object.Spec.Defaults.IngressRules[0].SourceCIDR).To(Equal("10.0.0.0/16"))
 		Expect(object.Spec.EastWestCapabilities).ToNot(BeNil())
 		Expect(object.Spec.EastWestCapabilities.SupportsEastWestEthernet).To(BeTrue())
+	})
+
+	It("creates the NetworkClass CR with the secondary Kubernetes Manager", func() {
+		kube := newKubeClient()
+		reconcile, err := NewFunction().
+			SetLogger(logger).
+			SetResolver(&fakeNetworkClassHubResolver{result: readyResolution(kube)}).
+			SetNetworkClassesClient(&fakeNetworkClassStatusClient{}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		networkClass := fullNetworkClass()
+		networkClass.SetSecondaryK8SManager("openperouter_evpn")
+
+		Expect(reconcile(context.Background(), networkClass)).To(Succeed())
+
+		list := &osacv1alpha1.NetworkClassList{}
+		Expect(kube.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		Expect(list.Items[0].Spec.K8sManager).To(Equal("cudn"))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
 	})
 
 	It("updates only the address plan of an existing CR", func() {
@@ -220,6 +241,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 		networkClass := fullNetworkClass()
+		networkClass.SetSecondaryK8SManager("openperouter_evpn")
 		Expect(reconcile(context.Background(), networkClass)).To(Succeed())
 
 		networkClass.GetSpec().GetAddressPlan().SetOverlay(0.5)
@@ -231,6 +253,7 @@ var _ = Describe("NetworkClass reconciler", func() {
 		Expect(kube.List(context.Background(), list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Spec.AddressPlan).To(Equal(osacv1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4}))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
 	})
 
 	It("deletes the CR and waits for it before removing the finalizer", func() {
@@ -238,11 +261,9 @@ var _ = Describe("NetworkClass reconciler", func() {
 		DeferCleanup(ctrl.Finish)
 		kube := newKubeClient()
 		Expect(kube.Create(context.Background(), &osacv1alpha1.NetworkClass{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "osac-networking",
-				Name:      "networkclass-a",
-				Labels:    map[string]string{labels.NetworkClassUuid: "nc-a"},
-			},
+			Namespace: "osac-networking",
+			Name:      "networkclass-a",
+			Labels:    map[string]string{labels.NetworkClassUuid: "nc-a"},
 		})).To(Succeed())
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().Get(gomock.Any(), "hub-a").Return(&controllers.HubEntry{
@@ -390,7 +411,7 @@ func newKubeClient() clnt.Client {
 
 func readyResolution(kube clnt.Client) controllers.NetworkingHubResolution {
 	return controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: "hub-a", Namespace: "osac-networking", Client: kube},
+		NetworkingHub: controllers.NetworkingHub{ID: "hub-a", Name: "hub-a", Namespace: "osac-networking", Client: kube},
 		HubID:         "hub-a",
 		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
 	}
@@ -401,7 +422,7 @@ func fullNetworkClass() *privatev1.NetworkClass {
 		Id:            "nc-a",
 		Metadata:      withFinalizer(),
 		FabricManager: "netris",
-		K8SManager:    proto.String("cudn"),
+		K8SManager:    new("cudn"),
 		Spec: privatev1.NetworkClassSpec_builder{
 			Defaults: privatev1.NetworkDefaults_builder{
 				VirtualNetworkIpv4Cidr: "10.0.0.0/16",
@@ -409,7 +430,7 @@ func fullNetworkClass() *privatev1.NetworkClass {
 				IngressRules: []*privatev1.SecurityRule{
 					privatev1.SecurityRule_builder{
 						Protocol: privatev1.Protocol_PROTOCOL_ALL,
-						Ipv4Cidr: proto.String("10.0.0.0/16"),
+						Ipv4Cidr: new("10.0.0.0/16"),
 					}.Build(),
 				},
 			}.Build(),
@@ -420,3 +441,53 @@ func fullNetworkClass() *privatev1.NetworkClass {
 		}.Build(),
 	}.Build()
 }
+
+var _ = Describe("buildSpec", func() {
+	record := func(ports ...*privatev1.ExternalIPProtocolPort) *privatev1.NetworkClass {
+		return privatev1.NetworkClass_builder{
+			Spec: privatev1.NetworkClassSpec_builder{
+				Defaults: privatev1.NetworkDefaults_builder{
+					VirtualNetworkIpv4Cidr: "10.0.0.0/16",
+					SubnetIpv4Cidr:         "10.0.1.0/24",
+				}.Build(),
+				AddressPlan:             privatev1.AddressPlan_builder{Overlay: 1}.Build(),
+				ExternalIpProtocolPorts: ports,
+			}.Build(),
+		}.Build()
+	}
+
+	It("carries the ExternalIP protocol and port pairs in order", func() {
+		spec, err := buildSpec(record(
+			privatev1.ExternalIPProtocolPort_builder{
+				Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+				Port:     22,
+			}.Build(),
+			privatev1.ExternalIPProtocolPort_builder{
+				Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP,
+				Port:     53,
+			}.Build(),
+		))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spec.ExternalIPProtocolPorts).To(Equal(
+			[]osacv1alpha1.NetworkClassExternalIPProtocolPort{
+				{Protocol: "TCP", Port: 22},
+				{Protocol: "UDP", Port: 53},
+			}))
+	})
+
+	It("leaves the pairs empty when the record has none", func() {
+		spec, err := buildSpec(record())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spec.ExternalIPProtocolPorts).To(BeEmpty())
+	})
+
+	It("rejects a pair the CR cannot carry", func() {
+		_, err := buildSpec(record(privatev1.ExternalIPProtocolPort_builder{Port: 22}.Build()))
+		Expect(err).To(MatchError("unsupported ExternalIP protocol 'EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED'"))
+		_, err = buildSpec(record(privatev1.ExternalIPProtocolPort_builder{
+			Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+			Port:     65536,
+		}.Build()))
+		Expect(err).To(MatchError("ExternalIP port 65536 is outside the valid range 1..65535"))
+	})
+})

@@ -1,0 +1,25 @@
+---
+# Read the objects of the task's resource (openperouter_evpn.objects), and stop
+# when one of the names is taken by an object of someone else.
+# Output: openperouter_evpn_live {found, served} by kind (openperouter_evpn_live).
+- name: Read the objects of the resource
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: "{{ item.apiVersion }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.metadata.name }}"
+    namespace: "{{ item.metadata.namespace | default(omit) }}"
+  loop: "{{ openperouter_evpn.objects.values() | list }}"
+  loop_control:
+    label: "{{ item.kind }} {{ item.metadata.name }}"
+  register: _openperouter_evpn_read
+
+- name: Check who owns them
+  ansible.builtin.set_fact:
+    openperouter_evpn_live: "{{ _openperouter_evpn_read.results | osac.templates.openperouter_evpn_live(openperouter_evpn.objects) }}"
+
+- name: Stop on an object of someone else
+  when: openperouter_evpn_live.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ openperouter_evpn_live.error }}"

@@ -385,6 +385,8 @@ playbook that will perform the initial configuration of AAP:
               name: bootstrap
               args:
                 - ansible-playbook
+                - -e
+                - aap_bootstrap=true
                 - "osac.config_as_code.subscription"
                 - "osac.config_as_code.configure"
               envFrom:

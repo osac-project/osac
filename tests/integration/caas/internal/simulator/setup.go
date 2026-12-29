@@ -16,7 +16,9 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/loadbalancer"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/metal3"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/scenario"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // setupControllers registers each component's controllers with the manager.
@@ -80,7 +82,10 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 		return err
 	}
 
-	nodePools := &hypershift.NodePoolReconciler{Client: mgr.GetClient(), APIReader: reader, Scope: scope}
+	nodePools := &hypershift.NodePoolReconciler{
+		Client: mgr.GetClient(), APIReader: reader, Scope: scope,
+		ReleaseVersions: releaseVersions(),
+	}
 	if err := nodePools.SetupWithManager(mgr); err != nil {
 		return err
 	}
@@ -103,6 +108,18 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 
 	services := &loadbalancer.ServiceReconciler{Client: mgr.GetClient(), APIReader: reader}
 	if err := services.SetupWithManager(mgr); err != nil {
+		return err
+	}
+
+	if err := ovn.SetupWithManager(mgr, reader); err != nil {
+		return err
+	}
+
+	vms := &virt.VirtualMachineReconciler{
+		Client:    mgr.GetClient(),
+		APIReader: reader,
+	}
+	if err := vms.SetupWithManager(mgr); err != nil {
 		return err
 	}
 

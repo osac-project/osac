@@ -16,7 +16,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
-// reconcileNodePoolReplicas preserves the requested bare-metal capacity while Agents are
+// reconcileNodePoolReplicas preserves the requested worker capacity while Agents are
 // still provisioning. NodePools are discovered by the same label selector the ClusterOrder
 // controller uses.
 func (r *Reconciler) reconcileNodePoolReplicas(
@@ -36,18 +36,15 @@ func (r *Reconciler) reconcileNodePoolReplicas(
 		return ctrl.Result{RequeueAfter: agentRequeueInterval}, nil
 	}
 
-	replicas := requestedBareMetalWorkersByNodeSet(co)
+	replicas := requestedWorkersByNodeSet(co)
 	return ctrl.Result{}, r.patchNodePoolReplicas(ctx, nodePools, replicas)
 }
 
-// requestedBareMetalWorkersByNodeSet preserves each requested NodePool capacity while
-// BMaaS workers are still provisioning and their Agents have not registered yet.
-func requestedBareMetalWorkersByNodeSet(co *v1alpha1.ClusterOrder) map[string]int64 {
+// requestedWorkersByNodeSet returns the desired replicas for each NodePool.
+func requestedWorkersByNodeSet(co *v1alpha1.ClusterOrder) map[string]int64 {
 	replicas := make(map[string]int64)
 	for _, request := range co.Spec.NodeRequests {
-		if request.IsBareMetal() {
-			replicas[request.NodeSet] = int64(request.NumberOfNodes)
-		}
+		replicas[request.NodeSet] = int64(request.NumberOfNodes)
 	}
 	return replicas
 }
@@ -55,13 +52,13 @@ func requestedBareMetalWorkersByNodeSet(co *v1alpha1.ClusterOrder) map[string]in
 func (r *Reconciler) listNodePools(ctx context.Context, namespace, clusterOrderName string) (*unstructured.UnstructuredList, error) {
 	nodePoolList := &unstructured.UnstructuredList{}
 	nodePoolList.SetGroupVersionKind(schema.GroupVersionKind{
-		Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "NodePoolList",
+		Group: "hypershift.openshift.io", Version: v1beta1APIVersion, Kind: "NodePoolList",
 	})
 	if err := r.List(ctx, nodePoolList,
 		client.InNamespace(namespace),
-		client.MatchingLabels{"osac.openshift.io/clusterorder": clusterOrderName},
+		client.MatchingLabels{clusterOrderLabel: clusterOrderName},
 	); err != nil {
-		return nil, fmt.Errorf("listing nodepools for %s: %w", clusterOrderName, err)
+		return nil, workerReadError{fmt.Errorf("listing nodepools for %s: %w", clusterOrderName, err)}
 	}
 	return nodePoolList, nil
 }

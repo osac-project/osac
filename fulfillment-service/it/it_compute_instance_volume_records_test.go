@@ -47,9 +47,9 @@ const (
 	diskRegistrationIsolationHubID      = "00000000-0000-4000-8000-000000000000"
 )
 
-var _ = Describe("ComputeInstance Volume registration API contract", func() {
+var _ = Describe("ComputeInstance Volume registration API contract", Label("area:vmaas"), func() {
 	var (
-		network             catalogItemNetworkFixture
+		network             resourceNetworkFixture
 		templateID          string
 		computeInstances    privatev1.ComputeInstancesClient
 		volumes             privatev1.VolumesClient
@@ -59,15 +59,15 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 
 	// Ginkgo cancels this context when BeforeEach returns; each It uses its own.
 	BeforeEach(func(ctx context.Context) {
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
-		diskImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
-		storageTierID := createCatalogItemStorageTierFixture(ctx)
+		network = createNetworkFixture(ctx, usersGroup, "")
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
+		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+		storageTierID := createCatalogItemStorageTierFixtureForBackend(ctx, "vast", true)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tierResponse, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: storageTierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		storageTierName = tierResponse.GetObject().GetMetadata().GetName()
-		templateID = createCatalogItemComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+		templateID = createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 			InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceTypeID, Tenant: "shared"}.Build(),
 			DiskImage:    privatev1.DiskImageReference_builder{Id: diskImage.GetId(), Tenant: "shared"}.Build(),
 			BootDisk: privatev1.ComputeInstanceDisk_builder{
@@ -116,6 +116,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 				Expect(observed.GetObject().GetMetadata().GetName()).To(Equal(volumeName))
 				Expect(observed.GetObject().GetMetadata().GetTenant()).To(Equal(parent.GetMetadata().GetTenant()))
 				Expect(observed.GetObject().GetMetadata().GetProject()).To(Equal(parent.GetMetadata().GetProject()))
+				Expect(observed.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(parent.GetId()))
 				Expect(observed.GetObject().GetSpec().GetStorageTier()).To(Equal(storageTierName))
 				Expect(observed.GetObject().GetSpec().GetSizeGib()).To(Equal(int64(30)))
 				Expect(observed.GetObject().GetSpec().GetTopology().GetSegments()).To(Equal(
@@ -630,8 +631,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 		Entry("VAST API record", "vast"),
 	)
 
-	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string) {
-		tierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
+	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string, cspManaged bool) {
+		tierID := createCatalogItemStorageTierFixtureForBackend(ctx, provider, cspManaged)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tier, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -716,7 +717,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 				map[string]string{"osac.io/node": diskRegistrationPlaceholderNode}))
 		}
 
-		By("checking the managed CR receives both durable IDs")
+		By("checking that Fulfillment reconciles the managed ComputeInstance")
 		_, err = computeInstances.Signal(ctx,
 			privatev1.ComputeInstancesSignalRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -726,7 +727,6 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 				crclient.MatchingLabels{labels.ComputeInstanceUuid: instance.GetId()},
 			)).To(Succeed())
 			g.Expect(objects.Items).To(HaveLen(1))
-			g.Expect(objects.Items[0].Spec.DiskVolumeIDs).To(Equal(ids))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("keeping both records registered without provisioning hub Volumes")
@@ -785,8 +785,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 			g.Expect(status.Code(getErr)).To(Equal(codes.NotFound))
 		}, 2*time.Minute, time.Second).Should(Succeed())
 	},
-		Entry("LVMS", "lvms"),
-		Entry("VAST API record", "vast"),
+		Entry("LVMS", "lvms", false),
+		Entry("CSP-managed VAST API record", "vast", true),
 	)
 })
 
@@ -803,7 +803,7 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 func createIsolatedDiskRegistrationInstance(
 	ctx context.Context,
 	templateID string,
-	network catalogItemNetworkFixture,
+	network resourceNetworkFixture,
 	diskSpec ...*privatev1.ComputeInstanceSpec,
 ) *privatev1.ComputeInstance {
 	GinkgoHelper()
@@ -827,7 +827,7 @@ func createIsolatedDiskRegistrationInstance(
 	response, err := client.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
 		Object: privatev1.ComputeInstance_builder{
 			Metadata: privatev1.Metadata_builder{
-				Name:       catalogItemFixtureName(),
+				Name:       resourceFixtureName(),
 				Tenant:     usersGroup,
 				Finalizers: []string{finalizers.Controller},
 			}.Build(),
@@ -955,9 +955,10 @@ func diskRegistrationVolumeRequest(
 				Project: instance.GetMetadata().GetProject(),
 			}.Build(),
 			Spec: privatev1.VolumeSpec_builder{
-				StorageTier: storageTier,
-				SizeGib:     sizeGib,
-				AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				StorageTier:     storageTier,
+				SizeGib:         sizeGib,
+				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: instance.GetId()}.Build(),
 				Topology: privatev1.VolumeTopology_builder{
 					Segments: map[string]string{"osac.io/node": diskRegistrationPlaceholderNode},
 				}.Build(),

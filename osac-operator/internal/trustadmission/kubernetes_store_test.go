@@ -40,10 +40,9 @@ var _ = Describe("KubernetesStore", func() {
 
 	BeforeEach(func() {
 		now = time.Now().UTC()
-		clientset = fake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		clientset = fake.NewSimpleClientset(&corev1.Secret{
 			Name:      trustadmission.ExpectedBundleStoreName,
-			Namespace: tenantNamespace,
-		}})
+			Namespace: tenantNamespace})
 		var err error
 		store, err = trustadmission.NewKubernetesStore(clientset.CoreV1(), tenantNamespace)
 		Expect(err).NotTo(HaveOccurred())

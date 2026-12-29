@@ -54,7 +54,7 @@ func (r *Reconciler) listAgents(ctx context.Context, co *v1alpha1.ClusterOrder) 
 }
 
 // projectAgentWorkerPhases is the single pure Agent-phase projection: it neither
-// checks BMI existence, patches Agents, nor modifies the input workers or their
+// checks instance existence, patches Agents, nor modifies the input workers or their
 // identity/retry fields. Readiness comes only from a unique compatible
 // established binding; an absent, ambiguous or invalid association fails closed
 // (ambiguous stays WaitingForAgent; invalid is returned as an error). Protected
@@ -73,6 +73,19 @@ func projectAgentWorkerPhases(
 			return nil, err
 		}
 		if association.state == agentEstablished {
+			uid := string(association.agent.GetUID())
+			if uid == "" {
+				return nil, fmt.Errorf("established Agent %s has no UID", association.agent.GetName())
+			}
+			if w.Agent == nil {
+				w.Agent = &v1alpha1.WorkerAgentReference{Name: association.agent.GetName(), UID: uid}
+			}
+			if w.Agent.Name != association.agent.GetName() || w.Agent.UID != uid {
+				// A same-name replacement is a different Agent incarnation and
+				// cannot resume readiness or authorize cleanup.
+				w.Phase = workerPhaseWaitingForAgent
+				continue
+			}
 			w.Phase = deriveWorkerPhase(association.agent, w.Name)
 			continue
 		}
@@ -83,7 +96,7 @@ func projectAgentWorkerPhases(
 }
 
 func eligibleForAgentObservation(w v1alpha1.WorkerStatus) bool {
-	return w.Kind == workerKindBMI && w.BareMetalInstance.ID != "" &&
+	return w.Instance.ID != "" &&
 		w.Phase != workerPhaseFailed && w.Phase != workerPhaseUnbinding && w.Phase != workerPhaseDeleting
 }
 
@@ -106,7 +119,7 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 
 	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
 	for _, rawCondition := range conditions {
-		condition, ok := rawCondition.(map[string]interface{})
+		condition, ok := rawCondition.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -115,7 +128,7 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 			continue
 		}
 		status, _, _ := unstructured.NestedString(condition, "status")
-		return status == "True"
+		return status == conditionStatusTrue
 	}
 
 	state, _, _ := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")

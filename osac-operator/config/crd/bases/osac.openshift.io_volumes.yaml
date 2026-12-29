@@ -121,34 +121,6 @@ spec:
                 required:
                 - id
                 type: object
-              diskImage:
-                description: |-
-                  DiskImage references the DiskImage catalog object the volume is
-                  provisioned from. Absent for blank disks. Immutable after creation.
-                properties:
-                  id:
-                    description: ID is the fulfillment record identifier of the DiskImage.
-                    minLength: 1
-                    type: string
-                  name:
-                    description: Name is the DiskImage name, carried for observability.
-                    minLength: 1
-                    type: string
-                  project:
-                    description: Project is the DiskImage project, carried for observability.
-                    minLength: 1
-                    type: string
-                required:
-                - id
-                type: object
-              diskKey:
-                description: |-
-                  DiskKey is which of the owner's disks this volume is ("boot",
-                  "disk-1", ...), projected from the record. The Volume controller
-                  uses it with the owner arm to derive the DataVolume name
-                  (`ci-<owner-id>-<disk-key>`).
-                minLength: 1
-                type: string
               sizeGiB:
                 description: SizeGiB is the requested storage capacity in gibibytes.
                 format: int64
@@ -203,12 +175,6 @@ spec:
             - message: at most one owner may be set
               rule: '(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1
                 : 0) <= 1'
-            - message: diskImage is immutable
-              rule: has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage)
-                || self.diskImage == oldSelf.diskImage)
-            - message: diskKey is immutable
-              rule: has(self.diskKey) == has(oldSelf.diskKey) && (!has(self.diskKey)
-                || self.diskKey == oldSelf.diskKey)
           status:
             description: VolumeStatus defines the observed state of Volume.
             properties:

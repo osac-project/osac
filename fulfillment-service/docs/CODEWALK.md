@@ -27,9 +27,10 @@ is simultaneously:
   domain struct exists, and
 - the **persistence model** — `dao.GenericDAO[O]` stores the object body as JSON in the `data`
   column of a hand-written Postgres table (see
-  [`internal/database/migrations/54_create_baremetal_tables.up.sql`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/database/migrations/54_create_baremetal_tables.up.sql)).
+  [the table migration](../internal/database/migrations/20260615145349_create_baremetal_tables.up.sql)).
   Metadata fields represented by dedicated columns are stored in those columns; a resource DAO can
-  opt in to storing the remaining metadata fields in `data`.
+  opt in to storing the remaining metadata fields in `data`. To change a table or backfill existing rows,
+  follow [Adding a migration](../internal/database/README.md#adding-a-migration).
 
 This mirrors Kubernetes itself: a CRD Go type is simultaneously the API type, the etcd storage
 format, and the object controllers reconcile against — no intermediate entity layer either. It is a
@@ -101,8 +102,11 @@ by the type system. A handler that panics is rolled back before the panic propag
 Use `Tx.OnCommit` for work that must only happen once a change is stored, such as logging it. It
 never runs after a rollback or a failed commit.
 
-**Quota enforcement rides the same transaction.** Every create or update of a quota-annotated kind
-(except types) that a private server sends through the generic server passes one quota gate.
+**Quota enforcement rides the same transaction.** When quota enforcement is enabled
+(`global.quota.enabled=true`), every create or update of a quota-annotated kind (except types) that
+a private server sends through the generic server passes one quota gate. When enforcement is
+disabled, the generic server still takes the tenant lock but runs no quota check. The quota APIs
+stay registered.
 Opening the gate locks the tenant's row in `tenants` (`FOR NO KEY UPDATE`, before any other row),
 and closing it runs the quota check after the fill-in: it prices the request from the annotations,
 counts the tenant's usage from the database, and refuses with `QUOTA_EXCEEDED` when a scope would

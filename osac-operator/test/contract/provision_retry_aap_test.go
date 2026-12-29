@@ -282,7 +282,7 @@ func runProvisionScenario(t *testing.T, h provisionAAPHTTP, scenario string) {
 		t.Fatal("register ComputeInstance scheme")
 	}
 	instance := &v1alpha1.ComputeInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: runID, Namespace: "contract", UID: types.UID(runID)},
+		Name: runID, Namespace: "contract", UID: types.UID(runID),
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance).WithStatusSubresource(instance).Build()
 	clock := clocktesting.NewFakeClock(time.Now().UTC().Truncate(time.Second))
@@ -401,8 +401,7 @@ func (h provisionAAPHTTP) cleanup(
 func (h provisionAAPHTTP) cleanupJob(ctx context.Context, api *aap.Client, runID string, id int) error {
 	job, err := api.GetJob(ctx, strconv.Itoa(id))
 	if err != nil {
-		var notFound *aap.NotFoundError
-		if errors.As(err, &notFound) {
+		if _, ok := errors.AsType[*aap.NotFoundError](err); ok {
 			return nil
 		}
 		return errors.New("read cleanup job failed (details withheld)")
@@ -416,8 +415,7 @@ func (h provisionAAPHTTP) cleanupJob(ctx context.Context, api *aap.Client, runID
 	case "successful", "failed", "error", "canceled":
 	default:
 		if err := api.CancelJob(ctx, strconv.Itoa(id)); err != nil {
-			var notAllowed *aap.MethodNotAllowedError
-			if !errors.As(err, &notAllowed) {
+			if _, ok := errors.AsType[*aap.MethodNotAllowedError](err); !ok {
 				return errors.New("cancel run-owned job failed (details withheld)")
 			}
 		}

@@ -23,17 +23,17 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Quota APIs", func() {
+var _ = Describe("Quota APIs", Label("area:metering"), func() {
 	var ctx context.Context
 
 	BeforeEach(func() {
@@ -47,7 +47,7 @@ var _ = Describe("Quota APIs", func() {
 			// gives the tenant images.count usage of one:
 			tenant, _ := createCatalogItemTenantAdminFixture(ctx)
 			project := createCatalogItemProjectFixture(ctx, tenant)
-			createCatalogItemDiskImageInProjectFixture(ctx, tenant, project, catalogItemFixtureName())
+			createDiskImageInProjectFixture(ctx, tenant, project, resourceFixtureName())
 			adminClient := tool.ExternalView().AdminClient()
 
 			// Set the tenant override through the REST gateway:
@@ -133,9 +133,9 @@ var _ = Describe("Quota APIs", func() {
 			// the deployed counterpart of the unit path the deleted reference-name helper
 			// used to cover.
 			tenantAdmin := createCatalogItemTenantAdminIdentityFixture(ctx)
-			network := createCatalogItemNetworkFixture(ctx, tenantAdmin.TenantID, "")
-			instanceType := createCatalogItemComputeInstanceTypeFixture(ctx)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			network := createNetworkFixture(ctx, tenantAdmin.TenantID, "")
+			instanceType := createComputeInstanceTypeFixture(ctx)
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			tier := createCatalogItemStorageTierFixture(ctx)
 
 			// The tier's name is the dimension the boot disk prices under:
@@ -146,7 +146,7 @@ var _ = Describe("Quota APIs", func() {
 			Expect(err).NotTo(HaveOccurred())
 			tierName := tierResponse.GetObject().GetMetadata().GetName()
 
-			template := createCatalogItemComputeInstanceTemplateFixture(ctx,
+			template := createComputeInstanceTemplateFixture(ctx,
 				privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 					RunStrategy: new(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS),
 				}.Build(), nil)
@@ -205,7 +205,7 @@ var _ = Describe("Quota APIs", func() {
 				Object: publicv1.QuotaLimitRequest_builder{
 					Spec: publicv1.QuotaLimitRequestSpec_builder{
 						Dimension:      dimension,
-						RequestedValue: proto.Int64(value),
+						RequestedValue: new(value),
 					}.Build(),
 				}.Build(),
 			}.Build())

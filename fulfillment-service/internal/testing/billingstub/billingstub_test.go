@@ -130,6 +130,9 @@ var _ = Describe("Billing stub", func() {
 		attrs, err := adapter.ListPriceableAttributes(ctx, ref)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(attrs).To(Equal([]billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}))
+		currencies, err := adapter.ListServiceRateCardCurrencies(ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(currencies).To(Equal([]string{"USD"}))
 		card, err := adapter.GetServiceRateCard(ctx, ref, "USD")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(card.Rows).To(Equal([]billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}))
@@ -138,6 +141,25 @@ var _ = Describe("Billing stub", func() {
 		_, err = adapter.FindServiceByName(ctx, "missing")
 		Expect(err).To(MatchError(billing.ErrServiceNotFound))
 
+		Expect(stub.Writes()).To(BeEmpty())
+	})
+
+	It("pages through the unwrapped current rate card collection", func() {
+		rates := map[string]billingfake.RateCardSpec{}
+		for i := range 21 {
+			currency := fmt.Sprintf("A%c%c", rune('A'+i/26), rune('A'+i%26))
+			rates[currency] = billingfake.RateCardSpec{}
+		}
+		stub, adapter := start(billingfake.Scenario{Services: []billingfake.ServiceSpec{{ID: "s1", Name: "n", Rates: rates}}})
+		currencies, err := adapter.ListServiceRateCardCurrencies(ctx, billing.NewServiceRef("s1"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(currencies).To(HaveLen(21))
+		requests := stub.Requests()
+		Expect(requests).To(HaveLen(2))
+		Expect(requests[0].Op).To(Equal("ListServiceRateCardCurrencies"))
+		Expect(requests[0].Query).To(ContainSubstring("page=0"))
+		Expect(requests[0].Query).To(ContainSubstring("size=20"))
+		Expect(requests[1].Query).To(ContainSubstring("page=1"))
 		Expect(stub.Writes()).To(BeEmpty())
 	})
 
@@ -248,7 +270,7 @@ var _ = Describe("Billing stub", func() {
 	})
 
 	DescribeTable("observes manual remediation with only TLS GET requests through the real adapter",
-		func(localValue string) {
+		func(localValue, providerValue string) {
 			scenario := billingfake.Scenario{Accounts: []billingfake.AccountSpec{{ID: "a1", RawStatus: "Active"}}}
 			stub := billingstub.New(scenario)
 			caPEM, err := stub.StartTLS("127.0.0.1:0", "127.0.0.1")
@@ -266,29 +288,31 @@ var _ = Describe("Billing stub", func() {
 			}
 			pending, err := billing.ResolveAccountCorrelationID(ctx, input)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(pending.Value).ToNot(BeEmpty())
+			Expect(pending.Value).To(Equal(localValue), "resolution must not invent a value")
 			Expect(pending.ProviderMatches).To(BeZero())
-			if localValue != "" {
-				Expect(pending.Value).To(Equal(localValue))
-			}
 			value, present, err := adapter.CorrelationValue(ctx, input.Ref)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(value).To(BeEmpty())
 			Expect(present).To(BeFalse(), "OSAC must not change the provider")
 			// External administration is represented by replacing the scenario, never by an OSAC write.
-			scenario.Accounts[0].ExternalID = pending.Value
+			scenario.Accounts[0].ExternalID = providerValue
 			stub.SetScenario(scenario)
 			scenario.Accounts[0].ExternalID = "caller changed its copy"
 			input.LocalValue = pending.Value
 			connected, err := billing.ResolveAccountCorrelationID(ctx, input)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(connected).To(Equal(billing.Resolution{Value: pending.Value, ProviderMatches: 1}))
-			Expect(stub.Requests()).To(HaveLen(5), "two reads per resolution plus the unchanged-value read")
+			Expect(connected).To(Equal(billing.Resolution{Value: providerValue, ProviderMatches: 1}))
+			// Each resolution reads the selected account; only a value adds a carrier scan.
+			expectedReads := 4
+			if localValue != "" {
+				expectedReads = 5
+			}
+			Expect(stub.Requests()).To(HaveLen(expectedReads), "account reads plus one scan per resolution with a value")
 			Expect(stub.Requests()).To(HaveEach(HaveField("Method", http.MethodGet)))
 			Expect(stub.Writes()).To(BeEmpty())
 		},
-		Entry("generated local token", ""),
-		Entry("retained padded token", " local correlation\t"),
+		Entry("both absent stays pending until the provider sets a value", "", "provider-set"),
+		Entry("retained padded token", " local correlation\t", " local correlation\t"),
 	)
 
 	It("keeps concurrent account reads and request snapshots isolated within one stub", func() {
@@ -409,13 +433,11 @@ var _ = Describe("Billing stub", func() {
 			stub, adapter := start(billingfake.Scenario{Accounts: []billingfake.AccountSpec{
 				{ID: string(rune('a' + i)), Name: "n", State: billing.AccountActive, RawStatus: "Active"}}})
 			stubs[i] = stub
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer GinkgoRecover()
 				_, err := adapter.GetAccount(ctx, billing.NewAccountRef(string(rune('a'+i))))
 				Expect(err).ToNot(HaveOccurred())
-			}()
+			})
 		}
 		wg.Wait()
 		for _, stub := range stubs {

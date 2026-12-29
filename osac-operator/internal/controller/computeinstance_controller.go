@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -52,6 +53,7 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 )
 
@@ -440,6 +442,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	}
 
 	r.initializeStatusConditions(instance)
+	clearWithdrawnRestartProgress(instance)
 	// Initialize phase to Starting for brand-new CIs (Phase is empty until first set).
 	// Overridden by determinePhaseFromPrintableStatus() once a KubeVirt VM exists.
 	if instance.Status.Phase == "" {
@@ -688,6 +691,12 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	return ctx, "", nil
 }
 
+func clearWithdrawnRestartProgress(instance *v1alpha1.ComputeInstance) {
+	if instance.Spec.RestartRequestedAt == nil && instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionRestartInProgress) {
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartInProgress, metav1.ConditionFalse, "Restart request withdrawn", v1alpha1.ReasonAsExpected)
+	}
+}
+
 func (r *ComputeInstanceReconciler) reconcileConfigAndRestart(ctx context.Context, instance *v1alpha1.ComputeInstance) {
 	log := ctrllog.FromContext(ctx)
 	if computeInstanceConfigApplied(instance) {
@@ -848,6 +857,11 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		Vars:     vars,
 		// The job input of a pass that may not launch has no storage context.
 		HoldLaunch: !launch,
+		Supersede: func(job *aap.Job) bool {
+			// OSAC-8561: Stop must interrupt the readiness wait of an active
+			// start. A job launched with Halted already applies Stop.
+			return instance.Spec.RunStrategy == v1alpha1.RunStrategyHalted && provisionJobStartsVM(job)
+		},
 		BeforeLaunch: func() error {
 			instance.Status.VirtualMachineReference = &v1alpha1.VirtualMachineReferenceType{
 				Namespace:                  vmNamespace,
@@ -857,6 +871,25 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 			return nil
 		},
 	})
+}
+
+// provisionJobStartsVM reads the strategy the playbook received, including
+// the playbook's Always default when an older launch omitted the strategy.
+func provisionJobStartsVM(job *aap.Job) bool {
+	var launch struct {
+		Vars struct {
+			Resource struct {
+				Spec *struct {
+					RunStrategy v1alpha1.RunStrategyType `json:"runStrategy"`
+				} `json:"spec"`
+			} `json:"resource"`
+		} `json:"osac_job_vars"`
+	}
+	if json.Unmarshal([]byte(job.ExtraVars), &launch) != nil || launch.Vars.Resource.Spec == nil {
+		return false
+	}
+	strategy := launch.Vars.Resource.Spec.RunStrategy
+	return strategy == v1alpha1.RunStrategyAlways || strategy == ""
 }
 
 // provisionRerunDue reports whether the provision job that ended must run again

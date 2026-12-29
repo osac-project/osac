@@ -49,6 +49,11 @@ const (
 	WorkflowJobTemplatesEndpoint = "workflow_job_templates"
 )
 
+// BareMetalHostProvisioningTemplateID is the fixed shared Bare Metal InstanceType
+// catalog template used to create CaaS worker BMIs. It must match the AAP
+// bm_host_provisioning template catalog entry.
+const BareMetalHostProvisioningTemplateID = "osac.templates.bm_host_provisioning"
+
 // Client provides an HTTP client for interacting with AAP (Ansible Automation Platform) REST API.
 type Client struct {
 	baseURL       string
@@ -512,8 +517,7 @@ func (c *Client) doTemplateRequest(ctx context.Context, method, url string, payl
 	resp, err := c.doRequestWithRedaction(ctx, method, url, payload, sensitive)
 	if err != nil {
 		// If template not found (404), invalidate cache to ensure fresh lookup on retry
-		var notFoundErr *NotFoundError
-		if errors.As(err, &notFoundErr) {
+		if _, ok := errors.AsType[*NotFoundError](err); ok {
 			c.invalidateTemplateCache(templateName)
 		}
 		return nil, err

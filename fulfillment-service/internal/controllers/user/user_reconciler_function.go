@@ -77,6 +77,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 	result = &function{
 		logger:         b.logger,
 		usersClient:    privatev1.NewUsersClient(b.connection),
+		tenantsClient:  privatev1.NewTenantsClient(b.connection),
 		idpClient:      b.idpClient,
 		maskCalculator: masks.NewCalculator().Build(),
 	}
@@ -87,6 +88,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 type function struct {
 	logger         *slog.Logger
 	usersClient    privatev1.UsersClient
+	tenantsClient  privatev1.TenantsClient
 	idpClient      idp.ClientInterface
 	maskCalculator *masks.Calculator
 }
@@ -117,9 +119,22 @@ func (r *function) Run(ctx context.Context, user *privatev1.User) error {
 			Object:     user,
 			UpdateMask: updateMask,
 		}.Build())
+		if err != nil {
+			return err
+		}
 	}
 
-	return err
+	// Updating a deleting User with no finalizers archives it. Wake the owning
+	// Tenant only after that update commits so tenant deletion does not wait for
+	// its retry interval (OSAC-9011).
+	if oldUser.HasMetadata() &&
+		oldUser.GetMetadata().HasDeletionTimestamp() &&
+		slices.Contains(oldUser.GetMetadata().GetFinalizers(), finalizers.Controller) &&
+		len(user.GetMetadata().GetFinalizers()) == 0 {
+		task.signalTenant(ctx)
+	}
+
+	return nil
 }
 
 // task contains the data needed to reconcile a single user.
@@ -259,5 +274,42 @@ func (t *task) removeFinalizer() {
 			return item == finalizers.Controller
 		})
 		t.user.GetMetadata().SetFinalizers(list)
+	}
+}
+
+// signalTenant looks up the deleting parent Tenant and signals it so the
+// Tenant reconciler re-runs after this User has been archived.
+func (t *task) signalTenant(ctx context.Context) {
+	tenantName := t.user.GetMetadata().GetTenant()
+	if tenantName == "" {
+		return
+	}
+	listResp, err := t.r.tenantsClient.List(ctx, privatev1.TenantsListRequest_builder{
+		Filter: new(fmt.Sprintf("this.metadata.name == %q", tenantName)),
+		Limit:  new(int32(1)),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to look up tenant for signaling",
+			slog.String("tenant_name", tenantName),
+			slog.Any("error", err),
+		)
+		return
+	}
+	items := listResp.GetItems()
+	if len(items) == 0 {
+		return
+	}
+	tenant := items[0]
+	if !tenant.GetMetadata().HasDeletionTimestamp() {
+		return
+	}
+	_, err = t.r.tenantsClient.Signal(ctx, privatev1.TenantsSignalRequest_builder{
+		Id: tenant.GetId(),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to signal tenant after user deletion",
+			slog.String("tenant_id", tenant.GetId()),
+			slog.Any("error", err),
+		)
 	}
 }

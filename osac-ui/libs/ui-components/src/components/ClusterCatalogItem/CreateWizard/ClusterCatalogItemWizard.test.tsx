@@ -164,7 +164,12 @@ describe('ClusterCatalogItemWizard', () => {
                 items: {
                   workers: {
                     size: 2,
-                    baremetalInstanceType: { id: HOST_TYPE.id },
+                    worker: {
+                      case: 'bareMetal',
+                      value: {
+                        instanceType: { id: HOST_TYPE.id },
+                      },
+                    },
                   },
                 },
               },
@@ -261,7 +266,12 @@ describe('ClusterCatalogItemWizard', () => {
           items: {
             workers: {
               size: 3,
-              baremetalInstanceType: { id: HOST_TYPE.id, name: 'worker', tenant: 'shared' },
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: HOST_TYPE.id, name: 'worker', tenant: 'shared' },
+                },
+              },
             },
           },
         },
@@ -289,7 +299,7 @@ describe('ClusterCatalogItemWizard', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/catalog/clusters/catalog-item-1');
   });
 
-  it('creates a locked list with dependencies and shows it in review', async () => {
+  it('creates a locked list with only the selected operator and shows it in review', async () => {
     const onCreate = vi.fn((req: { object?: unknown }) => ({
       object: { ...(req.object as object), id: 'catalog-item-1' },
     }));
@@ -302,19 +312,15 @@ describe('ClusterCatalogItemWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }, { timeout: 5000 }));
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).not.toBeChecked();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Core');
     await user.click(screen.getByRole('switch', { name: 'Editable' }));
     expect(screen.getByRole('switch', { name: 'Locked' })).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(
-      screen.getByText('metrics (shared/platform), core (shared/platform)'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('metrics (shared/platform)')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
@@ -325,22 +331,20 @@ describe('ClusterCatalogItemWizard', () => {
       behavior: {
         case: 'locked',
         value: {
-          items: [
-            { id: 'metrics', name: 'metrics', tenant: 'shared', project: 'platform' },
-            { id: 'core', name: 'core', tenant: 'shared', project: 'platform' },
-          ],
+          items: [{ id: 'metrics', name: 'metrics', tenant: 'shared', project: 'platform' }],
         },
       },
     });
   });
 
-  it('allows removing a dependency chip after its dependent is removed', async () => {
+  it('allows removing an explicitly selected operator without affecting another', async () => {
     const { user } = renderWizard(undefined, {}, [CORE, METRICS]);
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Core' }));
     await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove Core' }));
@@ -372,7 +376,7 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByText('second')).toBeInTheDocument();
   });
 
-  it('keeps a resolved name-only dependency chip until its dependent is removed', async () => {
+  it('allows removing a name-only selected reference independently', async () => {
     const item = create(ClusterCatalogItemSchema, {
       id: 'catalog-item-1',
       metadata: { name: 'existing-item', tenant: 'test-tenant' },
@@ -396,87 +400,86 @@ describe('ClusterCatalogItemWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await screen.findByRole('button', { name: 'Remove Metrics' });
-    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Core' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
     await user.click(await screen.findByRole('button', { name: 'Remove Core' }));
     expect(screen.getByText('0 selected')).toBeInTheDocument();
   });
 
-  it('searches and pages choices, including keyboard selection', async () => {
-    const operators = Array.from({ length: 11 }, (_, index) =>
+  it('requests the current server page and resets to the first page on search', async () => {
+    const operators = Array.from({ length: 1001 }, (_, index) =>
       create(AddOnOperatorSchema, {
         id: `operator-${index}`,
         title: `Operator ${index}`,
         metadata: { name: `operator-${index}` },
       }),
     );
-    const { user } = renderWizard(undefined, {}, operators);
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const offset = request.offset ?? 0;
+      const matches = request.filter ? [operators[1000]] : operators;
+      const items = matches.slice(offset, offset + (request.limit ?? matches.length));
+      return { items, size: items.length, total: matches.length };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByRole('checkbox', { name: 'Operator 0' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
+    const pagination = screen.getByRole('navigation', { name: 'Add-on operator pagination' });
+    expect(within(pagination).getByRole('spinbutton', { name: 'Current page' })).toHaveAttribute(
+      'max',
+      '101',
+    );
+    expect(onList.mock.calls.map(([request]) => request)).toEqual([
+      expect.objectContaining({ limit: 10, offset: 0 }),
+    ]);
     await user.click(screen.getByRole('button', { name: 'Next page' }));
-    const last = await screen.findByRole('checkbox', { name: 'Operator 10' });
-    last.focus();
+    expect(await screen.findByRole('checkbox', { name: 'Operator 10' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Operator 0' })).not.toBeInTheDocument();
+    expect(onList).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 10, offset: 10 }));
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Search add-on operators' }),
+      'Operator 1000',
+    );
+    const result = await screen.findByRole('checkbox', { name: 'Operator 1000' });
+    expect(within(pagination).getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(onList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filter:
+          '(this.title.contains("Operator 1000") || this.metadata.name.contains("Operator 1000"))',
+        limit: 10,
+        offset: 0,
+      }),
+    );
+    result.focus();
     await user.keyboard('[Space]');
-    expect(last).toBeChecked();
-
-    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'Operator 5');
-    expect(await screen.findByRole('checkbox', { name: 'Operator 5' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
+    expect(result).toBeChecked();
   });
 
-  it('resolves visible dependencies without scanning the full catalog', async () => {
-    const onList = vi.fn(() => ({ items: [METRICS], size: 1, total: 1000 }));
-    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [CORE, METRICS]);
-    await fillGeneralStep(user, 'my-item');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-
-    const metrics = await screen.findByRole('checkbox', { name: 'Metrics' });
-    await waitFor(() => expect(metrics).toBeEnabled());
-    await user.click(metrics);
-    expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
-    expect(onList).toHaveBeenCalledOnce();
-  });
-
-  it('refreshes required and disabled states when the visible page changes under the same IDs', async () => {
-    const trace = create(AddOnOperatorSchema, { id: 'trace', title: 'Trace' });
-    const metricsWithoutCore = create(AddOnOperatorSchema, {
-      id: 'metrics',
-      title: 'Metrics',
-      metadata: METRICS.metadata,
-    });
-    const traceWithMissing = create(AddOnOperatorSchema, {
-      id: 'trace',
-      title: 'Trace',
-      dependencies: [{ id: 'missing', name: 'Missing' }],
-    });
-    let listCount = 0;
-    const onList = vi.fn(() => {
-      listCount += 1;
-      const items =
-        listCount === 1 ? [CORE, METRICS, trace] : [CORE, metricsWithoutCore, traceWithMissing];
+  it('does not fetch dependency metadata when an operator is selected', async () => {
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const items = request.filter ? [] : [METRICS];
       return { items, size: items.length, total: items.length };
     });
-    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [CORE, METRICS]);
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList });
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
-    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'x');
-    await waitFor(() => expect(onList).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole('button', { name: 'Remove Core' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Trace' })).toBeDisabled());
-    expect(screen.getByText('Required operator Missing is unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Core' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    expect(onList.mock.calls.map(([request]) => request)).toEqual([
+      expect.objectContaining({ limit: 10, offset: 0 }),
+    ]);
   });
 
-  it('loads operators with protobuf timestamps in the page query key', async () => {
+  it('loads operators with protobuf timestamps', async () => {
     const stamped = create(AddOnOperatorSchema, {
       id: 'stamped',
       title: 'Timestamped',
@@ -496,7 +499,7 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 
-  it('resolves name-only dependencies within an empty project scope', async () => {
+  it('does not select a name-only dependency from another scope', async () => {
     const core = create(AddOnOperatorSchema, {
       id: 'core-empty-project',
       title: 'Core',
@@ -508,15 +511,12 @@ describe('ClusterCatalogItemWizard', () => {
       metadata: { name: 'dependent', tenant: 'shared', project: '' },
       dependencies: [{ name: 'core' }],
     });
-    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
-      if (request.filter?.includes('this.metadata.name == "core"')) {
-        expect(request.filter).toContain('this.metadata.tenant == "shared"');
-        expect(request.filter).toContain('this.metadata.project == ""');
-        return { items: [core], size: 1, total: 1 };
-      }
-      return { items: [dependent], size: 1, total: 1 };
+    const otherScope = create(AddOnOperatorSchema, {
+      id: 'core-other-project',
+      title: 'Other core',
+      metadata: { name: 'core', tenant: 'shared', project: 'other' },
     });
-    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [core, dependent]);
+    const { user } = renderWizard(undefined, {}, [otherScope, core, dependent]);
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
@@ -524,7 +524,9 @@ describe('ClusterCatalogItemWizard', () => {
     const checkbox = await screen.findByRole('checkbox', { name: 'Dependent' });
     await waitFor(() => expect(checkbox).toBeEnabled());
     await user.click(checkbox);
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Other core' })).not.toBeChecked();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
   });
 
@@ -547,6 +549,8 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.queryByText('No add-on operators available')).not.toBeInTheDocument();
     release();
     expect(await screen.findByText('No add-on operators available')).toBeInTheDocument();
+    const pagination = screen.getByRole('navigation', { name: 'Add-on operator pagination' });
+    expect(within(pagination).getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 
   it('explains incompatible and excluded choices beside disabled controls', async () => {
@@ -590,9 +594,9 @@ describe('ClusterCatalogItemWizard', () => {
     if (!relatedCard) {
       throw new Error('Related operator card is missing');
     }
-    expect(within(relatedCard).getByRole('list', { name: 'Dependencies' })).toHaveTextContent(
-      'core',
-    );
+    expect(
+      within(relatedCard).queryByRole('list', { name: 'Dependencies' }),
+    ).not.toBeInTheDocument();
     expect(within(relatedCard).getByRole('list', { name: 'Exclusions' })).toHaveTextContent('gpu');
     await user.click(screen.getByRole('checkbox', { name: 'Core' }));
     const other = screen.getByRole('checkbox', { name: 'Other' });

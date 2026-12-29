@@ -1,0 +1,80 @@
+---
+# Pure-specific defaults — all use pure_storage_ prefix.
+
+# CSI provisioner name — native Portworx Pure CSI driver
+# Uses pxd.portworx.com (Portworx driver name)
+pure_storage_csi_provisioner: "pxd.portworx.com"
+
+# Hub Secret prefix for per-tenant Pure config
+pure_storage_tenant_config_secret_prefix: "pure-tenant-config-"
+
+# Tenant+backend operation lock. Setup and backend teardown take this Lease
+# for their whole run so a teardown cannot release a Realm while setup is
+# still publishing the allocation. A lock older than the stale threshold is
+# treated as abandoned by a crashed run and taken over, so the threshold must
+# stay above the tenant storage AAP job timeout in controller.yml. AAP kills a
+# stalled job first, and a live holder is never mistaken for a crashed one.
+pure_storage_operation_lease_prefix: "pure-storage-operation-"
+pure_storage_operation_lock_stale_seconds: 2700
+
+# FlashBlade Realm claim Lease prefix. One Lease per Realm serializes
+# allocation: the first setup to server-side-apply spec.holderIdentity owns
+# that field, and a concurrent setup for another tenant gets a conflict and
+# moves on to the next candidate Realm.
+pure_storage_realm_claim_prefix: "pure-realm-claim-"
+
+# Field manager used to claim a Realm. Server-side apply gives the owning field
+# manager exclusive hold on spec.holderIdentity, so this value is the identity
+# of the claim: it must be unique per tenant and backend but stable across
+# re-runs, or re-onboarding collides with its own claim. It is hashed because
+# tenant names and backend IDs have no length limit that fits a field manager,
+# and only stable inputs are used so a new tenant_uid does not add an owner to
+# a claim the same tenant already holds. Never change this expression without
+# also migrating the existing claim Leases.
+pure_storage_realm_claim_field_manager: >-
+  osac-pure-realm-claim-{{ ((tenant_name ~ '/' ~ _pure_backend_id)
+  | hash('sha256'))[:16] }}
+
+# Holder identity recorded on the claim Lease. Read by operators when a Realm
+# cannot be allocated; must not contain credentials.
+pure_storage_realm_claim_holder: "{{ tenant_name }}/{{ _pure_backend_id }}"
+
+# Namespace for hub-cluster config Secrets
+pure_storage_config_namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE') | default('osac-system', true) }}"
+
+# osac-csi-driver Pure controller resources (per-tenant controllers)
+pure_storage_backends_namespace: "osac-csi-backends"
+
+# Run one Pure controller per tenant on the hub. This requires the shared
+# csi-backends chart, because that chart owns both the osac-csi-backends
+# namespace and the osac-csi-backends-pure ClusterRole the per-tenant
+# ServiceAccount is bound to. While storage_provider_csi_backends_enabled is
+# off, setup creates no hub controller and records no controller endpoint, so
+# Pure behaves as it did before per-tenant controllers: the Portworx driver on
+# the target cluster is the only party that talks to the array.
+pure_storage_controller_enabled: "{{ _storage_provider_csi_backends_enabled | default(false) | bool }}"
+pure_storage_controller_service_account: "pure-vendor-sa"
+
+# ClusterRole the csi-backends chart creates for the Pure controllers (chart
+# fullname + "-pure"; the csi-backends release defaults to osac-csi-backends).
+# AAP creates one per-tenant ClusterRoleBinding per tenant controller
+# ServiceAccount referencing it, so unrelated ServiceAccounts in the backends
+# namespace do not inherit its cluster-scoped grants. Keep this in sync if the
+# csi-backends release name is overridden.
+pure_storage_controller_cluster_role: "osac-csi-backends-pure"
+pure_storage_controller_image: "docker.io/portworx/px-pure-csi-driver:26.3.0"
+pure_storage_controller_cpu_request: "100m"
+pure_storage_controller_memory_request: "128Mi"
+pure_storage_controller_cpu_limit: "500m"
+pure_storage_controller_memory_limit: "512Mi"
+
+# Realm-scoped resource naming conventions
+# Format: {{ realm_name }}::{{ suffix }}
+pure_storage_nfs_server_suffix: "nfs-server"
+pure_storage_export_policy_suffix: "export-policy"
+
+# Default NFS version for mount options
+pure_storage_nfs_version: "nfsvers=4.1"
+
+# TLS certificate validation for FlashBlade API
+pure_storage_validate_certs: "{{ lookup('env', 'PURE_VALIDATE_CERTS') | default('true', true) | bool }}"

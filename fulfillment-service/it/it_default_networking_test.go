@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,7 +35,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Default networking provisioning", func() {
+var _ = Describe("Default networking provisioning", Label("area:networking"), func() {
 	var (
 		ctx context.Context
 
@@ -254,7 +255,7 @@ var _ = Describe("Default networking provisioning", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			clusterID := response.GetObject().GetId()
-			deferCatalogItemFixtureDeletion(func(deleteCtx context.Context) error {
+			deferResourceFixtureDeletion(func(deleteCtx context.Context) error {
 				_, err := clustersClient.Delete(deleteCtx, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
 				return err
 			}, func(getCtx context.Context) (bool, error) {
@@ -994,7 +995,7 @@ func cleanupDefaultNetworkingForAllTenants(context.Context, string) error {
 	return nil
 }
 
-var _ = Describe("Canonical networking Hub resolution", func() {
+var _ = Describe("Canonical networking Hub resolution", Label("area:networking"), func() {
 	var (
 		ctx                   context.Context
 		networkClassesClient  privatev1.NetworkClassesClient

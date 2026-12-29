@@ -310,8 +310,8 @@ To create a Windows user-data Secret:
 
 Supply the file directly, without base64 encoding. The {{ bt }}windows-user-data{{ bt }}
 type requires nonempty UTF-8 XML of at most 64 KiB (65,536 bytes).
-ComputeInstance references to this type are not yet supported (OSAC-7713);
-use {{ bt }}user-data{{ bt }} for current ComputeInstance references, including Windows.
+For ComputeInstance user-data Secret references, use {{ bt }}windows-user-data{{ bt }}
+for Windows DiskImages and {{ bt }}user-data{{ bt }} for Linux or unspecified OS families.
 See the Secrets guide for detailed XML validation rules.
 `
 

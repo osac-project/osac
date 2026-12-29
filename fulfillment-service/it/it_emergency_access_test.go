@@ -21,13 +21,14 @@ import (
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Emergency access", func() {
+var _ = Describe("Emergency access", Label("area:core"), func() {
 	var ctx context.Context
 
 	BeforeEach(func() {

@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -28,7 +29,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("ComputeInstance with Subnet attachment", func() {
+var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networking"), func() {
 	var (
 		ctx                            context.Context
 		fixtureClients                 computeInstanceFixtureClients

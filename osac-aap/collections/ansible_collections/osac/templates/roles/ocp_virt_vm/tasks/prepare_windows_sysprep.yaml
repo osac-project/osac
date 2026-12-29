@@ -1,42 +1,10 @@
 ---
-- name: Validate tenant annotation for sysprep Secret
-  ansible.builtin.assert:
-    that:
-      - >-
-        (compute_instance.metadata.annotations | default({}, true)).get('osac.openshift.io/tenant', '') | default('', true) | length > 0
-    fail_msg: >-
-      ComputeInstance must have a non-empty 'osac.openshift.io/tenant'
-      annotation before creating a sysprep Secret
-
-- name: Read user-data secret from ComputeInstance namespace
-  kubernetes.core.k8s_info:
-    # Read from the management cluster, not the workload cluster.
-    api_version: v1
-    kind: Secret
-    name: "{{ vm_user_data_secret_ref }}"
-    namespace: "{{ compute_instance.metadata.namespace }}"
-  register: user_data_secret
-  no_log: true
-
-- name: Fail if user-data secret not found
-  ansible.builtin.assert:
-    that:
-      - user_data_secret.resources | length > 0
-    fail_msg: >-
-      Secret '{{ vm_user_data_secret_ref }}' not found in namespace
-      '{{ compute_instance.metadata.namespace }}'
-  no_log: true
-
 - name: Fail if userdata key is missing or empty
+  when: not vm_reuse_user_data_secret
   ansible.builtin.assert:
     that:
-      - user_data_secret.resources[0].data.userdata is defined
-      - user_data_secret.resources[0].data.userdata | length > 0
-    fail_msg: >-
-      Secret '{{ vm_user_data_secret_ref }}' in namespace
-      '{{ compute_instance.metadata.namespace }}' does not contain
-      a non-empty 'userdata' key
-  no_log: true
+      - vm_user_data.userdata | default('', true) | length > 0
+    fail_msg: Windows user data requires a non-empty userdata key.
 
 - name: Create sysprep secret in VM namespace with Unattend.xml key
   kubernetes.core.k8s:
@@ -46,14 +14,14 @@
       apiVersion: v1
       kind: Secret
       metadata:
-        name: "{{ compute_instance_name }}-sysprep"
+        name: "{{ vm_user_data_workload_secret_name }}"
         namespace: "{{ compute_instance_target_namespace }}"
         labels: "{{ default_vm_labels }}"
-        annotations:
-          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+        annotations: "{{ vm_user_data_workload_annotations }}"
       type: Opaque
       data:
-        Unattend.xml: "{{ user_data_secret.resources[0].data.userdata }}"
+        Unattend.xml: "{{ vm_user_data.userdata }}"
+  when: not vm_reuse_user_data_secret
   no_log: true
 
 - name: Add sysprep disk to template spec
@@ -71,4 +39,4 @@
         - name: sysprep-disk
           sysprep:
             secret:
-              name: "{{ compute_instance_name }}-sysprep"
+              name: "{{ vm_user_data_workload_secret_name }}"

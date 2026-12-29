@@ -55,7 +55,7 @@ permissions, before installing the platform chart.
 |-------------|---------|
 | OpenShift | 4.17+ with cluster-admin access |
 | CLI tools | `oc`, Helm 4 for Kubernetes versions it supports; Helm 3.17.x or 3.18.x for OpenShift 4.17 (Kubernetes 1.30), `git` |
-| External Keycloak with tenant identity providers | Keycloak 26.6.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.6.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
+| External Keycloak with tenant identity providers | Keycloak 26.8.0 or later. Earlier versions do not apply OSAC's hide-on-unresolved-organization setting. The bundled chart uses 26.8.4. See the [Keycloak version requirement](../keycloak-configuration.md#keycloak-version-requirement). |
 | Network | Outbound access to github.com, ghcr.io, quay.io, and registry.redhat.io. Building the `osac-infra` dependency also requires Helm workstation access to topolvm.github.io and netbox-community.github.io. |
 | AAP license | Subscription manifest (`license.zip`) from [Red Hat Customer Portal](https://access.redhat.com/) |
 
@@ -89,6 +89,18 @@ The `osac` chart creates its database configuration Secrets and Certificate
 resources in this phase; cert-manager populates their client-certificate
 Secrets.
 
+The chart's APIs are served by one of two ingress drivers — the bundled
+Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
+Gateway API. Selecting `gatewayapi` for the Phase 2 release also
+requires the cluster-scoped GatewayClass in the Phase 1b step — set
+`gatewayapi: {enabled: true}` in `my-infra-values.yaml`, or pass
+`--set gatewayapi.enabled=true` on the Phase 1b `helm install`
+command (the installer path spells it
+`INFRA_HELM_ARGS='--set gatewayapi.enabled=true'`). Nothing else in
+the phased flow changes. See the
+[ingress drivers guide](ingress-drivers.md) for the driver comparison,
+prerequisites, and the installer bridge the `gatewayapi` driver uses.
+
 ### Post-Install Hooks
 
 After phase 2, Helm runs post-install (and post-upgrade) hooks that
@@ -96,8 +108,11 @@ finalize the deployment:
 
 | Hook | Weight | What it does |
 |------|--------|-------------|
+| `seed-cluster-versions` | 10 | Optionally seeds shared DiskImages and ClusterVersions |
 | `osac-publish-templates` | 20 | Publishes cluster templates (CaaS, MaaS), compute instance templates (VMaaS), bare-metal instance templates, and add-on operators (CaaS) to the fulfillment catalog |
-| `seed-cluster-versions` | 30 | Optionally seeds shared DiskImages and ClusterVersions |
+
+`seed-cluster-versions` runs before `osac-publish-templates` so referenced
+ClusterVersions are available when templates are published.
 
 **Template publishing** (`osac-publish-templates`): An init container
 waits for the fulfillment REST gateway to be healthy (up to 600s),
@@ -124,11 +139,15 @@ aap:
 
 ### Seeding ClusterVersions
 
-Enable `clusterVersions.enabled` to seed versions after installation. A version
-marked `default: true` must include a `diskImage`; Helm rejects missing or empty
-image configuration before creating resources. The release `image` and the
-DiskImage `sourceRef` serve different purposes: the former is the OpenShift
-release pullspec, while the latter is the bootable registry disk artifact.
+Set `clusterVersions.enabled: true` to add cluster versions during installation.
+The hook also requires `global.services.caas.enabled: true`; ClusterVersions are
+CaaS catalog resources and are not seeded for BMaaS-only or VMaaS-only installs.
+Set `image` to the OpenShift release image and `diskImage` to a compatible Red
+Hat Enterprise Linux CoreOS (RHCOS) boot disk for the workers. A version marked
+`default: true` requires a `diskImage`.
+
+Use `SOURCE_TYPE_REGISTRY` with an `oci://` reference, or `SOURCE_TYPE_HTTP_URL`
+with a direct HTTP(S) download URL and the disk image's `sha256Digest`.
 
 ```yaml
 clusterVersions:
@@ -139,17 +158,15 @@ clusterVersions:
     default: true
     diskImage:
       name: rhcos-4-22
+      sourceType: SOURCE_TYPE_REGISTRY
       sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
       architecture: [ARCHITECTURE_AMD64]
 ```
 
-This personal RHCOS artifact is a development and evaluation example, not a
-production default. Production operators should supply their own compatible
-artifact.
-`architecture` defaults to `[ARCHITECTURE_AMD64]` when omitted; ARM64 and S390X
-are also supported metadata values. The hook creates a shared Linux registry
-DiskImage first, then references it by name with `tenant: shared` in the version.
-Non-default versions may omit `diskImage`.
+The example uses a development image. For production, supply your own
+compatible RHCOS image. `architecture` defaults to `[ARCHITECTURE_AMD64]`;
+`ARCHITECTURE_ARM64` and `ARCHITECTURE_S390X` are also accepted. Versions other
+than the default may omit `diskImage`.
 
 On retry, HTTP 409 retains existing named records without updating their image
 or default selection. Choose a new DiskImage name when changing immutable image
@@ -540,6 +557,14 @@ URL. The command-line `--set` value overrides
 `bundledVault.keycloakIssuerUrl` in `my-infra-values.yaml`; remove that argument
 if you want the values file to supply the issuer.
 
+For bundled Keycloak with MCP enabled and development fixtures disabled, set
+`keycloak.mcpResourceURL` in `my-infra-values.yaml` before the command below to
+the same canonical MCP resource URL used by `service.mcp.exchangeClientId`.
+When `keycloak.devFixtures.enabled` is `true`, set
+`keycloak.devFixtures.mcpResourceURL` instead. The upgrade hook creates the
+exchange client if it is absent, updates an existing client's configuration,
+and synchronizes its secret with the installer-managed exchange secret.
+
 ```bash
 KEYCLOAK_ISSUER_URL="https://keycloak-keycloak.$DOMAIN/realms/osac"
 helm upgrade --install osac-infra ./charts/osac-infra \
@@ -554,6 +579,103 @@ helm upgrade --install osac-infra ./charts/osac-infra \
     --set "bundledVault.keycloakIssuerUrl=$KEYCLOAK_ISSUER_URL" \
     --take-ownership \
     --wait-for-jobs --timeout 30m
+```
+
+When bundled Keycloak is enabled, `osac-infra` reconciles the `osac-api`
+client scope, its audience mapper, and the scope's first-party client
+assignments during install and upgrade. This repairs an existing realm without
+requiring `keycloak.realmOverwrite`. When `keycloak.enabled` is `false`,
+configure the same scope, mapper, and default-scope assignment in the external
+realm. If MCP token exchange fails, inspect the Keycloak hook job logs; the
+exchanged token must contain the `osac-api` audience.
+
+For a configured bundled MCP installation, after the credential-copy hook
+completes, synchronize the exchange credential into the OSAC namespace. Set
+`MCP_EXCHANGE_CREDENTIALS_SECRET` to the value configured as
+`service.mcp.exchangeCredentialsSecret`; the bundled hook uses
+`osac-mcp-exchange-credentials`. If `fulfillment-mcp-server` already exists,
+restart it because the server reads that credential only at startup. On a fresh
+install, Phase 2 creates the server with the current credential, so no restart
+is needed:
+
+```bash
+set -euo pipefail
+MCP_EXCHANGE_CREDENTIALS_SECRET="${MCP_EXCHANGE_CREDENTIALS_SECRET:-osac-mcp-exchange-credentials}"
+keycloak_secret="$(oc get secret keycloak-client-secrets -n keycloak \
+    -o jsonpath='{.data.osac-mcp-exchange}')"
+if [[ -z "$keycloak_secret" ]]; then
+    echo "No MCP exchange credential is configured; skipping MCP verification"
+    exit 0
+fi
+if oc get secret "$MCP_EXCHANGE_CREDENTIALS_SECRET" -n "$NS" \
+    --ignore-not-found -o name | grep -q .; then
+    mcp_secret="$(oc get secret "$MCP_EXCHANGE_CREDENTIALS_SECRET" -n "$NS" \
+        -o jsonpath='{.data.client-secret}')"
+else
+    mcp_secret=""
+fi
+if [[ "$mcp_secret" != "$keycloak_secret" ]]; then
+    (
+        mcp_secret_file="$(mktemp)"
+        trap 'rm -f "$mcp_secret_file"' EXIT
+        chmod 600 "$mcp_secret_file"
+        printf '%s' "$keycloak_secret" | base64 -d > "$mcp_secret_file"
+        oc create secret generic "$MCP_EXCHANGE_CREDENTIALS_SECRET" \
+            --from-file=client-secret="$mcp_secret_file" \
+            -n "$NS" --dry-run=client -o yaml | oc apply -f -
+    )
+fi
+mcp_server_resource="$(oc get deployment fulfillment-mcp-server -n "$NS" \
+    --ignore-not-found -o name)"
+if [[ -n "$mcp_server_resource" ]]; then
+    oc rollout restart deployment/fulfillment-mcp-server -n "$NS"
+    oc rollout status deployment/fulfillment-mcp-server -n "$NS" --timeout=5m
+else
+    echo "fulfillment-mcp-server is not installed yet; Phase 2 will start it"
+fi
+```
+
+For an external realm, create a client scope named `osac-api` with
+`include.in.token.scope` set to `false`. Add the `osac-api-aud` audience mapper
+to that scope with type `oidc-audience-mapper`, protocol `openid-connect`,
+consent not required, `included.custom.audience` set to `osac-api`, and
+`access.token.claim` set to `true`. Assign `osac-api` as a default client scope
+on `osac-cli`, `osac-ui`, `osac-admin`, `osac-ui-backend`, and
+`osac-csi-driver`. Also assign it to the confidential MCP token-exchange client
+whose client ID is the canonical MCP public URL ending in `/`.
+
+Create or update that exchange client with client authentication enabled and
+standard flow, direct access grants, and service accounts disabled. Enable
+standard token exchange, allow full scope, and assign `groups`, `basic`,
+`username`, `organization`, `roles`, and `osac-api` as its default client
+scopes. Store its client secret in the Secret named by
+`service.mcp.exchangeCredentialsSecret`. Set
+`MCP_EXCHANGE_CREDENTIALS_SECRET` to that same value. For example, from a shell
+where `oc` is logged in, `NS` contains the target namespace, and
+`MCP_EXCHANGE_CLIENT_SECRET` contains the Keycloak client secret:
+
+```bash
+: "${MCP_EXCHANGE_CREDENTIALS_SECRET:?Set it to service.mcp.exchangeCredentialsSecret}"
+mcp_secret_file="$(mktemp)"
+trap 'rm -f "$mcp_secret_file"' EXIT
+chmod 600 "$mcp_secret_file"
+printf '%s' "$MCP_EXCHANGE_CLIENT_SECRET" > "$mcp_secret_file"
+oc create secret generic "$MCP_EXCHANGE_CREDENTIALS_SECRET" \
+    --from-file=client-secret="$mcp_secret_file" \
+    -n "$NS" --dry-run=client -o yaml | oc apply -f -
+```
+
+The MCP server reads this credential only at startup. If it is already
+installed, restart it after changing the Secret and wait for the rollout:
+
+```bash
+if oc get deployment fulfillment-mcp-server -n "$NS" \
+    --ignore-not-found -o name | grep -q .; then
+    oc rollout restart deployment/fulfillment-mcp-server -n "$NS"
+    oc rollout status deployment/fulfillment-mcp-server -n "$NS" --timeout=5m
+else
+    echo "fulfillment-mcp-server is not installed yet; Phase 2 will start it"
+fi
 ```
 
 ### Phase 2: install the OSAC platform
@@ -574,6 +696,19 @@ Keycloak, use `https://keycloak-keycloak.<cluster-domain>/realms/osac`,
 replacing `<cluster-domain>` with the actual cluster domain. For external
 Keycloak, use the realm issuer URL configured in `service.auth.issuerUrl`. See
 the [customer install guide](customer-install-guide.md#42-configuring-the-helm-values).
+
+When MCP is enabled, set its required values in `my-values.yaml` before Phase 2.
+The chart default for `service.mcp.exchangeCredentialsSecret` is empty, and an
+MCP-enabled install requires a nonempty value:
+
+```yaml
+service:
+  mcp:
+    enabled: true
+    externalHostname: mcp.example.com
+    exchangeClientId: https://mcp.example.com/
+    exchangeCredentialsSecret: osac-mcp-exchange-credentials
+```
 
 For an evaluation install with bundled OpenBao, also set the required
 `service.vault` values from
@@ -630,6 +765,78 @@ resource. Helm 3 does not support `--force-conflicts`.
 reference, and verification steps; see the
 [customer install guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/customer-install-guide.md).
 
+## Gateway API ingress (experimental)
+
+The default ingress driver is the bundled Envoy proxy. As an alternative,
+`INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
+Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
+`openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
+to the Gateway's Service. Internal callers (the fulfillment controller,
+REST gateway, MCP server and UI proxy) dial the Gateway's own Service
+directly (OSAC-9197) — the CIO reconciles its endpoints on Pod
+replacement, so those callers need no bridge. OpenShift only — on Kind/dev
+the Envoy Gateway above stays.
+
+Prerequisites beyond the usual `oc`, Helm and git:
+
+* **OpenShift 4.22 or later** — the driver renders `BackendTLSPolicy/v1`,
+  which the cluster's Gateway API bundle provides from 4.22.
+* **GNU Make 4.4 or later** — the install-time values gate passes exported
+  variables to `$(shell)` calls, which older makes (RHEL 9 ships 4.3) do
+  not support. The gate stops with an explicit error naming the version.
+* **`uv`** — the gate's values checker (`scripts/check-gateway-address.py`)
+  runs under `uv`, fetching PyYAML from PyPI on first run. Air-gapped hosts
+  need the dependency pre-seeded.
+
+Installation is two steps, one per release:
+
+```bash
+# Phase 1b: enable the Gateway API machinery in osac-infra
+make install-infra PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
+  INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
+
+# Phase 2: select the driver
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
+  INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
+```
+
+(`<profile>` and `<ns>` are the same values every install target needs;
+see the Makefile's input validation for the accepted spellings. Pass
+`INFRA_VALUES` in Phase 2 as well: the installer's PostgreSQL
+prerequisite check reads it, so it must see the same infra values file
+Phase 1 installed with.)
+
+(Make selects profile values files by default, so pass
+`INFRA_VALUES`/`INSTANCE_VALUES` explicitly when your prepared
+`my-infra-values.yaml`/`my-values.yaml` carries settings such as
+`gatewayapi.enabled: true` — the `--set` form alone is what the preflight
+error suggests when the GatewayClass is missing.)
+
+With an **external Keycloak**, note that the `install-osac` recipe on
+OpenShift always passes `--set ui.auth.oidcIssuerURL` with the bundled
+Keycloak's route URL, and the `--set` wins over `my-values.yaml`. The make
+path therefore suits bundled-Keycloak installs; for an external Keycloak,
+follow the [external services
+guide](external-services-support-guide.md) — its install flow keeps the
+UI's issuer aligned with `service.auth.issuerUrl`.
+
+The Gateway identity comes from installer variables, not the values file:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGRESS_DRIVER` | `envoy` | `gatewayapi` selects this driver. |
+| `GATEWAY_NAME` | `osac-gateway-$(NS)` | Gateway name; namespaces longer than 32 characters need an explicit shorter name (the CIO appends the GatewayClass to the Service name, 63-char cap). |
+| `GATEWAY_NAMESPACE` | `openshift-ingress` | Where the CIO runs gateways. |
+| `GATEWAY_CLASS_NAME` | `openshift-default` | The CIO-managed GatewayClass. |
+
+Keep `service.ingress.gatewayapi.gatewayAddress` **empty** in this mode:
+the installer's bridge owns the wiring, and a chart-managed static address
+conflicts with it. The values gate checks every values file and overlay
+before install and fails with the offending file named; the same gate is
+skipped on uninstall so a stale setting cannot block teardown.
+
 ## Phase-1 Parameters
 
 The same values file (`my-infra-values.yaml`) is passed to both `osac-deps`
@@ -651,7 +858,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `evpn.enabled` | Configures OpenShift host networking for VMaaS CUDN EVPN; requires OpenShift 4.22 or later. Leave disabled on Kind. | `false` |
 | `lvms.enabled` | Creates the LVM Storage `Subscription` and worker-scoped `LVMCluster`, using the configured `optionalPaths`. It does not create those devices. | `false` |
 | `lvms.channel` | Update channel for LVM Storage. Set it to `stable-<cluster_minor>` at installation. | `stable-4.22` |
-| `lvms.deviceSelector.optionalPaths` | Explicit worker-device allowlist. The chart default is a development placeholder; `vmaas-ci` and `bmaas-ci` allowlist `/dev/sdb` and `/dev/vdb` for their standard and Netris SNO environments. `caas-ci` uses `/dev/sdb`; Netris `full-ci` uses `/dev/vdb`. Every listed path that exists may be used. | `[/dev/sample-osac-disk]` |
+| `lvms.deviceSelector.optionalPaths` | Explicit worker-device allowlist. The chart default is a development placeholder; `vmaas-ci` and `bmaas-ci` allowlist `/dev/sda`, `/dev/sdb` and `/dev/vdb` for their standard and Netris SNO environments. `caas-ci` uses `/dev/sda` and `/dev/sdb`; Netris `full-ci` uses `/dev/vdb`. Every listed path that is an empty disk may be used. | `[/dev/sample-osac-disk]` |
 | `metallb.enabled` | Creates the MetalLB `Subscription`, the `caas-address-pool` `IPAddressPool`, and the `L2Advertisement`. | `false` |
 | `metallb.channel` | Update channel for MetalLB. | `stable` |
 | `mce.enabled` | Creates the standalone multicluster engine `Subscription`, agent configuration, and temporary Assisted image bridge. Enable it for CaaS unless RHACM or an existing MCE installation provides it. | `false` |
@@ -673,7 +880,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
 | `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
 | `keycloak.realmOverwrite` | Re-imports the realm definition on upgrade. | `true` |
-| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.6.4` |
+| `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.8.4` |
 | `keycloak.images.postgres` | Keycloak database image. | `postgresql-18-c10s` |
 | `osacNamespace` | Namespace that the `osac` platform release uses. `osac-infra` stamps cross-namespace resources with it. Set it to your namespace. | `osac` |
 | `bundledPostgres.enabled` | Deploys bundled PostgreSQL for development and evaluation. It is not intended for production. | `false` |
@@ -730,15 +937,49 @@ fabric loopback ranges; the installer accepts only /32 routes within them.
 | `evpn.vtepCIDR` | Required VTEP address range, assigned with the fabric admin. |
 | `evpn.bgp.asn` | Required default node ASN, assigned with the fabric admin. |
 | `evpn.bgp.acceptPrefixes` | Required fabric loopback IPv4 ranges supplied by the fabric admin. Only /32 routes are accepted. |
-| `evpn.bgp.waitForEstablished` | Fails installation if a configured BGP session does not become Established. |
+| `evpn.bgp.activeActive` | Optional; defaults to `false`. Set `true` to allow up to 16 eligible IPv4 paths (`as-path multipath-relax`). Numbered uplinks must provide their static `address`; the installer sets each interface's NMState `prefix-route-metric` to `100` so FRR sees equal connected-route costs. Unnumbered peers use IPv6 link-local next hops and retain node-provided route costs. |
+| `evpn.bgp.activeBackup` | Optional; defaults to `false` and is mutually exclusive with `activeActive`. Requires each node to have exactly one uplink with `role: active` and at least one with `role: backup`. When EVPN is enabled, a `permit 1` entry on each frr-k8s-managed per-neighbor IPv4 unicast inbound route-map matches remote VTEP `/32` routes and sets local preference to 200/100, and a `permit 1` entry on the backup outbound route-map prepends the node ASN three times. L2VPN EVPN route-maps apply the same preferences without prefix matching. |
+| `evpn.bgp.waitForEstablished` | Fails installation if a configured BGP session does not become Established. When `evpn.bgp.bfdProfile` is set, the hook also waits for BFD to report `Up` on every peer. |
 | `evpn.bgp.timeoutSeconds` | Maximum wait per BGP session. |
+| `evpn.bgp.bfdProfile` | Optional FRR-K8s BFD profile applied to every EVPN uplink peer; empty disables BFD. Underlay peers are directly connected, so BFD runs in single-hop mode (UDP 3784). |
+| `evpn.bgp.bfdReceiveInterval` | BFD receive interval in milliseconds. |
+| `evpn.bgp.bfdTransmitInterval` | BFD transmit interval in milliseconds. |
+| `evpn.bgp.bfdDetectMultiplier` | BFD detection multiplier. |
 | `evpn.nodes[].name` | Kubernetes node name from the cluster admin. Add one entry for every VMaaS node. |
 | `evpn.nodes[].vtepIP` | Unique address inside `vtepCIDR`, assigned with the fabric admin and configured on the fabric. |
 | `evpn.nodes[].asn` | Optional node ASN override, assigned by the fabric admin. Defaults to `evpn.bgp.asn`. |
 | `evpn.nodes[].uplinks[].interface` | Node interface name for a cable to a fabric leaf, supplied by the fabric admin. |
-| `evpn.nodes[].uplinks[].address` | Optional IPv4 CIDR for the uplink. Omit it when the address is already configured. The fabric admin supplies it. |
+| `evpn.nodes[].uplinks[].address` | IPv4 CIDR for a numbered uplink. It can be omitted when already configured, except in active-active mode, which needs it to set the connected-subnet route metric. The fabric admin supplies it. |
 | `evpn.nodes[].uplinks[].peerAddress` | IPv4 address of the connected fabric BGP peer, supplied by the fabric admin. |
+| `evpn.nodes[].uplinks[].unnumbered` | Set `true` to use an interface-based unnumbered BGP neighbor; omit `address` and `peerAddress`. frr-k8s generates the IPv4 unicast `<peer>-in`/`<peer>-out` maps for the interface and they carry the IPv4 policy; the generated IPv6 deny lists apply to IPv6 unicast only, so RFC 5549 IPv4 routes and their IPv6 link-local next hops are unaffected. The chart does not add IPv6 prefix-lists. |
 | `evpn.nodes[].uplinks[].peerASN` | ASN of the connected fabric peer, supplied by the fabric admin. |
+| `evpn.nodes[].uplinks[].role` | `active` or `backup`; required for every uplink when `evpn.bgp.activeBackup` is enabled. |
+
+For active/backup mode, assign roles explicitly on each neighbor:
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 192.168.51.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [192.168.52.0/24]
+    activeBackup: true
+  nodes:
+    - name: worker-0
+      vtepIP: 192.168.51.1
+      uplinks:
+        - interface: ens5f0
+          address: 169.254.133.0/31
+          peerAddress: 169.254.133.1
+          peerASN: 4200300002
+          role: active
+        - interface: ens5f1
+          address: 169.254.133.2/31
+          peerAddress: 169.254.133.3
+          peerASN: 4200300003
+          role: backup
+```
 
 When the management cluster runs VMs and this procedure prepares its EVPN host
 networking, set `evpn.enabled: true` in the phase-1 values used on that cluster.
@@ -788,7 +1029,7 @@ longer needs them. The VTEP range, the fabric loopback ranges and the uplink
 ranges must not overlap tenant address space. Add them to
 `global.networking.excludedIpv4Cidrs` in the `osac` chart.
 
-For phase 2 with chart `0.5.0`, use the complete
+For phase 2 with chart `0.6.0`, use the complete
 [CUDN EVPN with Netris example](customer-install-guide.md#cudn-evpn-with-netris).
 Set `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn`. The umbrella chart renders both
@@ -798,8 +1039,316 @@ registrations; do not add duplicate Netris or CUDN EVPN entries there.
 Configure Netris coordinates and credentials in
 `aap.instanceGroups.networkFulfillment.config` and `.secret`.
 The old expert NetworkClass block and `k8s_only` selection do not apply to
-`0.5.0`. Networking selection and the provider-provisioning switch are fixed
+`0.6.0`. Networking selection and the provider-provisioning switch are fixed
 at the first installation; a successful Helm render does not verify the fabric.
+
+### Unnumbered BGP and active-backup ACLs
+
+Unnumbered neighbors use the interface name instead of an address:
+`unnumbered: true` makes the chart omit `address` and `peerAddress` and passes
+`interface: <name>` to frr-k8s, which forms the session over IPv6 link-local
+addresses and exchanges IPv4 routes with RFC 5549 next hops. Unnumbered peers
+work with `activeActive`, with `activeBackup`, and with BFD. The same ACL
+layout applies:
+
+- `EVPN-REMOTE-VTEPS` is the chart-owned prefix-list built from
+  `evpn.bgp.acceptPrefixes` with `ge 32 le 32`. Its `permit 1` entry in each
+  frr-k8s `<interface>-in` route-map sets local preference 200 on the active
+  neighbor and 100 on backups.
+- The frr-k8s `<interface>-inpl-ipv4` prefix-list is the generated accept
+  filter. It stays in `permit 3` and still gates which fabric routes may be
+  accepted; the chart does not replace it.
+- The frr-k8s `<interface>-allowed-ipv4` prefix-list is the generated
+  advertise filter (the node VTEP `/32`). The backup's merged
+  `<interface>-out permit 1` prepends the node ASN three times.
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+    activeBackup: true
+    bfdProfile: evpn-underlay
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:
+        - interface: ens5f0
+          role: active
+          unnumbered: true
+          peerASN: 4200300002
+        - interface: ens5f1
+          role: backup
+          unnumbered: true
+          peerASN: 4200300003
+```
+
+The resulting ACLs and merged route-maps are:
+
+```frr
+ip prefix-list EVPN-REMOTE-VTEPS seq 1 permit 10.200.0.0/16 ge 32 le 32
+ip prefix-list ens5f0-inpl-ipv4 seq 1 permit 10.200.0.0/16 le 32 ge 32
+ip prefix-list ens5f1-inpl-ipv4 seq 1 permit 10.200.0.0/16 le 32 ge 32
+!
+route-map ens5f0-in permit 1
+ description EVPN active uplink IPv4 unicast inbound
+ match ip address prefix-list EVPN-REMOTE-VTEPS
+ set local-preference 200
+exit
+route-map ens5f0-in permit 3
+ match ip address prefix-list ens5f0-inpl-ipv4
+exit
+!
+route-map ens5f1-in permit 1
+ description EVPN backup uplink IPv4 unicast inbound
+ match ip address prefix-list EVPN-REMOTE-VTEPS
+ set local-preference 100
+exit
+route-map ens5f1-in permit 3
+ match ip address prefix-list ens5f1-inpl-ipv4
+exit
+!
+route-map ens5f1-out permit 1
+ description EVPN backup uplink IPv4 unicast outbound
+ match ip address prefix-list ens5f1-allowed-ipv4
+ set as-path prepend 4209999999 4209999999 4209999999
+exit
+```
+
+Active-backup policy applies to both supported address families. IPv4 unicast
+VTEP routes get the per-prefix local preference through the merged
+`<peer>-in`/`<peer>-out` maps; L2VPN EVPN routes get the same preference through
+`EVPN-ACTIVE-IN` and `EVPN-BACKUP-IN`, and the backup prepends through
+`EVPN-BACKUP-OUT`. A node therefore prefers the active leaf for both underlay
+VTEP reachability and EVPN route selection, and falls back to the backup leaf
+when the active path is lost.
+
+### Active-active BGP
+
+`evpn.bgp.activeActive: true` adds multipath settings to the underlay BGP
+router. Use it with two or more uplinks that reach equal-cost fabric paths:
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+    activeActive: true
+    bfdProfile: evpn-underlay
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:
+        - interface: ens5f0
+          address: 169.254.133.0/31
+          peerAddress: 169.254.133.1
+          peerASN: 4200300002
+        - interface: ens5f1
+          address: 169.254.133.2/31
+          peerAddress: 169.254.133.3
+          peerASN: 4200300002
+```
+
+The chart adds this to the node's underlay router:
+
+```frr
+router bgp 4209999999
+ bgp bestpath as-path multipath-relax
+ address-family ipv4 unicast
+  maximum-paths 16
+ exit-address-family
+```
+
+FRR still installs only paths that satisfy its other multipath checks, so the
+fabric must present equal-cost paths with compatible attributes. BFD is
+optional but recommended: a failing uplink is withdrawn from the multipath
+group as soon as BFD detects it.
+
+### BFD
+
+BFD is opt-in. Set `evpn.bgp.bfdProfile` to a profile name and, optionally,
+the timer values. Use a name that other FRRConfigurations on the node do not
+define, or define it with identical timers: frr-k8s merges every selected
+configuration and rejects conflicting duplicate profile names.
+
+```yaml
+evpn:
+  bgp:
+    bfdProfile: evpn-underlay
+    bfdReceiveInterval: 300
+    bfdTransmitInterval: 300
+    bfdDetectMultiplier: 3
+```
+
+For a numbered peer the resulting FRR configuration is:
+
+```frr
+neighbor 169.254.133.1 remote-as 4200300002
+neighbor 169.254.133.1 update-source 169.254.133.0
+neighbor 169.254.133.1 bfd
+neighbor 169.254.133.1 bfd profile evpn-underlay
+!
+bfd
+ profile evpn-underlay
+  receive-interval 300
+  transmit-interval 300
+  detect-multiplier 3
+```
+
+Numbered underlay peers are directly connected by construction: the chart
+assigns the peer-facing address on the uplink and uses it as the update source.
+The chart therefore does not set `ebgp-multihop`, and FRR runs single-hop BFD
+(UDP 3784). Do not configure multihop BFD on the fabric side; both peers must
+use the same BFD mode. Unnumbered peers also use single-hop BFD over the IPv6
+link-local address.
+
+When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
+default), the configure-EVPN hook requires `bfdStatus: Up` on every peer before
+the install succeeds, in addition to `bgpStatus: Established`. If BFD never comes up, the hook exits with the peer
+entry number and the non-sensitive status values, so check the fabric side and
+the `evpn` values.
+
+### Resulting FRR configuration for active/backup
+
+frr-k8s writes its own per-neighbor `<peer>-in`/`<peer>-out` route-maps into
+`address-family ipv4 unicast` and applies them after the chart's raw block, so
+the chart merges its active/backup entries into those generated maps instead of
+attaching maps of its own. For the numbered active/backup example above the
+node ends up with this
+configuration (the OVN-managed `router bgp ... vrf` instance is omitted):
+
+```frr
+ip prefix-list 169.254.133.1-allowed-ipv4 seq 1 permit 192.168.51.1/32
+ip prefix-list 169.254.133.1-inpl-ipv4 seq 1 permit 192.168.52.0/24 ge 32 le 32
+ip prefix-list 169.254.133.3-allowed-ipv4 seq 1 permit 192.168.51.1/32
+ip prefix-list 169.254.133.3-inpl-ipv4 seq 1 permit 192.168.52.0/24 ge 32 le 32
+ip prefix-list EVPN-REMOTE-VTEPS seq 1 permit 192.168.52.0/24 ge 32 le 32
+!
+ipv6 prefix-list 169.254.133.1-allowed-ipv6 seq 1 deny any
+ipv6 prefix-list 169.254.133.1-inpl-ipv4 seq 2 deny any
+ipv6 prefix-list 169.254.133.3-allowed-ipv6 seq 1 deny any
+ipv6 prefix-list 169.254.133.3-inpl-ipv4 seq 2 deny any
+!
+route-map 169.254.133.1-out permit 1
+ match ip address prefix-list 169.254.133.1-allowed-ipv4
+exit
+!
+route-map 169.254.133.1-out permit 2
+ match ipv6 address prefix-list 169.254.133.1-allowed-ipv6
+exit
+!
+route-map 169.254.133.1-in permit 1
+ description EVPN active uplink IPv4 unicast inbound
+ match ip address prefix-list EVPN-REMOTE-VTEPS
+ set local-preference 200
+exit
+!
+route-map 169.254.133.1-in permit 3
+ match ip address prefix-list 169.254.133.1-inpl-ipv4
+exit
+!
+route-map 169.254.133.1-in permit 4
+ match ipv6 address prefix-list 169.254.133.1-inpl-ipv4
+exit
+!
+route-map 169.254.133.3-out permit 1
+ description EVPN backup uplink IPv4 unicast outbound
+ match ip address prefix-list 169.254.133.3-allowed-ipv4
+ set as-path prepend 4209999999 4209999999 4209999999
+exit
+!
+route-map 169.254.133.3-out permit 2
+ match ipv6 address prefix-list 169.254.133.3-allowed-ipv6
+exit
+!
+route-map 169.254.133.3-in permit 1
+ description EVPN backup uplink IPv4 unicast inbound
+ match ip address prefix-list EVPN-REMOTE-VTEPS
+ set local-preference 100
+exit
+!
+route-map 169.254.133.3-in permit 3
+ match ip address prefix-list 169.254.133.3-inpl-ipv4
+exit
+!
+route-map 169.254.133.3-in permit 4
+ match ipv6 address prefix-list 169.254.133.3-inpl-ipv4
+exit
+!
+route-map EVPN-ACTIVE-IN permit 10
+ description EVPN active uplink inbound
+ set local-preference 200
+exit
+!
+route-map EVPN-BACKUP-IN permit 10
+ description EVPN backup uplink inbound
+ set local-preference 100
+exit
+!
+route-map EVPN-BACKUP-OUT permit 10
+ description EVPN backup uplink outbound
+ set as-path prepend 4209999999 4209999999 4209999999
+exit
+!
+route-map EVPN-ACTIVE-OUT permit 10
+ description EVPN active uplink outbound
+exit
+!
+router bgp 4209999999
+ no bgp ebgp-requires-policy
+ no bgp default ipv4-unicast
+ bgp graceful-restart preserve-fw-state
+ no bgp network import-check
+ neighbor 169.254.133.1 remote-as 4200300002
+ neighbor 169.254.133.1 update-source 169.254.133.0
+ neighbor 169.254.133.3 remote-as 4200300003
+ neighbor 169.254.133.3 update-source 169.254.133.2
+ !
+ address-family ipv4 unicast
+  network 192.168.51.1/32
+  neighbor 169.254.133.1 activate
+  neighbor 169.254.133.1 allowas-in origin
+  neighbor 169.254.133.1 route-map 169.254.133.1-in in
+  neighbor 169.254.133.1 route-map 169.254.133.1-out out
+  neighbor 169.254.133.3 activate
+  neighbor 169.254.133.3 allowas-in origin
+  neighbor 169.254.133.3 route-map 169.254.133.3-in in
+  neighbor 169.254.133.3 route-map 169.254.133.3-out out
+ exit-address-family
+ !
+ address-family l2vpn evpn
+  neighbor 169.254.133.1 activate
+  neighbor 169.254.133.1 allowas-in origin
+  neighbor 169.254.133.1 route-map EVPN-ACTIVE-IN in
+  neighbor 169.254.133.1 route-map EVPN-ACTIVE-OUT out
+  neighbor 169.254.133.3 activate
+  neighbor 169.254.133.3 allowas-in origin
+  neighbor 169.254.133.3 route-map EVPN-BACKUP-IN in
+  neighbor 169.254.133.3 route-map EVPN-BACKUP-OUT out
+  advertise-all-vni
+ exit-address-family
+exit
+```
+
+On the inbound side, `permit 1` matches the remote VTEP `/32` routes from
+`acceptPrefixes` and sets local preference 200 or 100; every other prefix falls
+through to `permit 3`, which keeps the frr-k8s `acceptPrefixes` filter, and then
+to the implicit deny. Each additional `acceptPrefixes` entry adds another
+`inpl-ipv4` sequence, and the fabric or OVN-Kubernetes may add further accepted
+ranges such as the VTEP network. On the outbound side only `permit 1` matches,
+so the node advertises its own VTEP `/32` and the backup prepends its ASN three
+times.
+`EVPN-ACTIVE-IN`/`EVPN-BACKUP-IN` set the same preferences for every L2VPN EVPN
+route without matching a prefix. The `permit 2`/`permit 4` entries match the
+frr-k8s IPv6 deny-any lists, so they never pass an IPv6 route; the IPv6
+prefix-lists only filter IPv6 unicast and do not affect IPv4 routes or their
+RFC 5549 link-local next hops. Unnumbered peers use the same layout with the
+interface name in place of the peer address (`ens5f0-in`, `ens5f1-out`, and so
+on).
 
 ### Adding CA roots to the shared bundle at runtime
 
@@ -1117,7 +1666,9 @@ customer install guide's [supported upgrade
 scope](customer-install-guide.md#444-settings-fixed-at-installation). For these
 upgrades, preserve the existing `global.networking.provisioningEnabled`,
 `global.networking.fabricManager`, `global.networking.k8sManager`,
-`global.services.*`, and NetworkClass settings in `my-values.yaml`.
+`global.services.*`, `global.quota.enabled`, and NetworkClass settings in
+`my-values.yaml`. Set `global.quota.enabled=true` to keep quota enforcement on
+after an upgrade.
 `provisioningEnabled` cannot change after installation; changing it prevents
 the Fulfillment Service from starting. The `create-network-class` hook rejects
 changed manager selections or NetworkClass defaults, capabilities, or address
@@ -1182,13 +1733,15 @@ mce:          { enabled: false }
   device class `vg1`, thin pool size 90 percent, and overprovision ratio 10.
   The chart-managed `vg1` uses worker-node selection and the configured
   `optionalPaths`; no device setup is included. The default is a placeholder.
-  `vmaas-ci` and `bmaas-ci` list both `/dev/sdb` and `/dev/vdb` to support their
-  standard and Netris SNO environments; `caas-ci` sets `/dev/sdb`, and Netris
-  `full-ci` sets `/dev/vdb` for its OCP VM. LVMS may use every listed path that
-  exists on a selected worker, so these alternatives must remain mutually
-  exclusive in those environments. If no listed path exists, LVMS may remain
-  degraded and storage provisioning unavailable rather than discover other
-  disks.
+  `vmaas-ci` and `bmaas-ci` list `/dev/sda`, `/dev/sdb` and `/dev/vdb` to support
+  their standard and Netris SNO environments; `caas-ci` lists `/dev/sda` and
+  `/dev/sdb`, and Netris `full-ci` sets `/dev/vdb` for its OCP VM. The standard
+  environment has an OS disk and an empty disk, and Linux can give either one
+  the name `sda`. LVMS skips a disk that has partitions or a filesystem and may
+  use every other listed path that exists on a selected worker, so use these
+  profiles only where exactly one listed disk is empty. If no listed path is
+  usable, LVMS may remain degraded and storage provisioning unavailable rather
+  than discover other disks.
   Disabling `metallb.enabled` skips an `IPAddressPool` custom resource named
   `caas-address-pool` with the fixed range `192.168.100.240` to
   `192.168.100.250`. If you already run the Operator, keep the toggle `false`

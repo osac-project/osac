@@ -112,6 +112,22 @@ var _ = Describe("Reconciler", func() {
 		Consistently(service.listCalls.Load, 100*time.Millisecond).Should(BeZero())
 	})
 
+	It("re-reads only the target of a related event", func() {
+		builder.SetSync(false).SetRelatedObject(func(event *privatev1.Event) *privatev1.Tenant {
+			return privatev1.Tenant_builder{Id: event.GetVolume().GetMetadata().GetTenant()}.Build()
+		})
+		start()
+
+		service.events <- privatev1.Event_builder{
+			Volume: privatev1.Volume_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "volume-tenant"}.Build(),
+			}.Build(),
+		}.Build()
+		Eventually(reconciled).Should(Receive(Equal("volume-tenant")))
+		Expect(service.getCalls.Load()).To(Equal(int32(1)))
+		Expect(service.listCalls.Load()).To(BeZero())
+	})
+
 	DescribeTable("Reconciles dependencies from events when sync is disabled", func(event *privatev1.Event) {
 		service.items = []*privatev1.Tenant{privatev1.Tenant_builder{Id: "dependent-tenant"}.Build()}
 		builder.SetSync(false)
@@ -131,6 +147,25 @@ var _ = Describe("Reconciler", func() {
 		}.Build()),
 		Entry("an event without an object payload", &privatev1.Event{}),
 	)
+
+	It("Reconciles objects beyond the first page of a full sync", func() {
+		service.pageSize = 2
+		for i := range 5 {
+			service.items = append(service.items, privatev1.Tenant_builder{Id: fmt.Sprintf("tenant-%d", i)}.Build())
+		}
+		builder.SetSync(false)
+		start()
+
+		service.events <- &privatev1.Event{}
+		ids := make([]string, 0, 5)
+		for range 5 {
+			var id string
+			Eventually(reconciled).Should(Receive(&id))
+			ids = append(ids, id)
+		}
+		Expect(ids).To(ConsistOf("tenant-0", "tenant-1", "tenant-2", "tenant-3", "tenant-4"))
+		Expect(service.listCalls.Load()).To(Equal(int32(3)))
+	})
 
 	It("Closes the watch stream when a full sync fails", func() {
 		service.failList.Store(true)
@@ -321,6 +356,31 @@ var _ = Describe("Reconciler", func() {
 		Eventually(calls.Load, 5*time.Second).Should(Equal(int32(2)))
 	})
 
+	It("marks fallback snapshots when the fresh read fails", func() {
+		contexts := make(chan context.Context, 2)
+		service.get = func(*privatev1.TenantsGetRequest) (*privatev1.TenantsGetResponse, error) {
+			if service.getCalls.Load() == 1 {
+				return privatev1.TenantsGetResponse_builder{
+					Object: privatev1.Tenant_builder{Id: "t1"}.Build(),
+				}.Build(), nil
+			}
+			return nil, status.Error(codes.Unavailable, "refresh failed")
+		}
+		builder.SetSync(false).SetFunction(func(ctx context.Context, _ *privatev1.Tenant) error {
+			contexts <- ctx
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		pushTenantEvent("t1")
+
+		var first, second context.Context
+		Eventually(contexts, 5*time.Second).Should(Receive(&first))
+		Eventually(contexts, 5*time.Second).Should(Receive(&second))
+		Expect(controllers.UsingFallbackSnapshot(first)).To(BeFalse())
+		Expect(controllers.UsingFallbackSnapshot(second)).To(BeTrue())
+	})
+
 	// replaysUnmutated checks a retry replays the object as read, even after in-place changes and a failed refresh.
 	replaysUnmutated := func(firstErr error) {
 		const controller = "fulfillment-controller"
@@ -368,6 +428,7 @@ type reconcilerTestServer struct {
 	privatev1.UnimplementedEventsServer
 	events        chan *privatev1.Event
 	items         []*privatev1.Tenant
+	pageSize      int
 	failList      atomic.Bool
 	listCalls     atomic.Int32
 	watchCalls    atomic.Int32
@@ -376,12 +437,18 @@ type reconcilerTestServer struct {
 	get           func(*privatev1.TenantsGetRequest) (*privatev1.TenantsGetResponse, error)
 }
 
-func (s *reconcilerTestServer) List(context.Context, *privatev1.TenantsListRequest) (*privatev1.TenantsListResponse, error) {
+func (s *reconcilerTestServer) List(_ context.Context, request *privatev1.TenantsListRequest) (*privatev1.TenantsListResponse, error) {
 	s.listCalls.Add(1)
 	if s.failList.Load() {
 		return nil, status.Error(codes.Unavailable, "server is restarting")
 	}
-	return &privatev1.TenantsListResponse{Items: s.items}, nil
+	items := s.items
+	total := int32(len(items))
+	if s.pageSize > 0 {
+		offset := min(int(request.GetOffset()), len(items))
+		items = items[offset:min(offset+s.pageSize, len(items))]
+	}
+	return privatev1.TenantsListResponse_builder{Size: int32(len(items)), Total: total, Items: items}.Build(), nil
 }
 
 func (s *reconcilerTestServer) Get(_ context.Context, request *privatev1.TenantsGetRequest) (*privatev1.TenantsGetResponse, error) {

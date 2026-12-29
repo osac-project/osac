@@ -15,22 +15,22 @@ React/PatternFly browser applications, shared UI packages and a Go API proxy.
   default exports for React components and named exports otherwise.
 - Keep one meaningful component per file and pages focused on composition.
   Use accessible labels/roles, keyboard focus and async error announcements.
-- Use `OsacForm`, not raw PatternFly `Form`. Formik callers use field components
-  under `libs/ui-components/src/components/Form/`, built on `Form/base/`
-  primitives; add a missing primitive there before building a field.
-- Trim user text at the shared field boundary before writing to Formik; keep
-  an untrimmed draft while typing. Never trim again in callers/validation/
-  submit handlers or alter API strings, IDs, option or programmatic values.
+- Use `OsacForm` for PatternFly forms. Formik callers use Yup for schema
+  validation and the shared fields in `libs/ui-components/src/components/Form/`.
+  Add missing field primitives in that directory's `base/` before building a field.
+- Trim only user-entered text through `useTrimmedInput` in the shared field.
+  Preserve API strings, IDs, option values and programmatically supplied values.
+  Use the field value as supplied in callers, validation and submit handlers.
 - Use deep ESM imports for PatternFly icons/tokens and `lodash-es/<function>`;
-  follow `eslint.config.js` restrictions. No `console.log`.
+  follow `eslint.config.js` restrictions. ESLint disallows `console` calls.
 - Preserve authorization and proxy trust boundaries; no credentials in source,
   fixtures or logs. Insecure TLS flags are development-only.
 
 ## Dev Environment
 
-- Run from `osac-ui/`, using the Node/pnpm requirements in `package.json`
-  and its pinned `packageManager` version. Install with `pnpm install`.
-- `FULFILLMENT_API_URL=<endpoint> pnpm dev` starts the Go proxy and Vite.
+- Run from `osac-ui/` with the toolchain in the [quick start](README.md#quick-start).
+  Use `pnpm install --frozen-lockfile` to match CI.
+- Set `FULFILLMENT_API_URL` to the running API endpoint, then run `pnpm dev` for the Go proxy and Vite.
   `pnpm dev:proxy` starts only the proxy when frontend tooling is separate.
 - For protected reflection, follow [README.md](README.md#quick-start)'s
   cluster/OIDC setup. There is no local Fulfillment mock server.
@@ -55,24 +55,23 @@ pnpm test
 - Run `pnpm build` for build/config or cross-package import changes. For a
   frontend-only build, use `pnpm --filter @osac/app-frontend run build`.
 - For proxy changes, also run `make -C proxy test lint`.
-- For container inputs, run `make image-build IMG=<registry>/osac-ui:<tag>`
-  from `osac-ui/`; it supplies the repository root context.
+- For container inputs, run `make image-build` from `osac-ui/` to use the
+  repository root context. Set `IMG` to override the default image tag.
 
 ## Architecture
 
 ### API access
 
-- Application routing lives in `apps/app-frontend/src/`; shared pages and
-  domain hooks live in `libs/ui-components/src/`. Reuse `api/v1/` hooks.
+- For routing, list filters, forms and permission-aware actions, follow the
+  [UI architecture guide](UI-ARCHITECTURE.md).
 - Browser Connect JSON at `/api/fulfillment/*` passes through
   `proxy/bridge/connectjson.go` to native gRPC using reflection, not proxy stubs.
-- `ApiProvider` holds the transport; obtain typed clients with `useApiFetch`.
-- Reads use `useApiQuery`/`useApiQueryClient`, not direct TanStack equivalents;
-  mutations may use `useMutation`.
-- Register routes in `ApiRoute` and use `apiQueryKey`, including pagination
-  and filters. Unwrap `.items`/`.object` in hook `select`, not components.
-- Lists use `filter`, `limit`, `offset`, `order`, not cursors. See
-  [API query architecture](docs/api-query-arch.md) for reference implementations.
+- In shared UI components, use the [resource hooks](libs/ui-components/src/api/use-resource.ts)
+  for standard reads, writes and cache invalidation. Use `useListResource` for
+  ordinary lists and show only the first page until shared pagination controls
+  are available. Use `useListAllResources` only when the view cannot use a
+  paginated response, as with the project hierarchy.
+  See the [API query guide](docs/api-query-arch.md) for pagination, mutations and custom RPCs.
 
 ### Translations
 
@@ -89,18 +88,21 @@ pnpm test
 - AI agents may advance the API baseline only on an explicit user request for
   a UI API-version bump; dedicated API-release automation may also bump it.
 - When authorized, change `libs/types/.buf-api-version`, run `pnpm gen-types`
-  and commit generated files together. Never regenerate merely to make
-  unrelated code compile.
+  and submit the pin and regenerated bindings together in a dedicated types-update
+  PR. Put UI changes that use the new types in a separate feature PR. Never
+  regenerate merely to make unrelated code compile. CI checks the generated files
+  against the pin.
 
 ## Test Boundaries
 
 - Vitest/React Testing Library use the app-frontend runner for app and shared
   component tests. Pass `createMockConnectTransport` through `ApiProvider`;
   do not mock fetch/REST endpoints. These are not deployed-service evidence.
-- For a focused unit run, use `pnpm --filter @osac/app-frontend run test`
-  from `osac-ui/`; it includes shared component tests.
-- Committed browser lifecycle tests live in `apps/e2e-tests/`; inspect its README and
-  configuration before selecting the deployed Playwright suite.
+- Pass a filename to the app runner for a focused unit run, for example
+  `pnpm --filter @osac/app-frontend run test use-resource.test.tsx`.
+- Committed browser journeys live in `apps/e2e-tests/src/`. Select a deployed
+  suite from the [E2E README](apps/e2e-tests/README.md). For isolated browser
+  helper tests, run `pnpm --filter @osac/e2e-tests run test:browser`.
 - `apps/playwright/` hosts browser projects and live manual verification. Keep
   throwaway specs in gitignored `apps/playwright/scratch/` and remove them
   after use. Do not add feature specs under its `src/` or count scratch runs

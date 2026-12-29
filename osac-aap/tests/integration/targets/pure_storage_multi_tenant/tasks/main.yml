@@ -1,0 +1,486 @@
+---
+# Integration test for Pure FlashBlade multi-tenant isolation.
+#
+# Covers:
+# - Two tenants (tenant-a, tenant-b) on the same FlashBlade
+# - Each tenant uses a different Realm (realm-a, realm-b)
+# - Realm-scoped tokens provide isolation
+# - StorageClasses use correct Realm-scoped resource names
+# - Per-tenant controller Secrets contain the tenant's own Realm-scoped token
+#
+# Requires: kind cluster with osac-system, mock FlashBlade server on
+# 127.0.0.1:18444 (started by setup_test_env.sh).
+#
+# WARNING: every credential value below is a PLACEHOLDER. Never insert real
+# credentials into this file.
+
+# ── Prepare ──
+- name: "Pure Storage Multi-Tenant - Prepare"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Reset the mock FlashBlade
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
+      ansible.builtin.uri:
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_reset"
+        validate_certs: false
+        method: GET
+
+    # Create two Realms on the same FlashBlade for two different tenants
+    - name: Seed Realm resources for tenant-a (realm-a)
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
+      ansible.builtin.uri:
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_seed"
+        validate_certs: false
+        method: POST
+        body_format: json
+        body:
+          resource: "{{ item.resource }}"
+          name: "{{ item.name }}"
+      loop:
+        - resource: realms
+          name: realm-a
+        - resource: servers
+          name: "realm-a::nfs-server"
+        - resource: nfs-export-policies
+          name: "realm-a::nfs-export"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Seed Realm resources for tenant-b (realm-b)
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
+      ansible.builtin.uri:
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_seed"
+        validate_certs: false
+        method: POST
+        body_format: json
+        body:
+          resource: "{{ item.resource }}"
+          name: "{{ item.name }}"
+      loop:
+        - resource: realms
+          name: realm-b
+        - resource: servers
+          name: "realm-b::nfs-server"
+        - resource: nfs-export-policies
+          name: "realm-b::nfs-export"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # setup always validates the pool; the re-onboarding path adopts the hub
+    # Secrets below and does not read the pool's Realm credential Secrets.
+    - name: Publish the Realm pool
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pure-realm-pool
+            namespace: osac-system
+          data:
+            PURE_REALM_POOL: |
+              [
+                {"realm_name":"realm-a","secret_name":"pure-realm-realm-a"},
+                {"realm_name":"realm-b","secret_name":"pure-realm-realm-b"}
+              ]
+
+    - name: Create hub Secret for tenant-a
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: pure-tenant-config-tenant-a
+            namespace: osac-system
+            labels:
+              osac.openshift.io/tenant: tenant-a
+              osac.openshift.io/pure-realm: realm-a
+              osac.openshift.io/storage-backend-id: be-pure
+              app.kubernetes.io/managed-by: osac-aap
+          stringData:
+            realm_name: realm-a
+            api_token: "{{ pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a') }}"
+            mgmt_endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+            nfs_endpoint: "{{ pure_test_nfs_endpoint | default('192.0.2.20') }}"
+            nfs_server: "realm-a::nfs-server"
+            nfs_policy: "realm-a::nfs-export"
+            storage_provider_type: pure
+            tenant_uid_hash: test-uid-hash-a
+
+    - name: Create hub Secret for tenant-b
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: pure-tenant-config-tenant-b
+            namespace: osac-system
+            labels:
+              osac.openshift.io/tenant: tenant-b
+              osac.openshift.io/pure-realm: realm-b
+              osac.openshift.io/storage-backend-id: be-pure
+              app.kubernetes.io/managed-by: osac-aap
+          stringData:
+            realm_name: realm-b
+            api_token: "{{ pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b') }}"
+            mgmt_endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+            nfs_endpoint: "{{ pure_test_nfs_endpoint | default('192.0.2.20') }}"
+            nfs_server: "realm-b::nfs-server"
+            nfs_policy: "realm-b::nfs-export"
+            storage_provider_type: pure
+            tenant_uid_hash: test-uid-hash-b
+
+    - name: Delete existing resources from previous run
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace | default(omit) }}"
+      loop:
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
+        - {api: v1, kind: Namespace, name: tenant-a-ns}
+        - {api: v1, kind: Namespace, name: tenant-b-ns}
+      failed_when: false
+
+# ── Test: Provision tenant-a ──
+- name: "Pure Storage Multi-Tenant - Provision tenant-a"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
+    pure_storage_config_namespace: osac-system
+    pure_storage_validate_certs: false
+    tenant_namespace: tenant-a-ns
+    storage_provider_action: ensure_storage_class
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+
+  pre_tasks:
+    - name: Isolate this case from facts set by earlier cases
+      ansible.builtin.meta: clear_facts
+
+  tasks:
+    # setup creates the per-tenant controller and its px-pure-secret; it
+    # adopts the hub Secret created above instead of checking out a Realm.
+    - name: Run setup for tenant-a (per-tenant controller)
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+        tenant_name: tenant-a
+        tenant_uid: test-uid-tenant-a
+
+    - name: Run ensure_storage_class for tenant-a
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        tenant_name: tenant-a
+        tenant_uid: test-uid-tenant-a
+
+    - name: Read tenant-a StorageClass
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: pure-nfs-tenant-a-default
+      register: _sc_a
+
+    - name: Assert tenant-a StorageClass uses realm-a resources
+      vars:
+        _params: "{{ _sc_a.resources[0].parameters }}"
+        _labels: "{{ _sc_a.resources[0].metadata.labels }}"
+      ansible.builtin.assert:
+        that:
+          - _sc_a.resources[0].provisioner == 'pxd.portworx.com'
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'realm-a::nfs-server'
+          - _params.pure_nfs_policy == 'realm-a::nfs-export'
+          - _params['csi.storage.k8s.io/provisioner-secret-name'] == 'pure-csi-secret-be-pure'
+          - _labels['osac.openshift.io/tier'] == 'default'
+          - _labels['osac.openshift.io/tenant'] == 'tenant-a'
+        fail_msg: "Tenant-a StorageClass does not carry realm-a resources"
+        success_msg: "Tenant-a StorageClass uses realm-a resources"
+
+    # Realm credentials live only on the hub, in the Secret the tenant's own
+    # Portworx controller loads at startup. sha256('tenant-a')[:16].
+    - name: Read tenant-a controller Secret on the hub
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: px-pure-secret-80a707af7dc77ee1
+        namespace: osac-csi-backends
+      register: _csi_a
+
+    - name: Parse tenant-a pure.json
+      ansible.builtin.set_fact:
+        _pure_json_a: "{{ _csi_a.resources[0].data['pure.json'] | b64decode | from_json }}"
+
+    - name: Assert tenant-a controller Secret has realm-a token
+      ansible.builtin.assert:
+        that:
+          - _csi_a.resources | length == 1
+          - _pure_json_a.FlashBlades[0].MgmtEndPoint is defined
+          - _pure_json_a.FlashBlades[0].Realm == "realm-a"
+          - (_pure_json_a.FlashBlades[0].APIToken | default(''))
+            == (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+          - (_pure_json_a.FlashBlades[0].APIToken | default(''))
+            != (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+        fail_msg: >-
+          Tenant-a controller Secret must carry realm-a's token and not
+          realm-b's; got realm
+          {{ _pure_json_a.FlashBlades[0].Realm | default('unset') }}.
+        success_msg: "Tenant-a controller holds realm-a credentials"
+
+# ── Test: Provision tenant-b ──
+- name: "Pure Storage Multi-Tenant - Provision tenant-b"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
+    pure_storage_config_namespace: osac-system
+    pure_storage_validate_certs: false
+    tenant_namespace: tenant-b-ns
+    storage_provider_action: ensure_storage_class
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+
+  pre_tasks:
+    - name: Isolate this case from facts set by earlier cases
+      ansible.builtin.meta: clear_facts
+
+  tasks:
+    # setup creates the per-tenant controller and its px-pure-secret; it
+    # adopts the hub Secret created above instead of checking out a Realm.
+    - name: Run setup for tenant-b (per-tenant controller)
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+        tenant_name: tenant-b
+        tenant_uid: test-uid-tenant-b
+
+    - name: Run ensure_storage_class for tenant-b
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        tenant_name: tenant-b
+        tenant_uid: test-uid-tenant-b
+
+    - name: Read tenant-b StorageClass
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: pure-nfs-tenant-b-default
+      register: _sc_b
+
+    - name: Assert tenant-b StorageClass uses realm-b resources
+      vars:
+        _params: "{{ _sc_b.resources[0].parameters }}"
+        _labels: "{{ _sc_b.resources[0].metadata.labels }}"
+      ansible.builtin.assert:
+        that:
+          - _sc_b.resources[0].provisioner == 'pxd.portworx.com'
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'realm-b::nfs-server'
+          - _params.pure_nfs_policy == 'realm-b::nfs-export'
+          - _params['csi.storage.k8s.io/provisioner-secret-name'] == 'pure-csi-secret-be-pure'
+          - _labels['osac.openshift.io/tier'] == 'default'
+          - _labels['osac.openshift.io/tenant'] == 'tenant-b'
+        fail_msg: "Tenant-b StorageClass does not carry realm-b resources"
+        success_msg: "Tenant-b StorageClass uses realm-b resources"
+
+    # sha256('tenant-b')[:16].
+    - name: Read tenant-b controller Secret on the hub
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: px-pure-secret-df6b6a5f230ea55a
+        namespace: osac-csi-backends
+      register: _csi_b
+
+    - name: Parse tenant-b pure.json
+      ansible.builtin.set_fact:
+        _pure_json_b: "{{ _csi_b.resources[0].data['pure.json'] | b64decode | from_json }}"
+
+    - name: Assert tenant-b controller Secret has realm-b token
+      ansible.builtin.assert:
+        that:
+          - _csi_b.resources | length == 1
+          - _pure_json_b.FlashBlades[0].MgmtEndPoint is defined
+          - _pure_json_b.FlashBlades[0].Realm == "realm-b"
+          - (_pure_json_b.FlashBlades[0].APIToken | default(''))
+            == (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+          - (_pure_json_b.FlashBlades[0].APIToken | default(''))
+            != (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+        fail_msg: >-
+          Tenant-b controller Secret must carry realm-b's token and not
+          realm-a's; got realm
+          {{ _pure_json_b.FlashBlades[0].Realm | default('unset') }}.
+        success_msg: "Tenant-b controller holds realm-b credentials"
+
+# ── Test: Verify isolation ──
+- name: "Pure Storage Multi-Tenant - Verify isolation"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Read all StorageClasses with Pure provider
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        label_selectors:
+          - "osac.openshift.io/storage-provider=pure"
+      register: _all_scs
+
+    - name: Assert both tenants have separate StorageClasses
+      ansible.builtin.assert:
+        that:
+          - _all_scs.resources | length == 2
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | length == 1
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | length == 1
+        fail_msg: "StorageClass isolation check failed"
+        success_msg: "Both tenants have separate StorageClasses"
+
+    - name: Extract tenant-a and tenant-b StorageClasses
+      ansible.builtin.set_fact:
+        _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | first }}"
+        _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | first }}"
+
+    - name: Verify each tenant's StorageClass keeps its own routing identity
+      vars:
+        _labels_a: "{{ _sc_a.metadata.labels }}"
+        _labels_b: "{{ _sc_b.metadata.labels }}"
+      ansible.builtin.assert:
+        that:
+          - _sc_a.provisioner == 'pxd.portworx.com'
+          - _sc_b.provisioner == 'pxd.portworx.com'
+          - _sc_a.parameters.pure_nfs_server == 'realm-a::nfs-server'
+          - _sc_b.parameters.pure_nfs_server == 'realm-b::nfs-server'
+          - _sc_a.parameters.pure_nfs_policy == 'realm-a::nfs-export'
+          - _sc_b.parameters.pure_nfs_policy == 'realm-b::nfs-export'
+          - _labels_a['osac.openshift.io/tenant'] == 'tenant-a'
+          - _labels_b['osac.openshift.io/tenant'] == 'tenant-b'
+        fail_msg: "StorageClass realm resources are not tenant-scoped"
+        success_msg: "StorageClasses keep their own Realm-scoped resources"
+
+    - name: Read both controller Secrets for the isolation check
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ item.name }}"
+        namespace: osac-csi-backends
+      register: _isolation_secrets
+      loop:
+        - {name: px-pure-secret-80a707af7dc77ee1, tenant: tenant-a}
+        - {name: px-pure-secret-df6b6a5f230ea55a, tenant: tenant-b}
+      loop_control:
+        label: "{{ item.tenant }}"
+
+    - name: Assert each tenant's controller Secret carries its own Realm and token
+      vars:
+        _json_a: "{{ _isolation_secrets.results[0].resources[0].data['pure.json'] | b64decode | from_json }}"
+        _json_b: "{{ _isolation_secrets.results[1].resources[0].data['pure.json'] | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - _json_a.FlashBlades[0].Realm == 'realm-a'
+          - _json_b.FlashBlades[0].Realm == 'realm-b'
+          - _json_a.FlashBlades[0].APIToken != _json_b.FlashBlades[0].APIToken
+          - _json_a.FlashBlades[0].APIToken == (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+          - _json_b.FlashBlades[0].APIToken == (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+        fail_msg: "Controller Secrets do not carry tenant-scoped Realm credentials"
+        success_msg: "Each tenant's controller Secret carries its own Realm and token"
+
+    # Isolation is a separate controller per tenant, each with its own Secret,
+    # because Portworx loads credentials once at startup and ignores
+    # per-request CSI secrets.
+    - name: Verify the two tenants hold separate controller Secrets
+      ansible.builtin.assert:
+        that:
+          - _isolation_secrets.results[0].resources[0].metadata.name
+            != _isolation_secrets.results[1].resources[0].metadata.name
+        fail_msg: "Both tenants resolved to the same controller Secret"
+        success_msg: "Each tenant has its own controller Secret"
+
+# ── Cleanup ──
+- name: "Pure Storage Multi-Tenant - Cleanup"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    # These targets keep a hand-built osac-csi-backends fixture namespace and
+    # ClusterRole (setup_test_env.sh), so they exercise the controller path
+    # without installing the chart.
+    pure_storage_controller_enabled: true
+    pure_storage_config_namespace: osac-system
+    tenant_namespace: osac-system
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+
+  tasks:
+    # Removes the per-tenant controller resources, the hub Secret and the Realm
+    # claim. A partial earlier run must not block cleanup of the other tenant.
+    - name: Tear down tenant-a
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+        tenant_name: tenant-a
+        tenant_uid: test-uid-tenant-a
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Tear down tenant-b
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+        tenant_name: tenant-b
+        tenant_uid: test-uid-tenant-b
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Delete test resources
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace | default(omit) }}"
+      loop:
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
+        - {api: v1, kind: Namespace, name: tenant-a-ns}
+        - {api: v1, kind: Namespace, name: tenant-b-ns}
+        - {api: v1, kind: ConfigMap, name: pure-realm-pool, namespace: osac-system}
+      failed_when: false

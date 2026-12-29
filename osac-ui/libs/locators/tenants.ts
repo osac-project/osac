@@ -32,6 +32,7 @@ export const TenantsCreatePage = {
 } as const satisfies Record<string, TenantsLocator>;
 
 export const TenantsCredentialsPage = {
+  credentialsLink: ['link', { name: 'Credentials', exact: true }],
   revealValues: ['button', { name: 'Reveal values', exact: true }],
   hideValues: ['button', { name: 'Hide values', exact: true }],
   username: ['textbox', { name: 'Username', exact: true }],

@@ -11,7 +11,6 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -26,9 +25,9 @@ var _ = Describe("Conditional Kubernetes mutations", func() {
 			update func(context.Context, client.Client, client.Object, string) error,
 			initial, want []string,
 		) {
-			object := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			object := &corev1.Secret{
 				Namespace: "hub", Name: "output", UID: "output", Finalizers: initial,
-			}}
+			}
 			patches := 0
 			c := fake.NewClientBuilder().WithObjects(object).WithInterceptorFuncs(interceptor.Funcs{
 				Patch: func(
@@ -58,7 +57,7 @@ var _ = Describe("Conditional Kubernetes mutations", func() {
 	)
 
 	DescribeTable("preserves concurrent finalizer changes", func(ctx SpecContext, operation string) {
-		object := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "output", UID: "output"}}
+		object := &corev1.Secret{Namespace: "hub", Name: "output", UID: "output"}
 		if operation == "remove" {
 			object.Finalizers = []string{"simulator.example/cleanup"}
 		}
@@ -120,7 +119,7 @@ var _ = Describe("Conditional Kubernetes mutations", func() {
 	)
 
 	It("deletes only the observed UID when an object is replaced at the last moment", func(ctx SpecContext) {
-		object := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "output", UID: "original"}}
+		object := &corev1.Secret{Namespace: "hub", Name: "output", UID: "original"}
 		// The fake API needs an explicit check of the UID delete precondition.
 		c := fake.NewClientBuilder().WithObjects(object).WithInterceptorFuncs(interceptor.Funcs{
 			Delete: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
@@ -133,9 +132,9 @@ var _ = Describe("Conditional Kubernetes mutations", func() {
 					return err
 				}
 
-				replacement := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				replacement := &corev1.Secret{
 					Namespace: o.GetNamespace(), Name: o.GetName(), UID: "replacement",
-				}}
+				}
 				if err := c.Create(ctx, replacement); err != nil {
 					return err
 				}
@@ -168,7 +167,7 @@ var _ = Describe("Conditional Kubernetes mutations", func() {
 
 	It("requires an observed identity and accepts an already-absent incarnation", func(ctx SpecContext) {
 		c := fake.NewClientBuilder().Build()
-		object := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "absent"}}
+		object := &corev1.Secret{Namespace: "hub", Name: "absent"}
 
 		By("rejecting name-only deletion")
 		Expect(Delete(ctx, c, object)).NotTo(Succeed())

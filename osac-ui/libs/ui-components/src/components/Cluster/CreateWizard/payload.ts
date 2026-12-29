@@ -1,6 +1,6 @@
 import { type MessageInitShape } from '@bufbuild/protobuf';
 
-import { ClusterSchema } from '@osac/types';
+import { ClusterNodeSetSchema, ClusterSchema } from '@osac/types';
 
 import type { ClusterWizardValues } from './fields';
 
@@ -29,12 +29,29 @@ export const buildClusterCreatePayload = (
   }
 
   if (!values.spec.nodeSetRows.locked && !!values.spec.nodeSetRows.value.length) {
-    spec.nodeSets = Object.fromEntries(
-      values.spec.nodeSetRows.value.map((row) => [
-        row.name,
-        { baremetalInstanceType: { id: row.hostType.id }, size: row.size },
-      ]),
-    );
+    const nodeSets: Record<string, MessageInitShape<typeof ClusterNodeSetSchema>> = {};
+    for (const row of values.spec.nodeSetRows.value) {
+      const nodeSet: MessageInitShape<typeof ClusterNodeSetSchema> = {
+        size: row.size,
+        worker: {
+          case: 'bareMetal',
+          value: { instanceType: { id: row.hostType.id } },
+        },
+      };
+      nodeSets[row.name] = nodeSet;
+    }
+    spec.nodeSets = nodeSets;
+  }
+
+  if (!values.spec.addOnOperators.locked && values.spec.addOnOperators.value.length > 0) {
+    spec.addOnOperators = {
+      items: values.spec.addOnOperators.value.map(({ id, name, project, tenant }) => ({
+        id,
+        name,
+        project,
+        tenant,
+      })),
+    };
   }
 
   const podCidr = values.spec.network.podCidr.locked

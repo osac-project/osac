@@ -56,8 +56,7 @@ func (s *Server) handleSubresource(w http.ResponseWriter, r *http.Request, subre
 
 	upstreamWS, err := s.dialSubresource(dialCtx, vmClusterConfig, vmNamespace, vmName, subresource)
 	if err != nil {
-		var ue *upstreamError
-		if errors.As(err, &ue) {
+		if ue, ok := errors.AsType[*upstreamError](err); ok {
 			s.logger.ErrorContext(ctx, "Upstream error",
 				slog.String("subresource", subresource),
 				slog.String("vm", vmName),

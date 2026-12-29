@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,7 +30,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Tenant compute readiness feedback", func() {
+var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func() {
 	It("reports ready after Tenant status feedback", func(ctx context.Context) {
 		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
 		projects := privatev1.NewProjectsClient(tool.InternalView().AdminConn())
@@ -81,7 +82,7 @@ var _ = Describe("Tenant compute readiness feedback", func() {
 		expectComputeCondition(privatev1.ConditionStatus_CONDITION_STATUS_TRUE, "InfrastructureReady", 25*time.Second)
 
 		By("Creating an ambiguous observation to establish a non-ready baseline")
-		duplicate := &osacv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
+		duplicate := &osacv1alpha1.Tenant{
 			Name:      name + "-duplicate",
 			Namespace: hubNamespace,
 			Labels: map[string]string{
@@ -91,8 +92,7 @@ var _ = Describe("Tenant compute readiness feedback", func() {
 			Annotations: map[string]string{
 				"osac.openshift.io/tenant":          name,
 				"osac.openshift.io/owner-reference": id,
-			},
-		}}
+			}}
 		Expect(tool.KubeClient().Create(ctx, duplicate)).To(Succeed())
 		DeferCleanup(func(cleanupCtx context.Context) {
 			_ = tool.KubeClient().Delete(cleanupCtx, duplicate)

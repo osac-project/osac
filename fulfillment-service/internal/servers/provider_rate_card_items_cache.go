@@ -20,12 +20,12 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 )
 
-// rateCardCacheDefaultTTL is how long one successful provider read of a service's rate card is reused before the next
-// List re-reads it, when the builder sets no TTL for the rate-card cache.
+// rateCardCacheDefaultTTL is how long one successful provider read of a service's rate card(s) is reused before the
+// next List re-reads it, when the builder sets no TTL for the rate-card cache.
 const rateCardCacheDefaultTTL = 5 * time.Minute
 
-// rateCardCacheMaxEntries bounds the cache. Keys come from request parameters (service, currency), so without a
-// bound a client cycling through arbitrary names could grow it without limit.
+// rateCardCacheMaxEntries bounds the cache. Keys include requested service names, provider service identities and
+// currencies, so without a bound a client cycling through arbitrary names could grow it without limit.
 const rateCardCacheMaxEntries = 1024
 
 // rateCardCacheFillBudget caps how long one detached provider read may run. newTTLCache clamps it to at most half the
@@ -33,10 +33,12 @@ const rateCardCacheMaxEntries = 1024
 // born expired.
 const rateCardCacheFillBudget = 120 * time.Second
 
-// rateCardKey identifies one provider read: the OSAC service name and the currency its rate card is read in.
+// rateCardKey identifies one provider read by service name, optional native identity, and currency. serviceID
+// distinguishes provider services with duplicate display names in an unfiltered inventory List.
 type rateCardKey struct {
-	service  string
-	currency string
+	service   string
+	serviceID string
+	currency  string
 }
 
 // rateCardEntry is one cached, successful read. The slice and map are shared with every caller served from the
@@ -57,5 +59,5 @@ func newRateCardCache(ttl time.Duration) *ttlCache[rateCardKey, rateCardEntry] {
 // flightKey encodes key as an injective singleflight string: %q escapes any character that could otherwise let two
 // different keys collide on the same string.
 func flightKey(key rateCardKey) string {
-	return fmt.Sprintf("%q\x00%q", key.service, key.currency)
+	return fmt.Sprintf("%q\x00%q\x00%q", key.service, key.serviceID, key.currency)
 }

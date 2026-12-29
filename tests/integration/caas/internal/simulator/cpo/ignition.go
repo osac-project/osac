@@ -69,7 +69,7 @@ func (r *HostedControlPlaneReconciler) ensureIgnitionServices(
 	}
 
 	for _, name := range []string{"ignition-server", "ignition-server-proxy"} {
-		service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: name}}
+		service := &corev1.Service{Namespace: cp.Namespace, Name: name}
 
 		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, service, func() error {
 			return r.configureIgnitionService(service, cp, strategy)
@@ -215,10 +215,10 @@ func (r *HostedControlPlaneReconciler) ensureIgnitionCA(
 	ctx context.Context,
 	cp *hypershiftv1.HostedControlPlane,
 ) error {
-	desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+	desired := &corev1.Secret{
 		Namespace: cp.Namespace,
 		Name:      ignitionCASecretName,
-	}}
+	}
 	if err := controllerutil.SetControllerReference(cp, desired, r.Client.Scheme()); err != nil {
 		return err
 	}

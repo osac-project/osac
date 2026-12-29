@@ -17,7 +17,7 @@
               metadata:
                 name: cluster-cwn-test-work
                 labels:
-                  osac.openshift.io/clusterorder: "cwn-test-order"
+                  osac.openshift.io/cluster-order: "cwn-test-order"
 
         - name: Run cluster_working_namespace role
           ansible.builtin.include_role:

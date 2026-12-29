@@ -26,6 +26,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
@@ -42,7 +43,10 @@ type ResourceServerDeps struct {
 	PrivateAttributionLogic auth.AttributionLogic
 	PublicAttributionLogic  auth.AttributionLogic
 	TenancyLogic            auth.TenancyLogic
+	ControllerOAuthIssuer   string
 	MetricsRegisterer       prometheus.Registerer
+	BillingProvider         *billing.Provider
+	CatalogOptions          pricing.CatalogOptions
 	HubScheme               *runtime.Scheme
 	SecretStore             vault.SecretStore
 	TierResolver            servers.TierResolverFunc
@@ -51,6 +55,9 @@ type ResourceServerDeps struct {
 	// before the gRPC server's interceptor chain is built, which happens before RegisterResourceServers is
 	// called. It's threaded through here so registration still happens in one place.
 	PrivateUsersServer privatev1.UsersServer
+
+	// PrivateRoleBindingsServer is built early when used by the JIT user provisioner.
+	PrivateRoleBindingsServer privatev1.RoleBindingsServer
 
 	PermissionCatalog *catalog.Catalog
 
@@ -66,6 +73,12 @@ type ResourceServerDeps struct {
 	// startup publishes them before it builds any server. Set them; a zero
 	// value means networking and BMaaS are off, not that defaults apply.
 	NetworkingSettings servers.NetworkingSettings
+
+	// SubscriptionNamespace is the namespace of the objects that the AI Grid
+	// catalog projects for subscriptions, from the
+	// --ai-grid-subscription-namespace flag. Empty means
+	// modelcatalog.DefaultSubscriptionNamespace.
+	SubscriptionNamespace string
 }
 
 // ResourceServers exposes the constructed servers and shared infrastructure that code outside the
@@ -75,6 +88,20 @@ type ResourceServers struct {
 	PrivateComputeInstancesServer privatev1.ComputeInstancesServer
 	PrivateSecretsServer          privatev1.SecretsServer
 	HubClientProvider             servers.HubClientProvider
+}
+
+func newPrivateRoleBindingsServer(deps ResourceServerDeps, permissionCatalog *catalog.Catalog) (*servers.PrivateRoleBindingsServer, error) {
+	server, err := servers.NewPrivateRoleBindingsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetPermissionCatalog(permissionCatalog).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private role bindings server: %w", err)
+	}
+	return server, nil
 }
 
 // registerBillingResourceServers registers the private billing APIs separately from the ordinary resource servers
@@ -109,6 +136,33 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 // same code path.
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
+	auditRecordsServer, err := servers.NewAuditRecordsServer().
+		SetLogger(deps.Logger).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create audit records server: %w", err)
+	}
+	publicv1.RegisterAuditRecordsServer(registrar, auditRecordsServer)
+
+	var privateModelsServer *servers.PrivateModelsServer
+	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
+	var privateSubscriptionsServer *servers.PrivateSubscriptionsServer
+
+	// The catalog pricing component serves only the catalog servers, so it is built only when one of them is enabled.
+	var catalogPricing *servers.CatalogPricing
+	if deps.Services.CaaS || deps.Services.VMaaS {
+		var err error
+		catalogPricing, err = servers.NewCatalogPricing().
+			SetLogger(deps.Logger).
+			SetProvider(deps.BillingProvider).
+			SetCatalogOptions(deps.CatalogOptions).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create catalog pricing: %w", err)
+		}
+	}
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -139,6 +193,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		deps.Logger.InfoContext(ctx, "Creating cluster catalog items server")
 		clusterCatalogItemsServer, err := servers.NewClusterCatalogItemsServer().
 			SetLogger(deps.Logger).
+			SetCatalogPricing(catalogPricing).
 			SetAttributionLogic(deps.PublicAttributionLogic).
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
@@ -153,6 +208,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		deps.Logger.InfoContext(ctx, "Creating compute instance catalog items server")
 		computeInstanceCatalogItemsServer, err := servers.NewComputeInstanceCatalogItemsServer().
 			SetLogger(deps.Logger).
+			SetCatalogPricing(catalogPricing).
 			SetAttributionLogic(deps.PublicAttributionLogic).
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
@@ -409,16 +465,34 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 
 	// Create the private hubs server:
 	deps.Logger.InfoContext(ctx, "Creating private hubs server")
-	privateHubsServer, err := servers.NewPrivateHubsServer().
+	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
+	hubsBuilder := servers.NewPrivateHubsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSecretStore(deps.SecretStore)
+	if deps.Services.CaaS {
+		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
+	}
+	privateHubsServer, err := hubsBuilder.Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create hubs server: %w", err)
+	}
+	privatev1.RegisterHubsServer(registrar, privateHubsServer)
+
+	// WorkloadClusters are private-cloud registrations in the shared tenant.
+	deps.Logger.InfoContext(ctx, "Creating private WorkloadClusters server")
+	privateWorkloadClustersServer, err := servers.NewPrivateWorkloadClustersServer().
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		Build()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create hubs server: %w", err)
+		return nil, fmt.Errorf("failed to create WorkloadClusters server: %w", err)
 	}
-	privatev1.RegisterHubsServer(registrar, privateHubsServer)
+	privatev1.RegisterWorkloadClustersServer(registrar, privateWorkloadClustersServer)
 
 	// Create the shared hub client infrastructure for on-demand retrieval of hub K8s clients:
 	deps.Logger.InfoContext(ctx, "Creating hub client infrastructure")
@@ -431,13 +505,38 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 
 	hubLookup := servers.NewHubLookupWithDAO(privateHubsServer, secretsDAO)
-	hubClientFactory := servers.NewDefaultHubClientFactory(deps.HubScheme)
 	hubClientProvider, err := servers.NewHubClientProvider().
 		SetHubLookup(hubLookup).
 		SetHubClientFactory(hubClientFactory).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create hub client provider: %w", err)
+	}
+
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating private models server")
+		privateModelsServer, err = servers.NewPrivateModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private models server: %w", err)
+		}
+		privatev1.RegisterModelsServer(registrar, privateModelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating private placement clusters server")
+		privatePlacementClustersServer, err = servers.NewPrivatePlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private placement clusters server: %w", err)
+		}
+		privatev1.RegisterPlacementClustersServer(registrar, privatePlacementClustersServer)
 	}
 
 	hubSecretFetcher, err := servers.NewHubSecretFetcher().
@@ -731,6 +830,32 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterStorageTiersServer(registrar, storageTiersServer)
 
+	// Create the private documents server:
+	deps.Logger.InfoContext(ctx, "Creating private documents server")
+	privateDocumentsServer, err := servers.NewPrivateDocumentsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private documents server: %w", err)
+	}
+	privatev1.RegisterDocumentsServer(registrar, privateDocumentsServer)
+
+	// Create the documents server:
+	deps.Logger.InfoContext(ctx, "Creating documents server")
+	documentsServer, err := servers.NewDocumentsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create documents server: %w", err)
+	}
+	publicv1.RegisterDocumentsServer(registrar, documentsServer)
+
 	permissionCatalog := deps.PermissionCatalog
 	if permissionCatalog == nil {
 		permissionCatalog, err = catalog.Build(protoregistry.GlobalFiles)
@@ -792,17 +917,12 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterRoleBindingsServer(registrar, roleBindingsServer)
 
-	// Create the private role bindings server:
-	deps.Logger.InfoContext(ctx, "Creating private role bindings server")
-	privateRoleBindingsServer, err := servers.NewPrivateRoleBindingsServer().
-		SetLogger(deps.Logger).
-		SetAttributionLogic(deps.PrivateAttributionLogic).
-		SetTenancyLogic(deps.TenancyLogic).
-		SetMetricsRegisterer(deps.MetricsRegisterer).
-		SetPermissionCatalog(permissionCatalog).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create private role bindings server: %w", err)
+	privateRoleBindingsServer := deps.PrivateRoleBindingsServer
+	if privateRoleBindingsServer == nil {
+		privateRoleBindingsServer, err = newPrivateRoleBindingsServer(deps, permissionCatalog)
+		if err != nil {
+			return nil, err
+		}
 	}
 	privatev1.RegisterRoleBindingsServer(registrar, privateRoleBindingsServer)
 
@@ -851,6 +971,56 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private notifications server: %w", err)
 	}
 	privatev1.RegisterNotificationsServer(registrar, privateNotificationsServer)
+
+	deps.Logger.InfoContext(ctx, "Creating notification subscriptions server")
+	notificationSubscriptionsServer, err := servers.NewNotificationSubscriptionsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSecretsServer(privateSecretsServer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create notification subscriptions server: %w", err)
+	}
+	publicv1.RegisterNotificationSubscriptionsServer(registrar, notificationSubscriptionsServer)
+
+	deps.Logger.InfoContext(ctx, "Creating private notification subscriptions server")
+	privateNotificationSubscriptionsServer, err := servers.NewPrivateNotificationSubscriptionsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSecretsServer(privateSecretsServer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private notification subscriptions server: %w", err)
+	}
+	privatev1.RegisterNotificationSubscriptionsServer(registrar, privateNotificationSubscriptionsServer)
+
+	deps.Logger.InfoContext(ctx, "Creating notification subscription deliveries server")
+	notificationSubscriptionDeliveriesServer, err := servers.NewNotificationSubscriptionDeliveriesServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create notification subscription deliveries server: %w", err)
+	}
+	publicv1.RegisterNotificationSubscriptionDeliveriesServer(registrar, notificationSubscriptionDeliveriesServer)
+
+	deps.Logger.InfoContext(ctx, "Creating private notification subscription deliveries server")
+	privateNotificationSubscriptionDeliveriesServer, err := servers.NewPrivateNotificationSubscriptionDeliveriesServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private notification subscription deliveries server: %w", err)
+	}
+	privatev1.RegisterNotificationSubscriptionDeliveriesServer(registrar, privateNotificationSubscriptionDeliveriesServer)
 
 	// Create the project memberships server:
 	deps.Logger.InfoContext(ctx, "Creating project memberships server")
@@ -989,6 +1159,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	privatev1.RegisterNATGatewaysServer(registrar, privateNATGatewaysServer)
 
+	// Quota APIs stay registered when enforcement is off: the provider seeds limits and the
+	// tenant/project controllers delete quota rows.
 	// Create the public quota limits server:
 	deps.Logger.InfoContext(ctx, "Creating quota limits server")
 	quotaLimitsServer, err := servers.NewQuotaLimitsServer().
@@ -1142,6 +1314,63 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private tenants server: %w", err)
 	}
 	privatev1.RegisterTenantsServer(registrar, privateTenantsServer)
+	if deps.Services.MaaS {
+		deps.Logger.InfoContext(ctx, "Creating private subscriptions server")
+		privateSubscriptionsServer, err = servers.NewPrivateSubscriptionsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
+			SetModelsServer(privateModelsServer).
+			SetTenantsServer(privateTenantsServer).
+			SetNamespace(deps.SubscriptionNamespace).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
+		}
+		privatev1.RegisterSubscriptionsServer(registrar, privateSubscriptionsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public subscriptions server")
+		subscriptionsServer, err := servers.NewSubscriptionsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			// No delegate: the builder creates a private server with the public
+			// attribution logic, so public creates record the calling user.
+			SetTenantsServer(privateTenantsServer).
+			SetModelsServer(privateModelsServer).
+			SetNamespace(deps.SubscriptionNamespace).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create subscriptions server: %w", err)
+		}
+		publicv1.RegisterSubscriptionsServer(registrar, subscriptionsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public models server")
+		modelsServer, err := servers.NewModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public models server: %w", err)
+		}
+		publicv1.RegisterModelsServer(registrar, modelsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public placement clusters server")
+		placementClustersServer, err := servers.NewPlacementClustersServer().
+			SetLogger(deps.Logger).
+			SetDelegate(privatePlacementClustersServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public placement clusters server: %w", err)
+		}
+		publicv1.RegisterPlacementClustersServer(registrar, placementClustersServer)
+	}
 
 	// Create the public identity providers server:
 	deps.Logger.InfoContext(ctx, "Creating public identity providers server")
@@ -1189,6 +1418,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
+		SetControllerOAuthIssuer(deps.ControllerOAuthIssuer).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		Build()
 	if err != nil {

@@ -50,6 +50,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/externalippool"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/identityprovider"
+	modelscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/natgateway"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/onboarding"
@@ -60,14 +61,17 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/serviceaccount"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/subnet"
+	subscriptionscontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/subscriptions"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/user"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/virtualnetwork"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/volume"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/workloadcluster"
 	internalhealth "github.com/osac-project/osac/fulfillment-service/internal/health"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	modelcatalog "github.com/osac-project/osac/fulfillment-service/internal/models"
 	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	"github.com/osac-project/osac/fulfillment-service/internal/networking"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
@@ -75,6 +79,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	"github.com/osac-project/osac/fulfillment-service/internal/version"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	_ "github.com/osac-project/osac/proto/gen/cleanapi"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -189,6 +194,7 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs. The controllers accept it for symmetry with the "+
 			"gRPC server, which checks it.",
 	)
+	modelcatalog.AddSubscriptionNamespaceFlag(flags, &runner.args.subscriptionNamespace)
 	vault.AddBaseFlags(flags)
 	vault.AddLifecycleFlags(flags)
 	network.AddGrpcClientFlags(flags, network.GrpcClientName, network.DefaultGrpcAddress)
@@ -221,6 +227,7 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
+		subscriptionNamespace         string
 	}
 	client *grpc.ClientConn
 }
@@ -232,7 +239,6 @@ const fabricDomainEventFilter = "has(event.fabric_domain) || (has(event.virtual_
 // run runs the `start controllers` command.
 func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:gocyclo
 	var err error
-
 	// Get the context:
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
@@ -266,6 +272,9 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	if r.args.authClientSecret == "" && r.args.authClientSecretFile == "" {
 		return fmt.Errorf("flag '--auth-client-secret' or '--auth-client-secret-file' is required")
+	}
+	if err := modelcatalog.ValidateSubscriptionNamespace(r.args.subscriptionNamespace); err != nil {
+		return err
 	}
 
 	// Prepare the metrics registerer:
@@ -519,7 +528,11 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetName("compute-instance").
 		SetClient(r.client).
 		SetFunction(computeInstanceReconcilerFunction).
-		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || (has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED)").
+		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || " +
+			"(has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED) || " +
+			"(has(event.volume) && has(event.volume.spec.compute_instance) && " +
+			"(event.type == EVENT_TYPE_OBJECT_CREATED || event.type == EVENT_TYPE_OBJECT_DELETED))").
+		SetRelatedObject(computeinstance.OwnerFromVolumeEvent).
 		SetHealthReporter(healthAggregator).
 		Build()
 	if err != nil {
@@ -945,6 +958,34 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 	}()
 
+	// Create the WorkloadCluster projection reconciler.
+	r.logger.InfoContext(ctx, "Creating WorkloadCluster reconciler")
+	workloadClusterFunction, err := workloadcluster.NewFunction().
+		SetLogger(r.logger).
+		SetConnection(r.client).
+		SetHubCache(hubCache.FreshFor(osacv1alpha1.GroupVersion.WithKind("WorkloadCluster"))).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler function: %w", err)
+	}
+	workloadClusterReconciler, err := controllers.NewReconciler[*privatev1.WorkloadCluster]().
+		SetSync(r.args.sync).
+		SetLogger(r.logger).
+		SetName("workload-cluster").
+		SetClient(r.client).
+		SetFunction(workloadClusterFunction).
+		SetEventFilter("has(event.workload_cluster)").
+		SetHealthReporter(healthAggregator).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler: %w", err)
+	}
+	go func() {
+		if err := workloadClusterReconciler.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.logger.ErrorContext(ctx, "WorkloadCluster reconciler failed", slog.Any("error", err))
+		}
+	}()
+
 	// Create the volume reconciler:
 	r.logger.InfoContext(ctx, "Creating volume reconciler")
 	volumeReconcilerFunction, err := volume.NewFunction().
@@ -1098,19 +1139,23 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Create the tenant reconciler:
 	r.logger.InfoContext(ctx, "Creating tenant reconciler")
+	tenantOnboardingProjector := tenant.NewTenantOnboardingStatusProjector()
 	tenantReconcilerFunction, err := tenant.NewFunction().
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
 		SetConnection(r.client).
+		SetSystemProjectCreator(privatev1.NewProjectsClient(r.client)).
 		SetIdpManager(idpManager).
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
 		SetProvisioningEnabled(r.args.networkingProvisioningEnabled).
+		SetOnboardingStatusProjector(tenantOnboardingProjector).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create tenant reconciler function: %w", err)
 	}
-	tenantEventFilter := "has(event.tenant) || has(event.network_class) || has(event.hub)"
+	var tenantEventFilter strings.Builder
+	tenantEventFilter.WriteString("has(event.tenant) || has(event.network_class) || has(event.hub)")
 	for _, resource := range []string{"virtual_network", "subnet", "security_group", "nat_gateway", "external_ip"} {
 		// Subscribe only to non-CREATE events for default-labeled resources. The tenant
 		// reconciler needs these events to detect when default networking resources
@@ -1118,7 +1163,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		// CREATE events — those are generated by ensureDefaultNetworking itself, and
 		// subscribing to them causes backpressure that drops events for the VN/Subnet/SG
 		// reconcilers while the tenant reconciler's main loop is busy.
-		tenantEventFilter += fmt.Sprintf(
+		_, _ = fmt.Fprintf(&tenantEventFilter,
 			" || (has(event.%s) && event.%s.metadata.labels['osac.openshift.io/default'] == 'true'"+
 				" && event.type != EVENT_TYPE_OBJECT_CREATED)",
 			resource, resource,
@@ -1130,7 +1175,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetName("tenant").
 		SetClient(r.client).
 		SetFunction(tenantReconcilerFunction.Run).
-		SetEventFilter(tenantEventFilter).
+		SetEventFilter(tenantEventFilter.String()).
 		SetHealthReporter(healthAggregator).
 		Build()
 	if err != nil {
@@ -1345,6 +1390,122 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}
 	}()
 
+	// Models are persisted by the public/private API and projected to the AI
+	// Grid GitOps catalog by the fulfillment controller.
+	if modelcatalog.ModelsGitProjectionEnabled() {
+		r.logger.InfoContext(ctx, "Creating Models GitOps reconciler")
+		gitWriter, err := modelcatalog.NewModelsGitWriterFromEnv()
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git writer: %w", err)
+		}
+		workloadClustersClient := privatev1.NewWorkloadClustersClient(r.client)
+		projector, err := modelcatalog.NewModelsGitProjector(gitWriter, r.logger)
+		if err != nil {
+			return fmt.Errorf("failed to create Models Git projector: %w", err)
+		}
+		projector.SetWorkloadClustersClient(workloadClustersClient).
+			SetSubscriptionNamespace(r.args.subscriptionNamespace)
+		function, err := modelscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(projector).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler function: %w", err)
+		}
+		modelReconciler, err := controllers.NewReconciler[*privatev1.Model]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("model").
+			SetClient(r.client).
+			SetFunction(function.Run).
+			SetEventFilter("has(event.model) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Models reconciler: %w", err)
+		}
+		go func() {
+			err := modelReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Models reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Models reconciler failed", slog.Any("error", err))
+			}
+		}()
+
+		r.logger.InfoContext(ctx, "Creating Subscriptions GitOps reconciler")
+		tenantsClient := privatev1.NewTenantsClient(r.client)
+		organizationIDForTenant := func(ctx context.Context, tenantID string) (string, error) {
+			tenantResponse, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+			if err != nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: %w", tenantID, err)
+			}
+			if tenantResponse == nil || tenantResponse.GetObject() == nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: response has no Tenant", tenantID)
+			}
+			idpTenantName := tenantResponse.GetObject().GetStatus().GetIdpTenantName()
+			if idpTenantName == "" {
+				return "", fmt.Errorf("get OSAC Tenant %q: identity provider organization name is empty", tenantID)
+			}
+			organization, err := idpClient.GetTenant(ctx, idpTenantName)
+			if err != nil {
+				return "", fmt.Errorf("get identity provider organization %q: %w", idpTenantName, err)
+			}
+			if organization == nil || organization.ID == "" {
+				return "", fmt.Errorf("get identity provider organization %q: organization ID is empty", idpTenantName)
+			}
+			return organization.ID, nil
+		}
+		subscriptionProjector, err := modelcatalog.NewSubscriptionsGitProjector().
+			SetLogger(r.logger).
+			SetWriter(gitWriter).
+			SetNamespace(r.args.subscriptionNamespace).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
+		}
+		subscriptionStatusObserver, err := modelcatalog.NewSubscriptionsStatusObserver().
+			SetLogger(r.logger).
+			SetNamespace(r.args.subscriptionNamespace).
+			SetWorkloadClustersClient(workloadClustersClient).
+			SetOrganizationIDForTenant(organizationIDForTenant).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
+		}
+		subscriptionFunction, err := subscriptionscontroller.NewFunction().
+			SetLogger(r.logger).
+			SetConnection(r.client).
+			SetProjector(subscriptionProjector).
+			SetStatusObserver(subscriptionStatusObserver).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler function: %w", err)
+		}
+		subscriptionReconciler, err := controllers.NewReconciler[*privatev1.Subscription]().
+			SetSync(r.args.sync).
+			SetLogger(r.logger).
+			SetName("subscription").
+			SetClient(r.client).
+			SetFunction(subscriptionFunction.Run).
+			SetEventFilter("has(event.subscription) || has(event.hub) || has(event.workload_cluster)").
+			SetHealthReporter(healthAggregator).
+			Build()
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions reconciler: %w", err)
+		}
+		go func() {
+			err := subscriptionReconciler.Start(ctx)
+			if err == nil || errors.Is(err, context.Canceled) {
+				r.logger.InfoContext(ctx, "Subscriptions reconciler finished")
+			} else {
+				r.logger.ErrorContext(ctx, "Subscriptions reconciler failed", slog.Any("error", err))
+			}
+		}()
+	}
+
 	// Create the metrics listener:
 	r.logger.InfoContext(ctx, "Creating metrics listener")
 	metricsListener, err := network.NewListener().
@@ -1458,7 +1619,10 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		slog.String("!client_id", clientId),
 		slog.String("!client_secret", clientSecret),
 	)
+	return r.buildClientTokenSource(caPool, issuerUrl, clientId, clientSecret)
+}
 
+func (r *runnerContext) buildClientTokenSource(caPool *trust.CertPool, issuerURL, clientID, clientSecret string) (auth.TokenSource, error) {
 	// Create a token store that saves the token in memory:
 	tokenStore, err := auth.NewMemoryTokenStore().
 		SetLogger(r.logger).
@@ -1467,23 +1631,19 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		return nil, fmt.Errorf("failed to create token store: %w", err)
 	}
 
-	// Create an token source:
 	tokenSource, err := oauth.NewTokenSource().
 		SetLogger(r.logger).
 		SetStore(tokenStore).
 		SetCaPool(caPool).
-		SetIssuer(issuerUrl).
+		SetIssuer(issuerURL).
 		SetFlow(oauth.CredentialsFlow).
-		SetClientId(clientId).
+		SetClientId(clientID).
 		SetClientSecret(clientSecret).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token source: %w", err)
 	}
-
-	// Return the token source:
-	result = tokenSource
-	return
+	return tokenSource, nil
 }
 
 // createIDPClient creates the IDP client. The IDP URL and credentials are mandatory.

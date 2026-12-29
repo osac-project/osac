@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "collections/ansible_collections/osac/templates/roles/cudn_evpn"
@@ -713,6 +714,11 @@ def test_malformed_common_input_is_final(overrides: dict) -> None:
     assert set(err) == {"message", "retryable"}
 
 
+@pytest.mark.parametrize("task", ce.TASKS)
+def test_vm_services_change_no_task(task: str) -> None:
+    assert plan(task, vm_services={"dhcp": "kubernetes", "default_route": True}) == plan(task)
+
+
 def test_names_are_keyed_by_api_ids_only() -> None:
     renamed = dict(VN_SNAP, metadata={**VN_SNAP["metadata"], "name": "renamed", "uid": "other"})
     assert plan("create_virtual_network", resource=renamed)["namespace"] == plan("create_virtual_network")["namespace"]
@@ -724,6 +730,89 @@ def test_owned_checks_kind_id_and_tenant() -> None:
     assert not ce.cudn_evpn_owned(ns, "virtualnetwork", VN, "other")
     assert not ce.cudn_evpn_owned(ns, "subnet", VN, TENANT)
     assert not ce.cudn_evpn_owned({}, "virtualnetwork", VN, TENANT)
+
+
+def test_an_object_of_another_manager_is_not_owned() -> None:
+    ns = plan("create_virtual_network")["namespace_manifest"]
+    ns["metadata"]["labels"][ce.LABEL_MANAGER] = "openperouter_evpn"
+    assert not ce.cudn_evpn_owned(ns, "virtualnetwork", VN, TENANT)
+    cudn = owned_cudn()
+    cudn["metadata"]["labels"][ce.LABEL_MANAGER] = "openperouter_evpn"
+    assert ce.cudn_evpn_cudn_assess(cudn, plan("create_subnet"))["state"] == "foreign"
+
+
+def live_namespace() -> dict:
+    ns = copy.deepcopy(plan("create_virtual_network")["namespace_manifest"])
+    ns["metadata"]["labels"].update({f"subnet.osac.openshift.io/{SUBNET2}": "", "kubernetes.io/metadata.name": f"osac-vn-{VN}"})
+    ns["metadata"]["annotations"]["openshift.io/sa.scc.mcs"] = "s0:c1,c2"
+    return ns
+
+
+def test_an_intact_namespace_with_foreign_metadata_needs_no_patch() -> None:
+    assert ce.cudn_evpn_metadata_patch(live_namespace(), plan("create_virtual_network")["namespace_manifest"]) is None
+
+
+@pytest.mark.parametrize("label", [ce.LABEL_VN, ce.LABEL_MANAGER])
+def test_a_lost_namespace_label_is_restored_without_naming_foreign_labels(label: str) -> None:
+    ns, wanted = live_namespace(), plan("create_virtual_network")["namespace_manifest"]
+    del ns["metadata"]["labels"][label]
+    assert ce.cudn_evpn_owned(ns, "virtualnetwork", VN, TENANT)
+    assert ce.cudn_evpn_metadata_patch(ns, wanted) == {"metadata": {"labels": wanted["metadata"]["labels"]}}
+
+
+def step(task: str, name: str) -> dict:
+    return next(t for t in _tasks(ROLE / f"tasks/{task}.yaml") if t.get("name") == name)
+
+
+def jinja() -> Environment:
+    env = Environment()
+    env.filters.update({f"osac.templates.{name}": func for name, func in ce.FilterModule().filters().items()})
+    return env
+
+
+def holds(conditions: list, **variables) -> bool:
+    return all(jinja().compile_expression(c)(**variables) for c in conditions)
+
+
+@pytest.mark.parametrize(("manager", "deleted"), [("cudn_evpn", True), (None, True), ("openperouter_evpn", False)])
+def test_delete_subnet_deletes_only_the_network_of_this_manager(manager: str | None, deleted: bool) -> None:
+    cudn = owned_cudn()
+    cudn["metadata"]["labels"].pop(ce.LABEL_MANAGER)
+    if manager:
+        cudn["metadata"]["labels"][ce.LABEL_MANAGER] = manager
+    when = step("delete_subnet", "Delete the hub network this Subnet owns and wait until it is gone")["when"]
+    assert holds(when, cudn_evpn=plan("delete_subnet"), _meta=cudn["metadata"],
+                 _cudn_evpn_live={"resources": [cudn]}) is deleted
+
+
+@pytest.mark.parametrize(("manager", "unbound"), [("cudn_evpn", True), (None, True), ("openperouter_evpn", False)])
+def test_detach_changes_only_the_policies_of_this_manager(manager: str | None, unbound: bool) -> None:
+    policy = copy.deepcopy(plan("create_security_group")["policy_manifest"])
+    policy["metadata"]["labels"].pop(ce.LABEL_MANAGER)
+    if manager:
+        policy["metadata"]["labels"][ce.LABEL_MANAGER] = manager
+    when = step("delete_network_attachment", "Remove the VM from each policy that selects it")["when"]
+    assert holds([when], cudn_evpn=plan("delete_network_attachment"), cudn_evpn_policy=policy) is unbound
+
+
+@pytest.mark.parametrize(("labels", "stops"), [({}, True), ({"k8s-manager": "openperouter_evpn"}, True), (None, False)])
+def test_only_a_foreign_baseline_policy_stops_the_create(labels: dict | None, stops: bool) -> None:
+    p = plan("create_virtual_network")
+    policy = copy.deepcopy(p["baseline_manifest"])
+    if labels == {}:
+        policy["metadata"]["labels"] = {}
+    elif labels:
+        policy["metadata"]["labels"][ce.LABEL_MANAGER] = labels["k8s-manager"]
+    when = step("create_virtual_network", "Stop when the baseline deny policy belongs to something else")["when"]
+    assert holds(when, cudn_evpn=p, _cudn_evpn_baseline={"resources": [policy]}) is stops
+    assert not holds(when, cudn_evpn=p, _cudn_evpn_baseline={"resources": []})
+
+
+def test_the_namespace_is_restored_with_a_merge_patch() -> None:
+    task = next(t for t in _tasks(ROLE / "tasks/create_virtual_network.yaml")
+                if t.get("name") == "Restore the namespace labels and annotations")
+    assert task["kubernetes.core.k8s"]["state"] == "patched"
+    assert task["kubernetes.core.k8s"]["merge_type"] == ["merge"]
 
 
 @pytest.mark.parametrize(
@@ -815,5 +904,5 @@ def test_an_attachment_only_learns_who_owns_the_network() -> None:
 def test_the_filter_plugin_publishes_every_helper() -> None:
     assert set(ce.FilterModule().filters()) == {
         "cudn_evpn_plan", "cudn_evpn_vtep_state", "cudn_evpn_cudn_ready", "cudn_evpn_cudn_assess",
-        "cudn_evpn_owned", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
+        "cudn_evpn_owned", "cudn_evpn_metadata_patch", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
     }

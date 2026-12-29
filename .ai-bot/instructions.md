@@ -136,8 +136,8 @@ Never edit them manually:
   single generated Go tree at `proto/gen/` that every component imports. Always run
   `make -C proto generate` (and `make -C proto lint`) after editing, and commit `proto/public/` +
   `proto/gen/`
-- `fulfillment-service/internal/database/migrations/*.up.sql` -- existing migration files must
-  never be modified; only add new numbered migration files
+- Never edit a merged fulfillment migration. Add a timestamped Goose `.up.sql` file and its matching Go test
+  as described in [Adding a migration](../fulfillment-service/internal/database/README.md#adding-a-migration).
 - `fulfillment-service/.goreleaser.yaml`, `proto/buf.yaml`, `proto/buf.gen.yaml` --
   infrastructure config; verify with maintainers before changing
 

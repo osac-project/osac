@@ -1,0 +1,39 @@
+{{- /*
+When the plugin Route is path-scoped to /plugins/ai-grid-provider-console/, hub
+OpenShift OAuth still redirects to https://<host>/oauth/callback on the same
+host. OpenShift returns "Application is not available" for that path unless a
+Route covers /oauth/callback. Emit this sibling Route only in plugin + hubOAuth mode.
+*/}}
+{{- $hub := .Values.console.hubOAuth | default dict }}
+{{- if and .Values.route.enabled .Values.console.plugin.enabled $hub.url }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "console.fullname" . }}-oauth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "console.labels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/hsts_header: max-age=31536000
+    haproxy.router.openshift.io/timeout: {{ .Values.route.timeout | quote }}
+spec:
+  {{- $callback := urlParse $hub.redirectUrl }}
+  {{- $host := default $callback.host .Values.route.host }}
+  {{- if not (and (eq $callback.scheme "https") (eq $callback.host $host) (eq $callback.path "/oauth/callback") (regexMatch "^[a-zA-Z0-9.-]+$" $host)) }}
+  {{- fail "console.hubOAuth.redirectUrl must be a valid HTTPS callback URL matching route.host when set" }}
+  {{- end }}
+  path: /oauth/callback
+  host: {{ $host | quote }}
+  to:
+    kind: Service
+    name: {{ include "console.fullname" . }}
+  port:
+    targetPort: https
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect
+    {{- with .Values.route.destinationCACertificate }}
+    destinationCACertificate: |
+      {{- . | nindent 6 }}
+    {{- end }}
+{{- end }}

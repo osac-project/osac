@@ -77,6 +77,9 @@ message UserStatus {
   // The Keycloak user ID for this user in the identity provider.
   // This is set when the user is created or imported and is used for role assignments.
   string keycloak_user_id = 3 [(cleanapi.field).private = true];
+  // Whether Fulfillment has created the bundled administrator's
+  // cloud-provider-admin RoleBinding for this user.
+  bool cloud_provider_admin_binding_created = 4 [(cleanapi.field).private = true];
 }
 
 // UserCondition represents a condition of a user.
@@ -102,8 +105,6 @@ message UserReference {
   string id = 1;
   string name = 2;
   string project = 3;
-  bool shared = 4;
-  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
-  // the legacy shared selector can select the shared tenant.
-  string tenant = 5;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used.
+  string tenant = 4;
 }

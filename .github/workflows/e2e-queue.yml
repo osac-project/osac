@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   plan:
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       contents: read
       actions: write
@@ -106,7 +106,7 @@ jobs:
       OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
 
-  # The Netris suites, only for an entry with a networking change (the `connectivity` filter of .github/e2e-policy.yml).
+  # The Netris suites, only for an entry that their filters in .github/e2e-policy.yml match.
   # Each runs as `<suite>-run`, and the job named after the suite only reports how that ended. The result job of osac-ci
   # follows a suite by its deepest jobs, but a Netris suite is several jobs in a row (provision, push-secrets, e2e,
   # teardown) of which GitHub lists only those that have started, and provision and teardown sit deeper than the tests:
@@ -165,6 +165,28 @@ jobs:
           echo "vmaas-netris ended: ${RESULT}"
           [ "${RESULT}" = success ]
 
+  # The Gateway API suite, only for an entry with an ingress change (the `gatewayapi-ingress` filter of
+  # .github/e2e-policy.yml). Same shape as the vmaas job: the machinery is one reusable workflow, installed
+  # with the gatewayapi driver instead of the bundled Envoy.
+  gatewayapi:
+    needs: [plan, entry]
+    # always() keeps the suite running when `entry` failed (a runner/network failure must not skip the
+    # required check); the plan result still gates it, and telemetry stays non-gating.
+    if: ${{ always() && needs.plan.result == 'success' && contains(needs.plan.outputs.suites, '"gatewayapi"') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-gatewayapi-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ github.event.merge_group.head_sha }}
+      pr-number: ${{ needs.entry.outputs.pr-number }}
+      # Telemetry is always on for every suite run (see the vmaas job).
+    secrets:
+      CI_OBSERVE_OTLP_PASSWORD: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
+      OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
+      OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
+
   # One job that looks after the queue entry: it watches the suites and the other required checks of the commit (the
   # unit and integration tests of CI, the Jira check), writes the required E2E check at once when one of them fails, and
   # stops everything that still runs for the commit, so the entry leaves the queue instead of holding its place until
@@ -172,7 +194,7 @@ jobs:
   result:
     needs: plan
     if: always()
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       actions: write
       contents: read

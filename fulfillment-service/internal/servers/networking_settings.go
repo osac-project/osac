@@ -33,6 +33,9 @@ type NetworkingSettings struct {
 
 	// BareMetalEnabled tells whether BMaaS is enabled. FabricDomain creates need it.
 	BareMetalEnabled bool
+
+	// QuotaEnabled tells whether the quota admission check is on.
+	QuotaEnabled bool
 }
 
 // DefaultNetworkingSettings returns the settings used when a server builder doesn't receive explicit settings:

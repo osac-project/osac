@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { type ComputeInstance, SecurityGroups, Subnets, VirtualNetworks } from '@osac/types';
 
 import { useListResource } from '../../../api/use-resource';
-import { formatResourceIdForReview, resourceDisplayName } from '../../../api/v1/networking';
+import { formatResourceIdForReview, resourceDisplayName } from '../../networking/networking';
 
 export interface VmNetworkResource {
   id: string;
@@ -40,15 +40,19 @@ export const useVmNetworkAttachmentRows = (vm: ComputeInstance): VmNetworkAttach
   return useMemo((): VmNetworkAttachmentRow[] => {
     const attachments = vm.spec?.networkAttachments ?? [];
     const attachmentStatuses = vm.status?.computeNetworkAttachmentStatuses ?? [];
+    // With provider networking disabled, the operator names the primary NIC
+    // "default" and leaves the attachment status empty, so fall back to that
+    // interface's address when the attachment-specific status has no address
+    // (OSAC-8719). The API accepts at most one network attachment.
+    const defaultInterfaceIp =
+      vm.status?.interfaces?.find((iface) => iface.name === 'default')?.ipAddress || '';
     return attachments.map((attachment) => {
       const subnet = subnets?.find((item) => item.id === attachment.subnet?.id);
       const virtualNetworkId = subnet?.spec?.virtualNetwork?.id ?? '';
       const attachmentStatus = attachmentStatuses.find(
         (status) => status.subnetRef === attachment.subnet?.id,
       );
-      const internalIp =
-        attachmentStatus?.ipAddress ||
-        (attachments.length === 1 ? (vm.status?.internalIpAddress ?? '') : '');
+      const internalIp = attachmentStatus?.ipAddress || defaultInterfaceIp;
       return {
         virtualNetwork: findResourceReference(virtualNetworkId, virtualNetworks ?? []),
         subnet: formatResourceIdForReview(attachment.subnet?.id ?? '', subnets ?? []),

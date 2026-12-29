@@ -22,25 +22,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-
-	physical "github.com/osac-project/osac/tests/integration/caas/internal/simulator/host"
 )
 
 // inventoryInputs supplies an original host and independent hardware observation.
 func inventoryInputs() (*metal3v1.BareMetalHost, *metal3v1.HardwareData) {
 	host := &metal3v1.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "worker", Namespace: "inventory", UID: "original",
-			Labels: map[string]string{"app.kubernetes.io/part-of": "osac-provider-simulator"},
-		},
-		Spec: metal3v1.BareMetalHostSpec{Online: false},
+		Name: "worker", Namespace: "inventory", UID: "original",
+		Labels: map[string]string{"app.kubernetes.io/part-of": "osac-provider-simulator"},
+		Spec:   metal3v1.BareMetalHostSpec{Online: false},
 		Status: metal3v1.BareMetalHostStatus{
 			OperationalStatus: metal3v1.OperationalStatusOK, PoweredOn: false,
 			Provisioning: metal3v1.ProvisionStatus{State: metal3v1.StateAvailable},
 		},
 	}
 	hardware := &metal3v1.HardwareData{
-		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "inventory", UID: "hardware-original"},
+		Name: "worker", Namespace: "inventory", UID: "hardware-original",
 		Spec: metal3v1.HardwareDataSpec{HardwareDetails: &metal3v1.HardwareDetails{
 			NIC: []metal3v1.NIC{{Name: "eth0", MAC: "02:00:00:00:00:01"}},
 		}},
@@ -68,7 +64,7 @@ var _ = Describe("Suite-owned inventory", func() {
 		environment = &Environment{
 			Namespace: "hub", Client: c,
 			Kube: kubefake.NewClientset(&appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{Name: simulatorDeployment, Namespace: "hub"},
+				Name: simulatorDeployment, Namespace: "hub",
 				Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 					Containers: []corev1.Container{{Name: "simulator", Env: []corev1.EnvVar{
 						{Name: "METAL3_NAMESPACE", Value: "inventory"},
@@ -226,7 +222,7 @@ var _ = Describe("Suite-owned inventory", func() {
 
 	It("retains partial creation identities without adopting existing hardware", func(ctx SpecContext) {
 		foreign := &metal3v1.HardwareData{
-			ObjectMeta: metav1.ObjectMeta{Name: "load-001-worker-01", Namespace: "inventory", UID: "foreign"},
+			Name: "load-001-worker-01", Namespace: "inventory", UID: "foreign",
 		}
 		Expect(environment.Client.Create(ctx, foreign)).To(Succeed())
 		inventory, err := CreateInventory(ctx, environment, "inventory", []string{"load-001"}, 2)
@@ -331,9 +327,9 @@ var _ = Describe("Native inventory identity", func() {
 
 		By("retaining the original fixture identities for release checks")
 
-		inventory := Inventory{Namespace: host.Namespace, Hosts: []Host{{Machine: physical.Machine{
+		inventory := Inventory{Namespace: host.Namespace, Hosts: []Host{{
 			Namespace: host.Namespace, Name: host.Name, UID: host.UID, HardwareUID: hardware.UID,
-		}}}}
+		}}}
 		Expect(inventory.CheckReleased(ctx, environment)).To(Succeed())
 
 		By("rejecting replacement hardware even while the host remains available")

@@ -109,6 +109,44 @@ func deleteTenantInNamespace(ctx context.Context, namespace, name string) {
 }
 
 var _ = Describe("ComputeInstance Controller", func() {
+	It("rejects a ComputeInstance with both user data references", func(ctx SpecContext) {
+		resource := &osacv1alpha1.ComputeInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: "user-data-source-validation", Namespace: "default"},
+			Spec:       newTestComputeInstanceSpec("test_template"),
+		}
+		resource.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+		resource.Spec.UserDataSecretRef = &corev1.LocalObjectReference{Name: "local-secret"}
+		Expect(k8sClient.Create(ctx, resource)).To(MatchError(ContainSubstring("mutually exclusive")))
+	})
+
+	DescribeTable("allows setting the Fulfillment Secret reference once",
+		func(ctx SpecContext, name string, localRef *corev1.LocalObjectReference) {
+			resource := &osacv1alpha1.ComputeInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec:       newTestComputeInstanceSpec("test_template"),
+			}
+			resource.Spec.UserDataSecretRef = localRef
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, resource)
+
+			updated := resource.DeepCopy()
+			updated.Spec.UserDataSecretRef = nil
+			updated.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+			Expect(k8sClient.Patch(ctx, updated, client.MergeFrom(resource))).To(Succeed())
+			Expect(updated.Spec.UserDataSecretRef).To(BeNil())
+			Expect(updated.Spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}))
+			resource = updated.DeepCopy()
+
+			updated.Spec.UserDataFulfillmentSecretRef.ID = "another-id"
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+
+			updated = resource.DeepCopy()
+			updated.Spec.UserDataFulfillmentSecretRef = nil
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+		},
+		Entry("from no user data", "user-data-initial-reference", nil),
+		Entry("when replacing an inline staging reference", "user-data-reference-migration", &corev1.LocalObjectReference{Name: "local-secret"}),
+	)
 	Context("When reconciling a resource", func() {
 		const resourceName = "test-resource"
 		const namespaceName = "default"
@@ -151,10 +189,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 						},
 					},
 					Spec: newTestComputeInstanceSpec("test_template"),
-				}
-				resource.Spec.DiskVolumeIDs = map[string]string{
-					"boot":   "volume-boot",
-					"disk-1": "volume-data-1",
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
@@ -214,10 +248,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				g.Expect(vm.Status.TenantReference).NotTo(BeNil())
 				g.Expect(vm.Status.TenantReference.Name).To(Equal(tenantName))
 				g.Expect(vm.Status.TenantReference.Namespace).To(Equal(namespaceName))
-				g.Expect(vm.Spec.DiskVolumeIDs).To(Equal(map[string]string{
-					"boot":   "volume-boot",
-					"disk-1": "volume-data-1",
-				}))
 			}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
 
 			By("Verifying the finalizer is set on the ComputeInstance resource")
@@ -3205,6 +3235,55 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(retried.Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
 			Expect(retried.Status.Jobs[0].LastFailure).To(BeNil())
 			Expect(retried.Status.Jobs[0].JobID).To(Equal(strconv.Itoa(aapFake.last(computeInstanceProvisionTask).id)))
+		})
+
+		It("should supersede an active start before launching Halted with storage context", func() {
+			const tenantName = "tenant-ci-stop-active-start"
+			createStorageTenant(tenantName, []osacv1alpha1.ResolvedStorageClass{goldSC},
+				testTenantCondition(osacv1alpha1.TenantConditionStorageReady, metav1.ConditionTrue, osacv1alpha1.TenantReasonFound))
+			spec := storageSpec("gold")
+			spec.RunStrategy = osacv1alpha1.RunStrategyAlways
+			nn := createStorageCI("test-ci-stop-active-start", tenantName, spec)
+
+			By("launching the Always attempt and observing it running in AAP")
+			var capture triggerCapture
+			aapFake := capturingAAP(newWLFakeAAP(), &capture)
+			reconciler := newTestCIReconcilerWithFake(aapFake, "", namespaceName, "", 100*time.Millisecond)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(1))
+			aapFake.finish(computeInstanceProvisionTask, "running", "")
+			startID := strconv.Itoa(aapFake.last(computeInstanceProvisionTask).id)
+
+			By("requesting Halted and canceling the active Always job")
+			ci := getCI(nn)
+			ci.Spec.RunStrategy = osacv1alpha1.RunStrategyHalted
+			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(aapFake.cancelled).To(Equal([]string{startID}))
+			Expect(capture.count).To(Equal(1))
+			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
+
+			By("recording that the Always job ended before launching a replacement")
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(1))
+			Expect(getCI(nn).Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateCancelled))
+
+			By("launching the replacement with Halted and the resolved storage class")
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(capture.count).To(Equal(2))
+			Expect(capture.scs).To(Equal([]osacv1alpha1.ResolvedStorageClass{goldSC}))
+			resource := aapFake.last(computeInstanceProvisionTask).vars["resource"]
+			Expect(resource).To(HaveKeyWithValue("spec", HaveKeyWithValue("runStrategy", "Halted")))
+
+			By("continuing to poll the active Halted job")
+			aapFake.finish(computeInstanceProvisionTask, "running", "")
+			waitForCachedCI(reconciler, nn)
+			reconcileCI(reconciler, nn)
+			Expect(aapFake.cancelled).To(Equal([]string{startID}))
+			Expect(capture.count).To(Equal(2))
 		})
 
 		It("should run a failed provision job again for a new spec only once storage is ready, and keep it final for the same spec", func() {

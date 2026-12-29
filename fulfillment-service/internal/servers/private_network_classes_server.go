@@ -40,6 +40,10 @@ type PrivateNetworkClassesServerBuilder struct {
 
 var _ privatev1.NetworkClassesServer = (*PrivateNetworkClassesServer)(nil)
 
+// maxExternalIPProtocolPorts bounds the installation-wide inbound pair list. The NetworkClass CRD carries the same
+// bound, so a longer list cannot reach the operator.
+const maxExternalIPProtocolPorts = 64
+
 type PrivateNetworkClassesServer struct {
 	privatev1.UnimplementedNetworkClassesServer
 
@@ -175,7 +179,13 @@ func (s *PrivateNetworkClassesServer) Create(ctx context.Context,
 		if nc.GetMetadata() == nil {
 			nc.SetMetadata(&privatev1.Metadata{})
 		}
-		nc.GetMetadata().SetName(toDNSLabel(nc.GetFabricManager()))
+		// A Kubernetes-only deployment has no Fabric Manager, so the record takes
+		// its name from the selected Kubernetes Manager instead.
+		managerName := nc.GetFabricManager()
+		if managerName == "" {
+			managerName = nc.GetK8SManager()
+		}
+		nc.GetMetadata().SetName(toDNSLabel(managerName))
 	}
 	err = s.generic.Create(ctx, request, &response)
 	return
@@ -219,7 +229,7 @@ func (s *PrivateNetworkClassesServer) Delete(ctx context.Context,
 	}
 	// A NetworkClass has no DELETING state: the deletion timestamp marks the accepted delete.
 	if deleteAlreadyAccepted(networkClass.GetMetadata()) {
-		response = &privatev1.NetworkClassesDeleteResponse{}
+		response = &privatev1.NetworkClassesDeleteResponse{Object: networkClass}
 		return
 	}
 	if err = rejectDeleteIfAnyExists(ctx, s.virtualNetworkDao, "VirtualNetwork", "NetworkClass",
@@ -231,6 +241,9 @@ func (s *PrivateNetworkClassesServer) Delete(ctx context.Context,
 		return
 	}
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 
@@ -245,20 +258,71 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 	if nc.GetTitle() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'title' is required")
 	}
-	if nc.GetFabricManager() == "" {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'fabric_manager' is required")
+	// A Kubernetes-only deployment has no physical fabric: it selects a k8s_manager whose
+	// registration permits standalone operation, which the operator verifies. Fulfillment only
+	// checks the structural pair; it never reads manager registrations.
+	if nc.GetFabricManager() == "" && nc.GetK8SManager() == "" {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'fabric_manager' is required unless a 'k8s_manager' is selected")
 	}
 	if nc.HasK8SManager() && nc.GetK8SManager() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'k8s_manager' must not be empty when set")
+	}
+	if nc.HasSecondaryK8SManager() && nc.GetSecondaryK8SManager() == "" {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'secondary_k8s_manager' must not be empty when set")
 	}
 	defaults := nc.GetSpec().GetDefaults()
 	if defaults == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.defaults' is required")
 	}
+	if err := validateExternalIPProtocolPorts(nc.GetSpec().GetExternalIpProtocolPorts(), nc.GetFabricManager() == ""); err != nil {
+		return err
+	}
 	if err := validateNetworkDefaults(defaults); err != nil {
 		return err
 	}
 	return s.validateAddressPlanAndDefaults(nc)
+}
+
+// validateExternalIPProtocolPorts checks the inbound pairs when a record carries them: at most 64 pairs, TCP or UDP
+// only, ports 1..65535, and no duplicated protocol and port combination. The list is optional: a record written before
+// the field existed must stay writable. A Kubernetes-only class, whose fabric_manager is empty, needs at least one
+// pair because its ExternalIP path offers only the configured protocol and port surface.
+func validateExternalIPProtocolPorts(ports []*privatev1.ExternalIPProtocolPort, standalone bool) error {
+	if standalone && len(ports) == 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.external_ip_protocol_ports' must contain at least one pair when 'fabric_manager' is empty")
+	}
+	if len(ports) > maxExternalIPProtocolPorts {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.external_ip_protocol_ports' must contain at most %d pairs (got %d)",
+			maxExternalIPProtocolPorts, len(ports))
+	}
+	type pair struct {
+		protocol privatev1.ExternalIPServiceProtocol
+		port     uint32
+	}
+	seen := make(map[pair]struct{}, len(ports))
+	for i, item := range ports {
+		protocol := item.GetProtocol()
+		if protocol != privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP &&
+			protocol != privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d].protocol: only TCP and UDP are supported", i)
+		}
+		port := item.GetPort()
+		if port == 0 || port > 65535 {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d].port: %d is outside the valid range 1..65535", i, port)
+		}
+		key := pair{protocol: protocol, port: port}
+		if _, ok := seen[key]; ok {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d]: protocol and port pairs must be unique", i)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 // validateAddressPlanAndDefaults checks the address plan and the defaults that depend on it or on the installation

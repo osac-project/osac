@@ -20,14 +20,14 @@ import (
 var _ = Describe("Agent bootstrap authorization", func() {
 	It("publishes an empty native token for an unauthenticated source", func(ctx SpecContext) {
 		source := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "bootstrap"},
+			Namespace: "cp", Name: "bootstrap",
 			Data: map[string][]byte{
 				"value": []byte(`{"ignition":{"config":{"merge":[{"source":"https://ignition.invalid/worker"}]}}}`),
 			},
 		}
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "worker"},
-			Spec:       capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
+			Namespace: "cp", Name: "worker",
+			Spec: capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
 		}
 		c := fake.NewClientBuilder().WithScheme(capagentScheme()).WithObjects(source).Build()
 		r := &AgentMachineReconciler{Client: c, APIReader: c}
@@ -53,7 +53,7 @@ var _ = Describe("Agent bootstrap authorization", func() {
 		By("preparing one authenticated bootstrap input for two workers")
 
 		source := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers-bootstrap", UID: "source-input"},
+			Namespace: "cp", Name: "workers-bootstrap", UID: "source-input",
 			Data: map[string][]byte{"value": []byte(
 				`{"ignition":{"config":{"merge":[{"source":"https://ignition.invalid/worker",` +
 					`"httpHeaders":[{"name":"Authorization","value":"Bearer test-only"}]}]}}}`,
@@ -64,8 +64,8 @@ var _ = Describe("Agent bootstrap authorization", func() {
 
 		for _, name := range []string{"worker-0", "worker-1"} {
 			machine := &capiv1.Machine{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: name, UID: types.UID("uid-" + name)},
-				Spec:       capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
+				Namespace: "cp", Name: name, UID: types.UID("uid-" + name),
+				Spec: capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
 			}
 			_, ref, _, err := r.bootstrap(ctx, machine)
 			Expect(err).NotTo(HaveOccurred())
@@ -91,8 +91,8 @@ var _ = Describe("Agent bootstrap authorization", func() {
 		source.Data["value"] = []byte(strings.ReplaceAll(string(source.Data["value"]), "test-only", "replacement-token"))
 		Expect(c.Create(ctx, source)).To(Succeed())
 		replacement := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "replacement"},
-			Spec:       capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
+			Namespace: "cp", Name: "replacement",
+			Spec: capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
 		}
 		_, ref, _, err := r.bootstrap(ctx, replacement)
 		Expect(err).NotTo(HaveOccurred())
@@ -117,22 +117,20 @@ var _ = Describe("Agent bootstrap authorization", func() {
 
 	It("waits for a terminating token before preparing its replacement", func(ctx SpecContext) {
 		source := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "bootstrap"},
+			Namespace: "cp", Name: "bootstrap",
 			Data: map[string][]byte{"value": []byte(
 				`{"ignition":{"config":{"merge":[{"source":"https://ignition.invalid/worker",` +
 					`"httpHeaders":[{"name":"Authorization","value":"Bearer test-only"}]}]}}}`,
 			)},
 		}
 		machine := &capiv1.Machine{
-			ObjectMeta: metav1.ObjectMeta{Namespace: source.Namespace, Name: "worker"},
-			Spec:       capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
+			Namespace: source.Namespace, Name: "worker",
+			Spec: capiv1.MachineSpec{Bootstrap: capiv1.Bootstrap{DataSecretName: &source.Name}},
 		}
 		token := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: source.Namespace, Name: "agent-bootstrap", UID: "terminating-token",
-				Finalizers: []string{"example.invalid/cleanup"},
-			},
-			Data: map[string][]byte{"ignition-token": []byte("old")},
+			Namespace: source.Namespace, Name: "agent-bootstrap", UID: "terminating-token",
+			Finalizers: []string{"example.invalid/cleanup"},
+			Data:       map[string][]byte{"ignition-token": []byte("old")},
 		}
 		c := fake.NewClientBuilder().WithScheme(capagentScheme()).WithObjects(source, token).Build()
 		r := &AgentMachineReconciler{Client: c, APIReader: c}
@@ -165,18 +163,16 @@ var _ = Describe("Agent bootstrap authorization", func() {
 	})
 
 	It("refreshes an existing token while preserving its other data and metadata", func(ctx SpecContext) {
-		source := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "bootstrap", UID: "source"}}
-		owner := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "other", UID: "other"}}
+		source := &corev1.Secret{Namespace: "cp", Name: "bootstrap", UID: "source"}
+		owner := &corev1.Secret{Namespace: "cp", Name: "other", UID: "other"}
 		token := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "agent-bootstrap",
-				OwnerReferences: []metav1.OwnerReference{
-					*metav1.NewControllerRef(owner, corev1.SchemeGroupVersion.WithKind("Secret")),
-				},
-				Annotations: map[string]string{"retained": "yes"},
+			Namespace: "cp",
+			Name:      "agent-bootstrap",
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(owner, corev1.SchemeGroupVersion.WithKind("Secret")),
 			},
-			Data: map[string][]byte{"ignition-token": []byte("old"), "retained": []byte("value")},
+			Annotations: map[string]string{"retained": "yes"},
+			Data:        map[string][]byte{"ignition-token": []byte("old"), "retained": []byte("value")},
 		}
 		c := fake.NewClientBuilder().WithScheme(capagentScheme()).WithObjects(token).Build()
 		r := &AgentMachineReconciler{Client: c, APIReader: c}

@@ -33,14 +33,14 @@ import (
 
 // These specs drive the deployed gateway's private pricing REST routes end to end - route resolution, method mapping,
 // the interceptor chain and handler - and pin that the REST result matches the private gRPC path.
-var _ = Describe("Billing pricing REST routes", Label("billing"), Serial, func() {
+var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"), Serial, func() {
 	It("lists the catalog pricing inputs over private REST identically to private gRPC", func(ctx context.Context) {
 		// Seed one published item offering any instance type, so the spec asserts a real aggregated row through the
 		// deployed routes instead of passing on an empty catalog.
-		template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -92,22 +92,22 @@ var _ = Describe("Billing pricing REST routes", Label("billing"), Serial, func()
 		Expect(string(body)).To(ContainSubstring("billing is not configured"))
 	})
 
-	It("rejects a provider rate card items REST request without a currency code", func(ctx context.Context) {
+	It("accepts a provider rate card items request without a currency code", func(ctx context.Context) {
 		_, err := privatev1.NewProviderRateCardItemsClient(tool.InternalView().AdminConn()).List(ctx,
 			privatev1.ProviderRateCardItemsListRequest_builder{}.Build())
-		Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "the gRPC path sets the expectation")
-		Expect(err.Error()).To(ContainSubstring("currency_code"))
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition), "the gRPC path reaches the disabled-provider check")
+		Expect(err.Error()).To(ContainSubstring("billing is not configured"))
 
 		By("reading the private REST route through the internal ingress")
 		body, statusCode, err := getBillingPricingREST(ctx, tool.InternalView().AdminClient(),
 			"/api/private/v1/billing/provider_rate_card_items")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(statusCode).To(Equal(http.StatusBadRequest), "grpc-gateway maps INVALID_ARGUMENT to 400")
-		Expect(string(body)).To(ContainSubstring("currency_code"))
+		Expect(statusCode).To(Equal(http.StatusBadRequest), "grpc-gateway maps FAILED_PRECONDITION to 400")
+		Expect(string(body)).To(ContainSubstring("billing is not configured"))
 	})
 
-	DescribeTable("keeps currency validation provider-owned on the private REST route",
-		func(ctx context.Context, currency *string, expectedCode codes.Code) {
+	DescribeTable("lets provider rate card requests reach the handler with optional currencies",
+		func(ctx context.Context, currency *string) {
 			query := ""
 			if currency != nil {
 				query = "?" + url.Values{"currency_code": {*currency}}.Encode()
@@ -119,43 +119,21 @@ var _ = Describe("Billing pricing REST routes", Label("billing"), Serial, func()
 			cancel()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(statusCode).To(Equal(http.StatusBadRequest))
-			// Both codes map to HTTP 400: assert the gRPC status in the body to distinguish input
-			// rejection from reaching the disabled billing handler.
+			// Assert the gRPC status in the body to distinguish handler errors.
 			var rejection struct {
 				Code    int32  `json:"code"`
 				Message string `json:"message"`
 			}
 			Expect(json.Unmarshal(body, &rejection)).To(Succeed(), "body: %s", body)
-			Expect(rejection.Code).To(Equal(int32(expectedCode)), "body: %s", body)
-			if expectedCode == codes.FailedPrecondition {
-				Expect(rejection.Message).To(ContainSubstring("billing is not configured"))
-			} else {
-				Expect(rejection.Message).To(ContainSubstring("currency_code"))
-			}
+			Expect(rejection.Code).To(Equal(int32(codes.FailedPrecondition)), "body: %s", body)
+			Expect(rejection.Message).To(ContainSubstring("billing is not configured"))
 		},
-		Entry("accepts a one-character provider currency", new("x"), codes.FailedPrecondition),
-		Entry("accepts a long provider currency", new("provider-credit"), codes.FailedPrecondition),
-		Entry("does not require an ISO currency", new("ZZZ"), codes.FailedPrecondition),
-		Entry("rejects an explicitly empty currency", new(""), codes.InvalidArgument),
-		Entry("still requires a currency", (*string)(nil), codes.InvalidArgument),
+		Entry("accepts a one-character provider currency", new("x")),
+		Entry("accepts a long provider currency", new("provider-credit")),
+		Entry("does not require an ISO currency", new("ZZZ")),
+		Entry("accepts an explicitly empty currency as all currencies", new("")),
+		Entry("accepts an omitted currency as all currencies", (*string)(nil)),
 	)
-
-	It("rejects a tenant-scoped provider rate card items REST request as not implemented", func(ctx context.Context) {
-		_, err := privatev1.NewProviderRateCardItemsClient(tool.InternalView().AdminConn()).List(ctx,
-			privatev1.ProviderRateCardItemsListRequest_builder{
-				CurrencyCode: new("USD"),
-				TenantId:     new("tenant-a"),
-			}.Build())
-		Expect(status.Code(err)).To(Equal(codes.Unimplemented), "the gRPC path sets the expectation")
-		Expect(err.Error()).To(ContainSubstring("tenant_id is not supported"))
-
-		By("reading the private REST route through the internal ingress")
-		body, statusCode, err := getBillingPricingREST(ctx, tool.InternalView().AdminClient(),
-			"/api/private/v1/billing/provider_rate_card_items?currency_code=USD&tenant_id=tenant-a")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(statusCode).To(Equal(http.StatusNotImplemented), "grpc-gateway maps UNIMPLEMENTED to 501")
-		Expect(string(body)).To(ContainSubstring("tenant_id is not supported"))
-	})
 })
 
 func catalogPricingRowListsItem(row map[string]any, id string) bool {

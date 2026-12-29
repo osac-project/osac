@@ -639,3 +639,172 @@ def test_network_worker_uses_configured_service_account():
     ))
 
     assert pod["spec"]["serviceAccountName"] == "customer-aap-sa"
+
+
+class ChainReadError(agentless_net_network.NetworkCommandError):
+    """A caller-specific error type must not be replaced by the generic one."""
+
+
+@pytest.mark.parametrize(
+    "error_type", [agentless_net_network.NetworkCommandError, ChainReadError]
+)
+def test_ensure_shared_chain_stops_when_the_parent_read_fails(error_type):
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command, returncode=1)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(command, returncode=1)
+        return completed(command)
+
+    with pytest.raises(error_type, match="could not read") as failure:
+        agentless_net_network.ensure_shared_chain(
+            run, "filter", "FORWARD", "mgmt", error_type=error_type
+        )
+    assert type(failure.value) is error_type
+    assert not any("-I" in command for command in commands)
+
+
+def test_ensure_shared_chain_repositions_without_a_second_parent_read():
+    commands = []
+    parent_reads = 0
+    rules = ["-A FORWARD -j mgmt", "-A FORWARD -j ANCHOR"]
+
+    def run(command, check=True, input_text=None):
+        nonlocal parent_reads
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            parent_reads += 1
+            return completed(command, stdout="\n".join(rules) + "\n")
+        if command[0] == "iptables-restore":
+            assert command == ["iptables-restore", "--noflush", "-w"]
+            applied = []
+            for line in input_text.splitlines():
+                if line == "COMMIT":
+                    break
+                if line.startswith("-D "):
+                    applied.append(("del", f"-A {line[3:]}"))
+                elif line.startswith("-I "):
+                    parts = line.split()
+                    applied.append(
+                        ("ins", int(parts[2]) - 1, f"-A {parts[1]} {' '.join(parts[3:])}")
+                    )
+            for item in applied:
+                if item[0] == "del":
+                    rules.remove(item[1])
+                else:
+                    rules.insert(item[1], item[2])
+            return completed(command)
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["ANCHOR"],
+    )
+
+    assert changed is True
+    assert parent_reads == 1
+    assert rules == ["-A FORWARD -j ANCHOR", "-A FORWARD -j mgmt"]
+    restore_commands = [command for command in commands if command[0] == "iptables-restore"]
+    assert restore_commands == [["iptables-restore", "--noflush", "-w"]]
+    assert not any(
+        command[0] == "iptables" and ("-D" in command or "-I" in command)
+        for command in commands
+    )
+
+
+def test_ensure_shared_chain_rejected_reposition_preserves_the_hook():
+    rules = ["-A FORWARD -j mgmt", "-A FORWARD -j ANCHOR"]
+    original = list(rules)
+    commands = []
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(command, stdout="\n".join(rules) + "\n")
+        if command[0] == "iptables-restore":
+            raise agentless_net_network.NetworkCommandError(
+                "iptables-restore failed (exit status 1)"
+            )
+        return completed(command)
+
+    with pytest.raises(
+        agentless_net_network.NetworkCommandError, match="iptables-restore"
+    ):
+        agentless_net_network.ensure_shared_chain(
+            run,
+            "filter",
+            "FORWARD",
+            "mgmt",
+            anchor_chains=["ANCHOR"],
+        )
+
+    assert rules == original
+    assert not any(
+        command[0] == "iptables" and ("-D" in command or "-I" in command)
+        for command in commands
+    )
+
+
+def test_remove_repeated_rule_fails_closed_on_an_unconfirmed_probe():
+    commands = []
+    check_rule = ["iptables", "-w", "-t", "filter", "-C", "FORWARD", "-j", "DROP"]
+    delete_rule = ["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", "DROP"]
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        return completed(command, returncode=2)
+
+    with pytest.raises(
+        agentless_net_network.NetworkCommandError,
+        match="could not confirm firewall rule absence",
+    ):
+        agentless_net_network.remove_repeated_rule(
+            run,
+            check_rule,
+            delete_rule,
+            error_message="too many duplicate isolation rules",
+        )
+
+    assert commands == [check_rule]
+    assert delete_rule not in commands
+
+
+def test_ensure_shared_chain_places_management_after_snat_then_external():
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(
+                command,
+                stdout=(
+                    "-A FORWARD -j OSAC-EXTERNAL\n"
+                    "-A FORWARD -j OSAC-SNAT-FORWARD\n"
+                ),
+            )
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["OSAC-SNAT-FORWARD", "OSAC-EXTERNAL"],
+    )
+
+    assert changed is True
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "3", "-j", "mgmt"
+    ] in commands

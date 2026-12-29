@@ -84,7 +84,7 @@ func (x BillingRateMatchOperator) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// One match condition on a provider rate-card row.
+// One match condition on a provider rate-card item.
 type ProviderRateCardItemResourceCondition struct {
 	state                protoimpl.MessageState   `protogen:"opaque.v1"`
 	xxx_hidden_Dimension string                   `protobuf:"bytes,1,opt,name=dimension,proto3"`
@@ -155,7 +155,8 @@ func (x *ProviderRateCardItemResourceCondition) SetValue(v string) {
 type ProviderRateCardItemResourceCondition_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
+	// Provider condition dimension name. OSAC compares it verbatim with catalog dimension names (for example
+	// `instance_type`).
 	Dimension string
 	Operator  BillingRateMatchOperator
 	// Comparison value for EQUALS; empty for ANY.
@@ -247,7 +248,7 @@ func (b0 ProviderRateCardItemRate_builder) Build() *ProviderRateCardItemRate {
 	return m0
 }
 
-// A provider-neutral, currency-specific rate-card row. Never carries a provider rule id, rate-card id, service id,
+// A provider-neutral, currency-specific rate-card item. It never carries a provider rule id, rate-card id, service id,
 // native account id or raw provider payload.
 type ProviderRateCardItem struct {
 	state                         protoimpl.MessageState                    `protogen:"opaque.v1"`
@@ -368,21 +369,21 @@ func (x *ProviderRateCardItem) ClearRate() {
 type ProviderRateCardItem_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// OSAC service this provider rule prices, such as `compute_instance`.
+	// Provider service name as configured in the billing provider. It may not be an OSAC service name.
 	Service string
-	// Provider-owned currency value of rate.amount, preserved without case normalization or an OSAC currency list.
+	// Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
+	// list.
 	CurrencyCode string
-	// Match conditions for this rate; all conditions on a row apply together. Empty means the row matches every
+	// Match conditions for this rate; all conditions apply together. Empty means the rate applies to every
 	// configuration of the service.
 	ResourceConditions []*ProviderRateCardItemResourceCondition
 	Rate               *ProviderRateCardItemRate
 	// OSAC catalog item names this rule can price for at least one configuration a tenant can request from that
 	// item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
-	// item offers a configuration the conditions accept, which is still a valid row.
+	// item offers a configuration the conditions accept, which is still a valid rate-card item.
 	CatalogItemMatches []string
-	// Metered dimension this row prices, using the same names as CatalogPricingInputs and
-	// resource_conditions[].dimension (for example `instance_type`). Always set: rows whose priced attribute has no
-	// OSAC name are never listed.
+	// Provider attribute name of the dimension this rate prices. It may not exist in the OSAC catalog. Always set;
+	// rows whose priced attribute has no provider name are not listed.
 	Dimension string
 }
 

@@ -359,7 +359,29 @@ var _ = Describe("Public volumes server", func() {
 			st, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("spec.owner"))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-C1c: Create carrying the cluster owner arm is rejected the same way.
+		It("Returns InvalidArgument for create with a caller-supplied cluster owner", func() {
+			_, err := server.Create(ctx, publicv1.VolumesCreateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name: "spoofed-cluster-owner-volume",
+					}.Build(),
+					Spec: publicv1.VolumeSpec_builder{
+						StorageTier: "standard-block",
+						SizeGib:     100,
+						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						Cluster:     publicv1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
 		})
 
 		// TC-C2: Create with missing metadata.name returns InvalidArgument.
@@ -655,14 +677,18 @@ var _ = Describe("Public volumes server", func() {
 			Expect(st.Message()).To(ContainSubstring("object identifier is mandatory"))
 		})
 
-		// TC-D1: Delete of a created volume returns success.
+		// TC-U3: Update carrying a caller-supplied owner is rejected with the
 		It("Deletes a volume through the public API", func() {
 			created := createVolumeViaPublic("pub-vol-delete")
 
-			_, err := server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
 				Id: created.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		// TC-D2: Delete of a non-existent volume returns NotFound.

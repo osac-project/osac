@@ -162,7 +162,11 @@ func (s *PrivateRolesServer) Delete(ctx context.Context,
 			return
 		}
 	}
+
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 
@@ -231,7 +235,7 @@ func (s *PrivateRolesServer) validatePermissions(ctx context.Context, current, c
 func roleMutationGrants(ctx context.Context, tenant string) (*authz.Grants, error) {
 	decision, ok := auth.RoleMutationDecisionFromContext(ctx)
 	if !ok {
-		// Platform administrators and identities authorized by Rego have no scoped delegation snapshot.
+		// Platform administrators and managed service accounts have no scoped delegation snapshot.
 		return nil, nil
 	}
 	if err := checkRoleMutationTenant(ctx, tenant); err != nil {
@@ -245,6 +249,9 @@ func roleMutationGrants(ctx context.Context, tenant string) (*authz.Grants, erro
 }
 
 func checkRoleMutationTenant(ctx context.Context, tenant string) error {
+	if tenant == auth.SystemTenant && auth.AllowsSystemRoleBindingMutation(ctx) {
+		return nil
+	}
 	if tenant == auth.SharedTenant || tenant == auth.SystemTenant ||
 		!auth.SubjectFromContext(ctx).Tenants.Contains(tenant) {
 		return grpcstatus.Error(grpccodes.PermissionDenied, "role mutation is not authorized in the target tenant")

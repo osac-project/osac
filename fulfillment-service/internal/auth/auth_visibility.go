@@ -47,13 +47,15 @@ type Visibility struct {
 	rules []visibilityRule
 
 	// total indicates, when true, that the user has permission to see all tenants and projects.
-	total bool
+	total              bool
+	hideSystemProjects bool
 }
 
 // VisibilityBuilder is a builder for creating new visibility objects.
 type VisibilityBuilder struct {
-	rules []visibilityRule
-	total bool
+	rules              []visibilityRule
+	total              bool
+	hideSystemProjects bool
 }
 
 // visibilityRule represents the visibility of the current user for a given tenant.
@@ -100,6 +102,12 @@ func NewVisibility() *VisibilityBuilder {
 // the default is false.
 func (b *VisibilityBuilder) SetTotal(value bool) *VisibilityBuilder {
 	b.total = value
+	return b
+}
+
+// SetSystemProjectsHidden adds an exclusion that takes precedence over tenant and project grants.
+func (b *VisibilityBuilder) SetSystemProjectsHidden(value bool) *VisibilityBuilder {
+	b.hideSystemProjects = value
 	return b
 }
 
@@ -225,8 +233,9 @@ func (b *VisibilityBuilder) Build() (result *Visibility, err error) {
 
 	// Create the result:
 	result = &Visibility{
-		total: b.total,
-		rules: rules,
+		total:              b.total,
+		rules:              rules,
+		hideSystemProjects: b.hideSystemProjects,
 	}
 	return
 }
@@ -238,7 +247,17 @@ func (v *Visibility) IsZero() bool {
 
 // IsTotal reports whether the visibility grants access to all tenants and projects.
 func (v *Visibility) IsTotal() bool {
+	return v.GrantsAllProjects() && !v.hideSystemProjects
+}
+
+// GrantsAllProjects reports whether the grants cover all projects before exclusions.
+func (v *Visibility) GrantsAllProjects() bool {
 	return v != nil && v.total
+}
+
+// HidesSystemProjects reports whether the visibility excludes regular tenants' system project scopes.
+func (v *Visibility) HidesSystemProjects() bool {
+	return v != nil && v.hideSystemProjects
 }
 
 // IsTenantVisible reports whether the given tenant is visible, regardless of which projects are visible within it.
@@ -261,6 +280,9 @@ func (v *Visibility) IsTenantVisible(tenant string) bool {
 // string) is always visible for any tenant that the user has visibility of, regardless of explicit project grants.
 func (v *Visibility) IsProjectVisible(tenant, project string) bool {
 	if v == nil {
+		return false
+	}
+	if v.hideSystemProjects && IsInReservedSystemProjectScope(tenant, project) {
 		return false
 	}
 	if v.total {

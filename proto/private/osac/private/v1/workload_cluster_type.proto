@@ -1,0 +1,297 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "osac/private/v1/hub_type.proto";
+import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/secret_type.proto";
+import "osac/private/v1/workload_cluster_maas_type.proto";
+
+option (cleanapi.file).private = true;
+
+// Registers a provider-managed WorkloadCluster in the shared tenant.
+message WorkloadCluster {
+  // Unique identifier generated on Create.
+  string id = 1;
+
+  // The immutable name is a DNS label unique among all WorkloadClusters in the shared tenant.
+  Metadata metadata = 2 [(buf.validate.field).required = true];
+
+  WorkloadClusterSpec spec = 3 [(buf.validate.field).required = true];
+  WorkloadClusterStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Desired registration details for a WorkloadCluster.
+message WorkloadClusterSpec {
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_maas_spoke_config"
+    message: "maas_spoke_config is required exactly when the MaaS spoke type is declared"
+    expression: "has(this.maas_spoke_config) == (2 in this.cluster_types)"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_maas_hub_config"
+    message: "maas_hub_config is required exactly when the MaaS Hub type is declared"
+    expression: "has(this.maas_hub_config) == (1 in this.cluster_types)"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_maas_hub_secret"
+    message: "a Secret reference is required only for the MaaS Hub type"
+    expression: "has(this.secret) == (1 in this.cluster_types)"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_secret_reference"
+    message: "a supplied Secret reference requires an ID or name"
+    expression: "!has(this.secret) || this.secret.id != '' || this.secret.name != ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_single_maas_role"
+    message: "a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke"
+    expression: "!(1 in this.cluster_types && 2 in this.cluster_types)"
+  };
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_maas_spoke_hub"
+    message: "a MaaS spoke must reference its MaaS Hub WorkloadCluster"
+    expression: "!(2 in this.cluster_types) || (has(this.maas_spoke_config) && has(this.maas_spoke_config.maas_hub))"
+  };
+
+  // OSAC Hub that provides the registration context.
+  HubLocalReference source_hub = 1 [
+    (buf.validate.field).required = true,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+
+  // Immutable credentials for MaaS Hub reconciliation; rejected for other types.
+  SecretLocalReference secret = 2 [(google.api.field_behavior) = IMMUTABLE];
+
+  // Declared types. A WorkloadCluster may declare multiple compatible types.
+  repeated ClusterType cluster_types = 3 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).repeated = {
+      min_items: 1
+      unique: true
+      items: {
+        enum: {
+          defined_only: true
+          in: [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      }
+    }
+  ];
+
+  // Configuration for the MaaS spoke type.
+  optional MaasSpokeConfig maas_spoke_config = 4;
+
+  // Configuration for the MaaS Hub type.
+  optional MaasHubConfig maas_hub_config = 5;
+}
+
+// WorkloadCluster types.
+enum ClusterType {
+  // No cluster type was specified.
+  CLUSTER_TYPE_UNSPECIFIED = 0;
+
+  // The WorkloadCluster is a MaaS Hub.
+  CLUSTER_TYPE_MAAS_HUB = 1;
+
+  // The WorkloadCluster is a MaaS spoke.
+  CLUSTER_TYPE_MAAS_SPOKE = 2;
+
+  // The WorkloadCluster is a VMaaS cluster.
+  CLUSTER_TYPE_VMAAS = 3;
+
+  // The WorkloadCluster is a CLaaS cluster.
+  CLUSTER_TYPE_CLAAS = 4;
+}
+
+// Controller-owned registration and installation status.
+message WorkloadClusterStatus {
+  // Controller-owned conditions for the declared WorkloadCluster types.
+  repeated WorkloadClusterCondition conditions = 1;
+
+  reserved 2;
+  reserved "managed_cluster_identity";
+
+  // Latest observed ManagedCluster API data for a MaaS spoke.
+  MaasSpokeStatus maas_spoke_status = 3;
+
+  // Latest health of the AI Grid catalog applications, reported for a MaaS hub.
+  CatalogApplicationsObservation catalog_applications = 4;
+}
+
+// Snapshot of the health of the AI Grid catalog applications of a MaaS hub.
+message CatalogApplicationsObservation {
+  // Time when the applications were observed.
+  google.protobuf.Timestamp observed_at = 1;
+
+  // Applications of the AI Grid catalog.
+  repeated CatalogApplicationObservation applications = 2;
+}
+
+// Sync and health of one AI Grid catalog application.
+message CatalogApplicationObservation {
+  // Name of the application.
+  string name = 1;
+
+  // Name of the application set that generated the application.
+  string application_set = 2;
+
+  // Name of the cluster the application deploys to.
+  string cluster = 3;
+
+  // Phase of the last sync operation.
+  CatalogOperationPhase operation_phase = 4 [(buf.validate.field).enum.defined_only = true];
+
+  // Message of the last sync operation.
+  string operation_message = 5;
+
+  // Number of times the last sync operation was retried.
+  int64 retry_count = 6;
+
+  // Revision that the last sync operation applied.
+  string operation_revision = 7;
+
+  // Revision that the application wants to apply.
+  string desired_revision = 8;
+
+  // Relevant resources of the application.
+  repeated CatalogResourceObservation resources = 9;
+}
+
+// Sync and health of one resource of an AI Grid catalog application.
+message CatalogResourceObservation {
+  // Kind of the resource.
+  string kind = 1;
+
+  // Namespace of the resource.
+  string namespace = 2;
+
+  // Name of the resource.
+  string name = 3;
+
+  // Whether the live resource matches the desired state.
+  CatalogSyncStatus sync_status = 4 [(buf.validate.field).enum.defined_only = true];
+
+  // Health of the live resource.
+  CatalogHealthStatus health_status = 5 [(buf.validate.field).enum.defined_only = true];
+
+  // Message explaining the health of the resource.
+  string health_message = 6;
+
+  // Whether the resource is no longer desired and waits to be removed.
+  bool requires_pruning = 7;
+}
+
+// Phase of a catalog application sync operation.
+enum CatalogOperationPhase {
+  // No sync operation was reported.
+  CATALOG_OPERATION_PHASE_UNSPECIFIED = 0;
+
+  // The operation is running.
+  CATALOG_OPERATION_PHASE_RUNNING = 1;
+
+  // The operation is being terminated.
+  CATALOG_OPERATION_PHASE_TERMINATING = 2;
+
+  // The operation failed.
+  CATALOG_OPERATION_PHASE_FAILED = 3;
+
+  // The operation could not be performed because of an error.
+  CATALOG_OPERATION_PHASE_ERROR = 4;
+
+  // The operation succeeded.
+  CATALOG_OPERATION_PHASE_SUCCEEDED = 5;
+}
+
+// Sync status of a catalog application resource.
+enum CatalogSyncStatus {
+  // No sync status was reported.
+  CATALOG_SYNC_STATUS_UNSPECIFIED = 0;
+
+  // The live resource matches the desired state.
+  CATALOG_SYNC_STATUS_SYNCED = 1;
+
+  // The live resource doesn't match the desired state.
+  CATALOG_SYNC_STATUS_OUT_OF_SYNC = 2;
+
+  // The sync status can't be determined.
+  CATALOG_SYNC_STATUS_UNKNOWN = 3;
+}
+
+// Health status of a catalog application resource.
+enum CatalogHealthStatus {
+  // No health status was reported.
+  CATALOG_HEALTH_STATUS_UNSPECIFIED = 0;
+
+  // The resource is healthy.
+  CATALOG_HEALTH_STATUS_HEALTHY = 1;
+
+  // The resource is not healthy yet, but may become healthy.
+  CATALOG_HEALTH_STATUS_PROGRESSING = 2;
+
+  // The resource is degraded.
+  CATALOG_HEALTH_STATUS_DEGRADED = 3;
+
+  // The resource is suspended.
+  CATALOG_HEALTH_STATUS_SUSPENDED = 4;
+
+  // The resource doesn't exist.
+  CATALOG_HEALTH_STATUS_MISSING = 5;
+
+  // The health of the resource can't be determined.
+  CATALOG_HEALTH_STATUS_UNKNOWN = 6;
+}
+
+// Describes one aspect of WorkloadCluster status.
+message WorkloadClusterCondition {
+  option (buf.validate.message).cel = {
+    id: "workload_cluster_capability_missing_reason"
+    message: "CapabilityMissing=True requires a capability-specific reason"
+    expression: "this.type != 'CapabilityMissing' || this.status != 'True' || this.reason != ''"
+  };
+
+  // Identifies the aspect of WorkloadCluster state reported by a controller.
+  string type = 1 [(buf.validate.field).string.min_len = 1];
+
+  // True, False, or Unknown according to the condition type's documented meaning.
+  string status = 2 [(buf.validate.field).string = {
+    in: [
+      "True",
+      "False",
+      "Unknown"
+    ]
+  }];
+
+  // Stable machine-readable reason specific to the condition type.
+  string reason = 3;
+
+  // Optional human-readable details.
+  string message = 4;
+
+  // Time when status or reason last changed.
+  google.protobuf.Timestamp last_transition_time = 5;
+
+  // Time of the latest completed observation, even when the result is unchanged.
+  google.protobuf.Timestamp last_observed_time = 6;
+}

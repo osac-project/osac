@@ -214,7 +214,7 @@ func isReadyEndpoint(instance *privatev1.ComputeInstance) bool {
 func (r *function) findAttachment(ctx context.Context, externalIPID string) (*privatev1.ExternalIPAttachment, error) {
 	filter := fmt.Sprintf("this.spec.external_ip.id == %s", strconv.Quote(externalIPID))
 	response, err := r.externalIPAttachmentsClient.List(ctx, privatev1.ExternalIPAttachmentsListRequest_builder{
-		Filter: proto.String(filter),
+		Filter: new(filter),
 		Limit:  proto.Int32(1),
 	}.Build())
 	if err != nil {

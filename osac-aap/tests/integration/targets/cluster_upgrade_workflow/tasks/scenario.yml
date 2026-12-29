@@ -9,7 +9,7 @@
       | regex_replace('[^a-z0-9]', '') | truncate(8, true, '') }}
     fixture_namespace: "cluster-upgrade-{{ fixture_id }}"
     cluster_order_name: "upgrade-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/clusterorder"
+    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -74,7 +74,7 @@
           metadata:
             name: "{{ fixture_namespace }}"
             labels:
-              osac.openshift.io/clusterorder: "{{ cluster_order_name }}"
+              osac.openshift.io/cluster-order: "{{ cluster_order_name }}"
 
     - name: Require the external pull-secret test variable
       ansible.builtin.assert:
@@ -133,7 +133,7 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-initial-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/clusterorder"
+    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -182,7 +182,7 @@
         kind: NodePool
         namespace: "{{ fixture_namespace }}"
         label_selectors:
-          - "osac.openshift.io/clusterorder={{ cluster_order_name }}"
+          - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
       register: initial_nodepools
 
     - name: Read the workflow serialization Lease
@@ -288,7 +288,7 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-node-batch-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/clusterorder"
+    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -337,7 +337,7 @@
         kind: NodePool
         namespace: "{{ fixture_namespace }}"
         label_selectors:
-          - "osac.openshift.io/clusterorder={{ cluster_order_name }}"
+          - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
       register: node_batch_nodepools
 
     - name: Assert the node-pool image batch was applied
@@ -414,7 +414,7 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-later-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/clusterorder"
+    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"
@@ -471,7 +471,7 @@
             kind: NodePool
             namespace: "{{ fixture_namespace }}"
             label_selectors:
-              - "osac.openshift.io/clusterorder={{ cluster_order_name }}"
+              - "osac.openshift.io/cluster-order={{ cluster_order_name }}"
           register: later_nodepools
 
         - name: Assert a later reconciliation preserves NodePool images

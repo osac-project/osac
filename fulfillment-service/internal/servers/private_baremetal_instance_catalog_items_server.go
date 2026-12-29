@@ -176,6 +176,7 @@ func (b *PrivateBareMetalInstanceCatalogItemsServerBuilder) Build() (result *Pri
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		AddServerValidatedPublicSecretReferencePaths("fields.ssh_key").
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
@@ -258,11 +259,17 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) prepareCatalogItemCandidate
 			return nil, nil
 		}
 	}
+	if current != nil {
+		if err := authorizeProtectedCatalogItemSSHKeyPolicyChange(ctx, s.generic.tenancyLogic,
+			current.GetMetadata().GetTenant(), current.GetFields().GetSshKey(), candidate.GetFields().GetSshKey()); err != nil {
+			return nil, err
+		}
+	}
 	template, err := s.validateAndCanonicalizeTemplate(ctx, current, candidate)
 	if err != nil {
 		return nil, err
 	}
-	return validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(ctx, s.generic.logger, candidate, template,
+	return validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(ctx, s.generic.logger, candidate, current.GetFields().GetSshKey(), s.generic.tenancyLogic, template,
 		s.bareMetalInstanceTypesDao, s.diskImagesDao, s.secretsDao, s.subnetsDao,
 		s.virtualNetworksDao, s.networkClassesDao, s.securityGroupsDao)
 }
@@ -305,6 +312,9 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) validateAndCanonicalizeTemp
 func (s *PrivateBareMetalInstanceCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.BareMetalInstanceCatalogItemsDeleteRequest) (response *privatev1.BareMetalInstanceCatalogItemsDeleteResponse, err error) {
 	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
+		return
+	}
 	return
 }
 

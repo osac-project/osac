@@ -242,24 +242,21 @@ func admissionRequest(operation admissionv1.Operation, group, version, resource,
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	return admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+	return admission.Request{
 		UID:       types.UID("request-id"),
 		Kind:      metav1.GroupVersionKind{Group: group, Version: version, Kind: kind},
 		Resource:  metav1.GroupVersionResource{Group: group, Version: version, Resource: resource},
 		Operation: operation,
 		UserInfo:  authenticationv1.UserInfo{Username: username},
 		Object:    runtime.RawExtension{Raw: objectRaw},
-		OldObject: runtime.RawExtension{Raw: oldObjectRaw},
-	}}
+		OldObject: runtime.RawExtension{Raw: oldObjectRaw}}
 }
 
 func deploymentWithTrustClientLabel() *appsv1.Deployment {
 	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "csi-driver-controller",
-			Namespace: tenantNamespace,
-			Labels:    map[string]string{trustadmission.TrustClientLabel: "true"},
-		},
+		Name:      "csi-driver-controller",
+		Namespace: tenantNamespace,
+		Labels:    map[string]string{trustadmission.TrustClientLabel: "true"},
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "csi-driver"}},
 			Template: corev1.PodTemplateSpec{

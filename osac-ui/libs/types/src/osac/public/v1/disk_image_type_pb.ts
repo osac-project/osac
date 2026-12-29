@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/disk_image_type.proto.
  */
 export const file_osac_public_v1_disk_image_type: GenFile = /*@__PURE__*/
-  fileDesc("CiRvc2FjL3B1YmxpYy92MS9kaXNrX2ltYWdlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIo0BChREaXNrSW1hZ2VEZXByZWNhdGlvbhI5ChVkZXByZWNhdGlvbl90aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjoKFm9ic29sZXNjZW5jZV90aW1lc3RhbXAYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqcBCglEaXNrSW1hZ2USCgoCaWQYASABKAkSKgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YRIrCgRzcGVjGAMgASgLMh0ub3NhYy5wdWJsaWMudjEuRGlza0ltYWdlU3BlYxI1CgZzdGF0dXMYBCABKAsyHy5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VTdGF0dXNCBOJBAQMi5AIKDURpc2tJbWFnZVNwZWMSOQoLc291cmNlX3R5cGUYASABKA4yGi5vc2FjLnB1YmxpYy52MS5Tb3VyY2VUeXBlQgi6SAWCAQIQARIbCgpzb3VyY2VfcmVmGAIgASgJQge6SARyAhABEkAKD2d1ZXN0X29zX2ZhbWlseRgDIAEoDjIdLm9zYWMucHVibGljLnYxLkd1ZXN0T1NGYW1pbHlCCLpIBYIBAhABEkcKDGFyY2hpdGVjdHVyZRgEIAMoDjIcLm9zYWMucHVibGljLnYxLkFyY2hpdGVjdHVyZUITukgQkgENCAEYASIHggEEEAEgABI1CglsaWZlY3ljbGUYBSABKA4yIi5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VMaWZlY3ljbGUSOQoLZGVwcmVjYXRpb24YBiABKAsyJC5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VEZXByZWNhdGlvbiIRCg9EaXNrSW1hZ2VTdGF0dXMiXwoSRGlza0ltYWdlUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJKqYBChJEaXNrSW1hZ2VMaWZlY3ljbGUSJAogRElTS19JTUFHRV9MSUZFQ1lDTEVfVU5TUEVDSUZJRUQQABIiCh5ESVNLX0lNQUdFX0xJRkVDWUNMRV9BVkFJTEFCTEUQARIjCh9ESVNLX0lNQUdFX0xJRkVDWUNMRV9ERVBSRUNBVEVEEAISIQodRElTS19JTUFHRV9MSUZFQ1lDTEVfT0JTT0xFVEUQAypoCg1HdWVzdE9TRmFtaWx5Eh8KG0dVRVNUX09TX0ZBTUlMWV9VTlNQRUNJRklFRBAAEhkKFUdVRVNUX09TX0ZBTUlMWV9MSU5VWBABEhsKF0dVRVNUX09TX0ZBTUlMWV9XSU5ET1dTEAIqdAoMQXJjaGl0ZWN0dXJlEhwKGEFSQ0hJVEVDVFVSRV9VTlNQRUNJRklFRBAAEhYKEkFSQ0hJVEVDVFVSRV9BTUQ2NBABEhYKEkFSQ0hJVEVDVFVSRV9BUk02NBACEhYKEkFSQ0hJVEVDVFVSRV9TMzkwWBADKkMKClNvdXJjZVR5cGUSGwoXU09VUkNFX1RZUEVfVU5TUEVDSUZJRUQQABIYChRTT1VSQ0VfVFlQRV9SRUdJU1RSWRABYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_public_v1_metadata_type]);
+  fileDesc("CiRvc2FjL3B1YmxpYy92MS9kaXNrX2ltYWdlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIo0BChREaXNrSW1hZ2VEZXByZWNhdGlvbhI5ChVkZXByZWNhdGlvbl90aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjoKFm9ic29sZXNjZW5jZV90aW1lc3RhbXAYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqcBCglEaXNrSW1hZ2USCgoCaWQYASABKAkSKgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YRIrCgRzcGVjGAMgASgLMh0ub3NhYy5wdWJsaWMudjEuRGlza0ltYWdlU3BlYxI1CgZzdGF0dXMYBCABKAsyHy5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VTdGF0dXNCBOJBAQMi4AUKDURpc2tJbWFnZVNwZWMSOQoLc291cmNlX3R5cGUYASABKA4yGi5vc2FjLnB1YmxpYy52MS5Tb3VyY2VUeXBlQgi6SAWCAQIQARIbCgpzb3VyY2VfcmVmGAIgASgJQge6SARyAhABEkAKD2d1ZXN0X29zX2ZhbWlseRgDIAEoDjIdLm9zYWMucHVibGljLnYxLkd1ZXN0T1NGYW1pbHlCCLpIBYIBAhABEkcKDGFyY2hpdGVjdHVyZRgEIAMoDjIcLm9zYWMucHVibGljLnYxLkFyY2hpdGVjdHVyZUITukgQkgENCAEYASIHggEEEAEgABI1CglsaWZlY3ljbGUYBSABKA4yIi5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VMaWZlY3ljbGUSOQoLZGVwcmVjYXRpb24YBiABKAsyJC5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VEZXByZWNhdGlvbhIoCht1ZWZpX3NlY3VyZV9ib290X2NvbXBhdGlibGUYByABKAhIAIgBARI0Cg1zaGEyNTZfZGlnZXN0GAggASgJQhi6SBVyEzIRXlswLTlhLWZBLUZdezY0fSRIAYgBARIyChxtaW5pbXVtX2Jvb3Rfdm9sdW1lX3NpemVfZ2liGAkgASgFQge6SAQaAiAASAKIAQE6kgG6SI4BGosBCiNkaXNrX2ltYWdlX2h0dHBfdXJsX2RpZ2VzdF9yZXF1aXJlZBIyc2hhMjU2X2RpZ2VzdCBpcyByZXF1aXJlZCBmb3IgSFRUUCBVUkwgZGlzayBpbWFnZXMaMHRoaXMuc291cmNlX3R5cGUgIT0gMiB8fCBoYXModGhpcy5zaGEyNTZfZGlnZXN0KUIeChxfdWVmaV9zZWN1cmVfYm9vdF9jb21wYXRpYmxlQhAKDl9zaGEyNTZfZGlnZXN0Qh8KHV9taW5pbXVtX2Jvb3Rfdm9sdW1lX3NpemVfZ2liIhEKD0Rpc2tJbWFnZVN0YXR1cyJfChJEaXNrSW1hZ2VSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkqpgEKEkRpc2tJbWFnZUxpZmVjeWNsZRIkCiBESVNLX0lNQUdFX0xJRkVDWUNMRV9VTlNQRUNJRklFRBAAEiIKHkRJU0tfSU1BR0VfTElGRUNZQ0xFX0FWQUlMQUJMRRABEiMKH0RJU0tfSU1BR0VfTElGRUNZQ0xFX0RFUFJFQ0FURUQQAhIhCh1ESVNLX0lNQUdFX0xJRkVDWUNMRV9PQlNPTEVURRADKmgKDUd1ZXN0T1NGYW1pbHkSHwobR1VFU1RfT1NfRkFNSUxZX1VOU1BFQ0lGSUVEEAASGQoVR1VFU1RfT1NfRkFNSUxZX0xJTlVYEAESGwoXR1VFU1RfT1NfRkFNSUxZX1dJTkRPV1MQAip0CgxBcmNoaXRlY3R1cmUSHAoYQVJDSElURUNUVVJFX1VOU1BFQ0lGSUVEEAASFgoSQVJDSElURUNUVVJFX0FNRDY0EAESFgoSQVJDSElURUNUVVJFX0FSTTY0EAISFgoSQVJDSElURUNUVVJFX1MzOTBYEAMqXQoKU291cmNlVHlwZRIbChdTT1VSQ0VfVFlQRV9VTlNQRUNJRklFRBAAEhgKFFNPVVJDRV9UWVBFX1JFR0lTVFJZEAESGAoUU09VUkNFX1RZUEVfSFRUUF9VUkwQAmIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_public_v1_metadata_type]);
 
 /**
  * Contains deprecation details for a disk image.
@@ -62,8 +62,7 @@ export const DiskImageDeprecationSchema: GenMessage<DiskImageDeprecation> = /*@_
   messageDesc(file_osac_public_v1_disk_image_type, 0);
 
 /**
- * Wraps an existing disk image reference (OCI artifact URL) with human-readable metadata, enabling
- * users to discover and select images without knowing raw OCI references.
+ * Wraps a disk image reference with human-readable metadata so users can discover and select images by name.
  *
  * Cloud Provider Admins create globally visible DiskImages. Tenant Admins and Tenant Users create
  * tenant-scoped DiskImages visible to all users within the tenant.
@@ -114,8 +113,8 @@ export const DiskImageSchema: GenMessage<DiskImage> = /*@__PURE__*/
  * Defines the desired configuration for a DiskImage.
  *
  * The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
- * and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, and `deprecation`
- * fields may be updated.
+ * `guest_os_family`, `sha256_digest`, and `minimum_boot_volume_size_gib` fields are immutable after creation.
+ * The `architecture`, `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
  *
  * @generated from message osac.public.v1.DiskImageSpec
  */
@@ -128,7 +127,7 @@ export type DiskImageSpec = Message<"osac.public.v1.DiskImageSpec"> & {
   sourceType: SourceType;
 
   /**
-   * Reference to the disk image source (e.g., OCI artifact URL). Immutable after creation.
+   * OCI artifact reference or HTTP(S) URL, according to the source type. Immutable after creation.
    *
    * @generated from field: string source_ref = 2;
    */
@@ -161,6 +160,28 @@ export type DiskImageSpec = Message<"osac.public.v1.DiskImageSpec"> & {
    * @generated from field: osac.public.v1.DiskImageDeprecation deprecation = 6;
    */
   deprecation?: DiskImageDeprecation | undefined;
+
+  /**
+   * Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.
+   *
+   * @generated from field: optional bool uefi_secure_boot_compatible = 7;
+   */
+  uefiSecureBootCompatible?: boolean | undefined;
+
+  /**
+   * SHA-256 digest of the image contents as 64 hexadecimal characters. Required for HTTP URL
+   * sources. Immutable after creation.
+   *
+   * @generated from field: optional string sha256_digest = 8;
+   */
+  sha256Digest?: string | undefined;
+
+  /**
+   * Minimum boot-volume size in GiB, if declared. Immutable after creation.
+   *
+   * @generated from field: optional int32 minimum_boot_volume_size_gib = 9;
+   */
+  minimumBootVolumeSizeGib?: number | undefined;
 };
 
 /**
@@ -364,6 +385,13 @@ export enum SourceType {
    * @generated from enum value: SOURCE_TYPE_REGISTRY = 1;
    */
   REGISTRY = 1,
+
+  /**
+   * Disk image served over HTTP or HTTPS.
+   *
+   * @generated from enum value: SOURCE_TYPE_HTTP_URL = 2;
+   */
+  HTTP_URL = 2,
 }
 
 /**

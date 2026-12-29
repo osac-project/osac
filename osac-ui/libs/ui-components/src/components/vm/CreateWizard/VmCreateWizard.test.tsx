@@ -3,7 +3,16 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ComputeInstanceCatalogItemSchema, ComputeInstanceRunStrategy } from '@osac/types';
+import {
+  ComputeInstanceCatalogItemSchema,
+  ComputeInstanceRunStrategy,
+  type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateResponseSchema,
+  DiskImageSchema,
+  GuestOSFamily,
+  SecretSchema,
+  SecretType,
+} from '@osac/types';
 
 import VmCreateWizard from './VmCreateWizard';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -149,6 +158,55 @@ describe('VmCreateWizard', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/vms/vm-new-1');
     });
+  });
+
+  it('submits a Windows user-data Secret selected through the existing wizard flow', async () => {
+    const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+      create(ComputeInstancesCreateResponseSchema, {
+        object: { id: 'windows-vm', metadata: request.object?.metadata },
+      }),
+    );
+    const { user } = renderWithProviders(
+      <VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: {
+          diskImages: [
+            create(DiskImageSchema, {
+              id: DISK_IMAGE_ID,
+              spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS },
+            }),
+          ],
+          secrets: [
+            create(SecretSchema, {
+              id: 'windows-secret',
+              metadata: { name: 'windows-init' },
+              type: SecretType.WINDOWS_USER_DATA,
+            }),
+          ],
+        },
+        transportOverrides: { onComputeInstanceCreate },
+      },
+    );
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'windows-vm');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Microsoft Windows');
+    for (let step = 0; step < 3; step += 1) {
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+    }
+    expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Select secret' }));
+    const picker = screen.getByRole('button', { name: 'Select a user data secret' });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: 'windows-init' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('windows-init')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+    expect(
+      onComputeInstanceCreate.mock.calls[0][0].object?.spec?.userDataSource?.source,
+    ).toMatchObject({ case: 'secret', value: { name: 'windows-init' } });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/vms/windows-vm'));
   });
 
   it('shows a submission error on the review step without navigating away', async () => {

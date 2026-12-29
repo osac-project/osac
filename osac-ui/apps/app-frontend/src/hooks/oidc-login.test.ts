@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { roleFromRoles } from './oidc-login';
+import { roleFromRoles, useOIDCLogin } from './oidc-login';
+import { exchangeCode, fetchLoginInfo } from './oidc-session';
+
+vi.mock('./oidc-session');
 
 describe('roleFromRoles', () => {
   it('returns admin when groups include admins', () => {
@@ -37,5 +41,26 @@ describe('roleFromRoles', () => {
 
   it('returns tenant-user for unrecognized roles and groups', () => {
     expect(roleFromRoles(['some-other-role'], ['some-group'])).toBe('tenant-user');
+  });
+});
+
+describe('useOIDCLogin', () => {
+  const originalUrl = window.location.href;
+
+  afterEach(() => {
+    window.history.replaceState(null, '', originalUrl);
+    vi.resetAllMocks();
+  });
+
+  it('shows the callback exchange error without looking up a session', async () => {
+    window.history.replaceState(null, '', '/callback?code=example&state=expired');
+    vi.mocked(exchangeCode).mockRejectedValueOnce(new Error('invalid or expired state'));
+    vi.mocked(fetchLoginInfo).mockResolvedValueOnce(null);
+
+    const { result } = renderHook(useOIDCLogin);
+
+    await waitFor(() => expect(result.current[4]).toBe('invalid or expired state'));
+    expect(result.current[0]).toBe('');
+    expect(fetchLoginInfo).not.toHaveBeenCalled();
   });
 });

@@ -169,8 +169,7 @@ func (c *runnerContext) setProject(cmd *cobra.Command, settings *config.Settings
 			// Fall through to the raw input only when the relative project was
 			// not found (exit.Error from FindObject). Propagate connection and
 			// service errors instead of discarding them.
-			var exitErr exit.Error
-			if errors.As(err, &exitErr) {
+			if _, ok := errors.AsType[exit.Error](err); ok {
 				object = nil
 			} else {
 				return err

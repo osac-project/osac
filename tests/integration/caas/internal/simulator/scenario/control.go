@@ -12,7 +12,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/client-go/util/retry"
@@ -186,7 +185,7 @@ func (environment *Scenario) Create(ctx context.Context, profile Profile, discov
 		settings, cases, err := readSettings(ctx, environment.Client, environment.Namespace)
 		missing := apierrors.IsNotFound(err)
 		if missing {
-			settings = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: environment.Namespace, Name: SettingsName}}
+			settings = &corev1.ConfigMap{Namespace: environment.Namespace, Name: SettingsName}
 		} else if err != nil {
 			return err
 		}

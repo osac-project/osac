@@ -149,10 +149,8 @@ func deploymentForInstallation(_ context.Context, object client.Object) []ctrl.R
 
 	return []ctrl.Request{
 		{
-			NamespacedName: client.ObjectKey{
-				Namespace: installation.Namespace,
-				Name:      installation.Spec.ClusterDeploymentRef.Name,
-			},
+			Namespace: installation.Namespace,
+			Name:      installation.Spec.ClusterDeploymentRef.Name,
 		},
 	}
 }

@@ -1,30 +1,34 @@
-import { Button, Stack, StackItem } from '@patternfly/react-core';
+import { FC } from 'react';
+import { Toolbar, ToolbarProps } from '@patternfly/react-core';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-type ListPageToolbar = {
-  isFiltered?: boolean;
-  onClearAllFilters?: () => void;
-};
+import './ListPageToolbar.css';
 
-const ListPageToolbar = ({
-  isFiltered,
-  onClearAllFilters,
+const ListPageToolbar: FC<Omit<ToolbarProps, 'ref'>> = ({
+  clearAllFilters,
+  clearFiltersButtonText,
+  numberOfFiltersText,
+  collapseListedFiltersBreakpoint = 'md',
+  className,
   children,
-}: React.PropsWithChildren<ListPageToolbar>) => {
+  ...props
+}) => {
   const { t } = useTranslation();
 
   return (
-    <Stack>
-      <StackItem>{children}</StackItem>
-      {isFiltered && onClearAllFilters ? (
-        <StackItem>
-          <Button variant="link" isInline onClick={onClearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </StackItem>
-      ) : null}
-    </Stack>
+    <Toolbar
+      className={`list-page-toolbar${className ? ` ${className}` : ''}`}
+      numberOfFiltersText={
+        numberOfFiltersText ?? ((count) => t('{{count}} applied filter', { count }))
+      }
+      collapseListedFiltersBreakpoint={collapseListedFiltersBreakpoint}
+      clearAllFilters={clearAllFilters}
+      clearFiltersButtonText={clearFiltersButtonText ?? t('Clear all filters')}
+      {...props}
+    >
+      {children}
+    </Toolbar>
   );
 };
 

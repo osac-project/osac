@@ -1,13 +1,4 @@
-import {
-  Button,
-  FormSection,
-  Grid,
-  GridItem,
-  HelperText,
-  HelperTextItem,
-  Stack,
-  StackItem,
-} from '@patternfly/react-core';
+import { Button, FormSection, Grid, GridItem, Stack, StackItem } from '@patternfly/react-core';
 import PlusCircleIcon from '@patternfly/react-icons/dist/esm/icons/plus-circle-icon';
 import { FieldArray, useFormikContext } from 'formik';
 
@@ -28,13 +19,9 @@ import { SubtleContent } from '../SubtleContent/SubtleContent';
 
 interface SecurityGroupRuleRowsProps {
   direction: RuleDirection;
-  icmpRejected?: boolean;
 }
 
-export const SecurityGroupRuleRows = ({
-  direction,
-  icmpRejected = false,
-}: SecurityGroupRuleRowsProps) => {
+export const SecurityGroupRuleRows = ({ direction }: SecurityGroupRuleRowsProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<SecurityGroupRulesFormValues>();
 
@@ -113,15 +100,6 @@ export const SecurityGroupRuleRows = ({
                       </Button>
                     </GridItem>
                   </Grid>
-                  {icmpRejected && rule.protocol === Protocol.ICMP && (
-                    <HelperText>
-                      <HelperTextItem variant="error">
-                        {t(
-                          'This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.',
-                        )}
-                      </HelperTextItem>
-                    </HelperText>
-                  )}
                 </StackItem>
               );
             })}

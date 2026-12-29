@@ -129,8 +129,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "all labels match",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{
+				Extra: map[string]any{
+					"osac_labels": map[string]any{
 						"environment": "production",
 						"hardware":    "gpu-large",
 					},
@@ -142,8 +142,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "value mismatch",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{
+				Extra: map[string]any{
+					"osac_labels": map[string]any{
 						"environment": "production",
 						"hardware":    "gpu-small",
 					},
@@ -155,8 +155,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "missing required key",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{
+				Extra: map[string]any{
+					"osac_labels": map[string]any{
 						"environment": "staging",
 					},
 				},
@@ -167,7 +167,7 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "no osac_labels",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{},
+				Extra: map[string]any{},
 			},
 			matchExpressions: map[string]string{"environment": "production"},
 			want:             false,
@@ -183,8 +183,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "empty match expressions matches any node",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{"environment": "production"},
+				Extra: map[string]any{
+					"osac_labels": map[string]any{"environment": "production"},
 				},
 			},
 			matchExpressions: map[string]string{},
@@ -193,8 +193,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "nil match expressions matches any node",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{"environment": "production"},
+				Extra: map[string]any{
+					"osac_labels": map[string]any{"environment": "production"},
 				},
 			},
 			matchExpressions: nil,
@@ -203,7 +203,7 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "malformed osac_labels type",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
+				Extra: map[string]any{
 					"osac_labels": "not-a-map",
 				},
 			},
@@ -213,8 +213,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "substring does not match",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{"version": "1.2.3"},
+				Extra: map[string]any{
+					"osac_labels": map[string]any{"version": "1.2.3"},
 				},
 			},
 			matchExpressions: map[string]string{"version": "1.2"},
@@ -223,8 +223,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "non-string label value does not match",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{"count": 42},
+				Extra: map[string]any{
+					"osac_labels": map[string]any{"count": 42},
 				},
 			},
 			matchExpressions: map[string]string{"count": "42"},
@@ -233,8 +233,8 @@ func TestNodeMatchesLabels(t *testing.T) {
 		{
 			name: "node has superset of required labels",
 			node: &nodes.Node{
-				Extra: map[string]interface{}{
-					"osac_labels": map[string]interface{}{
+				Extra: map[string]any{
+					"osac_labels": map[string]any{
 						"env":       "prod",
 						"hw":        "gpu",
 						"unrelated": "value",

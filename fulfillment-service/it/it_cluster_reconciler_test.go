@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -30,7 +31,6 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	corev1 "k8s.io/api/core/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -49,7 +49,7 @@ func verifyNotFound(g Gomega, err error) {
 	g.Expect(st.Code()).To(Equal(grpccodes.NotFound))
 }
 
-var _ = Describe("Cluster reconciler", func() {
+var _ = Describe("Cluster reconciler", Label("area:caas"), func() {
 	var (
 		ctx                          context.Context
 		clustersClient               publicv1.ClustersClient
@@ -60,7 +60,7 @@ var _ = Describe("Cluster reconciler", func() {
 		vmInstanceTypeName           string
 		templatesClient              privatev1.ClusterTemplatesClient
 		templateId                   string
-		network                      catalogItemNetworkFixture
+		network                      resourceNetworkFixture
 	)
 
 	makeAny := func(value proto.Message) *anypb.Any {
@@ -79,7 +79,7 @@ var _ = Describe("Cluster reconciler", func() {
 		bareMetalInstanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		vmInstanceTypesClient = privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		// Create a bare metal instance type for testing:
 		bareMetalInstanceTypeName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
@@ -202,7 +202,7 @@ var _ = Describe("Cluster reconciler", func() {
 				}.Build(),
 				Title:       "Test operator",
 				Description: "Test operator.",
-				Published:   proto.Bool(true),
+				Published:   new(true),
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -223,9 +223,11 @@ var _ = Describe("Cluster reconciler", func() {
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          nodeSets,
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
@@ -304,7 +306,7 @@ var _ = Describe("Cluster reconciler", func() {
 				}.Build(),
 				Title:       "Test unpublished operator",
 				Description: "Test unpublished operator.",
-				Published:   proto.Bool(false),
+				Published:   new(false),
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -323,9 +325,11 @@ var _ = Describe("Cluster reconciler", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
@@ -524,7 +528,7 @@ var _ = Describe("Cluster reconciler", func() {
 			}, time.Minute, time.Second).Should(Succeed())
 
 			hostedClusterNamespace := &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{Name: clusterOrderObj.GetName()},
+				Name: clusterOrderObj.GetName(),
 			}
 			err = kubeClient.Create(ctx, hostedClusterNamespace)
 			Expect(err).ToNot(HaveOccurred())
@@ -534,18 +538,14 @@ var _ = Describe("Cluster reconciler", func() {
 			})
 
 			kubeconfigSecretObj := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hostedClusterNamespace.GetName(),
-					Name:      "kubeconfig",
-				},
-				Data: map[string][]byte{"kubeconfig": []byte("my-kubeconfig")},
+				Namespace: hostedClusterNamespace.GetName(),
+				Name:      "kubeconfig",
+				Data:      map[string][]byte{"kubeconfig": []byte("my-kubeconfig")},
 			}
 			passwordSecretObj := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: hostedClusterNamespace.GetName(),
-					Name:      "kubeadmin-password",
-				},
-				Data: map[string][]byte{"password": []byte("my-password")},
+				Namespace: hostedClusterNamespace.GetName(),
+				Name:      "kubeadmin-password",
+				Data:      map[string][]byte{"password": []byte("my-password")},
 			}
 			Expect(kubeClient.Create(ctx, kubeconfigSecretObj)).To(Succeed())
 			Expect(kubeClient.Create(ctx, passwordSecretObj)).To(Succeed())

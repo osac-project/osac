@@ -11,6 +11,32 @@ browser flow through the deployed UI, authentication, proxy, and fulfillment
 service. The separate `helper-tests/` directory checks the shared helpers in an
 isolated browser with simulated responses.
 
+## AI grid routing with production bundles
+
+The AI grid browser suite loads the built OSAC shell, the AI grid federated
+remote, and the standalone console through Playwright request interception.
+Run from `osac-ui/` to build and test all three artifacts from the same revision:
+
+```sh
+git rev-parse HEAD
+pnpm install --frozen-lockfile
+pnpm --filter @osac/app-frontend build
+(
+  cd plugins/ai-grid/frontend
+  pnpm install --frozen-lockfile
+  pnpm exec vite build --config vite.plugin.config.ts --outDir node_modules/.osac-shell-test/plugin
+  pnpm exec vite build --outDir node_modules/.osac-shell-test/standalone
+)
+pnpm --filter @osac/e2e-tests exec playwright install chromium
+pnpm --filter @osac/e2e-tests test:ai-grid
+```
+
+The suite intercepts session, provider, and Perses API responses, keeps writes
+in test memory, and serves remote assets from a separate browser origin. It
+does not require a local server or deployment credentials. Use the deployed
+E2E harness to verify live proxy authorization, authentication, and CSP headers.
+Failed browser tests preserve traces in `apps/playwright/test-results/ai-grid/`.
+
 ## Directory structure
 
 ```text
@@ -21,7 +47,10 @@ apps/e2e-tests/
 │   ├── shared/                 resource configuration and run state used by both suites
 │   └── vmaas/                  VM creation, deletion, resize, and power actions
 ├── helper-tests/               isolated helper regression tests
+├── container/
+│   └── unit_tests/             container script tests
 ├── run_scripts/
+│   ├── unit_tests/             runner script and report tests
 │   ├── prepare-setup-for-ui-run.sh  install and validate prerequisites
 │   └── run-ui-e2e.sh                run the configured VMaaS flow tags
 ├── extravars.yaml               VMaaS flow configuration
@@ -119,7 +148,7 @@ nearest existing page helper and locator for the feature being tested.
 ## External IP (networking) suite
 
 `src/networking/` covers the tenant External IP management UI: list columns,
-create wizard validation, create and delete, tenant scoping, cross-tenant denial
+create page validation, create and delete, tenant scoping, cross-tenant denial
 (when a second tenant admin is configured), and the list error state. Its inputs
 are environment variables, not `extravars.yaml`, so it can never pick up a VMaaS
 value by accident.
@@ -294,6 +323,7 @@ API lists).
 
 The rest of the inputs are shared with the External IP suite:
 `OSAC_UI_BASE_URL`, the tenant-admin credentials, and `OSAC_E2E_INSTANCE`.
+
 ## Subnet (networking) suite
 
 `src/networking/` also covers the tenant Subnets UI: list columns and filters,
@@ -309,16 +339,16 @@ suite fails with that reason when none has room. Set
 `OSAC_SUBNET_VIRTUAL_NETWORK` to pin a network, and `OSAC_SUBNET_CIDR` to submit
 a specific free block instead of the create page's example.
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `OSAC_UI_BASE_URL` | yes | URL of the deployed console |
-| `OSAC_E2E_TENANT_NAME` | yes | Tenant onboarded with at least one READY virtual network |
-| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | no | Explicit tenant admin; otherwise the break-glass credentials of `OSAC_E2E_TENANT_NAME` |
-| `IGNORE_HTTPS_ERRORS` | no | `true` when the Keycloak login uses a self-signed or cluster-internal certificate |
-| `OSAC_SUBNET_VIRTUAL_NETWORK` | no | Name of the READY network to use; unset tries the options in order, and `default` is used for the gate check |
-| `OSAC_SUBNET_CIDR` | no | CIDR to submit; unset uses the create page's own first-free-block example |
-| `OSAC_SUBNET_PROJECT` | no | Project to expect on the created row; empty uses the tenant default project |
-| `OSAC_E2E_INSTANCE` | no | Run index that makes resource names unique (default `1`) |
+| Variable                                                    | Required | Meaning                                                                                                      |
+| ----------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `OSAC_UI_BASE_URL`                                          | yes      | URL of the deployed console                                                                                  |
+| `OSAC_E2E_TENANT_NAME`                                      | yes      | Tenant onboarded with at least one READY virtual network                                                     |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | no       | Explicit tenant admin; otherwise the break-glass credentials of `OSAC_E2E_TENANT_NAME`                       |
+| `IGNORE_HTTPS_ERRORS`                                       | no       | `true` when the Keycloak login uses a self-signed or cluster-internal certificate                            |
+| `OSAC_SUBNET_VIRTUAL_NETWORK`                               | no       | Name of the READY network to use; unset tries the options in order, and `default` is used for the gate check |
+| `OSAC_SUBNET_CIDR`                                          | no       | CIDR to submit; unset uses the create page's own first-free-block example                                    |
+| `OSAC_SUBNET_PROJECT`                                       | no       | Project to expect on the created row; empty uses the tenant default project                                  |
+| `OSAC_E2E_INSTANCE`                                         | no       | Run index that makes resource names unique (default `1`)                                                     |
 
 ```bash
 cd osac-ui
@@ -373,6 +403,74 @@ disabled — so it is valid whether the default subnet is Ready or not.
 
 UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request.
 
+## VM storage suite
+
+The `vmaas-storage` project checks registered disk details, read-only help,
+pagination, and tenant isolation against a deployed UI and public API.
+Empty and registration-pending states are tracked separately under OSAC-9419;
+the delete disk-count warning is tracked under OSAC-9390.
+
+Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
+template, VM provisioning, quota and capacity. Automatic setup creates uniquely
+named catalog, instance type and disk image prerequisites, tenants, Keycloak
+users, SSH public-key Secrets and VMs.
+It requires a provider administrator and a Keycloak administrator for setup;
+Storage and isolation assertions use non-admin tenant users.
+
+| Variable                                                                      | Meaning                                                                                  |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `OSAC_UI_BASE_URL`                                                            | Deployed UI URL                                                                          |
+| `OSAC_ADMIN_USERNAME` / `OSAC_ADMIN_PASSWORD`                                 | Provider administrator for tenant setup                                                  |
+| `OSAC_STORAGE_E2E_IDP_URL`                                                    | HTTPS origin of the Keycloak identity provider                                           |
+| `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` / `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD` | Keycloak administrator authenticating in `master` with access to administer `osac` users |
+| `OSAC_STORAGE_E2E_TIER`                                                       | Ready LVMS storage tier name; defaults to the extravars `storage_e2e.tier`               |
+| `OSAC_STORAGE_E2E_RUN_DIR_BASE`                                               | Base directory for per-run journals; defaults to the container credentials mount         |
+| `IGNORE_HTTPS_ERRORS`                                                         | Set to `true` only for an authorized deployment with an untrusted certificate            |
+
+The full `--tag=vmaas_all` flow includes the happy, resize, and storage
+journeys and behaves like all other vmaas full flows: it uses the same
+provider-admin provisioning as the generic `create.*` specs. The storage
+prerequisites (catalog, disk image, instance type), tenants, and per-run
+identifiers are created automatically in their Playwright dependency projects
+and cleaned up in reverse order. On a deployment whose provider administrator
+can write the private API (the bootstrap-admin rolebinding works, OSAC-9396),
+the storage cases run end to end. A 403 while listing private storage tiers or
+backends before creating resources reports the storage cases as Not run / Blocked;
+other permission errors remain failures and use the recovery journal. Recovery
+journals live in a fresh per-run subdirectory under `OSAC_STORAGE_E2E_RUN_DIR_BASE`, which defaults to
+the container credentials mount (`OSAC_E2E_CREDENTIALS_DIR`) so journals
+survive container removal, and falls back to a temporary directory outside
+containers.
+
+`--tag=vmaas_storage` runs the same storage specs with their prerequisite
+dependency chain, using the same provider and Keycloak administrators and the
+same automatic provisioning as `vmaas_all`. Recovery journals and per-run
+identifiers are generated identically.
+
+Automatic prerequisite setup uses an existing active LVMS tier and the
+`ocp-virt-vm` template. It creates uniquely named shared catalog, disk image and
+instance type resources in a Playwright dependency project and removes them in
+reverse order in its teardown. It records acknowledged IDs and refuses cleanup
+when any resource creation or workload cleanup is uncertain. The recovery
+record path is printed without credentials.
+
+From `osac-ui/`:
+
+```bash
+pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --list
+pnpm --filter @osac/playwright exec playwright test --project=vmaas-storage --reporter=line
+```
+
+Direct Playwright invocations bypass `run-ui-e2e.sh` and therefore do not
+read the extravars tier default. Set `OSAC_STORAGE_E2E_TIER` explicitly
+(or use the runner) when invoking Playwright directly.
+
+Cleanup verifies recorded identities before deleting resources. If creation or
+ownership is uncertain, the suite retains resources and prints an ownership
+record path for manual recovery; it does not delete by name alone. Traces and
+video are disabled for this project. A skipped case or unavailable fixture is
+Not run, not a successful assertion.
+
 ## Prepare and run
 
 To run the isolated helper tests without a cluster, install Playwright's
@@ -380,10 +478,19 @@ Chromium browser and run from `osac-ui/`:
 
 ```bash
 pnpm --filter @osac/e2e-tests exec playwright install chromium
-pnpm --filter @osac/e2e-tests run test:browser
+pnpm --filter @osac/e2e-tests run test:helpers
 ```
 
 These tests do not replace the deployed UI journeys below.
+
+Run the container and runner support tests from `osac-ui/` without a cluster:
+
+```bash
+python3 -m unittest discover -s apps/e2e-tests/container/unit_tests -p 'test_*.py'
+python3 -m unittest discover -s apps/e2e-tests/run_scripts/unit_tests -p 'test_*.py'
+```
+
+The report tests also need the workspace dependencies and Playwright Chromium.
 
 Run from the `osac-ui/` workspace root:
 

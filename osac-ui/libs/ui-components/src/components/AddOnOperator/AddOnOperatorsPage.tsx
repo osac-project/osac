@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -9,8 +8,8 @@ import {
   Pagination,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -45,6 +44,8 @@ const AddOnOperatorsPage = () => {
   const pageValue = Number(searchParams.get(PAGE_PARAM));
   const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1;
   const filter = search ? 'this.title.contains(' + JSON.stringify(search) + ')' : undefined;
+  const [searchResetKey, setSearchResetKey] = useState(0);
+
   const { data, isLoading, isPlaceholderData, error, refetch } = useListResource(
     PrivateAddOnOperators,
     { filter, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
@@ -109,8 +110,11 @@ const AddOnOperatorsPage = () => {
   }
 
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setSearch('');
   };
+
+  const isFiltered = Boolean(search);
 
   return (
     <ListPage
@@ -120,24 +124,27 @@ const AddOnOperatorsPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar isFiltered={Boolean(search)} onClearAllFilters={clearAllFilters}>
-            <Toolbar>
-              <ToolbarContent>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t('Search add-on operators')}
+                  aria-label={t('Search add-on operators')}
+                  resetKey={searchResetKey}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <DebounceSearchInput
-                    value={search}
-                    onChange={setSearch}
-                    placeholder={t('Search add-on operators')}
-                    aria-label={t('Search add-on operators')}
-                  />
+                  <ViewSwitcher pageKey={VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>
@@ -153,23 +160,16 @@ const AddOnOperatorsPage = () => {
               {operators.length === 0 ? (
                 <EmptyState
                   titleText={
-                    search
+                    isFiltered
                       ? t('No add-on operators match your search')
                       : t('No add-on operators found')
                   }
                   headingLevel="h2"
                 >
                   <EmptyStateBody>
-                    {search ? (
-                      <>
-                        {t('Try a different search term.')}{' '}
-                        <Button variant="link" isInline onClick={clearAllFilters}>
-                          {t('Clear all filters')}
-                        </Button>
-                      </>
-                    ) : (
-                      t('No add-on operators are available yet.')
-                    )}
+                    {isFiltered
+                      ? t('Try a different search term.')
+                      : t('No add-on operators are available yet.')}
                   </EmptyStateBody>
                 </EmptyState>
               ) : viewType === 'cards' ? (

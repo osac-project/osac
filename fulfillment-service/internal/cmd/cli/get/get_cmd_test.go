@@ -468,8 +468,8 @@ var _ = Describe("Get command", func() {
 						publicv1.ComputeInstanceCondition_builder{
 							Type:    publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 							Status:  publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason:  proto.String("VolumeRegistrationPending"),
-							Message: proto.String("Disk Volume IDs persisted: 1/2; blocked disks: disk-1; recovery pending."),
+							Reason:  new("VolumeRegistrationPending"),
+							Message: new("Disk Volume IDs persisted: 1/2; blocked disks: disk-1; recovery pending."),
 						}.Build(),
 					},
 				}.Build(),
@@ -489,6 +489,57 @@ var _ = Describe("Get command", func() {
 			Expect(stdout.String()).NotTo(ContainSubstring("volume_registration"))
 		})
 	}
+
+	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+		It("preserves catalog item pricing verbatim in "+format, func() {
+			var stdout bytes.Buffer
+			console, err := terminal.NewConsole().SetLogger(logger).
+				SetStdout(&stdout).SetStderr(&bytes.Buffer{}).Build()
+			Expect(err).NotTo(HaveOccurred())
+			item := publicv1.ComputeInstanceCatalogItem_builder{
+				Id:       "catalog-id",
+				Metadata: publicv1.Metadata_builder{Name: "priced"}.Build(),
+				Pricing: publicv1.CatalogItemPricing_builder{
+					Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+					CurrencyCode: new("USD"),
+					Components: []*publicv1.CatalogPriceComponent{
+						publicv1.CatalogPriceComponent_builder{
+							Id: "compute_instance.instance_type.small", Attribute: "instance_type",
+							Amount: "0.00125", Unit: "second", Description: "small",
+						}.Build(),
+					},
+					PriceMayVary: true,
+					AsOf:         timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+				}.Build(),
+			}.Build()
+			original := proto.Clone(item)
+			runner := &runnerContext{console: console, marshalOptions: protojson.MarshalOptions{UseProtoNames: true}}
+			if format == outputFormatJson {
+				Expect(runner.renderJson(ctx, []proto.Message{item})).To(Succeed())
+			} else {
+				Expect(runner.renderYaml(ctx, []proto.Message{item})).To(Succeed())
+			}
+			data := stdout.Bytes()
+			if format == outputFormatYaml {
+				data, err = sigsyaml.YAMLToJSON(data)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			var actual map[string]any
+			Expect(json.Unmarshal(data, &actual)).To(Succeed())
+			expectedData, err := runner.marshalOptions.Marshal(item)
+			Expect(err).NotTo(HaveOccurred())
+			var expected map[string]any
+			Expect(json.Unmarshal(expectedData, &expected)).To(Succeed())
+			Expect(actual["@type"]).To(Equal("type.googleapis.com/osac.public.v1.ComputeInstanceCatalogItem"))
+			Expect(actual["pricing"]).To(Equal(expected["pricing"]))
+			for _, forbidden := range []string{
+				"external_billing_account_id", "correlation_id", "provider_account_reference",
+			} {
+				Expect(string(data)).NotTo(ContainSubstring(forbidden))
+			}
+			Expect(proto.Equal(item, original)).To(BeTrue())
+		})
+	}
 })
 
 var _ = Describe("Compute instance status formats", func() {
@@ -504,7 +555,7 @@ var _ = Describe("Compute instance status formats", func() {
 						publicv1.ComputeInstanceCondition_builder{
 							Type:   publicv1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 							Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason: proto.String("RetryScheduled"),
+							Reason: new("RetryScheduled"),
 						}.Build(),
 					},
 					LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{

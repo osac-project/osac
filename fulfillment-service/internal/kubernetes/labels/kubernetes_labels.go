@@ -15,6 +15,7 @@ package labels
 
 import (
 	"fmt"
+	"maps"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -47,6 +48,12 @@ var FabricDomainUuid = fmt.Sprintf("%s/%s", group, "fabricdomain-uuid")
 
 // NetworkClassUuid is the label where the fulfillment API will write the identifier of the network class.
 var NetworkClassUuid = fmt.Sprintf("%s/%s", group, "networkclass-uuid")
+
+// VMCluster is the annotation where the fulfillment API writes the registered management hub name that hosts
+// VM-targeted networking. The operator forwards it as the cluster.id of every Kubernetes Manager task, which selects
+// that cluster's credential. A Kubernetes-only deployment has no other VM-hosting cluster: its management hub is the
+// one it names.
+const VMCluster = "osac.openshift.io/vm-cluster"
 
 // SecurityGroupUuid is the label where the fulfillment API will write the identifier of the security group.
 var SecurityGroupUuid = fmt.Sprintf("%s/%s", group, "securitygroup-uuid")
@@ -103,9 +110,7 @@ var externalIPLifecycleLabels = []string{
 // fulfillment metadata labels. The caller must set trusted only for server-created resources.
 func MergeTrustedExternalIPLifecycleLabels(current, metadataLabels map[string]string, trusted bool) map[string]string {
 	merged := make(map[string]string, len(current)+len(externalIPLifecycleLabels))
-	for key, value := range current {
-		merged[key] = value
-	}
+	maps.Copy(merged, current)
 	for _, key := range externalIPLifecycleLabels {
 		delete(merged, key)
 	}

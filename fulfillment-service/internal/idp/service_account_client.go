@@ -284,8 +284,7 @@ func newServiceAccountClientRotationError(cause error, credentialMayBeUnusable b
 }
 
 func serviceAccountRotationCredentialMayBeUnusable(err error, updateSent bool) bool {
-	var apiErr *apiclient.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
 		return apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusGone ||
 			updateSent && apiErr.StatusCode >= http.StatusInternalServerError
 	}
@@ -320,8 +319,7 @@ func (c *Client) DeleteServiceAccountClient(ctx context.Context, clientID, clien
 	path := "/realms/" + url.PathEscape(c.realmName) + "/clients-registrations/default/" + url.PathEscape(clientID)
 	response, err := client.DoRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
-		var apiErr *apiclient.APIError
-		if errors.As(err, &apiErr) {
+		if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
 			switch apiErr.StatusCode {
 			case http.StatusNotFound:
 				return nil
@@ -382,8 +380,7 @@ func validServiceAccountClientID(clientID string) bool {
 }
 
 func serviceAccountClientError(operation string, err error) error {
-	var apiErr *apiclient.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
 		return fmt.Errorf("failed to %s: HTTP %d", operation, apiErr.StatusCode)
 	}
 	if errors.Is(err, context.Canceled) {

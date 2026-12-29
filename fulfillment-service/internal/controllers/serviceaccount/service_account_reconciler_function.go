@@ -418,8 +418,7 @@ func (r *function) rotateSecret(ctx context.Context, account *privatev1.ServiceA
 		// Unclassified errors are treated as ambiguous; the IDP client classifies
 		// preflight and definite HTTP rejection errors as safe to retry with the old credential.
 		credentialMayBeUnusable = true
-		var rotationErr *idp.ServiceAccountClientRotationError
-		if errors.As(rotateErr, &rotationErr) {
+		if rotationErr, ok := errors.AsType[*idp.ServiceAccountClientRotationError](rotateErr); ok {
 			credentialMayBeUnusable = rotationErr.CredentialMayBeUnusable
 		}
 		return failRotation(rotateErr)
@@ -796,7 +795,7 @@ func (r *function) storeRegistrationCredentials(ctx context.Context, account *pr
 	data = cloneSecretData(data)
 	data[serviceaccounts.RegistrationServiceAccountIDKey] = []byte(accountID)
 	preferredName := account.GetStatus().GetRegistrationSecret().GetName()
-	for suffix := 0; suffix < 10000; suffix++ {
+	for suffix := range 10000 {
 		name := serviceaccounts.RegistrationSecretName(accountID, suffix)
 		if suffix == 0 && preferredName != "" {
 			name = preferredName

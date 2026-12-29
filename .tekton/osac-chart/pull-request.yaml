@@ -23,7 +23,7 @@ spec:
   - name: revision
     value: '{{revision}}'
   - name: output-image
-    value: quay.io/redhat-user-workloads/osac-tenant/osac-chart:on-pr-{{revision}}
+    value: quay.io/redhat-user-workloads/osac-tenant/rhce-chart:on-pr-{{revision}}
   - name: chart-context
     value: osac-installer/charts/osac
   # PR builds are validation-only, never published for real use -- a

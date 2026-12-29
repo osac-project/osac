@@ -1,3 +1,4 @@
+import { Tooltip } from '@patternfly/react-core';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -29,5 +30,21 @@ describe('CreateDropdownButton', () => {
     await waitFor(() => {
       expect(screen.queryByRole('menuitem', { name: 'Project' })).not.toBeInTheDocument();
     });
+  });
+
+  it('forwards tooltip trigger props to the menu toggle', async () => {
+    const { user } = renderWithProviders(
+      <Tooltip content="Failed to check create permissions">
+        <CreateDropdownButton items={items}>Create catalog item</CreateDropdownButton>
+      </Tooltip>,
+    );
+
+    const toggle = screen.getByRole('button', { name: 'Create catalog item' });
+    await user.tab();
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-describedby', tooltip.id);
+    expect(toggle).toHaveAccessibleDescription('Failed to check create permissions');
   });
 });

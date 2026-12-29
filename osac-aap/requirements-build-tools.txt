@@ -106,10 +106,8 @@ maturin==1.15.0 --hash=sha256:94b26cc8e8aba61a5f2099715fe640e18c5f678e9a500408b3
 setuptools==82.0.0 --hash=sha256:22e0a2d69474c6ae4feb01951cb69d515ed23728cf96d05513d36e42b62b37cb
 setuptools-rust==1.13.0 --hash=sha256:f2afcf4baeee689910ce49cfa8aad4e08cce72f417449bcc32891b8664fdc726
 semantic_version==2.10.0 --hash=sha256:bdabb6d336998cbb378d4b9db3a4b56a1e3235701dc05ea2690d9a997ed5041c
-# cryptography's own sdist build-system.requires also lists cffi
-# (>=2.0.0 for python>=3.9, which this EE's python3.12 satisfies) --
-# used by its own build.rs for the rust/cffi bridge, per its
-# pyproject.toml's own comment.
+# cryptography's sdist requires cffi>=2.0.0 on CPython 3.14 for
+# the Rust/CFFI bridge.
 cffi==2.1.1 --hash=sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be
 # Both wheel pins above are themselves sdist-only in this fully-source
 # build (no exception to the "no binary wheels" rule, including for
@@ -128,16 +126,14 @@ flit_core==3.12.0 --hash=sha256:18f63100d6f94385c6ed57a72073443e1a71a4acb4339491
 # requirement setuptools-scm<=8.1.0,>=6.2". setuptools-scm's own
 # build-system.requires self-references (setuptools_scm>=8, a known
 # bootstrap quirk of that package); its runtime requires_dist reduces
-# to packaging+setuptools (already prefetched above) for python3.12 --
+# to packaging+setuptools (already prefetched above) for Python 3.14 --
 # the tomli/typing-extensions entries are gated to python_version<3.11.
 setuptools-scm==8.1.0 --hash=sha256:42dea1b65771cba93b7a515d65a65d8246e560768a66b9106a592c8e7f26c8a7
-# PyYAML's build-system.requires includes a bare Cython (python_version
-# < "3.13", which this EE's python3.12 matches) alongside setuptools --
-# confirmed via its real sdist pyproject.toml. Confirmed live: "Could
-# not find a version that satisfies the requirement Cython (from
-# versions: none)". Cython itself ships no pyproject.toml (legacy
-# setuptools.build_meta backend, same as python-esiclient), so it needs
-# only the setuptools/wheel already prefetched above, nothing further.
+# python-dateutil 2.9.0.post0 requires setuptools-scm<8 to build its sdist.
+setuptools-scm==7.1.0 --hash=sha256:6c508345a771aad7d56ebff0e70628bf2b0ec7573762be9960214730de278f27
+# PyYAML's sdist requires Cython>=3.0 on Python 3.14, alongside setuptools.
+# Cython itself uses the legacy setuptools backend and can build with
+# the setuptools/wheel already prefetched above.
 Cython==3.3.0 --hash=sha256:eed0d93fbca7087f143b42c34b05a825849bdf17f101572c2105acfa49aa88b8
 # maturin's build-system.requires also lists puccinialin>=0.1,<0.2
 # (confirmed live: "Could not find a version that satisfies the
@@ -284,7 +280,7 @@ setuptools==80.10.2 --hash=sha256:8b0e9d10c784bf7d262c4e5ec5d4ec94127ce206e8738f
 zope.interface==8.7 --hash=sha256:0b47b62e8d0d99b24bcdd32f4f2120425e5019c3bee2ad69a0e1d75737487a96
 # dnspython 2.9.2's PEP 517 build backend requires uv_build>=0.9.21,<0.14.0;
 # Cachi2 must prefetch this backend explicitly for the hermetic sdist build.
-# Pin 0.11.7: its sdist lockfile matches Cargo.toml and requires rustc 1.92;
-# 0.11.8 requires rustc 1.93, while the UBI 10.2 RPM lock supplies 1.92.0.
+# Keep 0.11.7, whose sdist lockfile matches Cargo.toml and requires
+# rustc 1.92 or newer. Both the previous and refreshed RPM locks meet it.
 # Its sdist uses maturin>=1,<2, already pinned above.
 uv_build==0.11.7 --hash=sha256:258e3a10929b5de79074078ba1ad8edbdd4db5d9c3cafba81f11b329eeaaca08

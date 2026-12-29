@@ -380,7 +380,7 @@ def test_netris_ca_lifecycle(
     # Resolved by name so the CaaS fixtures are never built on a deployment that
     # skipped above.
     cli: OsacCLI = request.getfixturevalue("cli")
-    version: str = request.getfixturevalue("caas_disk_image_version")
+    version: str = request.getfixturevalue("caas_cluster_version")["name"]
 
     pem_path_value = os.environ.get("OSAC_NETRIS_CA_NEW_PEM_PATH")
     if not pem_path_value:

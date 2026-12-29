@@ -31,7 +31,6 @@ import (
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -89,7 +88,6 @@ var _ = Describe("NetBox inventory client", func() {
 				"url":                              "https://netbox.example.test/",
 				"tokenFile":                        "/var/run/secrets/netbox/token",
 				"caFile":                           "/var/run/secrets/netbox/ca.crt",
-				"clientAllowInsecureHTTP":          true,
 				"enableBMCCertificateVerification": false,
 			}}
 
@@ -100,7 +98,6 @@ var _ = Describe("NetBox inventory client", func() {
 				URL:                              "https://netbox.example.test/",
 				TokenFile:                        "/var/run/secrets/netbox/token",
 				CAFile:                           "/var/run/secrets/netbox/ca.crt",
-				ClientAllowInsecureHTTP:          true,
 				EnableBMCCertificateVerification: new(false),
 			}))
 		})
@@ -169,10 +166,6 @@ var _ = Describe("NetBox inventory client", func() {
 			},
 			Entry("nil config", (*Config)(nil), "netbox inventory config is required"),
 			Entry("missing NetBox options", &Config{}, "netbox options not found in config"),
-			Entry("HTTP URL without opt-in", &Config{Options: map[string]any{"netbox": map[string]any{
-				"url":       "http://netbox.example.test",
-				"tokenFile": "/unused/token",
-			}}}, "NetBox HTTP endpoints require ClientAllowInsecureHTTP"),
 		)
 
 		It("rejects an unreadable token file", func() {
@@ -208,14 +201,14 @@ var _ = Describe("NetBox inventory client", func() {
 			Expect(api.patchCalls).To(Equal(1))
 			Expect(api.patchETag).To(Equal(api.deviceSnapshot.ETag))
 			Expect(*api.patch.Status).To(Equal(netBoxStatusStaged))
-			Expect(api.patch.CustomFields).To(Equal(map[string]interface{}{"osac_instance_id": nil}))
+			Expect(api.patch.CustomFields).To(Equal(map[string]any{"osac_instance_id": nil}))
 		})
 
 		It("cleans owned resources when the NetBox device is gone", func() {
 			ctx := context.Background()
 			bareMetalHost := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "netbox-5", Namespace: "metal3-system"},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-old"}},
+				Name: "netbox-5", Namespace: "metal3-system",
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-old"}},
 			}
 			manager, k8sClient := newNetBoxResourceManager(bareMetalHost)
 			writer := newTestSecretWriter(k8sClient, "metal3-system")
@@ -255,8 +248,8 @@ var _ = Describe("NetBox inventory client", func() {
 		It("keeps a foreign BMH and the NetBox claim", func() {
 			ctx := context.Background()
 			bareMetalHost := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "netbox-46", Namespace: "metal3-system"},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
+				Name: "netbox-46", Namespace: "metal3-system",
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
 			}
 			manager, k8sClient := newNetBoxResourceManager(bareMetalHost)
 			secretKey := client.ObjectKey{Namespace: "metal3-system", Name: "netbox-46-bmc-secret"}
@@ -348,10 +341,9 @@ var _ = Describe("NetBox inventory client", func() {
 			scheme := runtime.NewScheme()
 			Expect(corev1.AddToScheme(scheme)).To(Succeed())
 			Expect(metal3api.AddToScheme(scheme)).To(Succeed())
-			bareMetalHost := &metal3api.BareMetalHost{ObjectMeta: metav1.ObjectMeta{
+			bareMetalHost := &metal3api.BareMetalHost{
 				Name: "netbox-46", Namespace: "metal3-system",
-				Finalizers: []string{"test.osac.openshift.io/hold"},
-			}, Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-123"}}}
+				Finalizers: []string{"test.osac.openshift.io/hold"}, Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-123"}}}
 			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bareMetalHost).Build()
 			manager := newTestBMHManagerFor(k8sClient, "metal3-system")
 			secretKey := client.ObjectKey{Namespace: "metal3-system", Name: "netbox-46-bmc-secret"}
@@ -385,7 +377,7 @@ var _ = Describe("NetBox inventory client", func() {
 			Expect(netBoxClient.UnassignHost(ctx, "metal3-system/netbox-46", "bmi-123", nil)).To(Succeed())
 			Expect(api.patchCalls).To(Equal(1))
 			Expect(*api.patch.Status).To(Equal(netBoxStatusStaged))
-			Expect(api.patch.CustomFields).To(Equal(map[string]interface{}{"osac_instance_id": nil}))
+			Expect(api.patch.CustomFields).To(Equal(map[string]any{"osac_instance_id": nil}))
 		})
 
 		It("keeps NetBox claimed when BMH deletion cannot be verified", func() {
@@ -728,18 +720,22 @@ var _ = Describe("NetBox assignment eligibility", func() {
 		Expect(api.patchCalls).To(Equal(1))
 	})
 
-	It("does not claim a device that became active without an owner", func() {
-		api := &selectorQueryTestAPI{
-			deviceSnapshot: testNetBoxAssignmentSnapshot(netBoxStatusActive, ""),
-		}
-		client := newTestNetBoxClientWithCredentials(api)
+	DescribeTable("rejects a device with an invalid owner before claiming",
+		func(status, owner, message string) {
+			api := &selectorQueryTestAPI{
+				deviceSnapshot: testNetBoxAssignmentSnapshot(status, owner),
+			}
+			client := newTestNetBoxClientWithCredentials(api)
 
-		host, err := client.AssignHost(context.Background(), "metal3-system/netbox-46", "bmi-123", nil)
+			host, err := client.AssignHost(context.Background(), "metal3-system/netbox-46", "bmi-123", nil)
 
-		Expect(host).To(BeNil())
-		Expect(err).To(MatchError(ContainSubstring("active without an assigned instance")))
-		Expect(api.patchCalls).To(BeZero())
-	})
+			Expect(host).To(BeNil())
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(api.patchCalls).To(BeZero())
+		},
+		Entry("active device without an owner", netBoxStatusActive, "", "active without an assigned instance"),
+		Entry("staged device with a whitespace-only owner", netBoxStatusStaged, "   ", "malformed osac_instance_id"),
+	)
 
 	It("claims a free managed device with its ETag and confirms the assignment", func() {
 		freeDevice := testNetBoxAssignmentSnapshot(netBoxStatusStaged, "")
@@ -798,7 +794,7 @@ var _ = Describe("NetBox assignment eligibility", func() {
 		Expect(api.patchETag).To(Equal(freeDevice.ETag))
 		Expect(api.patch.Status).NotTo(BeNil())
 		Expect(*api.patch.Status).To(Equal(netBoxStatusActive))
-		Expect(api.patch.CustomFields).To(Equal(map[string]interface{}{"osac_instance_id": "bmi-123"}))
+		Expect(api.patch.CustomFields).To(Equal(map[string]any{"osac_instance_id": "bmi-123"}))
 		Expect(api.patch.CustomFields).NotTo(HaveKey("username"))
 		Expect(api.patch.CustomFields).NotTo(HaveKey("password"))
 		Expect(resolver.calls).To(Equal(1))
@@ -1038,7 +1034,7 @@ var _ = Describe("NetBox Metal3 preparation", func() {
 			Expect(err.Error()).NotTo(ContainSubstring("source-password"))
 			Expect(resolver.calls).To(Equal(1))
 			Expect(api.patchCalls).To(Equal(1))
-			Expect(api.patch.CustomFields).To(Equal(map[string]interface{}{"osac_instance_id": "bmi-123"}))
+			Expect(api.patch.CustomFields).To(Equal(map[string]any{"osac_instance_id": "bmi-123"}))
 		},
 		Entry("Secret failure", "secret", "failed to ensure BMC credentials Secret for NetBox host"),
 		Entry("BMH failure", "bmh", "failed to create BareMetalHost for NetBox host"),
@@ -1090,7 +1086,7 @@ func testNetBoxAssignmentSnapshot(status, instanceID string) netboxclient.Device
 		Device: netboxclient.Device{
 			ID:     "46",
 			Status: status,
-			CustomFields: map[string]interface{}{
+			CustomFields: map[string]any{
 				"osac_managed":        true,
 				"osac_instance_id":    instanceID,
 				netBoxBMCAddressField: "redfish-virtualmedia+https://192.0.2.46/redfish/v1/Systems/1",
@@ -1168,7 +1164,7 @@ var _ = Describe("NetBox GetHostNICs", func() {
 		Expect(got).To(Equal([]HostNIC{{MAC: "aa:bb:cc:dd:ee:02"}}))
 	})
 
-	It("errors when the BMH has no NIC inventory, matching metal3", func() {
+	It("returns an empty list when the BMH has no NIC inventory", func() {
 		ctx := context.Background()
 		manager := baremetalhost.NewMockBMHLifecycleManager(gomock.NewController(GinkgoT()))
 		manager.EXPECT().Namespace().Return("baremetal").Times(2)
@@ -1177,8 +1173,8 @@ var _ = Describe("NetBox GetHostNICs", func() {
 		got, err := newNetBoxClient(&selectorQueryTestAPI{}, manager, testNetBoxHostClass, nil).
 			GetHostNICs(ctx, "baremetal/netbox-42")
 
-		Expect(err).To(MatchError(ContainSubstring("netbox-42 has no NIC inventory")))
-		Expect(got).To(BeNil())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeEmpty())
 	})
 
 	It("propagates BMH errors without querying NetBox", func() {
@@ -1207,8 +1203,8 @@ var _ = Describe("NetBox GetHostLogicalPortMACs", func() {
 			},
 			deviceSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
 				ID: "42",
-				CustomFields: map[string]interface{}{
-					"osac_interface_macs": map[string]interface{}{
+				CustomFields: map[string]any{
+					"osac_interface_macs": map[string]any{
 						"data-0": "aa:bb:cc:dd:ee:01",
 						"data-1": "52:54:00:16:04:86",
 						"data-2": "52:54:00:16:04:87",
@@ -1252,8 +1248,8 @@ var _ = Describe("NetBox GetHostLogicalPortMACs", func() {
 			deviceSnapshot: netboxclient.DeviceSnapshot{
 				Device: netboxclient.Device{
 					ID: "42",
-					CustomFields: map[string]interface{}{
-						"osac_interface_macs": map[string]interface{}{"data-0": "52:54:00:16:04:83"},
+					CustomFields: map[string]any{
+						"osac_interface_macs": map[string]any{"data-0": "52:54:00:16:04:83"},
 					},
 				},
 			},
@@ -1274,8 +1270,8 @@ var _ = Describe("NetBox GetHostLogicalPortMACs", func() {
 			interfaceErr: lookupErr,
 			deviceSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
 				ID: "42",
-				CustomFields: map[string]interface{}{
-					"osac_interface_macs": map[string]interface{}{"data-0": "52:54:00:16:04:83"},
+				CustomFields: map[string]any{
+					"osac_interface_macs": map[string]any{"data-0": "52:54:00:16:04:83"},
 				},
 			}},
 		}
@@ -1306,7 +1302,7 @@ var _ = Describe("NetBox GetHostLogicalPortMACs", func() {
 		manager.EXPECT().Namespace().Return("baremetal").Times(2)
 		api := &selectorQueryTestAPI{
 			deviceSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
-				ID: "42", CustomFields: map[string]interface{}{"osac_interface_macs": []string{"invalid"}},
+				ID: "42", CustomFields: map[string]any{"osac_interface_macs": []string{"invalid"}},
 			}},
 		}
 
@@ -1325,7 +1321,7 @@ var _ = Describe("NetBox assignment credential checks", func() {
 			patchSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
 				ID:     "46",
 				Status: netBoxStatusActive,
-				CustomFields: map[string]interface{}{
+				CustomFields: map[string]any{
 					"osac_managed":     true,
 					"osac_instance_id": "bmi-123",
 				},
@@ -1350,7 +1346,7 @@ var _ = Describe("NetBox assignment credential checks", func() {
 		Expect(api.patchETag).To(Equal(`W/"device-revision-1"`))
 		Expect(api.patch.Status).NotTo(BeNil())
 		Expect(*api.patch.Status).To(Equal(netBoxStatusActive))
-		Expect(api.patch.CustomFields).To(Equal(map[string]interface{}{"osac_instance_id": "bmi-123"}))
+		Expect(api.patch.CustomFields).To(Equal(map[string]any{"osac_instance_id": "bmi-123"}))
 		Expect(api.patch.CustomFields).NotTo(HaveKey("username"))
 		Expect(api.patch.CustomFields).NotTo(HaveKey("password"))
 	})
@@ -1481,7 +1477,7 @@ var _ = Describe("NetBox assignment credential checks", func() {
 		api := &selectorQueryTestAPI{
 			deviceSnapshot: stagedManagedDeviceSnapshot(`W/"device-revision-1"`),
 			patchSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
-				ID: "46", Status: "failed", CustomFields: map[string]interface{}{"osac_instance_id": 123},
+				ID: "46", Status: "failed", CustomFields: map[string]any{"osac_instance_id": 123},
 			}},
 		}
 		client := newTestNetBoxClient(api, &fakeCredentialsReaderRepository{err: credentialResolutionFailure(credentials.ErrCredentialsNotFound)})
@@ -1512,7 +1508,7 @@ var _ = Describe("NetBox assignment credential checks", func() {
 		api := &selectorQueryTestAPI{deviceSnapshot: netboxclient.DeviceSnapshot{Device: netboxclient.Device{
 			ID:     "46",
 			Status: netBoxStatusActive,
-			CustomFields: map[string]interface{}{
+			CustomFields: map[string]any{
 				"osac_managed":     true,
 				"osac_instance_id": "bmi-other",
 			},
@@ -1535,7 +1531,7 @@ func stagedManagedDeviceSnapshot(etag string) netboxclient.DeviceSnapshot {
 		Device: netboxclient.Device{
 			ID:     "46",
 			Status: netBoxStatusStaged,
-			CustomFields: map[string]interface{}{
+			CustomFields: map[string]any{
 				"osac_managed":        true,
 				netBoxBMCAddressField: "redfish-virtualmedia+https://192.0.2.46/redfish/v1/Systems/1",
 				netBoxBootMACField:    "aa:bb:cc:dd:ee:46",

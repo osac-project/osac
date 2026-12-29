@@ -25,7 +25,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -40,6 +39,10 @@ import (
 
 // objectPrefix is the prefix that will be used in the `generateName` field of the resources created in the hub.
 const objectPrefix = "virtualnetwork-"
+
+// retryDelay is the initial delay before retrying a reconciliation that failed with a transient error. The
+// reconciler doubles it after each failed retry, up to one minute.
+const retryDelay = time.Second
 
 const hubResolutionRetryDelay = 2 * time.Second
 
@@ -197,7 +200,7 @@ func (r *function) run(ctx context.Context, virtualNetwork *privatev1.VirtualNet
 		)
 	}
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	return hubResolutionRetryErr
 }
@@ -253,13 +256,11 @@ func (t *task) update(ctx context.Context) error {
 
 	if object == nil {
 		kubeObj := &osacv1alpha1.VirtualNetwork{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
-				Labels:       map[string]string{labels.VirtualNetworkUuid: id},
-				Annotations:  map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()},
-			},
-			Spec: spec,
+			Namespace:    t.hubNamespace,
+			GenerateName: objectPrefix,
+			Labels:       map[string]string{labels.VirtualNetworkUuid: id},
+			Annotations:  map[string]string{annotations.Tenant: t.virtualNetwork.GetMetadata().GetTenant()},
+			Spec:         spec,
 		}
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 — calling hubClient.Create",
 			slog.String("id", id), slog.Bool("is_default", isDefault),
@@ -268,7 +269,7 @@ func (t *task) update(ctx context.Context) error {
 		if err != nil {
 			t.r.logger.ErrorContext(ctx, "VN update: pass 3 — hubClient.Create failed",
 				slog.String("id", id), slog.Bool("is_default", isDefault), slog.Any("error", err))
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 done — K8s CR created",
 			slog.String("id", id), slog.Bool("is_default", isDefault),
@@ -283,7 +284,7 @@ func (t *task) update(ctx context.Context) error {
 		if err != nil {
 			t.r.logger.ErrorContext(ctx, "VN update: pass 3 — hubClient.Patch failed",
 				slog.String("id", id), slog.Bool("is_default", isDefault), slog.Any("error", err))
-			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			return controllers.RequeueAfter(controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed), retryDelay)
 		}
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 done — K8s CR patched",
 			slog.String("id", id), slog.Bool("is_default", isDefault),
@@ -354,6 +355,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if object.GetDeletionTimestamp() == nil {
 		err = t.hubClient.Delete(ctx, object)
 		if err != nil {
+			err = controllers.RequeueAfter(err, retryDelay)
 			return
 		}
 		t.r.logger.DebugContext(
@@ -399,7 +401,7 @@ func (t *task) getHub(ctx context.Context) error {
 	t.hubId = t.virtualNetwork.GetStatus().GetHub()
 	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
 	if err != nil {
-		return err
+		return controllers.RequeueAfter(err, retryDelay)
 	}
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
@@ -416,6 +418,7 @@ func (t *task) getKubeObject(ctx context.Context) (result *osacv1alpha1.VirtualN
 		},
 	)
 	if err != nil {
+		err = controllers.RequeueAfter(err, retryDelay)
 		return
 	}
 	items := list.Items

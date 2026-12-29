@@ -192,6 +192,24 @@ var _ = Describe("safeTokenExchangeError", func() {
 	})
 })
 
+var _ = Describe("tokenExchangeFailureCategory", func() {
+	It("returns a safe category without exposing exchange errors", func() {
+		cases := []struct {
+			err      error
+			category string
+		}{
+			{err: errOAuthTokenExchangeUnavailable, category: "exchange_unavailable"},
+			{err: errOAuthTokenExchangeCallerIdentityChanged, category: "caller_identity_mismatch"},
+			{err: errOAuthTokenExchangeCallerPermissionsChanged, category: "caller_permissions_mismatch"},
+			{err: errors.New("sensitive response body"), category: "exchange_rejected"},
+		}
+		for _, testCase := range cases {
+			Expect(tokenExchangeFailureCategory(testCase.err)).To(Equal(testCase.category))
+		}
+	})
+
+})
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }

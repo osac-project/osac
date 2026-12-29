@@ -1,11 +1,18 @@
-import { type ReactElement, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Alert, Content, FormGroup } from '@patternfly/react-core';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { TypeaheadSelect, type TypeaheadSelectOption } from '@patternfly/react-templates';
-import { useField } from 'formik';
+import { useField, useFormikContext } from 'formik';
 
 import type { ListParams } from '@osac/ui-components/api/types';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import { getVisibleFieldError } from './fieldError';
@@ -29,6 +36,16 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   fieldId: string;
   service: ListService;
   request?: Pick<ListParams, 'filter' | 'limit'>;
+  /** Fetch every candidate page instead of only the first one. */
+  fetchAll?: boolean;
+  /** Run the list query only when true; the control shows no options while disabled. */
+  isQueryEnabled?: boolean;
+  /**
+   * Item for the current selection that is not part of the fetched list (for
+   * example a resource that is still provisioning). It is displayed as the
+   * selected option without joining the other options.
+   */
+  selectedItem?: TResource;
   isRequired?: boolean;
   isDisabled?: boolean;
   labelInfo?: ReactNode;
@@ -41,8 +58,7 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   emptyTitle?: string;
   emptyDescription?: string;
   createOption?: { label: string; onSelect: () => void };
-  /** Called after a new resource is selected. Use to trigger cascade resets. */
-  onSelectResource?: (value: ResourceSelectValue, resource?: TResource) => void;
+  onSelectResource?: (value: ResourceSelectValue, resource?: TResource) => void | Promise<void>;
   /** Client-side filter applied after the list response (e.g. GPU-class). */
   filterItems?: (item: TResource) => boolean;
   /** Label for options and the closed toggle. Defaults to metadata.name. */
@@ -52,6 +68,8 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
    * description). Not shown in the closed toggle.
    */
   getOptionDescription?: (item: TResource) => string | undefined;
+  /** When set, matching options stay visible but cannot be selected. */
+  getItemDisabledReason?: (item: TResource) => string | undefined;
 }
 
 const resourceFromItem = (item: ResourceListItem): ResourceSelectValue => ({
@@ -67,6 +85,9 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   fieldId,
   service,
   request,
+  fetchAll = false,
+  isQueryEnabled = true,
+  selectedItem,
   isRequired = false,
   isDisabled = false,
   labelInfo,
@@ -83,12 +104,40 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   filterItems,
   formatOptionLabel = defaultOptionLabel,
   getOptionDescription,
+  getItemDisabledReason,
 }: ResourceSelectFieldProps<TResource>) => {
+  const { validateForm } = useFormikContext();
   const [field, meta, helpers] = useField<ResourceSelectValue>(name);
   const [typeaheadKey, setTypeaheadKey] = useState(0);
+  // The typeahead keeps its own display state; an external clear of the field
+  // value (for example revalidation in a parent) must reset that display.
+  const [previousSelectedId, setPreviousSelectedId] = useState(field.value?.id ?? '');
+  const selectedId = field.value?.id ?? '';
+  if (previousSelectedId !== selectedId) {
+    setPreviousSelectedId(selectedId);
+    if (previousSelectedId && !selectedId) {
+      setTypeaheadKey((key) => key + 1);
+    }
+  }
   const showValidationErrors = useShowFieldValidationErrors();
   const error = getVisibleFieldError(meta, showValidationErrors);
-  const { data, isLoading, isFetching, error: loadError } = useListResource(service, request);
+  // Both hooks run unconditionally; only the selected one fetches. fetchAll
+  // pages through the whole candidate list so client-side filtering cannot
+  // lose usable results to pagination.
+  const pagedListQuery = useListResource(service, request, {
+    enabled: !fetchAll && isQueryEnabled,
+  });
+  const allListQuery = useListAllResources(
+    service as Parameters<typeof useListAllResources>[0],
+    request?.filter,
+    { enabled: fetchAll && isQueryEnabled },
+  );
+  const {
+    data,
+    isLoading,
+    isFetching,
+    error: loadError,
+  } = fetchAll ? allListQuery : pagedListQuery;
   const items = useMemo(() => {
     const listed = ((data as { items?: TResource[] } | undefined)?.items ?? []).filter(
       (item) => item.id,
@@ -100,26 +149,60 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   const listEmpty = !isLoading && !listFailed && items.length === 0;
   const controlDisabled = isDisabled || isLoading || listFailed || (listEmpty && !createOption);
   const effectivePlaceholder = isLoading ? loadingPlaceholder : placeholder;
-  const selectedId = field.value?.id ?? '';
   const validated = error ? 'error' : 'default';
   const createLabel = createOption?.label;
 
   const typeaheadOptions = useMemo<TypeaheadSelectOption[]>(() => {
     const options: TypeaheadSelectOption[] = items.map((item) => {
       const baseLabel = formatOptionLabel(item);
-      const detail = getOptionDescription?.(item);
+      const disabledReason = getItemDisabledReason?.(item);
+      const detail = disabledReason ? undefined : getOptionDescription?.(item);
       return {
         value: item.id,
         content: baseLabel,
         ...(detail ? { description: detail } : {}),
         selected: item.id === selectedId,
+        isAriaDisabled: Boolean(disabledReason),
+        tooltipProps: disabledReason ? { content: disabledReason } : undefined,
       };
     });
+    // A pending selection that is not part of the fetched list still shows as
+    // the selected option; it is not offered as a new choice to other values.
+    if (
+      selectedItem?.id &&
+      selectedId === selectedItem.id &&
+      !items.some((item) => item.id === selectedItem.id)
+    ) {
+      options.unshift({
+        value: selectedItem.id,
+        content: formatOptionLabel(selectedItem),
+        selected: true,
+      });
+    }
     if (createLabel) {
       options.push({ value: -1, content: createLabel, icon: <PlusIcon /> });
     }
     return options;
-  }, [createLabel, formatOptionLabel, getOptionDescription, items, selectedId]);
+  }, [
+    createLabel,
+    formatOptionLabel,
+    getItemDisabledReason,
+    getOptionDescription,
+    items,
+    selectedId,
+    selectedItem,
+  ]);
+
+  const commitSelection = useCallback(
+    async (item: TResource) => {
+      const resourceValue = resourceFromItem(item);
+      await helpers.setValue(resourceValue, false);
+      void helpers.setTouched(true, false);
+      await onSelectResource?.(resourceValue, item);
+      await validateForm();
+    },
+    [helpers, onSelectResource, validateForm],
+  );
 
   useEffect(() => {
     if (
@@ -132,25 +215,24 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     ) {
       return;
     }
-    const resourceValue = resourceFromItem(items[0]);
-    void helpers.setValue(resourceValue, false);
-    onSelectResource?.(resourceValue, items[0]);
+    const soleItem = items[0];
+    if (getItemDisabledReason?.(soleItem)) {
+      return;
+    }
+    void commitSelection(soleItem);
   }, [
     autoSelectSingleOption,
+    commitSelection,
     controlDisabled,
-    helpers,
+    getItemDisabledReason,
     isFetching,
     isLoading,
     items,
-    onSelectResource,
     selectedId,
   ]);
 
   const applySelection = (item: TResource) => {
-    const resourceValue = resourceFromItem(item);
-    void helpers.setValue(resourceValue, true);
-    void helpers.setTouched(true, false);
-    onSelectResource?.(resourceValue, item);
+    void commitSelection(item);
   };
 
   return (
@@ -185,7 +267,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
               return;
             }
             const item = items.find((resource) => resource.id === value);
-            if (!item) {
+            if (!item || getItemDisabledReason?.(item)) {
               return;
             }
             applySelection(item);

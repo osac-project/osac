@@ -458,10 +458,8 @@ func (r *MachineSetReconciler) createMachine(ctx context.Context, set *capiv1.Ma
 	}
 
 	machine := &capiv1.Machine{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: set.Namespace, Name: name, Finalizers: []string{machineFinalizer},
-			Labels: workerLabels(set), Annotations: maps.Clone(set.Spec.Template.Annotations),
-		},
+		Namespace: set.Namespace, Name: name, Finalizers: []string{machineFinalizer},
+		Labels: workerLabels(set), Annotations: maps.Clone(set.Spec.Template.Annotations),
 		Spec: *set.Spec.Template.Spec.DeepCopy(),
 	}
 	machine.Spec.ClusterName = set.Spec.ClusterName

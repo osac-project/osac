@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -132,13 +131,12 @@ var _ = Describe("BMC Secret Writer", func() {
 
 		It("adopts a legacy Secret only for its BMH consumer", func() {
 			bmh := &metal3api.BareMetalHost{
-				ObjectMeta: metav1.ObjectMeta{Name: "node001", Namespace: testNamespace},
-				Spec:       metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
+				Name: "node001", Namespace: testNamespace,
+				Spec: metal3api.BareMetalHostSpec{ConsumerRef: &corev1.ObjectReference{Name: "bmi-A"}},
 			}
-			legacy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			legacy := &corev1.Secret{
 				Name: "node001-bmc-secret", Namespace: testNamespace,
-				Labels: map[string]string{managedByLabel: shared.OsacDefaultManagedByValue},
-			}, Data: map[string][]byte{"password": []byte(testOriginalBMCPassword)}}
+				Labels: map[string]string{managedByLabel: shared.OsacDefaultManagedByValue}, Data: map[string][]byte{"password": []byte(testOriginalBMCPassword)}}
 			writer, k8sClient := newWriter(bmh, legacy)
 
 			err := writer.Create(ctx, credentials.Reference{HostID: "node001", BMIID: "bmi-B"}, credentials.BMC{
@@ -157,8 +155,8 @@ var _ = Describe("BMC Secret Writer", func() {
 
 		It("refuses to overwrite an unmanaged Secret", func() {
 			foreign := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "node001-bmc-secret", Namespace: testNamespace},
-				Data:       map[string][]byte{"username": []byte(testUnmanagedBMCUsername), "password": []byte(testUnmanagedBMCPassword)},
+				Name: "node001-bmc-secret", Namespace: testNamespace,
+				Data: map[string][]byte{"username": []byte(testUnmanagedBMCUsername), "password": []byte(testUnmanagedBMCPassword)},
 			}
 			writer, k8sClient := newWriter(foreign)
 
@@ -196,8 +194,8 @@ var _ = Describe("BMC Secret Writer", func() {
 
 		It("refuses to delete an unmanaged Secret", func() {
 			adminSecret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "admin-bmc-secret", Namespace: testNamespace},
-				Data:       map[string][]byte{"username": []byte(testBMCUsername), "password": []byte(testBMCPassword)},
+				Name: "admin-bmc-secret", Namespace: testNamespace,
+				Data: map[string][]byte{"username": []byte(testBMCUsername), "password": []byte(testBMCPassword)},
 			}
 			writer, k8sClient := newWriter(adminSecret)
 
@@ -206,10 +204,9 @@ var _ = Describe("BMC Secret Writer", func() {
 		})
 
 		It("deletes a legacy managed Secret after its BMH is gone", func() {
-			legacy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			legacy := &corev1.Secret{
 				Name: "node001-bmc-secret", Namespace: testNamespace,
-				Labels: map[string]string{managedByLabel: shared.OsacDefaultManagedByValue},
-			}}
+				Labels: map[string]string{managedByLabel: shared.OsacDefaultManagedByValue}}
 			writer, k8sClient := newWriter(legacy)
 
 			Expect(writer.Delete(ctx, credentials.Reference{HostID: "node001", BMIID: "bmi-A"})).To(Succeed())

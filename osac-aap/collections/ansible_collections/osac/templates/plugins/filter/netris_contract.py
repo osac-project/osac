@@ -45,14 +45,12 @@ NAME_PREFIXES = {
     "eipa_dnat": "osac-eipa-",
     "server_cluster": "osac-fd-",
     "eip_reservation": "osac-eip-",
-    "cluster_ingress_reservation": "osac-ci-",
 }
 
 PARENTS = {"virtual_network": "VirtualNetwork", "subnet": "Subnet", "external_ip_pool": "ExternalIPPool"}
 
 RESULT_KEYS = (
     "backend_id", "l3_vni", "network_segment", "external_ip", "dhcp_lease",
-    "cluster_ingress",
 )
 
 
@@ -165,11 +163,6 @@ def netris_contract_input(job: Any, require: Any = None) -> dict:
     if not _api_id(resource.get("id")):
         return fail("resource.id must be a lowercase UUID API ID")
     out["resource_id"], out["resource_kind"] = resource["id"], kind
-    if job.get("task") in ("reserve_cluster_ingress_ip", "release_cluster_ingress_ip"):
-        cluster_id = job.get("cluster_id")
-        if not _api_id(cluster_id):
-            return fail("cluster_id must be a lowercase UUID API ID")
-        out["cluster_id"] = cluster_id
     for key, parent_kind in PARENTS.items():
         snap = job.get(key)
         if snap is None:
@@ -206,7 +199,7 @@ def netris_contract_names(ids: Any) -> dict:
     vpc and vn_ipam from the VirtualNetwork, vnet and subnet_ipam from the
     Subnet, pool_ipam and pool_common_ipam from the ExternalIPPool,
     natgw_snat / eipa_dnat / server_cluster / eip_reservation from the task's
-    resource, and cluster_ingress_reservation from cluster_id.
+    resource.
     """
     ids = ids if isinstance(ids, dict) else {}
     source = {
@@ -219,7 +212,6 @@ def netris_contract_names(ids: Any) -> dict:
         "eipa_dnat": ids.get("resource_id"),
         "server_cluster": ids.get("resource_id"),
         "eip_reservation": ids.get("resource_id"),
-        "cluster_ingress_reservation": ids.get("cluster_id"),
     }
     names = {key: (NAME_PREFIXES[key] + value if _api_id(value) else "") for key, value in source.items()}
     names["pool_common_ipam"] = f"{names['pool_ipam']}-common" if names["pool_ipam"] else ""
@@ -253,11 +245,6 @@ def netris_contract_result(raw: Any) -> dict:
     lease = raw.get("dhcp_lease")
     if lease:
         out["dhcp_lease"] = {"ip_address": str(lease["ip_address"]), "mac_address": str(lease["mac_address"])}
-    cluster_ingress = raw.get("cluster_ingress")
-    if cluster_ingress:
-        if not isinstance(cluster_ingress, dict) or cluster_ingress.get("address") in (None, ""):
-            raise ValueError("cluster_ingress needs address")
-        out["cluster_ingress"] = {"address": str(cluster_ingress["address"])}
     return out
 
 
@@ -297,6 +284,10 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
     the default), none, or physical_first (first address of the first
     ipam.physical_ipv4_cidrs block). Without a network type, the gateway is
     ipam.gateway_ipv4/prefix.
+
+    vm_services.default_route false (contract section 4.8) plans no DHCP:
+    Netris range DHCP always offers the V-Net gateway as the router. Without
+    vm_services, or with default_route true, DHCP is planned as above.
     """
     job = job if isinstance(job, dict) else {}
     spec = (job.get("resource") or {}).get("spec") or {}
@@ -305,6 +296,12 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
     if not _ipv4_network_ok(cidr):
         return _plan("Subnet spec.ipv4Cidr must be a canonical IPv4 CIDR")
     net = ipaddress.ip_network(cidr)
+    default_route = True
+    if "vm_services" in job:
+        services = job["vm_services"]
+        default_route = services.get("default_route") if isinstance(services, dict) else None
+        if not isinstance(default_route, bool):
+            return _plan("vm_services.default_route must be true or false")
     evpn = job.get("network_type") == "evpn"
     if evpn and mode not in GATEWAY_MODES:
         return _plan(f"netris_evpn_vnet_gateway_mode must be one of {', '.join(GATEWAY_MODES)}, not {str(mode)[:30]!r}")
@@ -333,7 +330,7 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
         if gateway in (net.network_address, net.broadcast_address):
             return _plan("ipam.gateway_ipv4 must not be the Subnet network or broadcast address")
     gateway_cidr = f"{gateway}/{net.prefixlen}"
-    if not physical:
+    if not physical or not default_route:
         return _plan(gateway=gateway_cidr)
     rng = _dhcp_range(net, gateway, physical)
     if rng is None:

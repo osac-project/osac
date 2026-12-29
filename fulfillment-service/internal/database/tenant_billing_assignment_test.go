@@ -43,7 +43,7 @@ func tenantBillingPersistenceSpecs(fixture func() *billingPersistenceFixture) {
 				}.Build()).Do(f.ctx)
 				Expect(err).NotTo(HaveOccurred())
 			}
-			created, err := f.accounts.Create().SetObject(billingAccountFixture("interval-account", proto.String("corr-1"))).Do(f.ctx)
+			created, err := f.accounts.Create().SetObject(billingAccountFixture("interval-account", new("corr-1"))).Do(f.ctx)
 			Expect(err).NotTo(HaveOccurred())
 			account = created.GetObject()
 		})

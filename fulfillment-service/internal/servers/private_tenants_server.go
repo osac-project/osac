@@ -128,6 +128,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
+		AddLocalVariable("actor", eventActorFromContext).
 		Build()
 	if err != nil {
 		return
@@ -213,7 +214,7 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 	if err = database.CheckTenantIdentityReusable(ctx, name); err != nil {
 		if errors.Is(err, database.ErrTenantIdentityRetained) {
 			err = failedPreconditionWithReason(tenantIdentityRetainedReason,
-				"tenant name is reserved by a previous deleted tenant")
+				"Deleted tenant names cannot be reused on this hub. Choose a tenant name that has never been used on this hub.")
 		} else {
 			err = grpcstatus.Error(grpccodes.Internal, "failed to check tenant identity")
 		}
@@ -263,6 +264,52 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 }
 
 func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, candidate *privatev1.Tenant) error {
+	// A public request cannot carry the private billing id, so a mask that replaces the whole spec would clear it.
+	if current != nil && isPublicAPIView(ctx) && current.GetSpec().HasExternalBillingId() {
+		if candidate.GetSpec() == nil {
+			candidate.SetSpec(&privatev1.TenantSpec{})
+		}
+		candidate.GetSpec().SetExternalBillingId(current.GetSpec().GetExternalBillingId())
+	}
+
+	if current != nil && (current.GetSpec().HasExternalBillingId() != candidate.GetSpec().HasExternalBillingId() ||
+		current.GetSpec().GetExternalBillingId() != candidate.GetSpec().GetExternalBillingId()) {
+		tx, err := database.TxFromContext(ctx)
+		if err != nil {
+			return err
+		}
+		var hasCurrentAssignment bool
+		if err = tx.QueryRow(ctx, `select exists (select 1 from tenant_billing_assignments
+			where tenant = $1 and data`+currentAssignmentPredicate+`)`, current.GetId()).
+			Scan(&hasCurrentAssignment); err != nil {
+			s.logger.ErrorContext(ctx, "Failed to check current tenant billing assignment", slog.Any("error", err))
+			return grpcstatus.Error(grpccodes.Internal, "failed to check current tenant billing assignment")
+		}
+		if hasCurrentAssignment {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"field 'spec.external_billing_id' cannot be changed while tenant has a current billing assignment")
+		}
+	}
+	if candidate.GetSpec().HasExternalBillingId() && (current == nil ||
+		candidate.GetSpec().GetExternalBillingId() != current.GetSpec().GetExternalBillingId()) {
+		tx, err := database.TxFromContext(ctx)
+		if err != nil {
+			return err
+		}
+		var inUse bool
+		if err = tx.QueryRow(ctx, `select exists (select 1 from tenants
+			where id <> $1 and data #>> '{spec,external_billing_id}' = $2)
+			or exists (select 1 from billing_accounts
+			where data->'status'->>'external_billing_account_id' = $2)`,
+			candidate.GetId(), candidate.GetSpec().GetExternalBillingId()).Scan(&inUse); err != nil {
+			s.logger.ErrorContext(ctx, "Failed to check external billing ID uniqueness", slog.Any("error", err))
+			return grpcstatus.Error(grpccodes.Internal, "failed to check external billing ID")
+		}
+		if inUse {
+			return grpcstatus.Error(grpccodes.AlreadyExists,
+				"field 'spec.external_billing_id' is already used by another tenant or billing account")
+		}
+	}
 	ref := candidate.GetSpec().GetDefaultRole()
 	if ref == nil || proto.Equal(current.GetSpec().GetDefaultRole(), ref) {
 		return nil
@@ -277,25 +324,26 @@ func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, 
 }
 
 func (s *PrivateTenantsServer) resolveDefaultRole(ctx context.Context, tenant string, ref *privatev1.RoleReference) (*privatev1.Role, error) {
-	refTenant, shared := ref.GetTenant(), ref.GetShared()
-	scope, err := selectedReferenceScope(referenceScope{tenant: tenant}, refTenant, shared, ref.GetProject())
-	if err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s: %s", defaultRoleField, grpcstatus.Convert(err).Message())
+	refTenant := ref.GetTenant()
+	scope := referenceScope{tenant: tenant, project: ref.GetProject()}
+	if refTenant != "" {
+		scope.tenant = refTenant
 	}
 	if scope.tenant != tenant && scope.tenant != auth.SharedTenant {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s must reference a Role in the Tenant or shared", defaultRoleField)
 	}
 
 	id, name := ref.GetId(), ref.GetName()
-	allowSharedRole := refTenant == "" && !shared && scope.tenant != auth.SharedTenant
+	allowSharedRole := refTenant == "" && scope.tenant != auth.SharedTenant
 	if id == "" {
 		if name == "" {
 			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s must specify an ID or name", defaultRoleField)
 		}
-		id, err = s.lookupDefaultRoleID(ctx, scope, name, allowSharedRole)
+		resolvedID, err := s.lookupDefaultRoleID(ctx, scope, name, allowSharedRole)
 		if err != nil {
 			return nil, err
 		}
+		id = resolvedID
 	}
 
 	// Keep Role deletion serialized with the Tenant write in this transaction.

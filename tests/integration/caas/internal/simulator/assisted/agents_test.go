@@ -41,16 +41,14 @@ func agentScheme() *runtime.Scheme {
 
 // installingAgent supplies an approved host with inventory and an installed deployment.
 func installingAgent() (*assistedv1.Agent, client.WithWatch) {
-	infra := &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "infra", UID: "original-infraenv"}}
+	infra := &assistedv1.InfraEnv{Namespace: "hub", Name: "infra", UID: "original-infraenv"}
 	agent := &assistedv1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "hub",
-			Name:      "worker",
-			UID:       "original-agent",
-			Labels:    map[string]string{kube.InfraEnvLabel: infra.Name},
-			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: assistedv1.GroupVersion.String(), Kind: "InfraEnv", Name: infra.Name, UID: infra.UID},
-			},
+		Namespace: "hub",
+		Name:      "worker",
+		UID:       "original-agent",
+		Labels:    map[string]string{kube.InfraEnvLabel: infra.Name},
+		OwnerReferences: []metav1.OwnerReference{
+			{APIVersion: assistedv1.GroupVersion.String(), Kind: "InfraEnv", Name: infra.Name, UID: infra.UID},
 		},
 		Spec: assistedv1.AgentSpec{
 			Approved:              true,
@@ -60,7 +58,7 @@ func installingAgent() (*assistedv1.Agent, client.WithWatch) {
 	agent.Status.DebugInfo.State = "installing"
 	agent.Status.Inventory.Interfaces = []assistedv1.HostInterface{{Name: "eth0"}}
 	deployment := &hivev1.ClusterDeployment{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "control-plane", Name: "deployment", UID: "original-deployment"},
+		Namespace: "control-plane", Name: "deployment", UID: "original-deployment",
 		Spec: hivev1.ClusterDeploymentSpec{
 			Installed: true,
 			ClusterInstallRef: &hivev1.ClusterInstallLocalReference{
@@ -74,17 +72,15 @@ func installingAgent() (*assistedv1.Agent, client.WithWatch) {
 		},
 	}
 	installation := &installv1.AgentClusterInstall{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "control-plane",
-			Name:      "installation",
-			UID:       "original-installation",
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: hivev1.SchemeGroupVersion.String(),
-					Kind:       "ClusterDeployment",
-					Name:       deployment.Name,
-					UID:        deployment.UID,
-				},
+		Namespace: "control-plane",
+		Name:      "installation",
+		UID:       "original-installation",
+		OwnerReferences: []metav1.OwnerReference{
+			{
+				APIVersion: hivev1.SchemeGroupVersion.String(),
+				Kind:       "ClusterDeployment",
+				Name:       deployment.Name,
+				UID:        deployment.UID,
 			},
 		},
 		Spec: installv1.AgentClusterInstallSpec{
@@ -94,8 +90,8 @@ func installingAgent() (*assistedv1.Agent, client.WithWatch) {
 	c := fake.NewClientBuilder().WithScheme(agentScheme()).
 		WithObjects(infra, agent, deployment, installation, discoveryPullSecret(deployment.Namespace),
 			&corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, Name: "access"},
-				Data:       map[string][]byte{"kubeconfig": []byte("synthetic guest access")},
+				Namespace: deployment.Namespace, Name: "access",
+				Data: map[string][]byte{"kubeconfig": []byte("synthetic guest access")},
 			}).
 		WithStatusSubresource(agent).Build()
 
@@ -519,19 +515,19 @@ var _ = Describe("Assisted Agent installation", func() {
 	})
 
 	DescribeTable("preserves registrations outside their active InfraEnv", func(ctx SpecContext, state string) {
-		agent := &assistedv1.Agent{ObjectMeta: metav1.ObjectMeta{
+		agent := &assistedv1.Agent{
 			Namespace: "hub", Name: "worker", UID: "agent-uid",
 			Labels: map[string]string{kube.InfraEnvLabel: "infra"},
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: assistedv1.GroupVersion.String(), Kind: "InfraEnv", Name: "infra", UID: "original",
 			}},
-		}}
+		}
 		builder := fake.NewClientBuilder().WithScheme(agentScheme())
 
 		if state == "replaced" || state == "deleting" {
-			infra := &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{
+			infra := &assistedv1.InfraEnv{
 				Namespace: "hub", Name: "infra", UID: "replacement",
-			}}
+			}
 			if state == "deleting" {
 				infra.UID = "original"
 				infra.Finalizers = []string{"foreign.example/cleanup"}
@@ -543,7 +539,7 @@ var _ = Describe("Assisted Agent installation", func() {
 
 		if state == "foreign" {
 			builder.WithObjects(
-				&assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "infra", UID: "original"}},
+				&assistedv1.InfraEnv{Namespace: "hub", Name: "infra", UID: "original"},
 			)
 			agent.OwnerReferences = []metav1.OwnerReference{{
 				APIVersion: "example.com/v1", Kind: "ForeignOwner", Name: "foreign", UID: "foreign",
@@ -702,11 +698,11 @@ var _ = Describe("Assisted Agent installation", func() {
 			deployment.Spec.ClusterMetadata = metadata
 			Expect(c.Update(ctx, deployment)).To(Succeed())
 			Expect(c.Delete(ctx, &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, Name: "access"},
+				Namespace: deployment.Namespace, Name: "access",
 			})).To(Succeed())
 			Expect(c.Create(ctx, &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, Name: deployment.Name + "-admin-kubeconfig"},
-				Data:       map[string][]byte{"kubeconfig": []byte("synthetic guest access")},
+				Namespace: deployment.Namespace, Name: deployment.Name + "-admin-kubeconfig",
+				Data: map[string][]byte{"kubeconfig": []byte("synthetic guest access")},
 			})).To(Succeed())
 
 			r := &AgentReconciler{Client: c, APIReader: c}
@@ -755,7 +751,7 @@ var _ = Describe("Assisted Agent installation", func() {
 			Expect(c.Update(ctx, agent)).To(Succeed())
 		default:
 			Expect(
-				c.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}),
+				c.Delete(ctx, &corev1.Secret{Namespace: key.Namespace, Name: key.Name}),
 			).To(Succeed())
 		}
 

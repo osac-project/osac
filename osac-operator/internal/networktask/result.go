@@ -44,13 +44,14 @@ type OSACError struct {
 
 // jobArtifacts holds what OSAC reads from a job's set_stats artifacts.
 type jobArtifacts struct {
-	result          Result
-	osacError       *OSACError
-	malformedError  bool
-	malformedResult bool
+	preWriteRejection json.RawMessage
+	result            Result
+	osacError         *OSACError
+	malformedError    bool
+	malformedResult   bool
 }
 
-// readArtifacts reads only osac_result and osac_error from AAP job artifacts.
+// readArtifacts reads the supported structured outputs from AAP job artifacts.
 func readArtifacts(raw json.RawMessage) jobArtifacts {
 	var out jobArtifacts
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -69,6 +70,7 @@ func readArtifacts(raw json.RawMessage) jobArtifacts {
 	if value, ok := artifacts["osac_error"]; ok && !isNull(value) {
 		out.osacError, out.malformedError = parseOSACError(value)
 	}
+	out.preWriteRejection = artifacts["osac_dns_rejection"]
 	return out
 }
 
@@ -383,47 +385,6 @@ func ParseExternalIP(result Result, poolCIDR string) (string, error) {
 		if addr == network || addr == broadcast {
 			return "", Reject("external_ip.address is the pool's network or broadcast address")
 		}
-	}
-	return address, nil
-}
-
-// ParseClusterIngress reads the cluster_ingress of reserve_cluster_ingress_ip:
-// a canonical address in lb_vip_ipv4_cidrs, not the Subnet network, broadcast
-// or gateway address, equal to accepted when an address was already accepted.
-func ParseClusterIngress(result Result, subnetCIDR string, ipam *v1alpha1.SubnetIPAM, accepted string) (string, error) {
-	if err := result.checkKeys([]string{"cluster_ingress"}, "cluster_ingress"); err != nil {
-		return "", err
-	}
-	fields, err := object(result["cluster_ingress"], "cluster_ingress", "address")
-	if err != nil {
-		return "", err
-	}
-	address, err := stringField(fields["address"], "cluster_ingress.address")
-	if err != nil {
-		return "", err
-	}
-	addr, err := canonicalIPv4(address, "cluster_ingress.address")
-	if err != nil {
-		return "", err
-	}
-	if ipam == nil || !inCIDRs(addr, ipam.LBVIPIPv4CIDRs) {
-		return "", Reject("cluster_ingress.address is not in lb_vip_ipv4_cidrs")
-	}
-	network, broadcast, err := networkAndBroadcast(subnetCIDR)
-	if err != nil {
-		return "", err
-	}
-	if addr == network {
-		return "", Reject("cluster_ingress.address is the Subnet's network address")
-	}
-	if addr == broadcast {
-		return "", Reject("cluster_ingress.address is the Subnet's broadcast address")
-	}
-	if addr.String() == ipam.GatewayIPv4 {
-		return "", Reject("cluster_ingress.address is the Subnet's gateway address")
-	}
-	if accepted != "" && accepted != address {
-		return "", Reject("cluster_ingress.address differs from the address already accepted for the cluster")
 	}
 	return address, nil
 }

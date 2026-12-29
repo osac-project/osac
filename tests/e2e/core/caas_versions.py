@@ -1,31 +1,33 @@
-"""DiskImage-backed ClusterVersion selection for positive bare-metal CaaS E2E tests."""
+"""RHCOS worker image and cluster version for CaaS tests."""
 
 from __future__ import annotations
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.runner import env
 
+RHCOS_SHA256 = "40897bbf43c79cabaf2b44c6b4f8aa5042aa7ded13c1972abe107ffc57dcff73"
 
-def ensure_caas_disk_image_version(private_grpc: GRPCClient) -> str:
-    """Resolve a configured version or idempotently provision a backed E2E version.
 
-    Do not repair caller-supplied versions: a bad override is a configuration error.
-    The stable fixture version is separate from intentional no-DiskImage negative cases.
-    """
+def ensure_caas_cluster_version(private_grpc: GRPCClient) -> dict[str, str]:
+    """Use OSAC_CLUSTER_VERSION or create a version with the pinned RHCOS worker image."""
     configured = env("OSAC_CLUSTER_VERSION", "")
     if configured:
         version = private_grpc.get_cluster_version(version_id=configured)["object"]
         disk_image = version.get("spec", {}).get("diskImage") or {}
         if not (disk_image.get("id") or disk_image.get("name")):
-            raise ValueError(f"OSAC_CLUSTER_VERSION={configured!r} must reference a ClusterVersion with a DiskImage")
-        return version["metadata"]["name"]
+            raise ValueError(
+                f"OSAC_CLUSTER_VERSION={configured!r} must select a cluster version with a worker disk image"
+            )
+        return {"id": version["id"], "name": version["metadata"]["name"]}
 
     disk_image_id = private_grpc.ensure_disk_image(
-        name="rhcos-4-22", source_ref=env("OSAC_RHCOS_BMI_IMAGE", "oci://quay.io/osac-project/rhcos:4.22.0")
+        name="rhcos-4-22",
+        source_type="SOURCE_TYPE_HTTP_URL",
+        source_ref=f"https://quay.io/v2/osac-project/rhcos/blobs/sha256:{RHCOS_SHA256}",
+        sha256_digest=RHCOS_SHA256,
     )
-    version = private_grpc.ensure_cluster_version(
-        version="4.22.0-e2e-references",
+    return private_grpc.ensure_cluster_version(
+        version="4.22.0-rhcos",
         image=env("OSAC_TEST_RELEASE_IMAGE", "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"),
         disk_image=disk_image_id,
     )
-    return version["name"]

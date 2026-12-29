@@ -75,6 +75,40 @@ var _ = Describe("Quota enforcement", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	disableQuota := func() {
+		previous := installationNetworkingSettings
+		disabled := previous
+		disabled.QuotaEnabled = false
+		SetInstallationNetworkingSettings(&disabled)
+		DeferCleanup(func() { SetInstallationNetworkingSettings(&previous) })
+	}
+
+	It("checks nothing but keeps the quota API state when quota is disabled", func() {
+		disableQuota()
+
+		enforcer, err := newQuotaEnforcer(logger, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcer.enabled).To(BeFalse())
+		// The warning path still counts usage:
+		Expect(enforcer.counter).ToNot(BeNil())
+
+		instance := privatev1.ComputeInstance_builder{
+			Metadata: &privatev1.Metadata{Tenant: testTenant},
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				InstanceType: &privatev1.InstanceTypeReference{Name: "small"},
+			}.Build(),
+		}.Build()
+		Expect(enforcer.Checks(instance)).To(BeFalse())
+		Expect(enforcer.updateChecked(instance, nil)).To(BeFalse())
+		Expect(enforcer.kindChecked(instance)).To(BeTrue())
+
+		// The create is accepted, and the tenant lock still runs.
+		gate, err := enforcer.GateCreate(ctx, instance)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(gate.enforcer).To(BeNil())
+		Expect(gate.CloseCreate(ctx, instance)).To(Succeed())
+	})
+
 	// committed runs the function in its own transaction, committed, so concurrent
 	// transactions and the after-commit scans can see what it wrote. Inside the
 	// function, ctx carries that transaction, so the seeding helpers write to it.
@@ -189,6 +223,50 @@ var _ = Describe("Quota enforcement", func() {
 		Expect(tx.QueryRow(ctx, `select id from compute_instances`).Scan(&id)).To(Succeed())
 		return id
 	}
+
+	It("keeps the quota API warning paths working when enforcement is disabled", func() {
+		disableQuota()
+
+		insertInstanceType("threshold-large", 10, 10)
+		insertQuotaLimit(testTenant, "", "compute.vcpus", 10)
+		insertQuotaLimit(testTenant, "", "compute.memory_gib", 10)
+		Expect(createInstance("threshold-vm", "", "threshold-large")).To(Succeed())
+		insertThreshold("", "compute.vcpus", 80)
+
+		enforcer, err := newQuotaEnforcer(logger, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(enforcer.enabled).To(BeFalse())
+
+		// The warning still counts usage and writes the outbox row. A nil counter would panic here.
+		Expect(enforcer.warnThresholdChange(ctx, testTenant, "", "compute.vcpus", 0, 80)).To(Succeed())
+		Expect(outboxRows()).To(HaveLen(1))
+	})
+
+	It("accepts a create over a zero limit through a real server when enforcement is disabled", func() {
+		disableQuota()
+
+		insertQuotaLimit(testTenant, "", "storage.volumes", 0)
+		disabledVolumes, err := NewPrivateVolumesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetTierResolver(quotaTierResolver).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = disabledVolumes.Create(ctx, privatev1.VolumesCreateRequest_builder{
+			Object: privatev1.Volume_builder{
+				Metadata: privatev1.Metadata_builder{Name: "quota-off-volume", Tenant: testTenant}.Build(),
+				Spec: privatev1.VolumeSpec_builder{
+					StorageTier: "fast",
+					SizeGib:     5,
+					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(countRows("volumes")).To(Equal(1))
+	})
 
 	Describe("Creates over a limit", func() {
 		BeforeEach(func() {
@@ -534,7 +612,8 @@ var _ = Describe("Quota enforcement", func() {
 		// them. The cleanup publishes the previous settings back, which resets the parts again.
 		publishNetworkingDisabled := func() {
 			previous := installationNetworkingSettings
-			disabled := NetworkingSettings{ProvisioningEnabled: false}
+			disabled := previous
+			disabled.ProvisioningEnabled = false
 			SetInstallationNetworkingSettings(&disabled)
 			DeferCleanup(func() {
 				SetInstallationNetworkingSettings(&previous)

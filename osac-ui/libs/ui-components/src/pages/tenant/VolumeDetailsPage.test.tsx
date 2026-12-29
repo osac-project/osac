@@ -1,43 +1,35 @@
 import { Route, Routes } from 'react-router-dom';
+import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { type Volume, VolumeAccessMode, VolumeState } from '@osac/types';
+import { VolumeAccessMode, VolumeSchema, VolumeState } from '@osac/types';
 
 import { VolumeDetailsPage } from './VolumeDetailsPage';
 import type { MockApiFixtures } from '../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
-const testVolume: Volume = {
-  $typeName: 'osac.public.v1.Volume',
+const testVolume = create(VolumeSchema, {
   id: 'vol-test-1',
   metadata: {
-    $typeName: 'osac.public.v1.Metadata',
     name: 'test-volume',
     tenant: 'test-tenant',
     project: 'test-project',
     creator: 'bob',
     creationTimestamp: {
-      $typeName: 'google.protobuf.Timestamp',
       seconds: 1767225600n,
       nanos: 0,
     },
-    annotations: {},
-    labels: {},
     version: 1,
   },
   spec: {
-    $typeName: 'osac.public.v1.VolumeSpec',
     storageTier: 'balanced',
     sizeGib: 50n,
     accessMode: VolumeAccessMode.READ_WRITE_ONCE,
   },
-  status: {
-    $typeName: 'osac.public.v1.VolumeStatus',
-    state: VolumeState.AVAILABLE,
-  },
-} as Volume;
+  status: { state: VolumeState.AVAILABLE },
+});
 
 const renderAt = (path: string, fixtures?: MockApiFixtures) =>
   renderWithProviders(

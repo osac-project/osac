@@ -134,10 +134,10 @@ var _ = Describe("Totals", func() {
 			repeat cloudevents.Event
 		}
 		batches := make([]work, workers)
-		for worker := 0; worker < workers; worker++ {
+		for worker := range workers {
 			tenant := fmt.Sprintf("tenant-%d", worker)
 			batch := work{repeat: heartbeatForTenant(fmt.Sprintf("worker-%d-repeat", worker), tenant, "5.000000", smallDimensions)}
-			for i := 0; i < perWorker; i++ {
+			for i := range perWorker {
 				batch.events = append(batch.events, heartbeatForTenant(fmt.Sprintf("worker-%d-%d", worker, i), tenant, "1.000000", smallDimensions))
 			}
 			batches[worker] = batch
@@ -146,7 +146,7 @@ var _ = Describe("Totals", func() {
 		totals := NewTotals()
 		errs := make(chan error, workers)
 		var wg sync.WaitGroup
-		for worker := 0; worker < workers; worker++ {
+		for worker := range workers {
 			wg.Add(1)
 			go func(batch work) {
 				defer wg.Done()
@@ -158,7 +158,7 @@ var _ = Describe("Totals", func() {
 				}
 				// Every worker adds the same repeat three times: one accepted
 				// event and two drops.
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					if _, err := totals.Add(batch.repeat); err != nil {
 						errs <- err
 						return
@@ -244,13 +244,23 @@ var _ = Describe("Totals", func() {
 		Expect(rows[0].Key).NotTo(Equal(rows[1].Key))
 	})
 
+	It("accepts a heartbeat of an older published version", func() {
+		totals := NewTotals()
+
+		v1 := heartbeat("event-v1", "60.000000", smallDimensions)
+		v1.SetType("osac.resource.heartbeat.v1")
+		accepted, err := totals.Add(v1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(accepted).To(BeTrue())
+	})
+
 	It("rejects an event it cannot read", func() {
 		totals := NewTotals()
 
 		unknownType := heartbeat("event-1", "60.000000", smallDimensions)
-		unknownType.SetType("osac.resource.heartbeat.v2")
+		unknownType.SetType("osac.resource.heartbeat.v99")
 		_, err := totals.Add(unknownType)
-		Expect(err).To(MatchError(ContainSubstring("not \"osac.resource.heartbeat.v1\"")))
+		Expect(err).To(MatchError(ContainSubstring("no published schema version names event type \"osac.resource.heartbeat.v99\"")))
 
 		notANumber := heartbeat("event-2", "soon", smallDimensions)
 		_, err = totals.Add(notANumber)

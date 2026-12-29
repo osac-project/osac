@@ -1,0 +1,74 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.public.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Status of a catalog item's default-configuration price. The service returns
+// CURRENT, STALE, or UNAVAILABLE. UNSPECIFIED is the protobuf default when no
+// status has been set.
+enum CatalogPricingStatus {
+  CATALOG_PRICING_STATUS_UNSPECIFIED = 0;
+  CATALOG_PRICING_STATUS_CURRENT = 1;
+  CATALOG_PRICING_STATUS_STALE = 2;
+  CATALOG_PRICING_STATUS_UNAVAILABLE = 3;
+}
+
+// One priced part of a catalog item's default configuration.
+message CatalogPriceComponent {
+  // Stable identifier of this price component.
+  string id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The part of the configuration this component prices, such as a machine size, a disk size or
+  // a node count.
+  string attribute = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Exact decimal price for this part, as a string. It applies to the time unit given in unit.
+  string amount = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Time unit the amount applies to, such as second.
+  string unit = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Short label describing this part of the price.
+  string description = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Output-only pricing information for a catalog item's default configuration.
+message CatalogItemPricing {
+  // CURRENT means the provider confirmed the price within the freshness window;
+  // it may be served from cache. STALE means a previously confirmed price is
+  // shown during a provider outage or timeout while it remains within the stale
+  // window. UNAVAILABLE means no price amounts could be resolved.
+  CatalogPricingStatus status = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // ISO 4217 currency code of the amounts, when known.
+  optional string currency_code = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // One entry per priced part when status is CURRENT or STALE. Empty when status
+  // is UNAVAILABLE or UNSPECIFIED.
+  repeated CatalogPriceComponent components = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // True when a metered field accepts caller-selected values, or when additional
+  // disks or cluster node sets are editable. Amounts are for the default
+  // configuration. Other editable values used as provider rate conditions may
+  // also affect the final price, and are not all reflected by this flag.
+  bool price_may_vary = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // When the price was last confirmed with the provider. Present only when status is
+  // CATALOG_PRICING_STATUS_CURRENT.
+  google.protobuf.Timestamp as_of = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

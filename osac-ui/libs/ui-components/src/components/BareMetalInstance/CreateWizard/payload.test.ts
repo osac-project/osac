@@ -35,7 +35,7 @@ describe('buildBareMetalInstanceCreatePayload', () => {
 
   it('includes the selected instance type', () => {
     const values = buildValues('');
-    values.spec.instanceType.value = 'bare-metal.large';
+    values.spec.instanceType.value = { id: 'bm-type-1', name: 'bare-metal.large' };
 
     expect(buildBareMetalInstanceCreatePayload(values).spec?.instanceType).toEqual({
       name: 'bare-metal.large',
@@ -45,7 +45,10 @@ describe('buildBareMetalInstanceCreatePayload', () => {
 
   it('omits a locked instance type so the catalog policy can apply it', () => {
     const values = buildValues('');
-    values.spec.instanceType = provisioningFieldValue('bare-metal.large', true);
+    values.spec.instanceType = provisioningFieldValue(
+      { id: 'bm-type-1', name: 'bare-metal.large' },
+      true,
+    );
 
     expect(buildBareMetalInstanceCreatePayload(values).spec).not.toHaveProperty('instanceType');
   });

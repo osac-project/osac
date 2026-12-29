@@ -196,6 +196,20 @@ var _ = Describe("JIT Provisioning Interceptor", func() {
 			Expect(mockProvisioner.callCount).To(Equal(0))
 		})
 
+		It("Does not provision a recognized non-managed JWT service account as a user", func() {
+			ctx = ContextWithToken(ctx, createKeycloakUserToken("tenant1", "service-account-automation", nil))
+			ctx = ContextWithSubject(ctx, &Subject{
+				User:               "service-account-automation",
+				Tenant:             "tenant1",
+				ServiceAccountName: "service-account-automation",
+			})
+
+			_, err := interceptor.UnaryServer(ctx, nil, &grpc.UnaryServerInfo{}, handler)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handlerCalled).To(BeTrue())
+			Expect(mockProvisioner.callCount).To(BeZero())
+		})
+
 		It("Uses a short transaction when only a transaction manager is present", func() {
 			ctrl := gomock.NewController(GinkgoT())
 			manager := database.NewMockTxManager(ctrl)

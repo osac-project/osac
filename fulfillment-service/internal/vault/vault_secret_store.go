@@ -24,6 +24,7 @@ import (
 	"regexp"
 
 	vaultapi "github.com/hashicorp/vault/api"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
@@ -44,6 +45,7 @@ type SecretStore interface {
 type VaultSecretStoreBuilder struct {
 	logger          *slog.Logger
 	address         string
+	tlsServerName   string
 	tokenSource     TenantTokenSource
 	parentNamespace string
 	kvMountPath     string
@@ -71,6 +73,12 @@ func (b *VaultSecretStoreBuilder) SetLogger(value *slog.Logger) *VaultSecretStor
 
 func (b *VaultSecretStoreBuilder) SetAddress(value string) *VaultSecretStoreBuilder {
 	b.address = value
+	return b
+}
+
+// SetTLSServerName sets the server name used to verify the Vault TLS certificate.
+func (b *VaultSecretStoreBuilder) SetTLSServerName(value string) *VaultSecretStoreBuilder {
+	b.tlsServerName = value
 	return b
 }
 
@@ -115,14 +123,19 @@ func (b *VaultSecretStoreBuilder) Build() (result *VaultSecretStore, err error) 
 	config := vaultapi.DefaultConfig()
 	config.Address = b.address
 
-	if b.caPool != nil {
+	if b.caPool != nil || b.tlsServerName != "" {
 		transport, ok := config.HttpClient.Transport.(*http.Transport)
 		if !ok {
 			err = errors.New("unexpected transport type from vault default config")
 			return
 		}
 		cloned := transport.Clone()
-		cloned.TLSClientConfig.RootCAs = b.caPool.Pool()
+		if b.caPool != nil {
+			cloned.TLSClientConfig.RootCAs = b.caPool.Pool()
+		}
+		if b.tlsServerName != "" {
+			cloned.TLSClientConfig.ServerName = b.tlsServerName
+		}
 		config.HttpClient.Transport = cloned
 	}
 
@@ -199,8 +212,7 @@ func (s *VaultSecretStore) store(ctx context.Context, tenant, project, name stri
 		if err != nil {
 			s.logger.ErrorContext(ctx, "Failed to store secret in vault",
 				slog.String("tenant", tenant),
-				slog.String("path", secretPath),
-				slog.Any("error", err),
+				slog.String("error_code", grpcstatus.Code(ToGrpcError(err)).String()),
 			)
 			return fmt.Errorf("failed to store secret in vault: %w", err)
 		}

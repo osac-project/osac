@@ -31,7 +31,7 @@ import (
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end. Unlike
 // BillingProviderStatuses.Get, which returns a NOT_CONFIGURED status object, the accounts List has no success
 // shape for disabled mode: it fails on every path, so the CLI command fails too.
-var _ = Describe("Billing accounts", Label("billing"), func() {
+var _ = Describe("Billing accounts", Label("billing", "area:metering"), func() {
 	It("fails from the CLI with the not-configured error", func(ctx context.Context) {
 		homeDir, err := tool.NewCLIHomeDir()
 		Expect(err).ToNot(HaveOccurred())

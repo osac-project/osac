@@ -101,7 +101,10 @@ jobs:
             --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" \
             --arg test_sha "$TEST_SHA" \
             '{runs: $runs, run_id: $run_id, run_attempt: $run_attempt, sha: $sha, test_sha: $test_sha,
-              suites: map({id, group})}' > flake-plan.json
+              suites: map({id, group, test_jobs:
+                if .fulfillment_group_count then
+                  .kind as $kind | [range(1; .fulfillment_group_count + 1) | "\($kind)-group-\(.)"]
+                else [(.dir // .kind)] end})}' > flake-plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: flake-plan-${{ github.run_attempt }}

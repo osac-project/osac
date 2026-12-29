@@ -10,7 +10,7 @@ interface TenantStatus {
 
 const privateApi = '/api/fulfillment/osac.private.v1';
 
-const readOwnedTenant = async (page: Page, owned: TenantIdentity): Promise<TenantStatus> => {
+export const readOwnedTenant = async (page: Page, owned: TenantIdentity): Promise<TenantStatus> => {
   const response = await page.request.post(new URL(`${privateApi}.Tenants/Get`, page.url()).href, {
     data: { id: owned.id },
     headers: { 'Connect-Protocol-Version': '1' },

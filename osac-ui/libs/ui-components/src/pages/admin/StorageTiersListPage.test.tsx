@@ -205,9 +205,6 @@ describe('StorageTiersListPage', () => {
       routerEntries: ['/admin/infrastructure/storage/tiers?search=fast'],
       transportOverrides: {
         onStorageTierList: (request) => {
-          if (request.limit === 0) {
-            return { items: [], size: 0, total: defaultTiers.length };
-          }
           if (request.filter?.includes('fast')) {
             return { items: [singleBackendTier], size: 1, total: 1 };
           }
@@ -218,9 +215,7 @@ describe('StorageTiersListPage', () => {
       },
     });
 
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'fast' })).toBeInTheDocument();
-    });
+    await screen.findByRole('link', { name: 'fast' });
 
     await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
 

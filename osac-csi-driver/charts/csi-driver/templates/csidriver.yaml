@@ -1,3 +1,4 @@
+{{- if include "csi-driver.renderNode" . }}
 apiVersion: storage.k8s.io/v1
 kind: CSIDriver
 metadata:
@@ -10,3 +11,4 @@ spec:
   fsGroupPolicy: File
   volumeLifecycleModes:
     - Persistent
+{{- end }}

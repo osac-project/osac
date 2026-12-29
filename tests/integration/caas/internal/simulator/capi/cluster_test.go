@@ -55,9 +55,7 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 		scheme := capiScheme()
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "cluster", UID: "current-cluster",
-			},
+			Namespace: "cp", Name: "cluster", UID: "current-cluster",
 			Spec: capiv1.ClusterSpec{
 				InfrastructureRef: &corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(), Kind: "AgentCluster", Name: "infrastructure",
@@ -68,22 +66,18 @@ var _ = Describe("CAPI Cluster ownership", func() {
 			},
 		}
 		infra := &agentv1.AgentCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "infrastructure",
-				UID:       "provider-infrastructure",
-				Labels:    map[string]string{kube.ClusterLabel: cluster.Name},
-			},
-			Status: agentv1.AgentClusterStatus{Ready: true},
+			Namespace: "cp",
+			Name:      "infrastructure",
+			UID:       "provider-infrastructure",
+			Labels:    map[string]string{kube.ClusterLabel: cluster.Name},
+			Status:    agentv1.AgentClusterStatus{Ready: true},
 		}
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp",
-				Name:      "control-plane",
-				UID:       "provider-control-plane",
-				Labels:    map[string]string{kube.ClusterLabel: cluster.Name},
-			},
-			Status: hypershiftv1.HostedControlPlaneStatus{Ready: true},
+			Namespace: "cp",
+			Name:      "control-plane",
+			UID:       "provider-control-plane",
+			Labels:    map[string]string{kube.ClusterLabel: cluster.Name},
+			Status:    hypershiftv1.HostedControlPlaneStatus{Ready: true},
 		}
 
 		Expect(controllerutil.SetControllerReference(cluster, infra, scheme)).To(Succeed())
@@ -171,12 +165,12 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 	It("leaves providers unadopted when deletion protection cannot be persisted", func(ctx SpecContext) {
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original"},
+			Namespace: "cp", Name: "cluster", UID: "original",
 			Spec: capiv1.ClusterSpec{InfrastructureRef: &corev1.ObjectReference{
 				APIVersion: agentv1.GroupVersion.String(), Kind: "AgentCluster", Name: "infrastructure",
 			}},
 		}
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "infrastructure"}}
+		infra := &agentv1.AgentCluster{Namespace: "cp", Name: "infrastructure"}
 		failure := errors.New("finalizer write interrupted")
 		c := fake.NewClientBuilder().WithScheme(capiScheme()).WithObjects(cluster, infra).
 			WithInterceptorFuncs(interceptor.Funcs{
@@ -204,22 +198,20 @@ var _ = Describe("CAPI Cluster ownership", func() {
 		func(ctx SpecContext, hasWorker bool) {
 			scheme := capiScheme()
 			cluster := &capiv1.Cluster{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: "cp", Name: "cluster", UID: "current-cluster", Finalizers: []string{clusterFinalizer},
-				},
+				Namespace: "cp", Name: "cluster", UID: "current-cluster", Finalizers: []string{clusterFinalizer},
 				Spec: capiv1.ClusterSpec{InfrastructureRef: &corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(), Kind: "AgentCluster", Name: "infrastructure",
 				}},
 			}
 			previous := cluster.DeepCopy()
 			previous.UID = "old-cluster"
-			provider := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+			provider := &agentv1.AgentCluster{
 				Namespace: "cp", Name: "infrastructure", UID: "foreign-provider",
-			}}
-			worker := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
+			}
+			worker := &capiv1.MachineSet{
 				Namespace: "cp", Name: "workers", UID: "foreign-worker",
 				Labels: map[string]string{kube.ClusterLabel: cluster.Name},
-			}}
+			}
 
 			Expect(controllerutil.SetControllerReference(previous, provider, scheme)).To(Succeed())
 			Expect(controllerutil.SetControllerReference(previous, worker, scheme)).To(Succeed())
@@ -256,12 +248,10 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 	It("adopts pending providers and observes readiness independently with sticky initialization", func(ctx SpecContext) {
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   "cp",
-				Name:        "cluster",
-				UID:         "original-cluster",
-				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			},
+			Namespace:   "cp",
+			Name:        "cluster",
+			UID:         "original-cluster",
+			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
 			Spec: capiv1.ClusterSpec{
 				InfrastructureRef: &corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(),
@@ -276,13 +266,11 @@ var _ = Describe("CAPI Cluster ownership", func() {
 			},
 		}
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   "cp",
-				Name:        "control-plane",
-				UID:         "original-control-plane",
-				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			},
-			Status: hypershiftv1.HostedControlPlaneStatus{Ready: true, Initialized: true},
+			Namespace:   "cp",
+			Name:        "control-plane",
+			UID:         "original-control-plane",
+			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
+			Status:      hypershiftv1.HostedControlPlaneStatus{Ready: true, Initialized: true},
 		}
 		c := fake.NewClientBuilder().
 			WithScheme(capiScheme()).
@@ -301,12 +289,10 @@ var _ = Describe("CAPI Cluster ownership", func() {
 		Expect(kube.MatchesController(cp, cluster, capiv1.GroupVersion.WithKind("Cluster"))).To(BeTrue())
 
 		infra := &agentv1.AgentCluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:   "cp",
-				Name:        "infra",
-				UID:         "original-infra",
-				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			},
+			Namespace:   "cp",
+			Name:        "infra",
+			UID:         "original-infra",
+			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
 			Spec: agentv1.AgentClusterSpec{
 				ControlPlaneEndpoint: capiv1.APIEndpoint{Host: "api.example.invalid", Port: 6443},
 			},
@@ -369,7 +355,7 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 	DescribeTable("reports provider loss and observes its peer", func(ctx SpecContext, missingInfrastructure bool) {
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"},
+			Namespace: "cp", Name: "cluster", UID: "cluster",
 			Spec: capiv1.ClusterSpec{
 				InfrastructureRef: &corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(), Kind: "AgentCluster", Name: "infra",
@@ -385,12 +371,12 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 		if missingInfrastructure {
 			peer = &hypershiftv1.HostedControlPlane{
-				ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: cluster.Spec.ControlPlaneRef.Name},
-				Status:     hypershiftv1.HostedControlPlaneStatus{Ready: true},
+				Namespace: cluster.Namespace, Name: cluster.Spec.ControlPlaneRef.Name,
+				Status: hypershiftv1.HostedControlPlaneStatus{Ready: true},
 			}
 		} else {
 			peer = &agentv1.AgentCluster{
-				ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: cluster.Spec.InfrastructureRef.Name},
+				Namespace: cluster.Namespace, Name: cluster.Spec.InfrastructureRef.Name,
 				Spec: agentv1.AgentClusterSpec{
 					ControlPlaneEndpoint: capiv1.APIEndpoint{Host: "api.example.invalid", Port: 6443},
 				},
@@ -411,13 +397,11 @@ var _ = Describe("CAPI Cluster ownership", func() {
 
 	DescribeTable("waits at each native deletion boundary", func(ctx SpecContext, blocked string) {
 		cluster := &capiv1.Cluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:         "cp",
-				Name:              "cluster",
-				UID:               "original",
-				Finalizers:        []string{clusterFinalizer},
-				DeletionTimestamp: new(metav1.Now()),
-			},
+			Namespace:         "cp",
+			Name:              "cluster",
+			UID:               "original",
+			Finalizers:        []string{clusterFinalizer},
+			DeletionTimestamp: new(metav1.Now()),
 			Spec: capiv1.ClusterSpec{
 				InfrastructureRef: &corev1.ObjectReference{
 					APIVersion: agentv1.GroupVersion.String(),
@@ -432,26 +416,22 @@ var _ = Describe("CAPI Cluster ownership", func() {
 			},
 		}
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:  "cp",
-				Name:       "control-plane",
-				UID:        "cp",
-				Finalizers: []string{"provider.example/cleanup"},
-			},
+			Namespace:  "cp",
+			Name:       "control-plane",
+			UID:        "cp",
+			Finalizers: []string{"provider.example/cleanup"},
 		}
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "infra", UID: "infra"}}
+		infra := &agentv1.AgentCluster{Namespace: "cp", Name: "infra", UID: "infra"}
 
 		Expect(controllerutil.SetControllerReference(cluster, cp, capiScheme())).To(Succeed())
 		Expect(controllerutil.SetControllerReference(cluster, infra, capiScheme())).To(Succeed())
 		objects := []client.Object{cluster, cp, infra}
 		set := &capiv1.MachineSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace:  "cp",
-				Name:       "workers",
-				UID:        "set",
-				Labels:     map[string]string{kube.ClusterLabel: cluster.Name},
-				Finalizers: []string{setFinalizer},
-			},
+			Namespace:  "cp",
+			Name:       "workers",
+			UID:        "set",
+			Labels:     map[string]string{kube.ClusterLabel: cluster.Name},
+			Finalizers: []string{setFinalizer},
 		}
 		Expect(controllerutil.SetOwnerReference(cluster, set, capiScheme())).To(Succeed())
 
@@ -463,10 +443,10 @@ var _ = Describe("CAPI Cluster ownership", func() {
 			objects = append(objects, set)
 		}
 
-		machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		machine := &capiv1.Machine{
 			Namespace: cluster.Namespace, Name: "standalone", UID: "original-machine",
 			Labels: map[string]string{kube.ClusterLabel: cluster.Name}, Finalizers: []string{machineFinalizer},
-		}}
+		}
 		Expect(controllerutil.SetOwnerReference(cluster, machine, capiScheme())).To(Succeed())
 
 		if blocked == "machine" || blocked == "foreign-machine" || blocked == "control-plane-machine" {

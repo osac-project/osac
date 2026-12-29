@@ -18,6 +18,11 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
+import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
+import type { ClusterLocalReference } from "./cluster_type_pb";
+import { file_osac_public_v1_cluster_type } from "./cluster_type_pb";
+import type { ComputeInstanceLocalReference } from "./compute_instance_type_pb";
+import { file_osac_public_v1_compute_instance_type } from "./compute_instance_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_public_v1_metadata_type } from "./metadata_type_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -26,7 +31,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/volume_type.proto.
  */
 export const file_osac_public_v1_volume_type: GenFile = /*@__PURE__*/
-  fileDesc("CiBvc2FjL3B1YmxpYy92MS92b2x1bWVfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEimAEKBlZvbHVtZRIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEigKBHNwZWMYAyABKAsyGi5vc2FjLnB1YmxpYy52MS5Wb2x1bWVTcGVjEiwKBnN0YXR1cxgEIAEoCzIcLm9zYWMucHVibGljLnYxLlZvbHVtZVN0YXR1cyKHAQoKVm9sdW1lU3BlYxIdCgxzdG9yYWdlX3RpZXIYASABKAlCB7pIBHICEAESGQoIc2l6ZV9naWIYAiABKANCB7pIBCICIAASPwoLYWNjZXNzX21vZGUYAyABKA4yIC5vc2FjLnB1YmxpYy52MS5Wb2x1bWVBY2Nlc3NNb2RlQgi6SAWCAQIQASJcCgxWb2x1bWVTdGF0dXMSKgoFc3RhdGUYASABKA4yGy5vc2FjLnB1YmxpYy52MS5Wb2x1bWVTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2Uq2QEKEFZvbHVtZUFjY2Vzc01vZGUSIgoeVk9MVU1FX0FDQ0VTU19NT0RFX1VOU1BFQ0lGSUVEEAASJgoiVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfV1JJVEVfT05DRRABEiUKIVZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX09OTFlfTUFOWRACEiYKIlZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX1dSSVRFX01BTlkQAxIqCiZWT0xVTUVfQUNDRVNTX01PREVfUkVBRF9XUklURV9PTkNFX1BPRBAEKrABCgtWb2x1bWVTdGF0ZRIcChhWT0xVTUVfU1RBVEVfVU5TUEVDSUZJRUQQABIZChVWT0xVTUVfU1RBVEVfQ1JFQVRJTkcQARIaChZWT0xVTUVfU1RBVEVfQVZBSUxBQkxFEAISFwoTVk9MVU1FX1NUQVRFX0ZBSUxFRBADEhkKFVZPTFVNRV9TVEFURV9ERUxFVElORxAEEhgKFFZPTFVNRV9TVEFURV9ERUxFVEVEEAViBnByb3RvMw", [file_buf_validate_validate, file_osac_public_v1_metadata_type]);
+  fileDesc("CiBvc2FjL3B1YmxpYy92MS92b2x1bWVfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEingEKBlZvbHVtZRIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEigKBHNwZWMYAyABKAsyGi5vc2FjLnB1YmxpYy52MS5Wb2x1bWVTcGVjEjIKBnN0YXR1cxgEIAEoCzIcLm9zYWMucHVibGljLnYxLlZvbHVtZVN0YXR1c0IE4kEBAyLNAwoKVm9sdW1lU3BlYxIdCgxzdG9yYWdlX3RpZXIYASABKAlCB7pIBHICEAESGQoIc2l6ZV9naWIYAiABKANCB7pIBCICIAASPwoLYWNjZXNzX21vZGUYAyABKA4yIC5vc2FjLnB1YmxpYy52MS5Wb2x1bWVBY2Nlc3NNb2RlQgi6SAWCAQIQARKtAQoQY29tcHV0ZV9pbnN0YW5jZRgFIAEoCzItLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZUxvY2FsUmVmZXJlbmNlQmK6SF+6AVwKIHZvbHVtZV9vd25lcl9jb21wdXRlX2luc3RhbmNlX2lkEiljb21wdXRlX2luc3RhbmNlIG11c3QgaGF2ZSBhIG5vbi1lbXB0eSBpZBoNdGhpcy5pZCAhPSAnJ0gAEooBCgdjbHVzdGVyGAYgASgLMiUub3NhYy5wdWJsaWMudjEuQ2x1c3RlckxvY2FsUmVmZXJlbmNlQlC6SE26AUoKF3ZvbHVtZV9vd25lcl9jbHVzdGVyX2lkEiBjbHVzdGVyIG11c3QgaGF2ZSBhIG5vbi1lbXB0eSBpZBoNdGhpcy5pZCAhPSAnJ0gAQgcKBW93bmVyIlwKDFZvbHVtZVN0YXR1cxIqCgVzdGF0ZRgBIAEoDjIbLm9zYWMucHVibGljLnYxLlZvbHVtZVN0YXRlEhQKB21lc3NhZ2UYAiABKAlIAIgBAUIKCghfbWVzc2FnZSrZAQoQVm9sdW1lQWNjZXNzTW9kZRIiCh5WT0xVTUVfQUNDRVNTX01PREVfVU5TUEVDSUZJRUQQABImCiJWT0xVTUVfQUNDRVNTX01PREVfUkVBRF9XUklURV9PTkNFEAESJQohVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfT05MWV9NQU5ZEAISJgoiVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfV1JJVEVfTUFOWRADEioKJlZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX1dSSVRFX09OQ0VfUE9EEAQqygEKC1ZvbHVtZVN0YXRlEhwKGFZPTFVNRV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVZPTFVNRV9TVEFURV9DUkVBVElORxABEhoKFlZPTFVNRV9TVEFURV9BVkFJTEFCTEUQAhIXChNWT0xVTUVfU1RBVEVfRkFJTEVEEAMSGQoVVk9MVU1FX1NUQVRFX0RFTEVUSU5HEAQSGAoUVk9MVU1FX1NUQVRFX0RFTEVURUQQBRIYChRWT0xVTUVfU1RBVEVfUEVORElORxAGYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_cluster_type, file_osac_public_v1_compute_instance_type, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a block storage volume managed by the OSAC storage control plane.
@@ -38,7 +43,7 @@ export const file_osac_public_v1_volume_type: GenFile = /*@__PURE__*/
  *
  * Volumes are created through the private API, typically by the OSAC CSI driver in response to a
  * PVC on a tenant cluster. The spec captures the user's requested configuration (tier, size,
- * access mode), while the status tracks the system-resolved state (vendor volume ID, backend,
+ * access mode), while the status tracks the system-resolved state (vendor volume ID, provider,
  * protocol).
  *
  * @generated from message osac.public.v1.Volume
@@ -87,7 +92,7 @@ export const VolumeSchema: GenMessage<Volume> = /*@__PURE__*/
  */
 export type VolumeSpec = Message<"osac.public.v1.VolumeSpec"> & {
   /**
-   * Name of the StorageTier that determines which backend and protocol serve this volume.
+   * Name of the StorageTier that determines which provider and protocol serve this volume.
    *
    * @generated from field: string storage_tier = 1;
    */
@@ -106,6 +111,43 @@ export type VolumeSpec = Message<"osac.public.v1.VolumeSpec"> & {
    * @generated from field: osac.public.v1.VolumeAccessMode access_mode = 3;
    */
   accessMode: VolumeAccessMode;
+
+  /**
+   * Owner of the volume: the workload that owns this volume's lifecycle.
+   * At most one owner field may be set; unset means no workload owns the
+   * volume. The owner is assigned by the system at creation and is
+   * immutable afterward: no owner-to-owner moves and no clearing.
+   * Ownership confers GC parenthood, quota and metering attribution, and
+   * attach rights. A Volume is never a valid owner of another volume.
+   * Additional owner kinds are added as oneof arms by their own stories.
+   *
+   * @generated from oneof osac.public.v1.VolumeSpec.owner
+   */
+  owner: {
+    /**
+     * ComputeInstance that owns this volume.
+     *
+     * Must reference an existing ComputeInstance in the same tenant and
+     * project as this Volume. The volume may be created before the
+     * ComputeInstance is provisioned; ownership does not require the
+     * instance to be running.
+     *
+     * @generated from field: osac.public.v1.ComputeInstanceLocalReference compute_instance = 5;
+     */
+    value: ComputeInstanceLocalReference;
+    case: "computeInstance";
+  } | {
+    /**
+     * Cluster that owns this volume.
+     *
+     * Must reference an existing Cluster in the same tenant and project
+     * as this Volume.
+     *
+     * @generated from field: osac.public.v1.ClusterLocalReference cluster = 6;
+     */
+    value: ClusterLocalReference;
+    case: "cluster";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -234,11 +276,21 @@ export enum VolumeState {
   DELETING = 4,
 
   /**
-   * The volume has been fully deprovisioned and the record is archived.
+   * The volume has been fully deprovisioned from the storage backend. The record may remain visible
+   * until finalizers are removed and it is archived.
    *
    * @generated from enum value: VOLUME_STATE_DELETED = 5;
    */
   DELETED = 5,
+
+  /**
+   * The volume record exists but the storage control plane has not started
+   * provisioning yet. This is the initial state of every volume; it moves to
+   * CREATING once the operator picks the volume up.
+   *
+   * @generated from enum value: VOLUME_STATE_PENDING = 6;
+   */
+  PENDING = 6,
 }
 
 /**

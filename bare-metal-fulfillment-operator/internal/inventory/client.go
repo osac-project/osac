@@ -53,7 +53,7 @@ type HostNIC struct {
 
 // Client interface for inventory implementations
 type Client interface {
-	// FindFreeHost returns a host with matching fields that is not already assigned
+	// FindFreeHost returns a host with matching fields that is not already assigned.
 	FindFreeHost(ctx context.Context, matchExpressions map[string]string) (*Host, error)
 
 	// AssignHost attempts to mark a host as assigned
@@ -68,8 +68,6 @@ type Client interface {
 	UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error
 
 	// GetHostNICs returns the physical network interfaces for an allocated host.
-	// Returns nil, nil when the backend does not support NIC discovery for this host class.
-	// Returns an error when NIC data is expected but unavailable (backend failure or unexpected missing data on a supported backend).
 	GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error)
 
 	// GetHostLogicalPortMACs returns an administrator-supplied mapping from OSAC

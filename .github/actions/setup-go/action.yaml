@@ -22,14 +22,38 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6
+  - id: go
+    uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6
     with:
-      go-version: '1.27.1'
-      # Without this, setup-go looks for go.sum at the repo root by
-      # default -- this is a mono-repo, every component's go.sum lives in
-      # its own subdirectory, so the built-in module cache silently never
-      # hit ("Restore cache failed: Dependencies file is not found").
-      cache-dependency-path: ${{ inputs.working-directory }}/go.sum
+      go-version: '1.27.4'
+      # setup-go would save modules and build output together, once per go.sum.
+      # Every module of a workspace downloads the same ~1 GB, so that alone
+      # fills the repository cache. The steps below save the modules once.
+      cache: false
+  - id: env
+    shell: bash
+    working-directory: ${{ inputs.working-directory }}
+    run: |
+      workspace=$(go env GOWORK)
+      {
+        echo "workspace=${workspace#"${GITHUB_WORKSPACE}/"}"
+        echo "modules=$(go env GOMODCACHE)"
+        echo "build=$(go env GOCACHE)"
+      } >> "$GITHUB_OUTPUT"
+  # Pull requests and the merge queue only read caches (cache-mode in ci.yml);
+  # runs on main save them. Main starts from an empty directory when a go.sum
+  # changes, so old versions do not pile up. Other refs start from main's last
+  # cache and download only the difference.
+  - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+    with:
+      path: ${{ steps.env.outputs.modules }}
+      key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ steps.env.outputs.workspace }}-${{ hashFiles('**/go.sum', '!osac-test-infra/**') }}
+      restore-keys: ${{ github.ref != 'refs/heads/main' && format('go-mod-{0}-{1}-{2}-', runner.os, runner.arch, steps.env.outputs.workspace) || '' }}
+  - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+    with:
+      path: ${{ steps.env.outputs.build }}
+      key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/go.sum', inputs.working-directory)) }}
+      restore-keys: ${{ github.ref != 'refs/heads/main' && format('go-build-{0}-{1}-{2}-{3}-', runner.os, runner.arch, steps.go.outputs.go-version, inputs.working-directory) || '' }}
   - name: Download Go modules
     shell: bash
     working-directory: ${{ inputs.working-directory }}

@@ -1,0 +1,37 @@
+/* The console's global rules. Layout comes from PatternFly's components and layouts (Stack, Flex,
+   Grid, Card, Toolbar) and their props; what is left here is what no PatternFly 6.7 prop does: the
+   masthead's and the wizard's own variables, the banner's wrapping, and a two-line clamp. */
+/* The masthead's logo is the console's name, not an image. From PatternFly's md breakpoint up, its
+   own masthead variables let the name sit on one line: the logo slot fits the text instead of an
+   image's width, and the brand column stops taking the sidebar's width (a subgrid). A phone keeps
+   PatternFly's defaults, which wrap the name beside the user menu. Masthead and MastheadLogo have
+   no prop for either. The modifier outranks PatternFly's stylesheet, which loads after this one. */
+@media (min-width: 48rem) {
+  .pf-v6-c-masthead.pf-m-display-inline {
+    --pf-v6-c-masthead__logo--Width: auto;
+    --pf-v6-c-masthead--m-display-inline--breakpoint--xl--GridTemplateColumns: max-content 1fr;
+  }
+}
+/* The fake-backend banner wraps instead of running off a narrow screen; Banner has no prop for
+   it. */
+.pf-v6-c-page .pf-v6-c-banner {
+  white-space: normal;
+}
+
+/* A wizard on a page keeps its steps, fields and footer in view in a short window, and the page
+   scrolls instead: PatternFly's own minimum height for the wizard's body (15.625rem by default).
+   Wizard's height prop sets the wizard's own height, not this minimum. Scoped to the page so it
+   outranks PatternFly's stylesheet, which loads after this one. */
+.pf-v6-c-page .pf-v6-c-wizard {
+  --pf-v6-c-wizard__outer-wrap--MinHeight: 24rem;
+}
+
+/* A description under a table row's title: at most two lines, the rest cut with an ellipsis.
+   PatternFly's Truncate cuts one line only, and ExpandableSection's truncate variant adds a Show
+   more toggle. */
+.console-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

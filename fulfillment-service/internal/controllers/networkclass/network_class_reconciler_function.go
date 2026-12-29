@@ -143,7 +143,7 @@ func (r *function) run(ctx context.Context, networkClass *privatev1.NetworkClass
 	}
 	var crErr error
 	if resolution.State == privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY && resolution.Client != nil {
-		crErr = r.ensureCR(ctx, networkClass, resolution.Namespace, resolution.Client)
+		crErr = r.ensureCR(ctx, networkClass, resolution.Namespace, resolution.Client, resolution.Name)
 	}
 	statusErr := r.updateStatus(ctx, networkClass, resolution)
 	if statusErr != nil && resolveErr != nil {
@@ -161,7 +161,7 @@ func (r *function) run(ctx context.Context, networkClass *privatev1.NetworkClass
 // ensureCR creates the NetworkClass CR in the hub networking namespace, or updates the address plan of the existing
 // one. The other fields don't change after installation.
 func (r *function) ensureCR(ctx context.Context, networkClass *privatev1.NetworkClass, namespace string,
-	client clnt.Client) error {
+	client clnt.Client, hubName string) error {
 	spec, err := buildSpec(networkClass)
 	if err != nil {
 		return err
@@ -171,11 +171,18 @@ func (r *function) ensureCR(ctx context.Context, networkClass *privatev1.Network
 		return err
 	}
 	if object == nil {
+		annotations := map[string]string{}
+		// The hub name reaches the operator as osac_job_vars.cluster.id, which selects
+		// the per-cluster credential of every Kubernetes Manager task.
+		if hubName != "" {
+			annotations[labels.VMCluster] = hubName
+		}
 		object = &osacv1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace:    namespace,
 				GenerateName: "networkclass-",
 				Labels:       map[string]string{labels.NetworkClassUuid: networkClass.GetId()},
+				Annotations:  annotations,
 			},
 			Spec: spec,
 		}
@@ -265,16 +272,22 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 	if err != nil {
 		return osacv1alpha1.NetworkClassSpec{}, err
 	}
+	ports, err := externalIPProtocolPorts(networkClass.GetSpec().GetExternalIpProtocolPorts())
+	if err != nil {
+		return osacv1alpha1.NetworkClassSpec{}, err
+	}
 	spec := osacv1alpha1.NetworkClassSpec{
-		FabricManager: networkClass.GetFabricManager(),
-		K8sManager:    networkClass.GetK8SManager(),
+		FabricManager:       networkClass.GetFabricManager(),
+		K8sManager:          networkClass.GetK8SManager(),
+		SecondaryK8sManager: networkClass.GetSecondaryK8SManager(),
 		Defaults: osacv1alpha1.NetworkClassDefaults{
 			VirtualNetworkIPv4CIDR: defaults.GetVirtualNetworkIpv4Cidr(),
 			SubnetIPv4CIDR:         defaults.GetSubnetIpv4Cidr(),
 			IngressRules:           ingress,
 			EgressRules:            egress,
 		},
-		AddressPlan: controllers.AddressPlanSixteenths(networkClass.GetSpec().GetAddressPlan()),
+		AddressPlan:             controllers.AddressPlanSixteenths(networkClass.GetSpec().GetAddressPlan()),
+		ExternalIPProtocolPorts: ports,
 	}
 	if capabilities := networkClass.GetSpec().GetEastWestCapabilities(); capabilities != nil {
 		spec.EastWestCapabilities = &osacv1alpha1.NetworkClassEastWestCapabilities{
@@ -282,6 +295,35 @@ func buildSpec(networkClass *privatev1.NetworkClass) (osacv1alpha1.NetworkClassS
 		}
 	}
 	return spec, nil
+}
+
+func externalIPProtocolPorts(
+	ports []*privatev1.ExternalIPProtocolPort,
+) ([]osacv1alpha1.NetworkClassExternalIPProtocolPort, error) {
+	if len(ports) == 0 {
+		return nil, nil
+	}
+	result := make([]osacv1alpha1.NetworkClassExternalIPProtocolPort, 0, len(ports))
+	for _, item := range ports {
+		protocol := ""
+		switch item.GetProtocol() {
+		case privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP:
+			protocol = "TCP"
+		case privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP:
+			protocol = "UDP"
+		default:
+			return nil, fmt.Errorf("unsupported ExternalIP protocol '%s'", item.GetProtocol())
+		}
+		port := item.GetPort()
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("ExternalIP port %d is outside the valid range 1..65535", port)
+		}
+		result = append(result, osacv1alpha1.NetworkClassExternalIPProtocolPort{
+			Protocol: protocol,
+			Port:     int32(port),
+		})
+	}
+	return result, nil
 }
 
 func (r *function) updateStatus(

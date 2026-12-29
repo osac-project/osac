@@ -23,7 +23,7 @@ var _ = Describe("Guest-version observations", func() {
 		Expect(hypershiftv1.AddToScheme(scheme)).To(Succeed())
 
 		cp := &hypershiftv1.HostedControlPlane{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster"},
+			Namespace: "cp", Name: "cluster",
 			Spec: hypershiftv1.HostedControlPlaneSpec{
 				Platform: hypershiftv1.PlatformSpec{
 					Type:  hypershiftv1.NonePlatform,

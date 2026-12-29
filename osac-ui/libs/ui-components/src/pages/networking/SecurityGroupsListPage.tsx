@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -26,6 +25,7 @@ import SecurityGroupCard from '@osac/ui-components/components/networking/Securit
 import { SecurityGroupsTable } from '@osac/ui-components/components/networking/SecurityGroupsTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -95,12 +95,7 @@ export const SecurityGroupsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No security groups match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -121,13 +116,15 @@ export const SecurityGroupsListPage = () => {
       >
         <Stack hasGutter>
           <StackItem>
-            <Toolbar>
+            <ListPageToolbar clearAllFilters={clearAllFilters}>
               <ToolbarContent>
                 <ToolbarGroup>
-                  <ToolbarItem>
-                    <ProjectFilter />
-                  </ToolbarItem>
-                  <ToolbarItem>
+                  <ProjectFilter />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
                     <DebounceSearchInput
                       placeholder={t('Search security groups')}
                       value={search}
@@ -135,7 +132,7 @@ export const SecurityGroupsListPage = () => {
                       resetKey={searchResetKey}
                       aria-label={t('Search security groups')}
                     />
-                  </ToolbarItem>
+                  </ToolbarFilter>
                 </ToolbarGroup>
                 <ToolbarGroup align={{ default: 'alignEnd' }}>
                   <ToolbarItem>
@@ -143,7 +140,7 @@ export const SecurityGroupsListPage = () => {
                   </ToolbarItem>
                 </ToolbarGroup>
               </ToolbarContent>
-            </Toolbar>
+            </ListPageToolbar>
           </StackItem>
           <StackItem>
             <ListPageBody isLoading={isLoading} error={error}>

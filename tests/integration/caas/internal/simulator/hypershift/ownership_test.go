@@ -13,7 +13,6 @@ import (
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -27,14 +26,12 @@ import (
 
 var _ = Describe("HyperShift output ownership", func() {
 	DescribeTable("rejects writes from an outdated output observation", func(ctx SpecContext, variant string) {
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers"}}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers"}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		current := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "cp", Name: "workers-bootstrap", UID: "original-output",
-				Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-			},
-			Data: map[string][]byte{"value": []byte("old bootstrap")},
+			Namespace: "cp", Name: "workers-bootstrap", UID: "original-output",
+			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
+			Data:        map[string][]byte{"value": []byte("old bootstrap")},
 		}
 		Expect(controllerutil.SetControllerReference(cluster, current, hypershiftScheme())).To(Succeed())
 		c := fake.NewClientBuilder().
@@ -112,12 +109,12 @@ var _ = Describe("HyperShift output ownership", func() {
 		func(ctx SpecContext, testCase hostedClusterCleanupCase) {
 			hc := agentHostedCluster()
 			hc.Finalizers = []string{hostedClusterFinalizer, "foreign.example/cleanup"}
-			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "hub-cluster", UID: "foreign-namespace"}}
+			namespace := &corev1.Namespace{Name: "hub-cluster", UID: "foreign-namespace"}
 			cluster := &capiv1.Cluster{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "cluster", UID: "foreign-cluster"},
+				Namespace: "hub-cluster", Name: "cluster", UID: "foreign-cluster",
 			}
 			secret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "cluster-admin-kubeconfig", UID: "foreign-secret"},
+				Namespace: "hub", Name: "cluster-admin-kubeconfig", UID: "foreign-secret",
 			}
 			old := hc.DeepCopy()
 			old.UID = "previous-hc"
@@ -201,24 +198,24 @@ var _ = Describe("HyperShift output ownership", func() {
 	)
 
 	It("rejects a foreign MachineSet controller on active and paused writes", func(ctx SpecContext) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "cluster", UID: "capi"}}
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"}}
-		set := &capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{
+		cluster := &capiv1.Cluster{Namespace: "hub-cluster", Name: "cluster", UID: "capi"}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers", UID: "pool"}
+		set := &capiv1.MachineSet{
 			Namespace: cluster.Namespace, Name: pool.Name, UID: "set",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}}
+		}
 		scheme := hypershiftScheme()
 		Expect(controllerutil.SetOwnerReference(cluster, set, scheme)).To(Succeed())
-		parent := &capiv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{
+		parent := &capiv1.MachineDeployment{
 			Namespace: cluster.Namespace, Name: "deployment", UID: "deployment",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(parent, set, scheme)).To(Succeed())
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(set).Build()
 		r := &NodePoolReconciler{Client: c, APIReader: c}
 		key := client.ObjectKeyFromObject(set)
 		Expect(c.Get(ctx, key, set)).To(Succeed())
 
-		_, err := r.ensureWorkers(ctx, pool, cluster)
+		_, _, err := r.ensureWorkers(ctx, pool, cluster, "4.17.1")
 		Expect(err).To(HaveOccurred())
 		Expect(r.pause(ctx, pool, cluster)).NotTo(Succeed())
 
@@ -231,25 +228,25 @@ var _ = Describe("HyperShift output ownership", func() {
 		"checks NodePool and CAPI controller identity during deletion",
 		func(ctx SpecContext, testCase nodePoolCleanupCase) {
 			hc := agentHostedCluster()
-			cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+			cluster := &capiv1.Cluster{
 				Namespace: "hub-cluster", Name: "cluster", UID: "capi-cluster",
 				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			}}
-			pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{
+			}
+			pool := &hypershiftv1.NodePool{
 				Namespace:  "hub",
 				Name:       "workers",
 				UID:        "current-pool",
 				Finalizers: []string{nodePoolFinalizer, "foreign.example/cleanup"},
-			}}
+			}
 			pool.Spec.ClusterName = hc.Name
 			controller := cluster.DeepCopy()
 			controller.UID = testCase.controllerUID
 			outputs := []client.Object{
-				&capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "workers", UID: "set"}},
+				&capiv1.MachineSet{Namespace: "hub-cluster", Name: "workers", UID: "set"},
 				&agentv1.AgentMachineTemplate{
-					ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "workers", UID: "template"},
+					Namespace: "hub-cluster", Name: "workers", UID: "template",
 				},
-				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "hub-cluster", Name: "workers-bootstrap", UID: "secret"}},
+				&corev1.Secret{Namespace: "hub-cluster", Name: "workers-bootstrap", UID: "secret"},
 			}
 			objects := []client.Object{hc, cluster, pool}
 
@@ -323,9 +320,9 @@ var _ = Describe("HyperShift output ownership", func() {
 	)
 
 	It("keeps the source pool and original Cluster owner on every worker input", func(ctx SpecContext) {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"},
+			Namespace: "hub", Name: "workers", UID: "pool",
 			Spec: hypershiftv1.NodePoolSpec{
 				Replicas: new(int32(2)), Management: hypershiftv1.NodePoolManagement{UpgradeType: hypershiftv1.UpgradeTypeInPlace},
 			},
@@ -342,13 +339,13 @@ var _ = Describe("HyperShift output ownership", func() {
 			}}).
 			Build()
 		r := &NodePoolReconciler{Client: c, APIReader: c}
-		_, err := r.inputs(ctx, pool, cluster)
+		_, _, err := r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 
 		for _, output := range []client.Object{
-			&agentv1.AgentMachineTemplate{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers"}},
-			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers-bootstrap"}},
-			&capiv1.MachineSet{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "workers"}},
+			&agentv1.AgentMachineTemplate{Namespace: "cp", Name: "workers"},
+			&corev1.Secret{Namespace: "cp", Name: "workers-bootstrap"},
+			&capiv1.MachineSet{Namespace: "cp", Name: "workers"},
 		} {
 			Expect(c.Get(ctx, client.ObjectKeyFromObject(output), output)).To(Succeed())
 			Expect(nodePoolOutput(output, pool)).To(BeTrue())
@@ -357,6 +354,9 @@ var _ = Describe("HyperShift output ownership", func() {
 			if _, workerSet := output.(*capiv1.MachineSet); workerSet {
 				annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size"] = "0"
 				annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"] = "0"
+				annotations[currentConfigVersion] = output.GetAnnotations()[currentConfigVersion]
+				annotations[targetConfigVersion] = annotations[currentConfigVersion]
+				Expect(annotations[currentConfigVersion]).NotTo(BeEmpty())
 
 				Expect(output.GetOwnerReferences()).To(BeEmpty(), "CAPI adopts the standalone MachineSet")
 			} else {
@@ -370,7 +370,7 @@ var _ = Describe("HyperShift output ownership", func() {
 
 		By("recovering unmarked inputs before and after CAPI adopts the MachineSet")
 
-		worker, err := r.inputs(ctx, pool, cluster)
+		worker, _, err := r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 
 		originalUID := worker.UID
@@ -379,7 +379,7 @@ var _ = Describe("HyperShift output ownership", func() {
 		worker.Labels = nil
 		Expect(c.Update(ctx, worker)).To(Succeed())
 		Expect(r.pause(ctx, pool, cluster)).To(Succeed())
-		worker, err = r.inputs(ctx, pool, cluster)
+		worker, _, err = r.inputs(ctx, pool, cluster, "4.17.1")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(worker.UID).To(Equal(originalUID))
 		Expect(kube.MatchesController(worker, cluster, capiv1.GroupVersion.WithKind("Cluster"))).To(BeTrue())
@@ -387,23 +387,23 @@ var _ = Describe("HyperShift output ownership", func() {
 	})
 
 	It("accepts an unmarked output with its original Cluster controller", func() {
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "original"}}
-		desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "original"}
+		desired := &corev1.Secret{
 			Namespace: "cp", Name: "workers-bootstrap",
 			Annotations: map[string]string{kube.NodePoolAnnotation: "hub/workers"},
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, desired, hypershiftScheme())).To(Succeed())
 		current := desired.DeepCopy()
 		Expect(validateOutput(current, desired)).To(Succeed())
 	})
 
 	DescribeTable("rejects other source links without changing the output", func(ctx SpecContext, key string) {
-		desired := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		desired := &corev1.Secret{
 			Namespace: "cp", Name: "bootstrap",
 			Annotations: map[string]string{key: "hub/current-parent"},
-		}}
+		}
 		if key == kube.NodePoolAnnotation {
-			parent := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "unchanged-cluster"}}
+			parent := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "unchanged-cluster"}
 			Expect(controllerutil.SetControllerReference(parent, desired, hypershiftScheme())).To(Succeed())
 		}
 

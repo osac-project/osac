@@ -15,11 +15,15 @@ package it
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -59,7 +63,7 @@ func createIdPClientSecret(
 	return privatev1.SecretLocalReference_builder{Id: secretID}.Build()
 }
 
-var _ = Describe("Identity provider login flow", func() {
+var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 	var (
 		ctx           context.Context
 		client        privatev1.IdentityProvidersClient
@@ -70,9 +74,16 @@ var _ = Describe("Identity provider login flow", func() {
 		tenantID      string
 		idpAlias      string
 		osacIdpID     string
+		upstreamClaim string
+		groupsClaim   *string
 	)
 
 	BeforeEach(func() {
+		upstreamClaim = "groups"
+		groupsClaim = nil
+	})
+
+	JustBeforeEach(func() {
 		ctx = context.Background()
 		client = privatev1.NewIdentityProvidersClient(tool.InternalView().AdminConn())
 		tenantsClient = privatev1.NewTenantsClient(tool.InternalView().AdminConn())
@@ -100,7 +111,7 @@ var _ = Describe("Identity provider login flow", func() {
 		// Both the test runner and Keycloak pods inside Kind reach this realm via the
 		// same cluster-internal address, so no host-to-cluster networking is required.
 		var realmErr error
-		extRealm, realmErr = tool.CreateExtRealm(ctx)
+		extRealm, realmErr = tool.CreateExtRealm(ctx, upstreamClaim)
 		Expect(realmErr).ToNot(HaveOccurred())
 		DeferCleanup(func() {
 			Expect(tool.DeleteExtRealm(ctx, extRealm)).To(Succeed())
@@ -131,7 +142,8 @@ var _ = Describe("Identity provider login flow", func() {
 						ClientSecretSecret: createIdPClientSecret(
 							ctx, secretsClient, tenantName, extRealm.ClientSecret(),
 						),
-						Issuer: extRealm.IssuerURL(),
+						Issuer:      extRealm.IssuerURL(),
+						GroupsClaim: groupsClaim,
 					}.Build(),
 				}.Build(),
 			}.Build(),
@@ -166,14 +178,15 @@ var _ = Describe("Identity provider login flow", func() {
 	// provisionUser creates a user in both the ext realm (credentials) and the
 	// osac KC realm (federated identity link + org membership), returning the
 	// credentials to use for login.
-	provisionUser := func(ctx context.Context, tenantName, idpAlias string) (username, password string) {
+	provisionUser := func(ctx context.Context, tenantName, idpAlias string, groups ...string,
+	) (username, password string) {
 		GinkgoHelper()
 		username = fmt.Sprintf("idp-user-%s", uuid.New())
 		password = uuid.New()
 		email := username + "@example.com"
 
 		// Step 1: create the user in the ext realm with real credentials.
-		extUserID, err := extRealm.AddUser(ctx, username, password, email)
+		extUserID, err := extRealm.AddUser(ctx, username, password, email, groups...)
 		Expect(err).ToNot(HaveOccurred())
 
 		// Step 2: link the user in KC osac realm so first-broker-login finds them
@@ -204,6 +217,191 @@ var _ = Describe("Identity provider login flow", func() {
 	It("Allows an IdP-linked user to authenticate and obtain a token", func() {
 		token := provisionAndLogin(ctx, tenantName, idpAlias)
 		Expect(token).ToNot(BeEmpty(), "expected a non-empty KC access token from the full OIDC flow")
+	})
+
+	provisionUserWithUpstreamGroups := func() (username, password string) {
+		GinkgoHelper()
+
+		// Create groups and memberships only in the upstream realm.
+		for _, group := range []string{"engineering", "research"} {
+			code, _, err := tool.KeycloakAdminRequestForRealm(
+				ctx, extRealm.RealmName(), http.MethodPost, "/groups", map[string]string{"name": group},
+			)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(code).To(Equal(http.StatusCreated))
+		}
+		username, password = provisionUser(ctx, tenantName, idpAlias, "/engineering", "/research")
+		return
+	}
+
+	loginToken := func(username, password string) string {
+		GinkgoHelper()
+
+		// Obtain an access token for the same Keycloak client the API uses.
+		token, err := tool.SimulateOIDCLogin(ctx, idpAlias, username, password)
+		Expect(err).ToNot(HaveOccurred())
+		return token
+	}
+
+	tokenClaims := func(token string) jwt.MapClaims {
+		GinkgoHelper()
+
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(token, claims)
+		Expect(err).ToNot(HaveOccurred())
+		return claims
+	}
+
+	setGroupsClaim := func(claim *string) {
+		GinkgoHelper()
+
+		// Change the optional field through the public API and wait for reconciliation.
+		publicClient := publicv1.NewIdentityProvidersClient(tool.ExternalView().AdminConn())
+		_, err := publicClient.Update(ctx, publicv1.IdentityProvidersUpdateRequest_builder{
+			Object: publicv1.IdentityProvider_builder{
+				Id: osacIdpID,
+				Spec: publicv1.IdentityProviderSpec_builder{
+					Oidc: publicv1.OidcConfig_builder{
+						GroupsClaim: claim,
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"spec.oidc.groups_claim"},
+			},
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Eventually(func(g Gomega) {
+			response, getErr := client.Get(ctx, privatev1.IdentityProvidersGetRequest_builder{
+				Id: osacIdpID,
+			}.Build())
+			g.Expect(getErr).ToNot(HaveOccurred())
+			g.Expect(response.GetObject().GetStatus().GetPhase()).To(
+				Equal(privatev1.IdentityProviderPhase_IDENTITY_PROVIDER_PHASE_READY),
+			)
+		}, 2*time.Minute, time.Second).Should(Succeed())
+		Expect(tool.PatchKCIdPDisableTrustManager(ctx, idpAlias)).To(Succeed())
+	}
+
+	It("Does not install a groups mapper when the claim name is omitted", func() {
+		// A provider that has not opted in should have no inbound mapper.
+		path := fmt.Sprintf("/identity-provider/instances/%s/mappers", url.PathEscape(idpAlias))
+		code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, path, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(body).To(MatchJSON("[]"))
+
+		// The fact that the provider emits groups does not enable importing them.
+		username, password := provisionUserWithUpstreamGroups()
+		Expect(tokenClaims(loginToken(username, password))).NotTo(HaveKeyWithValue("upstream", HaveKey("groups")))
+	})
+
+	It("Imports upstream groups after setting the claim name on an existing provider", func() {
+		setGroupsClaim(&upstreamClaim)
+		username, password := provisionUserWithUpstreamGroups()
+		claims := tokenClaims(loginToken(username, password))
+		Expect(claims["upstream"]).To(HaveKeyWithValue("groups", ConsistOf("engineering", "research")))
+	})
+
+	Context("With the groups claim configured", func() {
+		BeforeEach(func() {
+			groupsClaim = &upstreamClaim
+		})
+
+		It("Copies upstream groups into API access tokens", func() {
+			username, password := provisionUserWithUpstreamGroups()
+
+			// Give the brokered user a realm-managed group distinct from the upstream groups.
+			userID, err := tool.keycloakUserID(ctx, username)
+			Expect(err).ToNot(HaveOccurred())
+			code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/group-by-path/my_group", nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(code).To(Equal(http.StatusOK))
+			var group struct{ ID string }
+			Expect(json.Unmarshal(body, &group)).To(Succeed())
+			Expect(group.ID).NotTo(BeEmpty())
+
+			membership := fmt.Sprintf("/users/%s/groups/%s", userID, group.ID)
+			code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodPut, membership, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(code).To(Equal(http.StatusNoContent))
+			DeferCleanup(func(cleanupCtx context.Context) {
+				code, _, err := tool.KeycloakAdminRequest(cleanupCtx, http.MethodDelete, membership, nil)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(code).To(BeElementOf(http.StatusNoContent, http.StatusNotFound))
+			})
+
+			// The access token should preserve the realm group and keep upstream groups separate.
+			claims := tokenClaims(loginToken(username, password))
+			Expect(claims["groups"]).To(ConsistOf("my_group"))
+			Expect(claims["upstream"]).To(HaveKeyWithValue("groups", ConsistOf("engineering", "research")))
+			Expect(claims).NotTo(HaveKey("upstream.groups"))
+		})
+
+		It("Allows API login when the upstream groups claim is missing", func() {
+			// The upstream realm omits the groups claim for users with no group memberships.
+			username, password := provisionUser(ctx, tenantName, idpAlias)
+			Expect(tokenClaims(loginToken(username, password))).NotTo(HaveKeyWithValue("upstream", HaveKey("groups")))
+		})
+
+		It("Does not grant platform privileges from upstream groups", func() {
+			// The upstream realm has a group named the same as the local administrator group.
+			code, _, err := tool.KeycloakAdminRequestForRealm(
+				ctx, extRealm.RealmName(), http.MethodPost, "/groups", map[string]string{"name": "admins"},
+			)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(code).To(Equal(http.StatusCreated))
+			username, password := provisionUser(ctx, tenantName, idpAlias, "/admins")
+			token := loginToken(username, password)
+			claims := tokenClaims(token)
+			Expect(claims["upstream"]).To(HaveKeyWithValue("groups", ConsistOf("admins")))
+			Expect(claims).NotTo(HaveKeyWithValue("groups", ContainElement("admins")))
+
+			// Ask the API whether this identity has a platform-only permission.
+			conn, err := tool.MakeOIDCGRPCConn(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(conn.Close)
+			review, err := publicv1.NewSelfSubjectAccessReviewsClient(conn).Create(ctx,
+				publicv1.SelfSubjectAccessReviewsCreateRequest_builder{
+					Object: publicv1.SelfSubjectAccessReview_builder{
+						Metadata: publicv1.Metadata_builder{
+							Name:   "broker-groups-" + uuid.New(),
+							Tenant: tenantName,
+						}.Build(),
+						Spec: publicv1.SelfSubjectAccessReviewSpec_builder{
+							Service: "osac.public.v1.Tenants",
+							Method:  "Create",
+						}.Build(),
+					}.Build(),
+				}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(review.GetObject().GetStatus().GetAllowed()).To(BeFalse())
+		})
+	})
+
+	Context("With a custom upstream groups claim", func() {
+		BeforeEach(func() {
+			upstreamClaim = "https://idp.example.com/groups"
+			groupsClaim = &upstreamClaim
+		})
+
+		It("Copies the configured claim into upstream groups", func() {
+			username, password := provisionUserWithUpstreamGroups()
+			claims := tokenClaims(loginToken(username, password))
+			Expect(claims["upstream"]).To(HaveKeyWithValue("groups", ConsistOf("engineering", "research")))
+		})
+
+		It("Stops forwarding groups after groups_claim is cleared", func() {
+			// Login once so that the broker has stored the groups from the custom claim.
+			username, password := provisionUserWithUpstreamGroups()
+			claims := tokenClaims(loginToken(username, password))
+			Expect(claims["upstream"]).To(HaveKeyWithValue("groups", ConsistOf("engineering", "research")))
+
+			setGroupsClaim(nil)
+
+			// The upstream still emits only the custom claim, so the old groups must be cleared.
+			Expect(tokenClaims(loginToken(username, password))).NotTo(HaveKeyWithValue("upstream", HaveKey("groups")))
+		})
 	})
 
 	It("Uses only the configured authorization URL parameters", func() {

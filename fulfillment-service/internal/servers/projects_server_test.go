@@ -16,6 +16,9 @@ package servers
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -212,10 +215,14 @@ var _ = Describe("Public projects server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the project:
-			_, err = publicServer.Delete(ctx, publicv1.ProjectsDeleteRequest_builder{
+			deleteResponse, err := publicServer.Delete(ctx, publicv1.ProjectsDeleteRequest_builder{
 				Id: createResponse.Object.Id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.Object.Id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Filters projects by parent", func() {
@@ -254,6 +261,100 @@ var _ = Describe("Public projects server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(listResp.GetSize()).To(Equal(int32(1)))
 			Expect(listResp.GetItems()[0].GetMetadata().GetName()).To(Equal("parent.child"))
+		})
+	})
+
+	Describe("DNS token isolation", func() {
+		var projects *dao.GenericDAO[*privatev1.Project]
+
+		BeforeEach(func() {
+			var err error
+			projects, err = dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("Exposes no dns_token field in the public ProjectStatus", func() {
+			descriptor := (&publicv1.ProjectStatus{}).ProtoReflect().Descriptor()
+			Expect(descriptor.Fields().ByName("dns_token")).To(BeNil())
+		})
+
+		It("Rejects a public request carrying a DNS token", func() {
+			// Strict protobuf JSON decoding rejects the unknown field before
+			// any server code can see it:
+			err := protojson.Unmarshal(
+				[]byte(`{"state":"PROJECT_STATE_ACTIVE","dnsToken":"abcde"}`),
+				&publicv1.ProjectStatus{},
+			)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("dnsToken"))
+		})
+
+		It("Rejects a public update mask that selects status", func() {
+			created, err := publicServer.Create(ctx, publicv1.ProjectsCreateRequest_builder{
+				Object: publicv1.Project_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   "my-project",
+						Tenant: "my-tenant",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := publicServer.Update(ctx, publicv1.ProjectsUpdateRequest_builder{
+				Object: publicv1.Project_builder{
+					Id:     created.GetObject().GetId(),
+					Status: publicv1.ProjectStatus_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.dns_token"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		})
+
+		It("Preserves the private token across a public update", func() {
+			created, err := publicServer.Create(ctx, publicv1.ProjectsCreateRequest_builder{
+				Object: publicv1.Project_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   "my-project",
+						Tenant: "my-tenant",
+					}.Build(),
+					Spec: publicv1.ProjectSpec_builder{Title: "My Project"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			// Assign a private token the way the system does:
+			draw, _ := scriptedDraw(dnsTokenDrawResult{token: "abcde"})
+			token, err := ensureProjectDNSToken(ctx, projects, id, "my-tenant", "my-project", draw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(token).To(Equal("abcde"))
+
+			// A public update of a writable field succeeds:
+			updated, err := publicServer.Update(ctx, publicv1.ProjectsUpdateRequest_builder{
+				Object: publicv1.Project_builder{
+					Id:   id,
+					Spec: publicv1.ProjectSpec_builder{Title: "Updated title"}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.title"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updated.GetObject().GetSpec().GetTitle()).To(Equal("Updated title"))
+
+			// The public response cannot carry the token:
+			publicStatusJSON, err := protojson.Marshal(updated.GetObject().GetStatus())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(publicStatusJSON)).ToNot(ContainSubstring("dns_token"))
+			Expect(string(publicStatusJSON)).ToNot(ContainSubstring("dnsToken"))
+
+			// The private value survived the public write:
+			response, err := projects.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetDnsToken()).To(Equal("abcde"))
 		})
 	})
 })

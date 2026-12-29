@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,7 +35,7 @@ import (
 // Networking tenant isolation exercises the private API Create path with admin
 // TotalVisibility. Cross-tenant references must be rejected without exposing
 // details about the referenced resource's tenant.
-var _ = Describe("Networking tenant isolation", func() {
+var _ = Describe("Networking tenant isolation", Label("area:networking"), func() {
 	var (
 		ctx context.Context
 
@@ -78,10 +79,9 @@ var _ = Describe("Networking tenant isolation", func() {
 		tenantBID := createTenant(ctx, tenantsClient, tenantBName)
 		waitForTenantSynced(ctx, tenantsClient, tenantAID)
 		waitForTenantSynced(ctx, tenantsClient, tenantBID)
-		// Cluster creates resolve omitted attachments to each tenant's default
-		// Subnet and SecurityGroup; seed one per fresh tenant.
-		ensureTenantDefaultNetworkingFixture(ctx, tenantAName, "")
-		ensureTenantDefaultNetworkingFixture(ctx, tenantBName, "")
+		// Cluster Creates in this suite use explicit catalog networking fixtures
+		// (see createCluster); do not seed mutable tenant defaults here
+		// (OSAC-7261).
 		projectsClient := privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 		DeferCleanup(func(cleanupCtx context.Context) {
 			deleteTenant(cleanupCtx, tenantsClient, projectsClient, tenantBID, tenantBName)
@@ -283,7 +283,7 @@ var _ = Describe("Networking tenant isolation", func() {
 		})
 
 		clusterID := fmt.Sprintf("cluster-%s", uuid.New())
-		network := createCatalogItemNetworkInClassFixture(ctx, tenant, "", networkClassId)
+		network := createNetworkInClassFixture(ctx, tenant, "", networkClassId)
 		_, err = clustersClient.Create(ctx, privatev1.ClustersCreateRequest_builder{
 			Object: privatev1.Cluster_builder{
 				Id: clusterID,

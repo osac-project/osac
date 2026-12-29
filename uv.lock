@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 
 [[package]]
@@ -197,7 +197,7 @@ wheels = [
 [[package]]
 name = "osac-e2e"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "pynetbox" },
     { name = "pytest" },

@@ -32,12 +32,10 @@ func metal3Scheme() *runtime.Scheme {
 // inventoryHost supplies persistent hardware with foreign metadata and provisioning inputs.
 func inventoryHost() *metal3v1.BareMetalHost {
 	return &metal3v1.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "worker", Namespace: "inventory", UID: "original-hardware",
-			Annotations: map[string]string{"retained": "yes"},
-			Labels:      map[string]string{"allocation": "owned-by-bmf"},
-			Finalizers:  []string{"foreign.example/cleanup"},
-		},
+		Name: "worker", Namespace: "inventory", UID: "original-hardware",
+		Annotations: map[string]string{"retained": "yes"},
+		Labels:      map[string]string{"allocation": "owned-by-bmf"},
+		Finalizers:  []string{"foreign.example/cleanup"},
 		Spec: metal3v1.BareMetalHostSpec{
 			BMC:         metal3v1.BMCDetails{Address: "redfish://worker.bmc.invalid/redfish/v1/Systems/1"},
 			ConsumerRef: &corev1.ObjectReference{Name: "consumer"},

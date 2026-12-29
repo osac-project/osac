@@ -15,8 +15,9 @@ spec:
     kind: PrometheusDatasource
     spec:
       # The Keycloak-mode gate Route. The browser reaches it directly
-      # through the cluster router with the Keycloak session token.
-      url: http://thanos-query-admin-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}:9092
+      # through the cluster router over HTTPS; 443 is the router port,
+      # not the in-cluster service port.
+      url: https://thanos-query-admin-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}
       # Forwards the viewer's Keycloak access token to the gate. The gate
       # accepts azp/aud osac-ui,osac-cli and requires the realm role
       # cloud-provider-admin; visibility scope platform|provider.

@@ -13,7 +13,13 @@ import {
   uniqueNodeSetNamesTest,
 } from '../validation';
 
-export type ClusterWizardStepId = 'catalog' | 'general' | 'configuration' | 'networking' | 'review';
+export type ClusterWizardStepId =
+  | 'catalog'
+  | 'general'
+  | 'configuration'
+  | 'networking'
+  | 'addOnOperators'
+  | 'review';
 
 const lockedField = (valueSchema: yup.AnySchema) =>
   yup.object({

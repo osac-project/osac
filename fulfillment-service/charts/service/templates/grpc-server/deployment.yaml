@@ -119,7 +119,7 @@ spec:
           {{ end }}
           {{ end }}
           {{ else }}
-          []
+            []
           {{ end }}
       - name: kafka
         projected:

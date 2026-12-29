@@ -1147,7 +1147,7 @@ var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:
 			Expect(stored.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()))
 			Expect(stored.GetObject().GetSpec().GetSshKey().GetName()).To(Equal(secret.GetMetadata().GetName()))
 			Expect(stored.GetObject().GetSpec().GetSshKey().GetProject()).To(Equal(project))
-			Expect(stored.GetObject().GetSpec().GetSshKey().GetShared()).To(BeFalse())
+			Expect(stored.GetObject().GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 			By("updating only the SSH-key policy through REST")
 			request(http.MethodPatch, path+"/"+id+"?updateMask=fields.ssh_key", map[string]any{

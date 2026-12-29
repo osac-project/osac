@@ -249,11 +249,11 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_running(*, k8s: K8sClient, name: str) -> None:
+def wait_for_running(*, k8s: K8sClient, name: str, retries: int = 90) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=retries,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -337,6 +337,14 @@ def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
     )
+
+
+def wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
+    """Wait for the CR if known and for Fulfillment to release its references."""
+    if name is not None:
+        wait_for_deletion(k8s=k8s, name=name)
+    # The instance type stays in use until Fulfillment removes the instance record.
+    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
 
 
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:

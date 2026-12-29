@@ -92,7 +92,21 @@ unit tier gate for this component. The Playwright flows are manual: see
   it." That is deliberately not covered here: the story asks for list, create,
   delete, isolation, immutability and error states. Exercising it means driving
   the VM or Cluster details journey, so it belongs to those suites or a follow-up
-  ticket; none exists yet.
+  ticket; none exists yet. The OSAC-7888 consumer-availability filtering in the
+  attach dialog (no NAT gateway or attachment reference, not the Auto or Default
+  address, and nothing offered while the consumer lookup is incomplete) is
+  likewise verified only at the mock-transport unit tier.
+- **NAT gateway list, create and delete have no deployed spec yet.** The tenant
+  NAT gateway pages added by
+  [OSAC-7888](https://redhat.atlassian.net/browse/OSAC-7888) are covered only by
+  mock-transport unit tests in `osac-ui`; driving the create flow end-to-end
+  needs a READY virtual network without a gateway, an allocatable External IP
+  pool, and provider networking enabled. The deployed journeys are coordinated
+  with [OSAC-7890](https://redhat.atlassian.net/browse/OSAC-7890), including
+  verifying that deleting a gateway retains its External IP, and the
+  NAT-consumed delete refusal (a gateway holding an address with
+  `status.attached` unset), which can only be observed with a deployed
+  gateway.
 - **Security group ICMP rejection is not exercised end-to-end.** New rules never
   offer ICMP, and the UI cannot create a stored ICMP rule to make the API reject
   one, so only the unit-tier option list and message helpers are covered. A

@@ -186,6 +186,9 @@ aap:
     eeImage: "ghcr.io/osac-project/osac-aap:latest"
     projectGitUri: "https://github.com/osac-project/osac"
     projectGitBranch: "main"
+  # The hub csi-driver chart and image of a source install are set in
+  # source-csi-driver.yaml, which the Makefile adds only without
+  # OSAC_CHART_OCI_REF: a published chart keeps its own stamped csiCharts.
   instanceGroups:
     storageFulfillment:
       enabled: true

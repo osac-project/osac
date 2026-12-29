@@ -1,0 +1,37 @@
+---
+# Wait until OpenPERouter created the Subnet's bridge on every VM-capable node.
+# NMState rejects a mapping to a bridge that does not exist, and gives up on the
+# policy after a few attempts. NMState reports a new bridge within about a minute.
+# Input: the nodes _prerequisites.yaml read.
+- name: Wait for the bridge
+  vars:
+    _state: &state >-
+      {{ _openperouter_evpn_node_states.resources | default([])
+         | osac.templates.openperouter_evpn_bridge_state(_openperouter_evpn_nodes.resources, openperouter_evpn.objects.L2VNI) }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: nmstate.io/v1beta1
+    kind: NodeNetworkState
+  register: _openperouter_evpn_node_states
+  until: _state.done
+  retries: "{{ openperouter_evpn_ready_retries }}"
+  delay: "{{ openperouter_evpn_ready_delay }}"
+  ignore_errors: true
+
+- name: Record the state of the bridge
+  ansible.builtin.set_fact:
+    _openperouter_evpn_bridge_state: *state
+
+- name: Find out why the bridge is missing
+  when: _openperouter_evpn_bridge_state.error is not none
+  block:
+    - name: Read what OpenPERouter reports
+      ansible.builtin.include_tasks: _wait_router.yaml
+      vars:
+        openperouter_evpn_vni: "{{ openperouter_evpn.objects.L2VNI }}"
+
+    - name: Stop without the bridge
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop: >-
+          {{ [_openperouter_evpn_router_state, _openperouter_evpn_bridge_state] | osac.templates.openperouter_evpn_first_error }}

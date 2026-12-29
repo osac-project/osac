@@ -227,6 +227,11 @@ as follows:
   primary, and cannot set `fabric_manager_required: false` or
   `egress_guard_required: true`. Only the NetworkClass records it, as
   `status.networkManagers.secondaryKubernetes`.
+- **Secondary interface discovery:** the public and private Capabilities
+  responses report `networking.secondary_interfaces`, true only when provider
+  networking is enabled and the NetworkClass is READY with
+  `secondary_k8s_manager`. It is cached for 5 seconds and is false when the
+  NetworkClass lookup fails. `osac get capabilities` prints it.
 - **Capability types:** the operator fixes them. `eastWestEthernet` (Fabric
   Manager only) means the manager implements the FabricDomain tasks.
   `security_group_icmp` (any manager) means its `create_security_group` accepts

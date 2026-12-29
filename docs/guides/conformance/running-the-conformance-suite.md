@@ -828,7 +828,9 @@ The suite uses that kubeconfig's identity directly and does not impersonate
 The routed ExternalIPPool is installation capacity, not a per-test object.
 Before a conformance run, create a READY pool whose `spec.cidrs` are exactly
 `[OSAC_EXTERNAL_IP_POOL_CIDR]`. Conformance adopts that pool and never creates
-one; normal E2E retains its create-if-missing behavior.
+one; normal E2E retains its create-if-missing behavior. The VMaaS networking
+suite needs at least five free addresses in it, besides those of the tenants'
+default ExternalIPs, so a `/29` is too small.
 
 The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
 have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,

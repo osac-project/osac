@@ -39,9 +39,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/networkclass"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -101,26 +106,32 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 	})
 
 	It("TC-NC-02 rejects a second NetworkClass with FAILED_PRECONDITION and stores nothing", func(ctx context.Context) {
-		By("creating a second NetworkClass")
-		_, err := c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{
-			Object: privatev1.NetworkClass_builder{
-				Title:         "Second NetworkClass",
-				FabricManager: "netris",
-				Spec: privatev1.NetworkClassSpec_builder{
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.201.0.0/16",
-						SubnetIpv4Cidr:         "10.201.0.0/24",
-					}.Build(),
-					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
-						privatev1.ExternalIPProtocolPort_builder{
-							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-							Port:     22,
-						}.Build(),
-					},
-					AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
+		second := privatev1.NetworkClass_builder{
+			Title:         "Second NetworkClass",
+			FabricManager: "netris",
+			Spec: privatev1.NetworkClassSpec_builder{
+				Defaults: privatev1.NetworkDefaults_builder{
+					VirtualNetworkIpv4Cidr: "10.201.0.0/16",
+					SubnetIpv4Cidr:         "10.201.0.0/24",
 				}.Build(),
+				ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     22,
+					}.Build(),
+				},
+				AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
 			}.Build(),
-		}.Build())
+		}.Build()
+
+		By("creating a second NetworkClass with an empty secondary_k8s_manager")
+		invalid := proto.Clone(second).(*privatev1.NetworkClass)
+		invalid.SetSecondaryK8SManager("")
+		_, err := c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{Object: invalid}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument, "secondary_k8s_manager")
+
+		By("creating a second NetworkClass")
+		_, err = c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{Object: second}.Build())
 		ndExpectCode(err, grpccodes.FailedPrecondition, "only one NetworkClass per deployment", nc.GetId())
 
 		By("checking that the deployment still has exactly the installer's NetworkClass")
@@ -267,6 +278,43 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			Expect(proto.Equal(current.GetStatus().GetNetworkManagers(), managers)).To(BeTrue(),
 				"NetworkClass: %s", ndText(current))
 		})
+
+	// The installer can't select a secondary Kubernetes Manager and the deployment's NetworkClass can't be replaced while
+	// tenants have networks, so this runs the reconciler here, against the cluster's API server and CRD, in a namespace
+	// that no operator watches. Only the hub resolution is a stand-in.
+	It("projects the secondary Kubernetes Manager to the hub CR", func(ctx context.Context) {
+		namespace := fmt.Sprintf("it-nc-secondary-%s", uuid.New()[24:])
+		Expect(tool.KubeClient().Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			err := tool.KubeClient().Delete(cleanupCtx, &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{Name: namespace},
+			})
+			Expect(crclient.IgnoreNotFound(err)).To(Succeed())
+		})
+
+		record := proto.Clone(nc).(*privatev1.NetworkClass)
+		record.SetId(uuid.New())
+		record.SetSecondaryK8SManager("openperouter_evpn")
+		record.GetMetadata().SetFinalizers([]string{finalizers.Controller})
+		hub := ndNetworkClassHub{namespace: namespace}
+		reconcile, err := networkclass.NewFunction().
+			SetLogger(logger).
+			SetResolver(hub).
+			SetNetworkClassesClient(hub).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(reconcile(ctx, record)).To(Succeed())
+
+		list := &osacv1alpha1.NetworkClassList{}
+		Expect(tool.KubeClient().List(ctx, list, crclient.InNamespace(namespace),
+			crclient.MatchingLabels{labels.NetworkClassUuid: record.GetId()})).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		Expect(list.Items[0].Spec.FabricManager).To(Equal(nc.GetFabricManager()))
+		Expect(list.Items[0].Spec.K8sManager).To(Equal(nc.GetK8SManager()))
+		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
+	})
 
 	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
 		func(ctx context.Context) {
@@ -1331,6 +1379,22 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 			Expect(err).ToNot(HaveOccurred())
 			Expect(publicResponse.ProtoReflect().Descriptor().Fields().ByName("networking_provisioning_enabled")).To(
 				BeNil(), "networking_provisioning_enabled is a private field")
+		})
+
+	It("reports no secondary interfaces in both capabilities without a secondary Kubernetes Manager",
+		func(ctx context.Context) {
+			Expect(ndSingletonNetworkClass(ctx, c).GetSecondaryK8SManager()).To(BeEmpty())
+
+			response, err := c.capabilities.Get(ctx, privatev1.CapabilitiesGetRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.HasNetworking()).To(BeTrue())
+			Expect(response.GetNetworking().GetSecondaryInterfaces()).To(BeFalse())
+
+			publicResponse, err := publicv1.NewCapabilitiesClient(tool.ExternalView().AnonymousConn()).Get(ctx,
+				publicv1.CapabilitiesGetRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicResponse.HasNetworking()).To(BeTrue())
+			Expect(publicResponse.GetNetworking().GetSecondaryInterfaces()).To(BeFalse())
 		})
 
 	It("TC-DISABLED-01 rejects an ExternalIP create with FAILED_PRECONDITION and stores nothing",

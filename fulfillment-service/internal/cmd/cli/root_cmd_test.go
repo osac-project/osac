@@ -174,7 +174,7 @@ var _ = Describe("actual Root billing acceptance", func() {
 			names = append(names, child.Name())
 		}
 		Expect(names).To(ConsistOf(
-			"billingproviderstatus", "externalippool", "model", "model-placement-clusters", "models",
+			"billingproviderstatus", "capabilities", "externalippool", "model", "model-placement-clusters", "models",
 			"storagetier", "token",
 		))
 	})

@@ -449,17 +449,16 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 					Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
 						SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
 							Locked: privatev1.SecretReference_builder{
-								Id:     secret.GetObject().GetId(),
-								Name:   secret.GetObject().GetMetadata().GetName(),
-								Shared: true,
+								Id:   secret.GetObject().GetId(),
+								Name: secret.GetObject().GetMetadata().GetName(), Tenant: "shared",
 							}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument),
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound),
 				"a shared locked key could never be consumed by an instance")
-			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must be tenant-scoped"))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 
 			projects, err := dao.NewGenericDAO[*privatev1.Project]().
 				SetLogger(logger).SetTenancyLogic(tenancy).Build()
@@ -497,7 +496,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(projectStored.GetId()).To(Equal(projectSecret.GetObject().GetId()))
 			Expect(projectStored.GetName()).To(Equal("catalog-project-ssh-key"))
 			Expect(projectStored.GetProject()).To(Equal("catalog-ssh-key-project"))
-			Expect(projectStored.GetShared()).To(BeFalse())
+			Expect(projectStored.GetTenant()).ToNot(Equal("shared"))
 		})
 
 		It("rejects a tenant writer's protected SSH-key policy mode change and preserves it", func() {

@@ -249,6 +249,20 @@ var _ = Describe("Default Values", func() {
 	})
 })
 
+// stubDefaultNetworkManager is a defaultnetworking.Manager whose calls fail
+// with a fixed error, for exercising requeue behavior of the synced chain.
+type stubDefaultNetworkManager struct {
+	err error
+}
+
+func (m *stubDefaultNetworkManager) Ensure(context.Context, string) (*privatev1.NetworkDefaults, error) {
+	return nil, m.err
+}
+
+func (m *stubDefaultNetworkManager) Delete(context.Context, string) error {
+	return m.err
+}
+
 var _ = Describe("IDP Sync", func() {
 	var (
 		ctx        context.Context
@@ -679,6 +693,107 @@ var _ = Describe("IDP Sync", func() {
 
 		err := task.update(ctx)
 		Expect(err).ToNot(HaveOccurred())
+		Expect(tenant.GetStatus().GetState()).To(
+			Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+		)
+	})
+
+	It("requeues when the IDP update for a synced tenant fails", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-update",
+			Metadata: privatev1.Metadata_builder{
+				Name: "update-org",
+				Finalizers: []string{
+					finalizers.TenantLifecycle,
+					finalizers.TenantOnboarding,
+				},
+				Tenant: "tenant-1",
+			}.Build(),
+			Spec: privatev1.TenantSpec_builder{
+				Domains: []string{"new.example.com"},
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+				IdpTenantName:    "update-org",
+				BreakGlassUserId: "user-update",
+			}.Build(),
+		}.Build()
+
+		mockClient.EXPECT().
+			GetTenant(gomock.Any(), "update-org").
+			Return(&idp.Tenant{
+				Name:    "update-org",
+				Enabled: true,
+				Domains: []string{"old.example.com"},
+			}, nil).
+			Times(1)
+
+		mockClient.EXPECT().
+			UpdateTenant(gomock.Any(), gomock.Any()).
+			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "keycloak is restarting")).
+			Times(1)
+
+		task := &task{
+			r:      reconciler,
+			tenant: tenant,
+		}
+
+		err := task.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(syncedTenantRetryInterval))
+		Expect(tenant.GetStatus().GetState()).To(
+			Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+		)
+	})
+
+	It("requeues when ensuring the default network fails", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-netfail",
+			Metadata: privatev1.Metadata_builder{
+				Name: "netfail-org",
+				Finalizers: []string{
+					finalizers.TenantLifecycle,
+					finalizers.TenantOnboarding,
+				},
+				Tenant: "tenant-1",
+			}.Build(),
+			Spec: privatev1.TenantSpec_builder{
+				Domains: []string{"new.example.com"},
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+				IdpTenantName:    "netfail-org",
+				BreakGlassUserId: "user-netfail",
+			}.Build(),
+		}.Build()
+
+		mockClient.EXPECT().
+			GetTenant(gomock.Any(), "netfail-org").
+			Return(&idp.Tenant{
+				Name:    "netfail-org",
+				Enabled: true,
+				Domains: []string{"old.example.com"},
+			}, nil).
+			Times(1)
+
+		mockClient.EXPECT().
+			UpdateTenant(gomock.Any(), gomock.Any()).
+			Return(&idp.Tenant{Name: "netfail-org", Enabled: true}, nil).
+			Times(1)
+
+		reconciler.defaultNetwork = &stubDefaultNetworkManager{
+			err: grpcstatus.Error(grpccodes.Unavailable, "networking API is restarting"),
+		}
+
+		task := &task{
+			r:      reconciler,
+			tenant: tenant,
+		}
+
+		err := task.update(ctx)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(tenant.GetStatus().GetState()).To(
 			Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
 		)
@@ -1149,6 +1264,7 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 		err := (&task{r: reconciler, tenant: tenant}).update(ctx)
 		Expect(err).To(HaveOccurred())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(tenant.GetSpec().GetBreakGlassCredentialsSecret().GetId()).To(Equal("deleted-secret"))
 	})
 })

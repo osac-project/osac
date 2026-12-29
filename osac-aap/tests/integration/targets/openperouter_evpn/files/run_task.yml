@@ -1,0 +1,22 @@
+---
+# playbook_osac_network_task.yml unchanged, with the per-cluster kubeconfigs read
+# from a directory of the test and one second between the polls of a wait. The
+# generic playbook refuses every extra var and the role's vars/main.yml holds
+# these values, so they are set here as facts, which win over role vars.
+# OPE_RETRIES shortens the waits of a job that must run into a timeout.
+- name: Point the role at the fixtures of the test
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set the kubeconfig directory and the waits
+      vars:
+        _retries: "{{ lookup('ansible.builtin.env', 'OPE_RETRIES') | default('60', true) | int }}"
+      ansible.builtin.set_fact:
+        openperouter_evpn_clusters_dir: "{{ lookup('ansible.builtin.env', 'OPE_CLUSTERS_DIR') }}"
+        openperouter_evpn_ready_retries: "{{ _retries | int }}"
+        openperouter_evpn_ready_delay: 1
+        openperouter_evpn_gone_retries: "{{ _retries | int }}"
+        openperouter_evpn_gone_delay: 1
+
+- name: Run the generic playbook
+  ansible.builtin.import_playbook: ../../../../../playbook_osac_network_task.yml

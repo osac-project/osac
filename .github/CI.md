@@ -101,15 +101,15 @@ isolation and the second-tenant automatic ExternalIP test, which are removed E2E
 moved coverage.
 
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
-routed pool. They send no traffic and skip when the metering echo adapter cannot be found. Two of
-them run beside another test, because they mostly wait: `test_12d` beside `test_12`, and `test_12c`
-beside `test_12b`.
+routed pool. They send no traffic and skip when the metering echo adapter cannot be found. They run
+beside other tests, because they mostly wait: `test_12d` and `test_12b` start with `test_09`, and
+`test_12c` starts with `test_12`. The pool must have at least five free addresses.
 
 ## VMaaS Netris VAST
 
 The VMaaS Netris VAST suite deploys the VMaaS Netris lab on a larger box (`m5n.metal`) that also runs the lab VAST appliance. It
-runs only `test_vmaas_networking_storage.py`, not the regular VMaaS networking tests: VM disks on the NFS and block tiers, and an NFS mount
-from the guest through its NAT gateway. It is manual-only: start it with `/test vmaas-netris-vast`.
+runs only the storage tests (`tests/e2e/storage/vmaas/`), not the regular VMaaS networking tests: VM disks on the NFS and block tiers,
+and a file that two guests share over NFS through their NAT gateway. It is manual-only: start it with `/test vmaas-netris-vast`.
 
 ## Stretched VMaaS/BMaaS networking
 

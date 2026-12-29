@@ -116,7 +116,7 @@ var _ = BeforeSuite(func() {
 		AnyTimes()
 
 	// Create the database server:
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	DeferCleanup(cancel)
 	server, err = database.NewContainer().
 		SetLogger(logger).

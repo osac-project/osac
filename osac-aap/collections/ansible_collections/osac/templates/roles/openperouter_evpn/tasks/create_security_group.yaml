@@ -1,0 +1,31 @@
+---
+# Kubernetes create_security_group, also every rule update: keep the group's
+# rules in a ConfigMap, from which an attachment makes the MultiNetworkPolicy of
+# its namespace, and give the copies that exist the new rules. A new group has no
+# copy, so it needs no Subnet, network or VM.
+- name: Run openperouter_evpn create_security_group
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Check the cluster prerequisites
+      ansible.builtin.include_tasks: _prerequisites.yaml
+      vars:
+        openperouter_evpn_checks: policy
+
+    - name: Check and update an existing ConfigMap
+      ansible.builtin.include_tasks: _check.yaml
+
+    - name: Create the ConfigMap
+      ansible.builtin.include_tasks: _create.yaml
+      vars:
+        openperouter_evpn_kinds: [ConfigMap]
+
+    # Only now: an attachment that made a copy from the old rules reads the
+    # ConfigMap once more, so one of the two gives that copy the new rules.
+    - name: Update the copies
+      ansible.builtin.include_tasks: _update_copies.yaml
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

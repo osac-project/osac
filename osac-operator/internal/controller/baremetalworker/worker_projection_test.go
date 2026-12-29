@@ -41,10 +41,10 @@ func observeWorkerFixture(workers []v1alpha1.WorkerStatus, agents *unstructured.
 		}
 	}
 	r := &Reconciler{fulfillment: absentProjectionClient{}, recorder: events.NewFakeRecorder(10)}
-	observed := indexWorkerBMIs(r, bmis)
+	observed := indexWorkerBMIs(r, co, bmis)
 	for _, w := range workers {
 		if w.Kind == v1alpha1.WorkerKindComputeInstance {
-			observed.instances[w.Kind] = indexWorkerInstances(computeWorkerClient{fulfillment: r.fulfillment}, nil)
+			observed.instances[w.Kind] = indexWorkerComputes(r).instances[w.Kind]
 		}
 	}
 	observed.agents = agents
@@ -221,7 +221,7 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 	legacy := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	legacy.AttemptStartedAt = nil
 	co.Status.Workers = []v1alpha1.WorkerStatus{legacy}
-	observed := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi})
+	observed := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{bmi})
 	observed.agents = &unstructured.UnstructuredList{}
 	got, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
 	Expect(err).NotTo(HaveOccurred())
@@ -230,7 +230,7 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 
 	// Persisted once: another observation with the field already set must keep it.
 	co.Status.Workers = got
-	observed = indexWorkerBMIs(r, []*privatev1.BareMetalInstance{bmi})
+	observed = indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{bmi})
 	observed.agents = &unstructured.UnstructuredList{}
 	again, err := r.observeExistingWorkers(ctx, co, "tenant", observed)
 	Expect(err).NotTo(HaveOccurred())
@@ -242,7 +242,7 @@ var _ = It("backfills a legacy attempt clock once without extending its deadline
 	noclockWorker := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseWaitingForAgent)
 	noclockWorker.AttemptStartedAt = nil
 	noclock.Status.Workers = []v1alpha1.WorkerStatus{noclockWorker}
-	fallbackObs := indexWorkerBMIs(r, []*privatev1.BareMetalInstance{ownedBMIFixture(noclock, "worker", "id")})
+	fallbackObs := indexWorkerBMIs(r, noclock, []*privatev1.BareMetalInstance{ownedBMIFixture(noclock, "worker", "id")})
 	fallbackObs.agents = &unstructured.UnstructuredList{}
 	fallback, err := r.observeExistingWorkers(ctx, noclock, "tenant", fallbackObs)
 	Expect(err).NotTo(HaveOccurred())

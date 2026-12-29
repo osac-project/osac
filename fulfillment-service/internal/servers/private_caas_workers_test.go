@@ -95,6 +95,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		Expect(err).NotTo(HaveOccurred())
 		clusterSSHKeyReference := privatev1.SecretReference_builder{
 			Id: clusterSSHKey.GetObject().GetId(), Name: clusterSSHKeyName, Project: auth.SystemProjectName,
+			Tenant: testTenant,
 		}.Build()
 
 		_, err = server.clustersDao.Create().SetObject(privatev1.Cluster_builder{

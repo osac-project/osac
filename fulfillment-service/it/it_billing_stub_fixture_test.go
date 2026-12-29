@@ -486,18 +486,7 @@ func rolloutBillingDeployment(ctx context.Context, kube crclient.Client) error {
 
 // rolloutBillingTarget waits until the target deployment's current generation is fully rolled out.
 func rolloutBillingTarget(ctx context.Context, kube crclient.Client, target billingStubTarget) error {
-	return wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
-		current, err := readBillingDeployment(ctx, kube, target)
-		if err != nil {
-			return false, err
-		}
-		replicas := current.Spec.Replicas
-		return replicas != nil &&
-			current.Status.ObservedGeneration >= current.Generation &&
-			current.Status.UpdatedReplicas == *replicas &&
-			current.Status.Replicas == *replicas &&
-			current.Status.AvailableReplicas == *replicas, nil
-	})
+	return waitForDeploymentRollout(ctx, kube, target.key(), billingStubRequestTimeout)
 }
 
 // billingStubStatus reads the deployed billing provider status through the private API.

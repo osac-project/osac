@@ -1,0 +1,33 @@
+---
+# Kubernetes delete_security_group: remove the group's MultiNetworkPolicy from
+# every namespace, then the ConfigMap with its rules. OSAC runs it after no
+# NetworkAttachment selects the group.
+- name: Run openperouter_evpn delete_security_group
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Read the ConfigMap
+      ansible.builtin.include_tasks: _read.yaml
+
+    - name: Read the copies
+      ansible.builtin.include_tasks: _read_policies.yaml
+
+    - name: Remove the copies
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ _policy }}"
+      loop: "{{ openperouter_evpn_policies }}"
+      loop_control:
+        loop_var: _policy
+        label: "{{ _policy.metadata.namespace }}/{{ _policy.metadata.name }}"
+
+    - name: Remove the ConfigMap
+      when: openperouter_evpn_live.found.ConfigMap is not none
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ openperouter_evpn_live.found.ConfigMap }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

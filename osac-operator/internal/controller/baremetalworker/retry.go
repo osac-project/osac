@@ -163,14 +163,14 @@ func workerHasRetryHistory(worker v1alpha1.WorkerStatus) bool {
 // due. It updates prev with the instance ID; the caller saves prev in
 // ClusterOrder status before the next reconciliation.
 func (r *Reconciler) retryFailedWorker(
-	ctx context.Context, instanceClient workerInstanceClient, params workerCreateParams,
+	ctx context.Context, adapter workerInstanceAdapter, params workerCreateParams,
 	prev *v1alpha1.WorkerStatus, filter string,
 ) error {
 	if prev.Phase != workerPhaseFailed || prev.Instance.ID != "" || prev.NextRetryTime == nil || !isRetryDue(*prev, time.Now()) {
 		return nil
 	}
 	log := ctrllog.FromContext(ctx)
-	instance, err := r.ensureInstance(ctx, instanceClient, params, filter)
+	instance, err := r.ensureInstance(ctx, adapter, params, filter)
 	if err != nil {
 		return err
 	}

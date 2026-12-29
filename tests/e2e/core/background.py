@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from types import TracebackType
 
 import pytest
@@ -43,6 +43,10 @@ class BackgroundJobs:
         """Start the job unless it already runs or the group is skipped. Never raises the job's own failure."""
         if not self._skip_reason and name not in self._futures:
             self._futures[name] = self._executor.submit(self._jobs[name])
+
+    def wait(self) -> None:
+        """Wait for the started jobs. Starts none and raises no job's failure."""
+        wait(self._futures.values())
 
     def result(self, name: str) -> object:
         """Wait for the job, which starts now if nobody started it, and return its result or raise its failure."""

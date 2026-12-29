@@ -112,6 +112,22 @@ var _ = Describe("Reconciler", func() {
 		Consistently(service.listCalls.Load, 100*time.Millisecond).Should(BeZero())
 	})
 
+	It("re-reads only the target of a related event", func() {
+		builder.SetSync(false).SetRelatedObject(func(event *privatev1.Event) *privatev1.Tenant {
+			return privatev1.Tenant_builder{Id: event.GetVolume().GetMetadata().GetTenant()}.Build()
+		})
+		start()
+
+		service.events <- privatev1.Event_builder{
+			Volume: privatev1.Volume_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "volume-tenant"}.Build(),
+			}.Build(),
+		}.Build()
+		Eventually(reconciled).Should(Receive(Equal("volume-tenant")))
+		Expect(service.getCalls.Load()).To(Equal(int32(1)))
+		Expect(service.listCalls.Load()).To(BeZero())
+	})
+
 	DescribeTable("Reconciles dependencies from events when sync is disabled", func(event *privatev1.Event) {
 		service.items = []*privatev1.Tenant{privatev1.Tenant_builder{Id: "dependent-tenant"}.Build()}
 		builder.SetSync(false)
@@ -338,6 +354,31 @@ var _ = Describe("Reconciler", func() {
 
 		Consistently(calls.Load, 2*time.Second).Should(Equal(int32(1)))
 		Eventually(calls.Load, 5*time.Second).Should(Equal(int32(2)))
+	})
+
+	It("marks fallback snapshots when the fresh read fails", func() {
+		contexts := make(chan context.Context, 2)
+		service.get = func(*privatev1.TenantsGetRequest) (*privatev1.TenantsGetResponse, error) {
+			if service.getCalls.Load() == 1 {
+				return privatev1.TenantsGetResponse_builder{
+					Object: privatev1.Tenant_builder{Id: "t1"}.Build(),
+				}.Build(), nil
+			}
+			return nil, status.Error(codes.Unavailable, "refresh failed")
+		}
+		builder.SetSync(false).SetFunction(func(ctx context.Context, _ *privatev1.Tenant) error {
+			contexts <- ctx
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		pushTenantEvent("t1")
+
+		var first, second context.Context
+		Eventually(contexts, 5*time.Second).Should(Receive(&first))
+		Eventually(contexts, 5*time.Second).Should(Receive(&second))
+		Expect(controllers.UsingFallbackSnapshot(first)).To(BeFalse())
+		Expect(controllers.UsingFallbackSnapshot(second)).To(BeTrue())
 	})
 
 	// replaysUnmutated checks a retry replays the object as read, even after in-place changes and a failed refresh.

@@ -14,6 +14,7 @@ FROM registry.access.redhat.com/ubi9/nodejs-22-minimal:latest
 
 ARG TARGETARCH=amd64
 ARG OC_VERSION=4.22.22
+ARG VIRTCTL_VERSION=v1.8.4
 # Same pnpm as the workspace's packageManager field. Not named PNPM_VERSION:
 # build arguments are visible to RUN, and the prepare script reads that name
 # as a major version.
@@ -25,13 +26,13 @@ USER 0
 RUN microdnf install -y dnf git openssh-clients && microdnf clean all
 
 # Validate TARGETARCH once for both virtctl and oc.
-RUN set -euo pipefail; version=v1.8.4; \
+RUN set -euo pipefail; \
     case "${TARGETARCH}" in \
       amd64) digest=7125d69c3b3e9c8185c106d9cdf77a817491e4657ac47f4509fb40d7aea59cca ;; \
       arm64) digest=60337a00189d152b75cc23fbe3c40cd32eed06285eda578ffb07d08439800097 ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    curl --retry 5 -fsSL "https://github.com/kubevirt/kubevirt/releases/download/${version}/virtctl-${version}-linux-${TARGETARCH}" \
+    curl --retry 5 -fsSL "https://github.com/kubevirt/kubevirt/releases/download/${VIRTCTL_VERSION}/virtctl-${VIRTCTL_VERSION}-linux-${TARGETARCH}" \
       -o /usr/local/bin/virtctl; \
     echo "${digest}  /usr/local/bin/virtctl" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/virtctl

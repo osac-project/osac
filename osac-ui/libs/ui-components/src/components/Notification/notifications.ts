@@ -69,12 +69,8 @@ export const notificationsListFilter = (
   });
 };
 
-/**
- * Only the signed-in user's own rows. The server's List scope already hides
- * other users' rows, but it also shows master announcements to the admins who
- * manage them; the inbox and the bell badge both apply this guard so they
- * agree on what counts as the user's inbox.
- */
+/** Own rows only. List also shows master announcements to managing admins;
+ * the inbox and the badge both apply this guard so they agree. */
 export const myRowsListFilter = (username: string): CelFilter<Notification> | undefined =>
   cel<Notification>((filter) => filter.field('spec.recipientId').equals(username));
 

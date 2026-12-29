@@ -203,11 +203,8 @@ describe('InboxTable', () => {
 
   it('marks only the caller copies when a master has several recipients unread copies', async () => {
     const user = userEvent.setup();
-    // The deployed defect: a tenant admin confirmed "Mark 2", the toast said
-    // "Marked 3", and another user's copy flipped tenant-wide. The server
-    // composes its announcement visibility arm into every bulk update, so
-    // the operation's filter must pin the caller — and the dialog's count
-    // and the server's count must agree.
+    // Regression: an unpinned filter flipped other users' copies tenant-wide;
+    // the pin keeps the op — and the dialog count — inside the caller's rows.
     render(
       <TestProviders
         apiFixtures={{

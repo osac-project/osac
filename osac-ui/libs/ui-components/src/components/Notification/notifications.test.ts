@@ -132,13 +132,21 @@ describe('notificationsListFilter', () => {
       { state: [NotificationState.UNREAD] },
       `this.spec.state in [${NotificationState.UNREAD}]`,
     ],
-    ['search contains', { search: 'quota' }, '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))'],
-    ['search is trimmed', { search: '  quota  ' }, '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))'],
+    [
+      'search contains',
+      { search: 'quota' },
+      '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))',
+    ],
+    [
+      'search is trimmed',
+      { search: '  quota  ' },
+      '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))',
+    ],
     ['whitespace-only search is ignored', { search: '   ' }, undefined],
     [
       'search escapes quotes and backslashes',
       { search: 'a"b\\c' },
-      'this.spec.title.contains("a\\"b\\\\c")',
+      '(this.spec.title.contains("a\\"b\\\\c") || this.spec.description.contains("a\\"b\\\\c"))',
     ],
     [
       'all combined into a single && string',
@@ -410,13 +418,8 @@ describe('mock transport fidelity', () => {
   });
 
   it('marks another recipient copy through the announcement arm when the filter does not pin the caller', async () => {
-    // The server composes the caller's visibility into every bulk update:
-    // (client filter) && (kind == ANNOUNCEMENT || recipient == caller). The
-    // announcement arm matches EVERY recipient's copy of an announcement in
-    // the caller's scope, so an unpinned filter — like this state-only one —
-    // flips other users' copies tenant-wide. markAllAsReadFilter pins
-    // spec.recipient_id precisely to keep the operation inside the caller's
-    // own rows; this test pins the arm the pin defends against.
+    // The server ORs its announcement visibility arm into every bulk update;
+    // this pins the flip an unpinned (state-only) filter allows.
     const bobCopy = create(NotificationSchema, {
       id: 'bob-copy',
       metadata: { name: 'n-master-bob-tenant1', tenant: 'tenant1' },

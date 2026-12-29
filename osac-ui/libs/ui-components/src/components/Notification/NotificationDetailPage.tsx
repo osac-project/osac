@@ -25,20 +25,16 @@ import {
 } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
 import { notificationResourcePath } from '@osac/ui-components/components/Notification/notifications';
-import SeverityLabel from '@osac/ui-components/components/Notification/SeverityLabel';
-import { useNotificationRowActions } from '@osac/ui-components/components/Notification/useNotificationRowActions';
+import SeverityLabel from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
+import { useNotificationRowActions } from '@osac/ui-components/components/Notification/inbox/useNotificationRowActions';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import { ResourceDetailHeader } from '@osac/ui-components/components/Resource/ResourceDetailHeader';
 import ResourceDetailsPage from '@osac/ui-components/components/Resource/ResourceDetailsPage';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-/**
- * The detail view a notification click opens. Open marks the row read —
- * reading is implicit in looking — and the kebab on any row offers "Mark as
- * unread" to undo it. The description renders in the details card (Message
- * row); the page keeps no read-state chrome of its own.
- */
+/** The detail view a notification click opens. Open marks the row read; the
+ * kebab offers "Mark as unread" to undo it. */
 const NotificationDetails = ({ notification }: { notification: Notification }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();

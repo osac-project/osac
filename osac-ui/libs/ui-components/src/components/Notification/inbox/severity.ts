@@ -3,19 +3,10 @@ import type { TFunction } from 'i18next';
 import { NotificationSeverity } from '@osac/types';
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 
-/**
- * The severity corner of the platform status vocabulary: the four status kinds
- * whose palette entry carries the matching icon status, so they double as
- * PatternFly icon variants (drawer rows, modal headers).
- */
+/** The four status kinds whose palette carries the matching severity color. */
 export type SeverityStatus = Extract<StatusKind, 'danger' | 'warning' | 'info' | 'custom'>;
 
-/**
- * One vocabulary for severity presentation: every severity maps to the status
- * kind the platform label renders, so the platform palette owns severity
- * colors everywhere. UNSPECIFIED reads as custom (grey), INFO as info (blue),
- * WARNING as warning (orange), CRITICAL as danger (red).
- */
+/** Every severity maps to its status kind; the palette owns the colors. */
 export const severityStatus: Record<NotificationSeverity, SeverityStatus> = {
   [NotificationSeverity.UNSPECIFIED]: 'custom',
   [NotificationSeverity.INFO]: 'info',

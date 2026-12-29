@@ -1,4 +1,4 @@
-import { Tooltip } from '@patternfly/react-core';
+import { Truncate } from '@patternfly/react-core';
 
 export interface TruncatedTextProps {
   content?: string | null;
@@ -7,12 +7,6 @@ export interface TruncatedTextProps {
   omissionContent?: string;
 }
 
-/**
- * Single-line ellipsis for strings too long for their surface. Self-contained:
- * slices the string and renders a plain ellipsis with a tooltip for the full
- * value. The accessible name carries the full text (the visible remainder is
- * aria-hidden), so AT hears everything and nothing overflows its cell.
- */
 const TruncatedText = ({
   content,
   maxCharsDisplayed,
@@ -25,16 +19,12 @@ const TruncatedText = ({
     return <>{fallback}</>;
   }
 
-  if (normalized.length <= maxCharsDisplayed) {
-    return <>{normalized}</>;
-  }
-
   return (
-    <Tooltip content={normalized} position="top">
-      <span tabIndex={0} aria-label={normalized}>
-        <span aria-hidden="true">{`${normalized.slice(0, maxCharsDisplayed)}${omissionContent}`}</span>
-      </span>
-    </Tooltip>
+    <Truncate
+      content={normalized}
+      maxCharsDisplayed={maxCharsDisplayed}
+      omissionContent={omissionContent}
+    />
   );
 };
 

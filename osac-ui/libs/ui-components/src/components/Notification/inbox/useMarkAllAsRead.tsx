@@ -9,17 +9,9 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-/**
- * Shared mark-all-as-read flow for the inbox page. The caller passes the
- * complete bulk predicate — markAllAsReadFilter is the sanctioned builder,
- * pinning the caller's own unread rows — and one bulk Update carries it with
- * only spec.state masked. The server applies it to every matching row and
- * reports the count, which drives the toast; the same filter feeds the
- * unread count query, so the confirm dialog's count and the server's count
- * agree by construction. The bulk request is a custom RPC — it lives on the
- * filter and the response count, not on the single-object update the generic
- * useUpdateResource hook builds.
- */
+/** Mark-all-as-read flow: the caller passes the complete bulk predicate
+ * (markAllAsReadFilter), one bulk Update carries it, and the toast reports the
+ * server's count. The unread count query shares the filter, so the counts agree. */
 export const useMarkAllAsRead = (filter: CelFilter<Notification>) => {
   const { t } = useTranslation();
   const { addToast } = useToast();

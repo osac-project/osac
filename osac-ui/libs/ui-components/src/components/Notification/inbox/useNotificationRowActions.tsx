@@ -15,13 +15,8 @@ interface NotificationRowActionsOptions {
   onDeleted?: () => void;
 }
 
-/**
- * The row actions shared by every notification surface: the read-state
- * update mutation, the SSAR delete gate, the delete confirmation modal,
- * and their toasts and error paths. InboxTable, the bell drawer, and
- * NotificationDetailPage render this hook, so every surface offers the
- * same actions for the same row by construction.
- */
+/** The row actions shared by the inbox, the bell drawer, and the detail page;
+ * every surface offers the same actions for the same row by construction. */
 export const useNotificationRowActions = (
   notification: Notification,
   { onUpdated, onDeleted }: NotificationRowActionsOptions = {},

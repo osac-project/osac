@@ -1,0 +1,21 @@
+---
+# Check that one VM, bound to ga on Subnet A, is all the first namespace has.
+# Input: ope_only, its name. The network follows the label with a delay.
+- name: "Wait for the network of {{ ope_only }}"
+  kubernetes.core.k8s_info:
+    api_version: k8s.cni.cncf.io/v1
+    kind: NetworkAttachmentDefinition
+    name: "osac-sn-{{ ope_id.sna }}"
+    namespace: "{{ ope_ns_a }}"
+  register: _ope_network
+  until: _ope_network.resources | length == 1
+  retries: 30
+  delay: 1
+
+- name: "Check the namespace of {{ ope_only }}"
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns:
+      ns: "{{ ope_ns_a }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: ["{{ ope_only }}"]}]
+      copies: [{sg: "{{ ope_id.ga }}", vms: ["{{ ope_only }}"], sns: ["{{ ope_id.sna }}"]}]

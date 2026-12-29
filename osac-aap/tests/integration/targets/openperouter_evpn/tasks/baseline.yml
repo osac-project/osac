@@ -21,8 +21,13 @@
 #     namespaces, one that fails partway, conflicts with other writers, and deletes;
 #   - cases_filters.yaml: the filters, through Ansible, with the mapped rules
 #     accepted by the real API server as a NetworkPolicy;
-#   - cases_shared_namespace.yaml: the fixtures cudn_evpn needs, and the
-#     NetworkAttachmentDefinition controller.
+#   - cases_attachment.yaml: the objects of an attachment and the order they are
+#     written in, rule updates of bound groups, what an attachment needs, objects of
+#     someone else, and what a delete removes and leaves;
+#   - cases_concurrency.yaml: ten attachments at once, conflicts, and the races of
+#     an attachment with a rule update and with the delete of the last VM;
+#   - cases_shared_namespace.yaml: both managers in the namespace cudn_evpn made;
+#   - cases_teardown.yaml: the deletes of a whole network, in order.
 # It proves nothing about OpenPERouter, NMState, KubeVirt or OVN-Kubernetes.
 - name: The openperouter_evpn Kubernetes Manager
   hosts: localhost
@@ -169,8 +174,9 @@
     - name: Record the run
       vars:
         _run: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_lowercase', 'digits'], length=8) }}"
-        _names: [tenant, vn, primary_vn, subnet, sg, sg2, sg3, sg4, sg5, vm,
-                 vn1, vn2, vn3, vn4, vn5, sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12]
+        _names: [tenant, vn, primary_vn, primary_subnet, primary_sg, subnet, sg, sg2, sg3, sg4, sg5, vm,
+                 vn1, vn2, vn3, vn4, vn5, sn1, sn2, sn3, sn4, sn5, sn6, sn7, sn8, sn9, sn10, sn11, sn12,
+                 vna, sna, snb, snc, snd, sne, snf, ga, gb, gc, nsa, nsb, nsc, nsd]
         _shared: "{{ ope_shared_crds | map(attribute='plural') | zip(ope_shared_crds | map(attribute='group')) | map('join', '.') }}"
         _crds: "{{ _ope_existing.results[0].resources | map(attribute='metadata.name') }}"
       ansible.builtin.set_fact:
@@ -218,8 +224,17 @@
         - name: Use the filters as task files do
           ansible.builtin.include_tasks: cases_filters.yaml
 
+        - name: Attach and detach VMs
+          ansible.builtin.include_tasks: cases_attachment.yaml
+
+        - name: Attach and detach VMs of one namespace at the same time
+          ansible.builtin.include_tasks: cases_concurrency.yaml
+
         - name: Share a namespace with cudn_evpn
           ansible.builtin.include_tasks: cases_shared_namespace.yaml
+
+        - name: Delete a network after its last attachment
+          ansible.builtin.include_tasks: cases_teardown.yaml
 
       always:
         - name: Stop the fixture processes
@@ -237,6 +252,10 @@
             wait: true
           loop:
             - {kind: Namespace, name: "osac-vn-{{ ope_id.primary_vn }}"}
+            - {kind: Namespace, name: "osac-vn-{{ ope_id.nsa }}"}
+            - {kind: Namespace, name: "osac-vn-{{ ope_id.nsb }}"}
+            - {kind: Namespace, name: "osac-vn-{{ ope_id.nsc }}"}
+            - {kind: Namespace, name: "osac-vn-{{ ope_id.nsd }}"}
             - {kind: Namespace, name: "{{ ope_namespace }}"}
             - {kind: Namespace, name: openperouter-system}
             - {kind: Node, name: ope-node-a}
@@ -245,7 +264,7 @@
             - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-kubemacpool}
             - {api: admissionregistration.k8s.io/v1, kind: MutatingWebhookConfiguration, name: ope-ipam-extensions}
             - {api: k8s.ovn.org/v1, kind: VTEP, name: tenant-vtep}
-            - {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, name: "osac-sn-{{ ope_id.subnet }}"}
+            - {api: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, name: "osac-vn-{{ ope_id.primary_vn }}"}
           failed_when: false
 
         # When the cluster had the CRD before, it stays and so would these.

@@ -1,0 +1,16 @@
+---
+# Keep the NetworkAttachmentDefinition of Subnet A in a namespace after its label
+# is removed, or let it go again: files/nad_controller.py removes only those with
+# its own label. Input: ope_keep {ns, keep}.
+- name: "Set the label of the NetworkAttachmentDefinition controller in {{ ope_keep.ns }}"
+  vars:
+    _label: osac.openshift.io/test-nad-controller
+    _path: "/metadata/labels/{{ _label | replace('/', '~1') }}"
+  kubernetes.core.k8s_json_patch:
+    api_version: k8s.cni.cncf.io/v1
+    kind: NetworkAttachmentDefinition
+    name: "osac-sn-{{ ope_id.sna }}"
+    namespace: "{{ ope_keep.ns }}"
+    patch: >-
+      {{ [{'op': 'remove', 'path': _path}] if ope_keep.keep
+         else [{'op': 'add', 'path': '/metadata/labels', 'value': {_label: ''}}] }}

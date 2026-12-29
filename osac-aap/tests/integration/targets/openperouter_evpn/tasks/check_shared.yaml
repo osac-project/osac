@@ -1,0 +1,22 @@
+---
+# Check the shared namespace: cudn_evpn's objects as recorded, next to those of
+# the secondary interface. Input: ope_attached, whether there is one.
+- name: Read what cudn_evpn wrote
+  ansible.builtin.include_tasks: read_primary.yaml
+
+- name: Check it is as recorded
+  vars:
+    _added: "{{ {'subnet.osac.openshift.io/' ~ ope_id.sna: 'true'} if ope_attached else {} }}"
+  ansible.builtin.assert:
+    that: >-
+      ope_primary_state == ope_primary_record | combine({'labels': ope_primary_record.labels | combine(_added)})
+    fail_msg: "{{ ope_primary_state }}, recorded {{ ope_primary_record }}"
+    quiet: true
+
+- name: Check the objects of the secondary interface
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns:
+      ns: "{{ ope_vm_namespace }}"
+      baselines: "{{ [{'sn': ope_id.sna, 'vms': ['both']}] if ope_attached else [] }}"
+      copies: "{{ [{'sg': ope_id.ga, 'vms': ['both'], 'sns': [ope_id.sna]}] if ope_attached else [] }}"

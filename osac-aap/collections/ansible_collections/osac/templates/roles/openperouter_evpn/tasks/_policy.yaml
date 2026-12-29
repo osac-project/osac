@@ -1,0 +1,103 @@
+---
+# Bind the VM to, or unbind it from, one MultiNetworkPolicy that the VMs of the
+# namespace share: the baseline deny of the Subnet or the copy of a SecurityGroup.
+# Other tasks change the same policy, so each write is for the version that was
+# read, and the file includes itself until a read finds nothing left to write.
+# That last read also covers a rule update that ran between the read of the rules
+# and the create of the copy.
+# Input:
+#   openperouter_evpn_group   the SecurityGroup's ID, "" for the baseline deny
+#   openperouter_evpn_source  for a bind, the object with the owner's reference:
+#                             the rules ConfigMap, or the Subnet's network
+# Output: _openperouter_evpn_shared, all policies of the namespace as last read.
+- name: Read the policies of the namespace
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ openperouter_evpn.vm_namespace }}"
+  register: _openperouter_evpn_shared
+
+# After the policies: the rules are then never older than those of the copy.
+- name: Read the rules of the SecurityGroup
+  when: openperouter_evpn_group | length > 0 and openperouter_evpn.task == 'apply_network_attachment'
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ openperouter_evpn_namespace }}"
+    name: "osac-sg-{{ openperouter_evpn_group }}"
+  register: _openperouter_evpn_rules
+
+- name: Find what to write
+  ansible.builtin.set_fact:
+    _openperouter_evpn_change: >-
+      {{ _openperouter_evpn_shared.resources
+         | osac.templates.openperouter_evpn_policy_change(openperouter_evpn, openperouter_evpn_group, openperouter_evpn_source) }}
+
+- name: Stop on a policy or rules that cannot be used
+  when: _openperouter_evpn_change.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ _openperouter_evpn_change.error }}"
+
+- name: Count the writes
+  ansible.builtin.set_fact:
+    _openperouter_evpn_writes: "{{ 0 if _openperouter_evpn_change.step == 'none' else _openperouter_evpn_writes | default(0) | int + 1 }}"
+
+- name: Stop when the policy keeps changing
+  when: _openperouter_evpn_writes | int > openperouter_evpn_conflict_retries + 1
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop:
+      message: >-
+        MultiNetworkPolicy {{ _openperouter_evpn_change.policy.metadata.name }} in namespace {{ openperouter_evpn.vm_namespace }}
+        changed at each of {{ openperouter_evpn_conflict_retries + 1 }} attempts to update it
+      retryable: true
+
+# Without force: a policy another attachment created since the read has another
+# VM in a field set here, and conflicts.
+- name: Create the policy
+  when: _openperouter_evpn_change.step == 'create'
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: present
+    apply: true
+    server_side_apply:
+      field_manager: "openperouter-evpn-{{ openperouter_evpn.resource_id }}"
+      force_conflicts: false
+    definition: "{{ _openperouter_evpn_change.policy }}"
+  register: _openperouter_evpn_created
+  failed_when: _openperouter_evpn_created is failed and _openperouter_evpn_created.reason | default('') != 'Conflict'
+
+- name: Update the policy
+  when: _openperouter_evpn_change.step == 'patch'
+  kubernetes.core.k8s_json_patch:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ openperouter_evpn.vm_namespace }}"
+    name: "{{ _openperouter_evpn_change.policy.metadata.name }}"
+    patch: "{{ _openperouter_evpn_change.patch }}"
+  register: _openperouter_evpn_patched
+  failed_when: _openperouter_evpn_patched is failed and _openperouter_evpn_patched.reason | default('') not in ['Conflict', 'Not Found']
+
+# A policy cannot select no VM, so the copy goes with its last one.
+- name: Delete the policy
+  when: _openperouter_evpn_change.step == 'delete'
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: absent
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ openperouter_evpn.vm_namespace }}"
+    name: "{{ _openperouter_evpn_change.policy.metadata.name }}"
+    delete_options:
+      preconditions:
+        resourceVersion: "{{ _openperouter_evpn_change.version }}"
+  register: _openperouter_evpn_deleted
+  failed_when: _openperouter_evpn_deleted is failed and _openperouter_evpn_deleted.reason | default('') not in ['Conflict', 'Not Found']
+
+- name: Read and check it again
+  when: _openperouter_evpn_change.step != 'none'
+  ansible.builtin.include_tasks: _policy.yaml

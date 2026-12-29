@@ -31,6 +31,8 @@ LABEL_MANAGER = "osac.openshift.io/k8s-manager"
 ANNOTATION_OWNER = "osac.openshift.io/owner-reference"
 ANNOTATION_ATTACHED = "osac.openshift.io/attached-compute-instances"
 ANNOTATION_RULES_HASH = "osac.openshift.io/rules-hash"
+ANNOTATION_NETWORKS = "k8s.v1.cni.cncf.io/policy-for"
+LABEL_VM = "osac.openshift.io/compute-instance-id"
 
 # The webhook proves that the controller of the KubeVirt IPAM extensions is
 # installed; the cluster network operator can serve IPAMClaim without it.
@@ -40,6 +42,7 @@ OPENPEROUTER_KINDS = ("L3VNI", "L2VNI", "Underlay", "RouterNodeConfigurationStat
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _LABEL_VALUE = re.compile(r"[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?")
+_NAMESPACE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 _FILE_NAME = re.compile(r"[A-Za-z0-9][-A-Za-z0-9_.]{0,252}")
 
 _KINDS = {
@@ -149,12 +152,37 @@ def _addressing(job: dict) -> dict:
         "subnets": [str(cidr)], "excludeSubnets": excluded["exclude_subnets"]}}
 
 
+def _attachment(job: dict, apply: bool) -> dict:
+    """The VM, the Subnet, the SecurityGroups and the namespace of an attachment.
+
+    A delete without ``vm_namespace`` has nothing to remove: its apply was
+    refused. ``vm_namespace`` is then "".
+    """
+    attachment = job.get("network_attachment")
+    attachment = attachment if isinstance(attachment, dict) else {}
+    if not attachment.get("vm_namespace") or (apply and _get(attachment, "interface.type") != "overlay"):
+        if apply:
+            raise _Rejected("openperouter_evpn attaches only secondary VM interfaces")
+        return {"vm_namespace": ""}
+    subnet_id = _text(attachment.get("subnet"), _UUID, "network_attachment.subnet", "a lowercase UUID API ID")
+    groups = attachment.get("security_group_ids")
+    if not isinstance(groups, list) or not groups:
+        raise _Rejected("network_attachment.security_group_ids must be a list of API IDs")
+    return {
+        "vm_id": _snapshot(job, "target", "ComputeInstance")["id"],
+        "subnet_id": subnet_id,
+        "network": openperouter_evpn_physical_network(subnet_id),
+        "group_ids": [_text(g, _UUID, "network_attachment.security_group_ids", "lowercase UUID API IDs") for g in groups],
+        "vm_namespace": _text(attachment["vm_namespace"], _NAMESPACE, "network_attachment.vm_namespace", "a namespace name"),
+    }
+
+
 def openperouter_evpn_plan(job: Any) -> dict:
     """The checked input of one task, or only ``error`` for an input OSAC never sends.
 
-    All but the NetworkAttachment tasks also get ``objects``, by kind and in the
-    order they are created: the manifests a create must find or make, or for a
-    delete their identity, with the policy that removes the bridge mapping.
+    ``objects``, by kind and in the order they are created, are the manifests a
+    create must find or make, or for a delete their identity, with the policy that
+    removes the bridge mapping. An attachment's are the identity of its Subnet's.
     ``routing_domain`` identifies the L3VNI of a Subnet's VirtualNetwork. The
     ConfigMap of a SecurityGroup has no namespace: only the cluster knows it.
     """
@@ -177,6 +205,7 @@ def openperouter_evpn_plan(job: Any) -> dict:
             _check_l3_vni(vn)
         name = _resource_name(resource)
         addressing = _addressing(job) if task == "create_subnet" else None
+        attachment = _attachment(job, task.startswith("apply_")) if TASKS[task] == "NetworkAttachment" else {}
     except _Rejected as exc:
         return {"error": _final(f"openperouter_evpn received an invalid task input: {exc}")}
     if addressing and addressing["error"]:
@@ -185,7 +214,7 @@ def openperouter_evpn_plan(job: Any) -> dict:
     if rules and rules["error"]:
         return {"error": rules["error"]}
     plan = {"error": None, "task": task, "cluster_id": cluster_id, "tenant": tenant,
-            "resource_id": resource["id"], "vn_id": vn["id"]}
+            "resource_id": resource["id"], "vn_id": vn["id"], **attachment}
     metadata = _metadata(TASKS[task], resource["id"], name, tenant, vn["id"])
     create = task.startswith("create_")
     if TASKS[task] == "VirtualNetwork":
@@ -199,6 +228,11 @@ def openperouter_evpn_plan(job: Any) -> dict:
         plan["routing_domain"] = _l3vni(_metadata("VirtualNetwork", vn["id"], "", tenant, vn["id"]), None)
     elif TASKS[task] == "SecurityGroup":
         plan["objects"] = {"ConfigMap": _rules_map(metadata, rules)}
+    elif attachment["vm_namespace"]:
+        subnet = _metadata("Subnet", attachment["subnet_id"], "", tenant, vn["id"])
+        plan["objects"] = {
+            "L2VNI": _l2vni(subnet), "NodeNetworkConfigurationPolicy": _policy(subnet, None),
+            "ClusterUserDefinedNetwork": _network(subnet, attachment["subnet_id"], None)}
     return plan
 
 
@@ -438,13 +472,20 @@ def openperouter_evpn_live(results: list[dict], objects: dict) -> dict:
     }
 
 
+def _set_metadata(live: dict, wanted: dict) -> list[dict]:
+    """The JSON patch operations that set the wanted labels and annotations and keep the others."""
+    changes = []
+    for key in ("labels", "annotations"):
+        current = live["metadata"].get(key)
+        merged = (current or {}) | wanted["metadata"][key]
+        if merged != current:
+            changes.append({"op": "add", "path": f"/metadata/{key}", "value": merged})
+    return changes
+
+
 def _restore(live: dict, wanted: dict) -> list[dict]:
     """The JSON patch that sets ownership metadata and the replaced fields again, or []."""
-    metadata, changes = live["metadata"], []
-    for key in ("labels", "annotations"):
-        merged = (metadata.get(key) or {}) | wanted["metadata"][key]
-        if merged != metadata.get(key):
-            changes.append({"op": "add", "path": f"/metadata/{key}", "value": merged})
+    metadata, changes = live["metadata"], _set_metadata(live, wanted)
     for path in _REPLACED:
         value = _get(wanted, path)
         if value and _get(live, path) != value:
@@ -700,6 +741,151 @@ def openperouter_evpn_policy_for(baselines: list[dict], namespace: str, vn_id: s
     return ",".join(f"{namespace}/{openperouter_evpn_physical_network(s)}" for s in sorted(subnets))
 
 
+# ---------------------------------------------------------------------------
+# NetworkAttachments. The policies in a VM's namespace are shared by its VMs:
+# the baseline deny of each Subnet and the copy of each SecurityGroup.
+# ---------------------------------------------------------------------------
+
+
+def openperouter_evpn_namespace_error(namespaces: list[dict], plan: dict) -> dict | None:
+    """Why a VM's namespace cannot be used, None when it can."""
+    metadata = next(iter(namespaces), {}).get("metadata")
+    if not metadata or metadata.get("deletionTimestamp"):
+        return _retry(f"Namespace {plan['vm_namespace']} does not exist or is being deleted on cluster {plan['cluster_id']}")
+    if (metadata.get("labels") or {}).get(LABEL_TENANT) != plan["tenant"]:
+        return _final(f"Namespace {plan['vm_namespace']} does not belong to tenant {plan['tenant']}")
+    return None
+
+
+def _shared_policy(plan: dict, group_id: str = "") -> dict:
+    """The identity of a SecurityGroup's copy or, without a group, of the Subnet's baseline deny."""
+    kind, owner_id = ("SecurityGroup", group_id) if group_id else ("Subnet", plan["subnet_id"])
+    metadata = _metadata(kind, owner_id, "", plan["tenant"], plan["vn_id"]) | {"namespace": plan["vm_namespace"]}
+    if not group_id:
+        metadata["name"] = f"osac-baseline-deny-{owner_id}"
+    return {"apiVersion": "k8s.cni.cncf.io/v1beta1", "kind": "MultiNetworkPolicy", "metadata": metadata}
+
+
+def _attached(baseline: dict | None) -> list[str]:
+    return openperouter_evpn_members(((baseline or {"metadata": {}})["metadata"].get("annotations") or {}).get(ANNOTATION_ATTACHED))
+
+
+def _bound(copy: dict | None) -> list[str]:
+    expressions = _get(copy, "spec.podSelector.matchExpressions") or []
+    return openperouter_evpn_members(next((e.get("values") for e in expressions if e.get("key") == LABEL_VM), None))
+
+
+def openperouter_evpn_bound_groups(policies: list[dict], plan: dict) -> list[str]:
+    """The SecurityGroups of the attachment's VirtualNetwork whose copy still selects the VM."""
+    groups = [(p["metadata"].get("labels") or {}).get(LABEL_OWNER_ID) for p in policies if plan["vm_id"] in _bound(p)]
+    named = {p["metadata"]["name"]: p for p in policies}
+    return sorted(g for g in groups if g and openperouter_evpn_owned(named.get(f"osac-sg-{g}"), _shared_policy(plan, g)))
+
+
+def openperouter_evpn_policy_change(policies: list[dict], plan: dict, group_id: str, source: dict | None) -> dict:
+    """The next write that binds the VM to, or unbinds it from, one shared policy.
+
+    ``policies`` are all MultiNetworkPolicies of the namespace from one list, so
+    a copy and the baselines its ``policy-for`` follows are of the same moment.
+    ``source`` is, for a bind, the object the owner's own task wrote: the rules
+    ConfigMap of the group, or the Subnet's network. ``step`` is create, patch,
+    delete or none; a patch and a delete are for the version that was read.
+    """
+    policy, bind = _shared_policy(plan, group_id), plan["task"] == "apply_network_attachment"
+    live = next((p for p in policies if p["metadata"]["name"] == policy["metadata"]["name"]), None)
+    out: dict = {"error": None, "step": "none", "policy": policy, "patch": [], "version": ""}
+    foreign = live and openperouter_evpn_foreign([live], policy)
+    if foreign:
+        return out | {"error": foreign}
+    current = _bound(live) if group_id else _attached(live)
+    if bind:
+        rules_map = _rules_map(_metadata("SecurityGroup", group_id, "", plan["tenant"], plan["vn_id"]), None)
+        if group_id and not _get(source, "data.rules"):
+            return out | {"error": _retry(f"{_title(rules_map)} with the rules of {_owner(rules_map)} is missing on "
+                                          f"cluster {plan['cluster_id']}; a rule update of the group restores it")}
+        if group_id and not openperouter_evpn_owned(source, rules_map):
+            return out | {"error": _final(f"{_title(rules_map)} exists and is not owned by {_owner(rules_map)}")}
+        if live and live["metadata"].get("deletionTimestamp"):
+            return out | {"error": _retry(f"{_title(policy)} is still being deleted")}
+        members = openperouter_evpn_members(current, add=[plan["vm_id"]])
+    elif plan["vm_id"] not in current:
+        return out
+    else:
+        members = openperouter_evpn_members(current, remove=[plan["vm_id"]])
+        if group_id and not members:
+            return out | {"step": "delete", "version": live["metadata"]["resourceVersion"]}
+
+    if group_id:
+        annotations = {ANNOTATION_NETWORKS: openperouter_evpn_policy_for(policies, plan["vm_namespace"], plan["vn_id"], members)}
+        spec: dict = {"podSelector": {"matchExpressions": [{"key": LABEL_VM, "operator": "In", "values": members}]}}
+    else:
+        annotations, spec = {ANNOTATION_ATTACHED: ",".join(members)}, {}
+    if bind:
+        annotations |= {LABEL_TENANT: plan["tenant"], **{
+            key: value for key, value in (source["metadata"].get("annotations") or {}).items() if key == ANNOTATION_OWNER}}
+        spec["policyTypes"] = ["Ingress", "Egress"]
+        if group_id:
+            annotations[ANNOTATION_RULES_HASH] = source["data"]["hash"]
+            spec |= json.loads(source["data"]["rules"])
+        else:
+            annotations[ANNOTATION_NETWORKS] = f"{plan['vm_namespace']}/{plan['network']}"
+            spec |= {"podSelector": {}, "ingress": [], "egress": []}
+    policy = policy | {"metadata": policy["metadata"] | {"annotations": annotations}, "spec": spec}
+    if not live:
+        return out | {"step": "create", "policy": policy}
+    changes = _set_metadata(live, policy) + [
+        {"op": "add", "path": f"/spec/{key}", "value": value} for key, value in spec.items() if _get(live, f"spec.{key}") != value]
+    if not changes:
+        return out
+    # The API server answers 409 when the policy changed since it was read.
+    version = {"op": "replace", "path": "/metadata/resourceVersion", "value": live["metadata"]["resourceVersion"]}
+    return out | {"step": "patch", "patch": [version, *changes]}
+
+
+def openperouter_evpn_expose_patch(subnet_id: str, exposed: bool = True) -> list[dict]:
+    """The JSON patch that sets or removes the namespace label of a Subnet's network.
+
+    Removing an absent key is an error, so the removal sets the label first; the
+    API server applies both as one change.
+    """
+    path = f"/metadata/labels/subnet.osac.openshift.io~1{subnet_id}"
+    return [{"op": "add", "path": path, "value": "true"}, *([] if exposed else [{"op": "remove", "path": path}])]
+
+
+def openperouter_evpn_withdrawal(results: list[dict], plan: dict, history: list[str], limits: dict) -> dict:
+    """The next step after a VM was unbound: withdraw the Subnet's network from the
+    namespace when no attachment of the Subnet is left there, else keep it exposed.
+
+    ``results`` are the k8s_info results of the baseline deny, the namespace and
+    the NetworkAttachmentDefinition, read in that order: with a label read after
+    the baseline, a VM added later changes the baseline and fails its delete.
+    ``step`` is label, unlabel, wait, delete or done. ``history`` has the steps
+    taken before, which ``limits`` {conflict_retries, gone_retries, gone_delay} bound.
+    """
+    baseline, namespace, network = (next(iter(r["resources"]), None) for r in results)
+    if not openperouter_evpn_owned(baseline, _shared_policy(plan)):
+        baseline = None
+    label = ((namespace or {"metadata": {}})["metadata"].get("labels") or {}).get(f"subnet.osac.openshift.io/{plan['subnet_id']}")
+    remaining = network or baseline
+    if not namespace:
+        step = "done"
+    elif _attached(baseline):
+        step = "done" if label == "true" else "label"
+    elif label is not None:
+        step = "unlabel"
+    elif network or (baseline and baseline["metadata"].get("deletionTimestamp")):
+        step = "wait"
+    else:
+        step = "delete" if baseline else "done"
+    error = None
+    if step == "wait" and history.count(step) >= limits["gone_retries"]:
+        error = _retry(f"{_title(remaining)} is not gone after {limits['gone_retries'] * limits['gone_delay']} seconds")
+    elif step in ("label", "unlabel", "delete") and history.count(step) > limits["conflict_retries"]:
+        error = _retry(f"the use of {plan['network']} in namespace {plan['vm_namespace']} changed at each of "
+                       f"{history.count(step)} attempts to withdraw it")
+    return {"error": error, "step": step, "version": baseline["metadata"]["resourceVersion"] if step == "delete" else ""}
+
+
 class FilterModule:
     def filters(self) -> dict[str, Any]:
         return {
@@ -727,5 +913,10 @@ class FilterModule:
                 openperouter_evpn_rule_updates,
                 openperouter_evpn_members,
                 openperouter_evpn_policy_for,
+                openperouter_evpn_namespace_error,
+                openperouter_evpn_bound_groups,
+                openperouter_evpn_policy_change,
+                openperouter_evpn_expose_patch,
+                openperouter_evpn_withdrawal,
             )
         }

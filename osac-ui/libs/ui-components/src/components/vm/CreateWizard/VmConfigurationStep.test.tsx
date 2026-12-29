@@ -60,13 +60,14 @@ describe('VmConfigurationStep', () => {
   });
 
   it.each([
-    ['Linux', false],
-    ['Microsoft Windows', true],
-  ] as const)('preserves user data on selecting %s with locked=%s', async (next, locked) => {
+    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, 'Linux', false],
+    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, 'Microsoft Windows', true],
+    [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED, 'Microsoft Windows', false],
+  ] as const)('preserves user data from %s to %s with locked=%s', async (family, next, locked) => {
     const initial = createEmptyComputeInstanceValues();
-    initial.spec.guestOsFamily = GuestOSFamily.GUEST_OS_FAMILY_LINUX;
+    initial.spec.guestOsFamily = family;
     initial.spec.userData.locked = locked;
-    initial.spec.userData.value = { source: 'secret', secret: 'linux-init', inline: '' };
+    initial.spec.userData.value = { source: 'secret', secret: 'catalog-init', inline: '' };
     const { user } = renderWithProviders(
       <Formik initialValues={initial} onSubmit={() => undefined}>
         {({ values }) => (
@@ -79,7 +80,7 @@ describe('VmConfigurationStep', () => {
     );
 
     await user.click(screen.getByText(next));
-    expect(screen.getByLabelText('Selected secret')).toHaveTextContent('linux-init');
+    expect(screen.getByLabelText('Selected secret')).toHaveTextContent('catalog-init');
   });
 
   it('allows the user to select a disk image from the available images', async () => {

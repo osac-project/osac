@@ -1,6 +1,8 @@
 import { Divider } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
+import { GuestOSFamily } from '@osac/types';
+
 import {
   type ComputeInstanceWizardValues,
   VM_DISK_IMAGE_FORM_PATH,
@@ -21,8 +23,9 @@ export const VmConfigurationStep = () => {
           <DiskImageField
             name={valueName}
             guestOsFamilyName="spec.guestOsFamily"
-            onGuestOsFamilyChange={() => {
-              if (!values.spec.userData.locked) {
+            onGuestOsFamilyChange={(previous, next) => {
+              const windows = GuestOSFamily.GUEST_OS_FAMILY_WINDOWS;
+              if (!values.spec.userData.locked && (previous === windows || next === windows)) {
                 void setFieldValue(
                   VM_USER_DATA_FORM_PATH,
                   {

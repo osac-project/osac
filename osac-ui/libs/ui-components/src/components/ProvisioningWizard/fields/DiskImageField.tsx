@@ -19,8 +19,8 @@ import { type ResourceSelectValue, emptyResourceSelectValue } from '../../Form/r
 interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
-  /** Called only when the user selects a different OS family. */
-  onGuestOsFamilyChange?: () => void;
+  /** Called when switching between specified families, never on the first selection. */
+  onGuestOsFamilyChange?: (previous: GuestOSFamily, next: GuestOSFamily) => void;
   autoSelectSingleOption?: boolean;
   /** When set, incompatible images stay listed but disabled with an architecture reason. */
   instanceTypeCpuArchitecture?: string;
@@ -108,7 +108,12 @@ const DiskImageField = ({
   const handleGuestOsFamilySelect = (selectedGuestOsFamily: GuestOSFamily) => {
     if (guestOsFamily !== selectedGuestOsFamily) {
       void setFieldValue(name, emptyResourceSelectValue(), false);
-      onGuestOsFamilyChange?.();
+      if (
+        guestOsFamily !== GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED &&
+        selectedGuestOsFamily !== GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED
+      ) {
+        onGuestOsFamilyChange?.(guestOsFamily, selectedGuestOsFamily);
+      }
     }
   };
 

@@ -102,6 +102,41 @@ export const expectStorageSection = async (
 };
 
 /**
+ * Assert the Storage section of a VM whose boot-disk registration is held
+ * (TC-UI-03): `Storage (0)`, the `Volume registration pending` empty state
+ * instead of the volumes table, and a PROVISIONED condition row whose status
+ * is False with the pending reason. The spec checks the same state through
+ * the public API first; this helper proves what the details page renders.
+ */
+export const expectRegistrationPendingStorage = async (page: Page): Promise<void> => {
+  const { heading, section } = storageSection(page, 0);
+  await expect(heading).toBeVisible();
+  await expect(section.getByRole(...VmStorageSection.registrationPendingHeading)).toBeVisible();
+  await expect(section.getByRole(...VmStorageSection.volumesGrid)).toHaveCount(0);
+  // The conditions grid below the disks stays available and must carry the
+  // pending condition the API oracle already verified.
+  const conditions = section.getByRole(...VmStorageSection.conditionsGrid);
+  await expect(conditions).toBeVisible();
+  const provisionedRow = conditions
+    .getByRole('row')
+    .filter({ has: conditions.getByText(...VmStorageSection.conditionTypeProvisioned) });
+  await expect(provisionedRow).toHaveCount(1);
+  await expect(provisionedRow.getByText(...VmStorageSection.conditionStatusFalse)).toBeVisible();
+  await expect(provisionedRow.locator(...VmStorageSection.conditionReasonCell)).toHaveText(
+    'VolumeRegistrationPending',
+  );
+};
+
+/**
+ * Assert the pending empty state is gone once a disk registers: with the
+ * volumes table on the page, the `Volume registration pending` heading must
+ * no longer render anywhere.
+ */
+export const expectRegistrationPendingGone = async (page: Page): Promise<void> => {
+  await expect(page.getByRole(...VmStorageSection.registrationPendingHeading)).toHaveCount(0);
+};
+
+/**
  * Open the Storage help dialog and assert it explains the read-only disk
  * lifecycle (TC-UI-02). The dialog is left open; the caller closes it.
  */

@@ -61,8 +61,11 @@ const vmStartupTimeout = 300_000;
 /**
  * A unique VM name per run: names are reused across runs while IDs are not,
  * so the random suffix keeps a leftover VM from ever colliding with one.
+ * Exported because the registration-hold journey must fix the name before it
+ * arms its fixture, which happens before the wizard creates the VM.
  */
-const storageVmName = (): string => `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+export const storageVmName = (): string =>
+  `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
 /**
  * Launch one run-owned VM from the run's catalog item with `additionalDisks`
@@ -300,11 +303,51 @@ const recordCreatedIdentity = async (
 };
 
 /**
+ * Launch one run-owned boot-only VM and return as soon as the server's
+ * identity for it is recorded — without waiting for it to run or for its boot
+ * disk to register. The registration-hold journey (OSAC-9419) needs this gap:
+ * it binds its fixture between the create and the first Volume registration,
+ * so the VM must exist while `status.volumes` is still empty.
+ *
+ * The caller fixes the VM name (see `storageVmName`) because the hold is armed
+ * for that exact name before the wizard runs. The returned `volumes`,
+ * `volumeIds` and `volumeNames` are empty; the caller fills them with
+ * `waitForRegisteredVolumes` once registration completes.
+ */
+export const launchBootOnlyStorageVm = async (
+  page: Page,
+  vmName: string,
+  config: StorageVmConfig,
+  progressLabel: string,
+): Promise<RegisteredStorage> => {
+  const owned = createVmOwnership(page, vmName, config.tenant);
+  await testStep(progressLabel, `Launch VM "${vmName}" with its boot disk`, () =>
+    launchStorageVm(page, vmName, 0, config, owned),
+  );
+  await expectVmDetailsPage(page, vmName);
+  // The launch step guarantees the ID exists (it throws otherwise), but the
+  // type system cannot see across the step boundary — re-derive it locally so
+  // the compiler enforces the same guarantee for the return.
+  const vmId = owned.vmId;
+  if (!vmId) {
+    throw new Error('The launched VM has no recorded ID.');
+  }
+  return {
+    vmName,
+    vmId,
+    tenant: owned.tenant ?? '',
+    volumeIds: [],
+    volumeNames: [],
+    volumes: [],
+    ownership: owned,
+  };
+};
+
+/**
  * Wait until the public API reports every disk as a registered volume, then
  * read each Volume through the same tenant API. What the UI shows must match
  * these records exactly, so they are the oracle for the Storage section.
- */
-export const waitForRegisteredVolumes = async (
+ */ export const waitForRegisteredVolumes = async (
   page: Parameters<typeof readVm>[0],
   vmId: string,
   additionalDisks: number,

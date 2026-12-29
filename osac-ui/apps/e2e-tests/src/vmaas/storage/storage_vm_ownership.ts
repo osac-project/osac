@@ -35,12 +35,24 @@ export interface VmOwnership {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
+/**
+ * One condition of a ComputeInstance as the tenant public API returns it: the
+ * type and status arrive as their JSON enum NAME strings and the reason as the
+ * plain string the fulfillment controller set.
+ */
+export interface ComputeConditionRecord {
+  type?: string;
+  status?: string;
+  reason?: string;
+}
+
 /** The parts of a ComputeInstance the suite reads from the tenant public API. */
 export interface ComputeRecord {
   id?: string;
   metadata?: { name?: string; tenant?: string; project?: string };
   status?: {
     volumes?: { diskKey?: string; volumeId?: string }[];
+    conditions?: ComputeConditionRecord[];
   };
 }
 

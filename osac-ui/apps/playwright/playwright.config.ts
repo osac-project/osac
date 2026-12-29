@@ -270,6 +270,24 @@ export default defineConfig({
       dependencies: ['vmaas-storage-prerequisites'],
     },
     {
+      // Registration-pending storage (OSAC-9419, TC-UI-03). Opt-in and
+      // deliberately NOT a dependency of vmaas-all-full-flows: arming the
+      // hold restarts the fulfillment controller on the target cluster and
+      // needs a controller-patching kubeconfig plus the registration-hold
+      // binary (OSAC_REGISTRATION_HOLD_* settings, see
+      // apps/e2e-tests/container/README.md). Select it explicitly through the
+      // full_vm_registration_hold tag — an umbrella that silently skipped an
+      // opt-in flow would be a coverage gap with a tag that lies (OSAC-9681).
+      name: 'vmaas-storage-registration-hold',
+      testDir: vmaasDir,
+      testMatch: /storage\.registration-hold\.spec\.ts/,
+      workers: 1,
+      fullyParallel: false,
+      retries: 0,
+      use: { ...devices['Desktop Chrome'], actionTimeout: 30_000, trace: 'off', video: 'off' },
+      dependencies: ['vmaas-storage-prerequisites'],
+    },
+    {
       name: 'vm-flow-teardown',
       testDir: vmaasDir,
       testMatch: /delete\.vm\.spec\.ts/,

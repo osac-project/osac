@@ -49,9 +49,7 @@ func planWorkerSlots(co *v1alpha1.ClusterOrder) workerSlotPlan {
 func planWorkerSlotsFor(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus) workerSlotPlan {
 	plan := workerSlotPlan{missingByNodeSet: make(map[string]int)}
 	for _, nr := range co.Spec.NodeRequests {
-		if nr.IsBareMetal() {
-			plan.missingByNodeSet[nr.NodeSet] = nr.NumberOfNodes
-		}
+		plan.missingByNodeSet[nr.NodeSet] = nr.NumberOfNodes
 	}
 	candidates := append([]v1alpha1.WorkerStatus(nil), workers...)
 	sortByDeletionPriority(candidates)
@@ -67,8 +65,7 @@ func planWorkerSlotsFor(co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStat
 }
 
 func isExcessWorkerSlot(w v1alpha1.WorkerStatus, remainingSlots int) bool {
-	return w.Kind != v1alpha1.WorkerKindBareMetalInstance ||
-		w.Phase == workerPhaseUnbinding ||
+	return w.Phase == workerPhaseUnbinding ||
 		w.Phase == workerPhaseDeleting ||
 		remainingSlots == 0
 }

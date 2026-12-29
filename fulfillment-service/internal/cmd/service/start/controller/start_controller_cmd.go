@@ -528,7 +528,11 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetName("compute-instance").
 		SetClient(r.client).
 		SetFunction(computeInstanceReconcilerFunction).
-		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || (has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED)").
+		SetEventFilter("has(event.compute_instance) || has(event.external_ip) || has(event.external_ip_attachment) || " +
+			"(has(event.hub) && event.type == EVENT_TYPE_OBJECT_CREATED) || " +
+			"(has(event.volume) && has(event.volume.spec.compute_instance) && " +
+			"(event.type == EVENT_TYPE_OBJECT_CREATED || event.type == EVENT_TYPE_OBJECT_DELETED))").
+		SetRelatedObject(computeinstance.OwnerFromVolumeEvent).
 		SetHealthReporter(healthAggregator).
 		Build()
 	if err != nil {
@@ -1135,6 +1139,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Create the tenant reconciler:
 	r.logger.InfoContext(ctx, "Creating tenant reconciler")
+	tenantOnboardingProjector := tenant.NewTenantOnboardingStatusProjector()
 	tenantReconcilerFunction, err := tenant.NewFunction().
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
@@ -1144,6 +1149,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
 		SetProvisioningEnabled(r.args.networkingProvisioningEnabled).
+		SetOnboardingStatusProjector(tenantOnboardingProjector).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create tenant reconciler function: %w", err)

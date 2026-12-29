@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,16 +100,29 @@ var _ = BeforeSuite(func() {
 	}, 5*time.Minute, 5*time.Second).Should(Succeed())
 })
 
-// On a failed spec, print the operator's recent log: most failures of the
-// deployed suite are explained by what the controller logged.
+// operatorLogEntryLimit bounds the operator log printed for a failed spec.
+const operatorLogEntryLimit = 1000
+
+// stackFrame matches the function and file:line pair of one stack frame. The
+// logger adds frames to every error, enough to push the lines that explain a
+// failure out of a bounded tail.
+var stackFrame = regexp.MustCompile(`(?m)^\S+\n\t\S+\.go:\d+\n?`)
+
+// On a failed spec, print what the operator logged since the spec started:
+// most failures of the deployed suite are explained by it.
 var _ = AfterEach(func() {
-	if !CurrentSpecReport().Failed() {
+	report := CurrentSpecReport()
+	if !report.Failed() {
 		return
 	}
 	output, _ := exec.Command("kubectl", "logs", "-n", operatorNamespace,
 		"-l", "control-plane=controller-manager,app.kubernetes.io/name=operator",
-		"--tail=300", "--all-containers").CombinedOutput()
-	_, _ = fmt.Fprintf(GinkgoWriter, "osac-operator log (last 300 lines):\n%s\n", output)
+		"--since-time="+report.StartTime.UTC().Format(time.RFC3339),
+		"--tail=-1", "--all-containers").CombinedOutput()
+	entries := strings.Split(strings.TrimSpace(stackFrame.ReplaceAllString(string(output), "")), "\n")
+	entries = entries[max(0, len(entries)-operatorLogEntryLimit):]
+	_, _ = fmt.Fprintf(GinkgoWriter, "osac-operator log since the spec started (last %d lines, no stack frames):\n%s\n",
+		operatorLogEntryLimit, strings.Join(entries, "\n"))
 })
 
 func TestIntegration(t *testing.T) {

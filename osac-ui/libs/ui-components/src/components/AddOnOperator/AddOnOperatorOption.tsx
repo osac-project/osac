@@ -1,11 +1,10 @@
 import {
+  Button,
   Card,
   CardBody,
   CardTitle,
   Checkbox,
   Content,
-  Grid,
-  GridItem,
   Label,
   Stack,
   StackItem,
@@ -19,25 +18,26 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface AddOnOperatorOptionProps {
   operator: AddOnOperator;
   selected: boolean;
-  required: boolean;
   disabledReason?: string;
   version?: string;
   readOnly?: boolean;
+  onChangeVersion?: () => void;
   onToggle: (id: string) => void;
 }
 
 const AddOnOperatorOption = ({
   operator,
   selected,
-  required,
   disabledReason,
   version,
   readOnly = false,
+  onChangeVersion,
   onToggle,
 }: AddOnOperatorOptionProps) => {
   const { t } = useTranslation();
   const name = operatorDisplayName(operator);
   const reasonId = `operator-${operator.id}-reason`;
+  const inclusionId = `operator-${operator.id}-inclusion`;
   const versionWarning = operatorVersionWarning(operator, version, t);
   const compatibility =
     operator.minOcpVersion && operator.maxOcpVersion
@@ -56,18 +56,21 @@ const AddOnOperatorOption = ({
       <CardTitle>
         <Stack>
           <StackItem>
-            {readOnly ? (
-              name
-            ) : (
-              <Checkbox
-                id={`operator-${operator.id}`}
-                label={name}
-                isChecked={selected}
-                isDisabled={Boolean(disabledReason)}
-                aria-describedby={disabledReason || versionWarning ? reasonId : undefined}
-                onChange={() => onToggle(operator.id)}
-              />
-            )}
+            <Checkbox
+              id={`operator-${operator.id}`}
+              label={name}
+              isChecked={selected}
+              isDisabled={readOnly || Boolean(disabledReason)}
+              aria-describedby={
+                [
+                  disabledReason || versionWarning ? reasonId : undefined,
+                  readOnly && selected ? inclusionId : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+              onChange={() => onToggle(operator.id)}
+            />
           </StackItem>
           {compatibility ? (
             <StackItem>
@@ -83,34 +86,14 @@ const AddOnOperatorOption = ({
               <Content component="p">{operator.description}</Content>
             </StackItem>
           ) : null}
-          {operator.dependencies.length || operator.exclusions.length ? (
+          {operator.exclusions.length ? (
             <StackItem>
-              <Grid hasGutter>
-                {operator.dependencies.length ? (
-                  <GridItem span={operator.exclusions.length ? 6 : 12}>
-                    <strong>{t('Dependencies')}</strong>
-                    <ul aria-label={t('Dependencies')}>
-                      {operator.dependencies.map((dependency) => (
-                        <li key={dependency.id || dependency.name}>
-                          {dependency.name || dependency.id}
-                        </li>
-                      ))}
-                    </ul>
-                  </GridItem>
-                ) : null}
-                {operator.exclusions.length ? (
-                  <GridItem span={operator.dependencies.length ? 6 : 12}>
-                    <strong>{t('Exclusions')}</strong>
-                    <ul aria-label={t('Exclusions')}>
-                      {operator.exclusions.map((exclusion) => (
-                        <li key={exclusion.id || exclusion.name}>
-                          {exclusion.name || exclusion.id}
-                        </li>
-                      ))}
-                    </ul>
-                  </GridItem>
-                ) : null}
-              </Grid>
+              <strong>{t('Exclusions')}</strong>
+              <ul aria-label={t('Exclusions')}>
+                {operator.exclusions.map((exclusion) => (
+                  <li key={exclusion.id || exclusion.name}>{exclusion.name || exclusion.id}</li>
+                ))}
+              </ul>
             </StackItem>
           ) : null}
           {versionWarning ? (
@@ -122,15 +105,17 @@ const AddOnOperatorOption = ({
               >
                 {versionWarning}
               </Label>
+              {onChangeVersion ? (
+                <Button variant="link" isInline onClick={onChangeVersion}>
+                  {t('Change cluster version')}
+                </Button>
+              ) : null}
             </StackItem>
           ) : null}
           {readOnly && selected ? (
             <StackItem>
-              <Label>{t('Included')}</Label>
+              <Label id={inclusionId}>{t('Locked by catalog item')}</Label>
             </StackItem>
-          ) : null}
-          {required && !disabledReason ? (
-            <StackItem>{t('Required by another selected operator')}</StackItem>
           ) : null}
           {disabledReason && disabledReason !== versionWarning ? (
             <StackItem id={reasonId}>{disabledReason}</StackItem>

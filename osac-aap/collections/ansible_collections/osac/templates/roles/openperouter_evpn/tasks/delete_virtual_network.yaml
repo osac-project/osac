@@ -1,0 +1,20 @@
+---
+# Kubernetes delete_virtual_network: remove the VirtualNetwork's L3VNI, after
+# which OpenPERouter removes the VRF from each node.
+- name: Run openperouter_evpn delete_virtual_network
+  block:
+    - name: Check the input and connect to the cluster
+      ansible.builtin.include_tasks: _start.yaml
+
+    - name: Read the L3VNI
+      ansible.builtin.include_tasks: _read.yaml
+
+    - name: Remove the L3VNI
+      when: openperouter_evpn_live.found.L3VNI is not none
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        openperouter_evpn_object: "{{ openperouter_evpn_live.found.L3VNI }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

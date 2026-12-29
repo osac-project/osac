@@ -83,8 +83,8 @@ var _ = Describe("Reference selector normalization", func() {
 
 		for _, testCase := range testCases {
 			By(testCase.name)
-			reference := privatev1.SecretReference_builder{
-				Id:     "secret-id",
+			reference := privatev1.ClusterTemplateReference_builder{
+				Id:     "template-id",
 				Tenant: testCase.tenant,
 				Shared: testCase.shared,
 			}.Build()
@@ -108,7 +108,7 @@ var _ = Describe("Reference selector normalization", func() {
 		localReference := privatev1.SecretLocalReference_builder{Id: "local-secret", Name: "pull-secret"}.Build()
 		cluster := privatev1.Cluster_builder{
 			Spec: privatev1.ClusterSpec_builder{
-				SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Shared: true}.Build(),
+				Template: privatev1.ClusterTemplateReference_builder{Id: "cluster-template", Shared: true}.Build(),
 				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
 					Items: []*privatev1.AddOnOperatorReference{
 						privatev1.AddOnOperatorReference_builder{Id: "owner-operator"}.Build(),
@@ -128,8 +128,8 @@ var _ = Describe("Reference selector normalization", func() {
 
 		err := normalizeReferenceSelectors(cluster.ProtoReflect())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(cluster.GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
-		Expect(cluster.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+		Expect(cluster.GetSpec().GetTemplate().GetTenant()).To(Equal(auth.SharedTenant))
+		Expect(cluster.GetSpec().GetTemplate().GetShared()).To(BeFalse())
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetTenant()).To(BeEmpty())
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeFalse())
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[1].GetTenant()).To(Equal(auth.SharedTenant))
@@ -143,7 +143,7 @@ var _ = Describe("Reference selector normalization", func() {
 	It("restores shared selectors recursively for tenant-only references", func() {
 		cluster := privatev1.Cluster_builder{
 			Spec: privatev1.ClusterSpec_builder{
-				SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Tenant: auth.SharedTenant}.Build(),
+				Template: privatev1.ClusterTemplateReference_builder{Id: "cluster-template", Tenant: auth.SharedTenant}.Build(),
 				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
 					Items: []*privatev1.AddOnOperatorReference{
 						privatev1.AddOnOperatorReference_builder{Id: "operator", Tenant: auth.SharedTenant}.Build(),
@@ -161,8 +161,8 @@ var _ = Describe("Reference selector normalization", func() {
 
 		canonicalizeSharedTenantSelectors(cluster.ProtoReflect())
 
-		Expect(cluster.GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
-		Expect(cluster.GetSpec().GetSshKey().GetShared()).To(BeTrue())
+		Expect(cluster.GetSpec().GetTemplate().GetTenant()).To(Equal(auth.SharedTenant))
+		Expect(cluster.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeTrue())
 		Expect(cluster.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 	})
@@ -177,7 +177,7 @@ var _ = Describe("Reference selector normalization", func() {
 		object := privatev1.Cluster_builder{
 			Metadata: privatev1.Metadata_builder{Tenant: "my-tenant"}.Build(),
 			Spec: privatev1.ClusterSpec_builder{
-				SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Shared: true}.Build(),
+				Template: privatev1.ClusterTemplateReference_builder{Id: "cluster-template", Shared: true}.Build(),
 			}.Build(),
 		}.Build()
 		data, err := (&request[*privatev1.Cluster]{dao: generic}).marshalData(object)
@@ -185,11 +185,11 @@ var _ = Describe("Reference selector normalization", func() {
 		var stored map[string]any
 		Expect(json.Unmarshal(data, &stored)).To(Succeed())
 		spec := stored["spec"].(map[string]any)
-		sshKey := spec["ssh_key"].(map[string]any)
-		Expect(sshKey).To(HaveKeyWithValue("tenant", auth.SharedTenant))
-		Expect(sshKey).ToNot(HaveKey("shared"))
-		Expect(object.GetSpec().GetSshKey().GetShared()).To(BeTrue())
-		Expect(object.GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
+		template := spec["template"].(map[string]any)
+		Expect(template).To(HaveKeyWithValue("tenant", auth.SharedTenant))
+		Expect(template).ToNot(HaveKey("shared"))
+		Expect(object.GetSpec().GetTemplate().GetShared()).To(BeTrue())
+		Expect(object.GetSpec().GetTemplate().GetTenant()).To(BeEmpty())
 	})
 
 	Describe("JSONB persistence", func() {
@@ -239,30 +239,30 @@ var _ = Describe("Reference selector normalization", func() {
 			var stored map[string]any
 			Expect(json.Unmarshal(data, &stored)).To(Succeed())
 			spec := stored["spec"].(map[string]any)
-			sshKey := spec["ssh_key"].(map[string]any)
-			Expect(sshKey).To(HaveKeyWithValue("tenant", auth.SharedTenant))
-			Expect(sshKey).ToNot(HaveKey("shared"))
+			template := spec["template"].(map[string]any)
+			Expect(template).To(HaveKeyWithValue("tenant", auth.SharedTenant))
+			Expect(template).ToNot(HaveKey("shared"))
 		}
 
 		It("stores tenant-only references on create", func() {
 			object := privatev1.Cluster_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: "my-tenant"}.Build(),
 				Spec: privatev1.ClusterSpec_builder{
-					SshKey: privatev1.SecretReference_builder{Id: "ssh-key", Shared: true}.Build(),
+					Template: privatev1.ClusterTemplateReference_builder{Id: "cluster-template", Shared: true}.Build(),
 				}.Build(),
 			}.Build()
 			created, err := clusters.Create().SetObject(object).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
 			assertStoredReference(created.GetObject().GetId())
-			Expect(object.GetSpec().GetSshKey().GetShared()).To(BeTrue())
-			Expect(object.GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
-			Expect(created.GetObject().GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
-			Expect(created.GetObject().GetSpec().GetSshKey().GetShared()).To(BeTrue())
+			Expect(object.GetSpec().GetTemplate().GetShared()).To(BeTrue())
+			Expect(object.GetSpec().GetTemplate().GetTenant()).To(BeEmpty())
+			Expect(created.GetObject().GetSpec().GetTemplate().GetTenant()).To(Equal(auth.SharedTenant))
+			Expect(created.GetObject().GetSpec().GetTemplate().GetShared()).To(BeTrue())
 
 			loaded, err := clusters.Get().SetId(created.GetObject().GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(proto.Equal(loaded.GetObject().GetSpec().GetSshKey(), created.GetObject().GetSpec().GetSshKey())).To(BeTrue())
+			Expect(proto.Equal(loaded.GetObject().GetSpec().GetTemplate(), created.GetObject().GetSpec().GetTemplate())).To(BeTrue())
 		})
 
 		It("rejects conflicting selectors before inserting an object", func() {
@@ -270,8 +270,8 @@ var _ = Describe("Reference selector normalization", func() {
 				Id:       "conflicting-reference",
 				Metadata: privatev1.Metadata_builder{Tenant: "my-tenant"}.Build(),
 				Spec: privatev1.ClusterSpec_builder{
-					SshKey: privatev1.SecretReference_builder{
-						Id: "ssh-key", Tenant: "tenant-b", Shared: true,
+					Template: privatev1.ClusterTemplateReference_builder{
+						Id: "cluster-template", Tenant: "tenant-b", Shared: true,
 					}.Build(),
 				}.Build(),
 			}.Build()
@@ -293,20 +293,20 @@ var _ = Describe("Reference selector normalization", func() {
 			id := created.GetObject().GetId()
 
 			_, err = tx.Exec(ctx, `update objects set data = jsonb_set(
-				data, '{spec,ssh_key}', '{"id":"ssh-key","shared":true}'::jsonb, true
+				data, '{spec,template}', '{"id":"cluster-template","shared":true}'::jsonb, true
 			) where id = $1`, id)
 			Expect(err).ToNot(HaveOccurred())
 
 			loaded, err := clusters.Get().SetId(id).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			legacyObject := loaded.GetObject()
-			Expect(legacyObject.GetSpec().GetSshKey().GetShared()).To(BeTrue())
+			Expect(legacyObject.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 
 			updated, err := clusters.Update().SetObject(legacyObject).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(proto.Equal(updated.GetObject().GetSpec().GetSshKey(), legacyObject.GetSpec().GetSshKey())).To(BeTrue())
+			Expect(proto.Equal(updated.GetObject().GetSpec().GetTemplate(), legacyObject.GetSpec().GetTemplate())).To(BeTrue())
 			assertStoredReference(id)
-			Expect(legacyObject.GetSpec().GetSshKey().GetShared()).To(BeTrue())
+			Expect(legacyObject.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 		})
 	})
 })

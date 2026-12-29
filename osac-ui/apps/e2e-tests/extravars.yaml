@@ -64,3 +64,11 @@ lifecycle_actions:
   - 'Deprecate'
   - 'Obsolete'
   - 'Reactivate'
+
+# Storage UI E2E automatic prerequisites. The tier must be an existing ACTIVE
+# tier backed by an LVMS StorageBackend on the deployment; run-ui-e2e.sh
+# exports it as OSAC_STORAGE_E2E_TIER when the automatic storage mode runs.
+# The catalog, disk image, instance type and run identifiers are generated
+# per run by the Playwright configuration and need no entry here.
+storage_e2e:
+  tier: 'local'

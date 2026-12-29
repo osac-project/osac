@@ -141,7 +141,10 @@ prepare: _namespace-check _prepare-check _kubeconfig-check
 	    exit 1; \
 	  fi; \
 	  echo 'AWX Git revision verified.'
-	$(MAKE) -j2 _prepare-platform _ee-image-build
+	@$(MAKE) -j2 _prepare-platform _ee-image-build || { \
+	  echo 'ERROR: _prepare-platform or _ee-image-build failed. They run in parallel, so the error can be far above: search this log for "*** [".' >&2; \
+	  exit 1; \
+	}
 	$(MAKE) _ee-image-load
 	$(MAKE) _deploy
 	$(MAKE) fixtures

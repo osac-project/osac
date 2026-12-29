@@ -9,7 +9,7 @@
 # id              the suite's name, shown as the job name
 # group           unit | integration
 # kind            which steps of tests.yml run
-# dir/cmd         go-unit only: the module and the command run in it
+# dir/cmd         go-unit: the module and the command run in it; it-osac-aap: cmd is the make target
 # timeout         minutes before the job is cancelled (default 360)
 # pr_repetitions  pull requests only: parallel repetitions of the suite (default 1). Other callers keep one execution.
 # fulfillment_group_count  Fulfillment only: area groups per execution, each running discovery independently.
@@ -76,6 +76,11 @@
   group: unit
   kind: helm-unit
   filters: [code, unit-tests-osac-installer]
+- id: Unit tests (osac-aap)
+  group: unit
+  kind: aap-unit
+  timeout: 90
+  filters: [code, integration-tests-osac-aap]
 # The conformance suite's own unit tests and the shared E2E core's: pure Python, no cluster and no target
 # installation. tests/e2e/core carries no suite marker, so the full-install jobs deselect it and this job runs it.
 # Its conftest neutralizes the suite's cluster fixtures, and the suite hooks skip this invocation because every
@@ -149,9 +154,19 @@
   kind: it-bare-metal-fulfillment-operator
   timeout: 45  # ginkgo --timeout 30m (Makefile) + ~15m for install, setup and log collection
   filters: [code, integration-tests-bare-metal-fulfillment-operator]
+# These two and `Unit tests (osac-aap)` are the parts of `make test` in osac-aap. New targets run in the first one.
 - id: Integration test (osac-aap)
   group: integration
   kind: it-osac-aap
+  cmd: test-integration
+  timeout: 150
+  filters: [code, integration-tests-osac-aap]
+# Also runs the unit tests of the network managers: the coverage check needs both.
+- id: Integration test (osac-aap network managers)
+  group: integration
+  kind: it-osac-aap
+  cmd: role-coverage
+  timeout: 150
   filters: [code, integration-tests-osac-aap]
 - id: Integration test (osac-installer)
   group: integration

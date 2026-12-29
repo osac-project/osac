@@ -19,6 +19,7 @@ import (
 	"strconv"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
@@ -133,14 +134,18 @@ func PublishedFilter(filter string) string {
 // validator. Name-based lookups are constrained to the tenant/project
 // selected by resolveTenantProject so that a same-named resource in
 // another visible project cannot shadow the intended target. ID-based
-// lookups retain visibility-based behavior because IDs are globally
-// unique within a tenant and the canonical resolver does not scope
-// them by project.
+// lookups apply the tenant selector for tenant-only references and
+// retain visibility-based lookup for legacy references.
 func RegisterDAOLookup[O dao.Object](
 	v *ReferenceValidator,
 	fullName protoreflect.FullName,
 	d *dao.GenericDAO[O],
 ) {
+	refType, err := protoregistry.GlobalTypes.FindMessageByName(fullName)
+	if err == nil && isTenantOnlyReference(refType.Descriptor()) {
+		v.Register(fullName, NewTenantScopedDAOLookupFunc(d))
+		return
+	}
 	v.Register(fullName, newDAOLookupFunc(d, false, true, false, false))
 }
 
@@ -152,5 +157,5 @@ func RegisterPlatformScopedDAOLookup[O dao.Object](
 	fullName protoreflect.FullName,
 	d *dao.GenericDAO[O],
 ) {
-	v.Register(fullName, NewDAOLookupFunc(d))
+	v.RegisterPlatformScoped(fullName, NewDAOLookupFunc(d))
 }

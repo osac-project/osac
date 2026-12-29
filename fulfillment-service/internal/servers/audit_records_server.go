@@ -159,7 +159,6 @@ func mapAuditActor(actor *privatev1.AuditActor) *publicv1.AuditActor {
 			Id:      user.GetId(),
 			Name:    user.GetName(),
 			Project: user.GetProject(),
-			Shared:  user.GetShared(),
 			Tenant:  user.GetTenant(),
 		})
 	} else if account := actor.GetServiceAccount(); account != nil {

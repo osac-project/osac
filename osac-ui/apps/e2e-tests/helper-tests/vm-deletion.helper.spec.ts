@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  confirmVmDeletion,
   deleteVmIfPresent,
   openVmDeleteDialog,
   waitForVmToBeDeleted,
@@ -164,6 +165,61 @@ test('opens the delete dialog once when it is already open', async ({ page }) =>
   expect(await counter('opened')).toBe(1);
   expect(await counter('confirmed')).toBe(0);
 });
+
+for (const { description, warning, accepted } of [
+  {
+    description: 'the compute instance warning',
+    warning: 'This permanently deletes the compute instance. This action cannot be undone.',
+    accepted: true,
+  },
+  {
+    description: 'a single attached disk warning',
+    warning: 'This also permanently deletes 1 attached disk. This action cannot be undone.',
+    accepted: true,
+  },
+  {
+    description: 'multiple attached disks warning',
+    warning: 'This also permanently deletes 2 attached disks. This action cannot be undone.',
+    accepted: true,
+  },
+  {
+    description: 'an unrelated warning',
+    warning: 'This deletes a different resource. This action cannot be undone.',
+    accepted: false,
+  },
+]) {
+  test(`handles ${description} before confirming VM deletion`, async ({ page }) => {
+    let deleted = false;
+    await page.route('**/vms/vm-1', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<div role="dialog" aria-labelledby="delete-confirm-title">
+          <h2 id="delete-confirm-title">Delete test-vm?</h2>
+          <p>${warning}</p>
+          <button onclick="fetch('/delete', { method: 'POST' }).then(() => location.assign('/vms'))">Delete</button>
+        </div>`,
+      }),
+    );
+    await page.route('**/delete', (route) => {
+      deleted = true;
+      return route.fulfill({ status: 200 });
+    });
+    await page.route('**/vms', (route) =>
+      route.fulfill({
+        body: listPage('<h2>No virtual machines found</h2>'),
+        contentType: 'text/html',
+      }),
+    );
+    await page.goto('/vms/vm-1');
+
+    if (accepted) {
+      await confirmVmDeletion(page, 'test-vm');
+    } else {
+      await expect(confirmVmDeletion(page, 'test-vm')).rejects.toThrow();
+    }
+    expect(deleted).toBe(accepted);
+  });
+}
 
 test('waits for a VM that is already deleting instead of deleting it again', async ({ page }) => {
   test.setTimeout(20_000);

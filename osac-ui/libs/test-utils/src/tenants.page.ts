@@ -325,8 +325,12 @@ export const createTenant = async (
     throw new Error('The tenant in the browser does not match the tenant created by this run.');
   }
 
-  await page.goto(`/admin/tenants/${encodeURIComponent(tenantName)}/breakglass-credentials`);
-  await page.getByRole(...TenantsCredentialsPage.revealValues).click();
+  await page.goto(`/admin/tenants/${encodeURIComponent(tenantName)}`);
+  const credentialsLink = page.getByRole(...TenantsCredentialsPage.credentialsLink);
+  const revealValues = page.getByRole(...TenantsCredentialsPage.revealValues);
+  await expect(credentialsLink).toBeVisible({ timeout: 720_000 });
+  await credentialsLink.click();
+  await revealValues.click();
   let username: string;
   let password: string;
   try {

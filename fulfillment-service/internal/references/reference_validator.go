@@ -70,6 +70,7 @@ type ReferenceValidatorBuilder struct {
 type ReferenceValidator struct {
 	logger                         *slog.Logger
 	registry                       map[protoreflect.FullName]ReferenceLookupFunc
+	platformScopedReferences       map[protoreflect.FullName]struct{}
 	excludedReferencePathsByMethod map[string]map[string]struct{}
 	sealed                         atomic.Bool
 	validationTotal                *prometheus.CounterVec
@@ -154,6 +155,7 @@ func (b *ReferenceValidatorBuilder) Build() (result *ReferenceValidator, err err
 	result = &ReferenceValidator{
 		logger:                         b.logger,
 		registry:                       make(map[protoreflect.FullName]ReferenceLookupFunc),
+		platformScopedReferences:       make(map[protoreflect.FullName]struct{}),
 		excludedReferencePathsByMethod: b.excludedReferencePathsByMethod,
 		validationTotal:                validationTotal,
 		validationDuration:             validationDuration,
@@ -168,6 +170,17 @@ func (v *ReferenceValidator) Register(fullName protoreflect.FullName, lookupFunc
 		panic(fmt.Sprintf("Register called after interceptor started serving: %s", fullName))
 	}
 	v.registry[fullName] = lookupFunc
+}
+
+// RegisterPlatformScoped marks a lookup for resources with an independent platform scope.
+func (v *ReferenceValidator) RegisterPlatformScoped(fullName protoreflect.FullName, lookupFunc ReferenceLookupFunc) {
+	v.Register(fullName, lookupFunc)
+	v.platformScopedReferences[fullName] = struct{}{}
+}
+
+func isTenantOnlyReference(descriptor protoreflect.MessageDescriptor) bool {
+	fields := descriptor.Fields()
+	return isStringField(fields.ByName("tenant")) && fields.ByName("shared") == nil
 }
 
 // HasLookup reports whether a lookup function is registered for the given reference message type.
@@ -517,12 +530,18 @@ func (v *ReferenceValidator) resolveAndMutate(ctx context.Context, refMsg protor
 			"internal error resolving reference at %s", fieldPath)
 	}
 
-	// ID-based DAOLookup registrations preserve their visibility-based legacy behavior.
-	// If the request supplies an explicit tenant, verify the resolved target belongs to it
-	// before filling fields or allowing the request to proceed.
+	// Tenant-only references default to the owner tenant. Legacy and platform-scoped
+	// references are checked here only when the caller explicitly selects a tenant.
 	tenantField := refMsg.Descriptor().Fields().ByName("tenant")
-	if isStringField(tenantField) && refMsg.Get(tenantField).String() != "" &&
-		resolved.Tenant != refMsg.Get(tenantField).String() {
+	tenantToCheck := ""
+	if isStringField(tenantField) {
+		tenantToCheck = refMsg.Get(tenantField).String()
+	}
+	_, platformScoped := v.platformScopedReferences[fullName]
+	if isTenantOnlyReference(refMsg.Descriptor()) && !platformScoped {
+		tenantToCheck = refTenant
+	}
+	if tenantToCheck != "" && resolved.Tenant != tenantToCheck {
 		*violations = append(*violations, &errdetails.BadRequest_FieldViolation{
 			Field:       fieldPath,
 			Description: fmt.Sprintf("%s %q not found", shortName(fullName), identifier(id, name)),

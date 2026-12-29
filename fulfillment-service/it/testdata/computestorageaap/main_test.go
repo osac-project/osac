@@ -58,7 +58,7 @@ func TestJobLifecycle(t *testing.T) {
 	t.Cleanup(server.Close)
 	for _, template := range []string{"1", "2", "osac-create-compute-instance", "osac-delete-compute-instance"} {
 		t.Run(template, func(t *testing.T) {
-			payload := `{"extra_vars":{"osac_job_vars":{"resource":{"spec":{"diskVolumeIDs":{"boot":"volume-1"}}},"tenant_storage_classes":[{"tier":"gold","name":"gold-sc"}]}},"labels":[]}`
+			payload := `{"extra_vars":{"osac_job_vars":{"resource":{"spec":{"bootDisk":{"storageTier":"gold"}}},"tenant_storage_classes":[{"tier":"gold","name":"gold-sc"}]}},"labels":[]}`
 			launch := request(t, server, http.MethodPost, "/api/v2/job_templates/"+template+"/launch/", payload, http.StatusCreated)
 			id := launch["id"]
 			jobPath := fmt.Sprintf("/api/v2/jobs/%.0f/", id)

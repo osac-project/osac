@@ -222,8 +222,6 @@ lvms:
 clusterVersions:
   enabled: true
   versions:
-  - version: "4.20.0"
-    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
   - version: "4.22.0"
     image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
     default: true

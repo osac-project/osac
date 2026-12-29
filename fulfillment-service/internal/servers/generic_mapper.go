@@ -708,16 +708,10 @@ func retainVisibleUserReference(
 	project := message.Get(message.Descriptor().Fields().ByName("project")).String()
 
 	scopes := []string{}
-	switch {
-	case tenant != "":
+	if tenant != "" {
 		scopes = append(scopes, tenant)
-	default:
-		if ownerTenant != "" {
-			scopes = append(scopes, ownerTenant)
-		}
-		if ownerTenant != auth.SharedTenant {
-			scopes = append(scopes, auth.SharedTenant)
-		}
+	} else if ownerTenant != "" {
+		scopes = append(scopes, ownerTenant)
 	}
 
 	for _, scopeTenant := range scopes {

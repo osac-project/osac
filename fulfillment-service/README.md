@@ -88,6 +88,46 @@ To build the `osac` binary:
 $ go build ./cmd/osac
 ```
 
+## Managing volumes with the CLI
+
+After logging in, use the shared CLI verbs to work with block volumes. Replace
+`gold` with an available block storage tier and select the tenant and project
+you want to use.
+
+Save the following as `volume.yaml`. The type URL selects the public API.
+
+```yaml
+'@type': type.googleapis.com/osac.public.v1.Volume
+metadata:
+  name: data
+spec:
+  storage_tier: gold
+  size_gib: 100
+  access_mode: VOLUME_ACCESS_MODE_READ_WRITE_ONCE
+```
+
+```bash
+osac create -f volume.yaml
+osac get volumes
+osac get volume data -o yaml
+osac delete volume data
+```
+
+A volume name or ID can be used for get and delete. The `--tenant` and
+`--project` flags override the saved selection for the command. The same
+selection scopes lookups and sets metadata on volumes created from the manifest.
+
+The get command reads one page, uses a table by default, accepts `-o json` or
+`-o yaml`, and exits successfully when there are no matches. The create confirmation
+includes the volume name and ID when returned.
+
+When delete reports a missing or ambiguous reference, it exits successfully
+without deleting anything. Use the volume ID to resolve an ambiguous name.
+
+When private API types are enabled, the shared get and delete commands
+resolve short names in the private API first. Use `osac.public.v1.Volume`
+in place of `volume` or `volumes` to select the public API explicitly.
+
 ## CSP-managed storage backends
 
 Cloud Provider Admins can register a backend with `spec.cspManaged: true` when they manage its

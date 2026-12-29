@@ -1,0 +1,25 @@
+---
+# Read the ConfigMaps and MultiNetworkPolicies of SecurityGroups.
+# Output: ope_maps, the ConfigMaps by name; ope_copies, the policies by <namespace>/<name>.
+- name: Read the ConfigMaps
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ ope_namespace }}"
+  register: _ope_maps
+
+- name: Read the policies
+  kubernetes.core.k8s_info:
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    label_selectors: [osac.openshift.io/owner-kind=securitygroup]
+  register: _ope_copies
+
+- name: Keep them
+  vars:
+    _maps: "{{ _ope_maps.resources }}"
+    _copies: "{{ _ope_copies.resources }}"
+  ansible.builtin.set_fact:
+    ope_maps: "{{ dict(_maps | map(attribute='metadata.name') | zip(_maps)) }}"
+    ope_copies: >-
+      {{ dict(_copies | map(attribute='metadata.namespace') | zip(_copies | map(attribute='metadata.name')) | map('join', '/') | zip(_copies)) }}

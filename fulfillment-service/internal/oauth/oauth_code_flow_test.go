@@ -18,8 +18,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -429,6 +432,107 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(token.Expiry).To(BeTemporally("~", time.Now().Add(3600*time.Second), time.Second))
 	})
 
+	It("Sends the complete response to the browser before stopping the redirect server", func() {
+		// Prepare the server to respond with a valid token:
+		server.AppendHandlers(respondWithToken)
+
+		// The handler writes this message after handing over the code and before its response is sent. Holding it
+		// there lets the rest of the flow finish first:
+		holder := &messageHolder{
+			message: "Sent code",
+			delay:   200 * time.Millisecond,
+		}
+
+		// Create the source with an open function that keeps the response received by the browser:
+		type result struct {
+			status int
+			body   []byte
+			err    error
+		}
+		results := make(chan result, 1)
+		source, err := NewTokenSource().
+			SetLogger(slog.New(holder)).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetOpenFunc(func(ctx context.Context, authUri string) error {
+				parsedAuthUri, err := url.Parse(authUri)
+				if err != nil {
+					return err
+				}
+				authQuery := parsedAuthUri.Query()
+				redirectQuery := url.Values{}
+				redirectQuery.Set("code", "my_code")
+				redirectQuery.Set("state", authQuery.Get("state"))
+				go func() {
+					response, err := http.Get(authQuery.Get("redirect_uri") + "?" + redirectQuery.Encode())
+					if err != nil {
+						results <- result{err: err}
+						return
+					}
+					defer response.Body.Close()
+					body, err := io.ReadAll(response.Body)
+					results <- result{status: response.StatusCode, body: body, err: err}
+				}()
+				return nil
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		// Request the token:
+		_, err = source.Token(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		// Verify that the browser received the page:
+		var received result
+		Eventually(results, 5*time.Second).Should(Receive(&received))
+		Expect(received.err).ToNot(HaveOccurred())
+		Expect(received.status).To(Equal(http.StatusOK))
+		Expect(received.body).ToNot(BeEmpty())
+		Expect(holder.held.Load()).To(BeTrue())
+	})
+
+	It("Doesn't wait for open browser connections when the flow is cancelled", func() {
+		// Create the source with an open function that leaves a connection open without sending a request, like the
+		// ones that browsers open in advance, and then cancels the flow:
+		flowCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		source, err := NewTokenSource().
+			SetLogger(logger).
+			SetStore(store).
+			SetIssuer(server.URL()).
+			SetFlow(CodeFlow).
+			SetClientId("my_client").
+			SetListener(listener).
+			SetOpenFunc(func(ctx context.Context, authUri string) error {
+				parsedAuthUri, err := url.Parse(authUri)
+				if err != nil {
+					return err
+				}
+				parsedRedirectUri, err := url.Parse(parsedAuthUri.Query().Get("redirect_uri"))
+				if err != nil {
+					return err
+				}
+				conn, err := net.Dial("tcp", parsedRedirectUri.Host)
+				if err != nil {
+					return err
+				}
+				DeferCleanup(conn.Close)
+				cancel()
+				return ctx.Err()
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		// Request the token:
+		start := time.Now()
+		_, err = source.Token(flowCtx)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(time.Since(start)).To(BeNumerically("<", redirectServerShutdownTimeout))
+	})
+
 	It("Returns the token error returned by the authorization server", func() {
 		// Prepare the server to respond with a valid token:
 		server.AppendHandlers(respondWithError)
@@ -817,3 +921,30 @@ var _ = Describe("OAuth code flow", func() {
 		Expect(redirectUri).ToNot(ContainSubstring(":0/"))
 	})
 })
+
+// messageHolder is a log handler that delays the code that writes a given message.
+type messageHolder struct {
+	message string
+	delay   time.Duration
+	held    atomic.Bool
+}
+
+func (h *messageHolder) Enabled(context.Context, slog.Level) bool {
+	return true
+}
+
+func (h *messageHolder) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == h.message {
+		h.held.Store(true)
+		time.Sleep(h.delay)
+	}
+	return nil
+}
+
+func (h *messageHolder) WithAttrs([]slog.Attr) slog.Handler {
+	return h
+}
+
+func (h *messageHolder) WithGroup(string) slog.Handler {
+	return h
+}

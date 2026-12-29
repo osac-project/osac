@@ -43,6 +43,7 @@ import MultiSelectFilter, {
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
@@ -59,8 +60,6 @@ import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
 import { useMarkAllAsRead } from './useMarkAllAsRead';
 import { useNotificationRowActions } from './useNotificationRowActions';
-
-import './InboxTable.css';
 
 type SeverityFilterValue = 'info' | 'warning' | 'critical';
 const SEVERITY_PARAM = 'severity';
@@ -297,12 +296,7 @@ const InboxTable = () => {
           {showEmptyState ? (
             emptyState
           ) : (
-            <Table
-              aria-label={t('Notifications')}
-              variant="compact"
-              borders
-              className="inbox-table"
-            >
+            <Table aria-label={t('Notifications')} variant="compact" borders>
               <Thead>
                 <Tr>
                   <Th>{t('Severity')}</Th>
@@ -328,18 +322,19 @@ const InboxTable = () => {
                           gap={{ default: 'gapSm' }}
                         >
                           <Button
-                            className="inbox-table__wrapped"
                             variant="link"
                             isInline
                             onClick={() => setDetailTarget(notification)}
                           >
                             {isUnread ? (
                               <>
-                                <strong>{spec?.title}</strong>
+                                <strong>
+                                  <TruncatedText content={spec?.title} maxLines={2} />
+                                </strong>
                                 <span className="pf-v6-screen-reader">{t('Unread')}</span>
                               </>
                             ) : (
-                              spec?.title
+                              <TruncatedText content={spec?.title} maxLines={2} />
                             )}
                           </Button>
                           {isAnnouncement ? (
@@ -350,7 +345,7 @@ const InboxTable = () => {
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Source')}>
-                        <span className="inbox-table__wrapped">{spec?.source || '—'}</span>
+                        <TruncatedText content={spec?.source} maxLines={1} />
                       </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />

@@ -15,6 +15,7 @@ import {
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import InboxTable from './InboxTable';
+import { truncatedTextWrappedClass } from '../Primitives/TruncatedText';
 
 const NOW_SECONDS = BigInt(Math.floor(Date.now() / 1000));
 
@@ -140,6 +141,23 @@ describe('InboxTable', () => {
         '(this.spec.recipient_id == "user-1") && this.spec.state == 1',
       ]),
     );
+  });
+
+  it('caps wrapped titles and sources with the shared clamp, not a scroll box', async () => {
+    renderTable([unreadEvent, unreadAnnouncementCopy]);
+
+    const title = await screen.findByText('Quota hard limit reached');
+    expect(title).toHaveClass(truncatedTextWrappedClass);
+    expect(title.style.getPropertyValue('--truncated-text-max-lines')).toBe('2');
+
+    const source = screen.getByText('osac-test');
+    expect(source).toHaveClass(truncatedTextWrappedClass);
+    expect(source.style.getPropertyValue('--truncated-text-max-lines')).toBe('1');
+
+    // The bespoke max-height + overflow scroll box is gone; the announcement
+    // copy's empty source falls back to the em dash like every empty value.
+    expect(document.querySelector('.inbox-table__wrapped')).toBeNull();
+    expect(screen.getAllByText('—')).toHaveLength(1);
   });
 
   it('marks an announcement copy as read like any other row', async () => {

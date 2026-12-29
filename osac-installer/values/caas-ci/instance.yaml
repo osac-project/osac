@@ -7,8 +7,6 @@ global:
   osacDeploymentId: "ci/osac"
   fulfillmentTrust:
     enabled: false
-  quota:
-    enabled: true
   networking:
     provisioningEnabled: false
     fabricManager: agentless_net

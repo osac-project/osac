@@ -59,7 +59,7 @@ command-line flags:
 | MaaS | `--enable-maas` |
 
 Quota is a separate feature flag, not a service tier: `global.quota.enabled`
-becomes `--enable-quota` and defaults to `false`. It controls enforcement only;
+becomes `--enable-quota` and defaults to `true`. It controls enforcement only;
 the quota APIs stay registered.
 
 The chart passes the four service-tier enable flags, plus `--enable-quota`, to

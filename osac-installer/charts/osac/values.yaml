@@ -81,7 +81,7 @@ global:
   # --- Quota ---
   # Enable quota enforcement. The quota APIs stay registered either way.
   quota:
-    enabled: false
+    enabled: true
   # --- Service Enablement ---
   # Controls which service tiers are active across all OSAC components.
   # When all are true (the default), OSAC operates as a full-stack cloud.

@@ -33,7 +33,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Enable quota enforcement."
             }
           },

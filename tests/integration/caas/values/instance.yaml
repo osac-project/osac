@@ -2,9 +2,6 @@
 # Common CaaS integration OSAC configuration, including the default service set.
 # Networking profile files are applied with EXTRA_VALUES by the same Helm path.
 global:
-  # This suite seeds quota defaults and needs enforcement to observe refusals.
-  quota:
-    enabled: true
   services:
     caas: {enabled: true}
     bmaas: {enabled: true}

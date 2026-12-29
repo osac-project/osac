@@ -22,7 +22,7 @@ debug: false
 global:
   # Enable quota enforcement. The quota APIs stay registered either way.
   quota:
-    enabled: false
+    enabled: true
 
   networking:
     # Whether OSAC runs provider networking jobs. It is set at installation and can't change afterwards: the

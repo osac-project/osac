@@ -179,7 +179,7 @@
             "enabled": {
               "type": "boolean",
               "description": "Enable quota enforcement.",
-              "default": false
+              "default": true
             }
           },
           "additionalProperties": false

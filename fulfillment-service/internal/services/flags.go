@@ -49,7 +49,7 @@ func RegisterFlags(flags *pflag.FlagSet) *Flags {
 		"Enable the BMaaS (Bare Metal as a Service) endpoints.")
 	flags.BoolVar(&f.MaaS, "enable-maas", false,
 		"Enable the MaaS (Metal as a Service) endpoints.")
-	flags.BoolVar(&f.Quota, "enable-quota", false,
+	flags.BoolVar(&f.Quota, "enable-quota", true,
 		"Enable quota enforcement.")
 	return f
 }

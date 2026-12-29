@@ -17,6 +17,10 @@
 #                            splits assignments for the guard, like Helm
 #  3d escaped comma       -> odd backslash run keeps one assignment,
 #                            allowed when its key is unrelated
+#  3e global mirror       -> a global.ingressDriver value differing
+#                            from INGRESS_DRIVER rejected (empty is the
+#                            chart's envoy default; --set-file compares
+#                            the file's contents)
 #  4  gatewayAddress      -> rejected with the installer bridge enabled
 #  5  GatewayClass missing-> fails fast with the install-infra pointer,
 #                            helm never runs
@@ -335,6 +339,22 @@ rc=$(run_make "$WORK/s3g" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_A
 if ! ok "$rc" && log_has "$WORK/s3g" "the global driver mirror must match INGRESS_DRIVER"; then
   pass "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi"
 else fail "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3h
+# --set-file loads the file's contents as the value, so a file holding
+# exactly the rendered driver is a matching override, and one holding
+# anything else is a mismatch.
+printf 'gatewayapi' > "$WORK/driver-match"
+rc=$(run_make "$WORK/s3h" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set-file global.ingressDriver=$WORK/driver-match")
+if ok "$rc"; then
+  pass "3h file-backed driver matching INGRESS_DRIVER allowed"
+else fail "3h file-backed driver matching INGRESS_DRIVER allowed (rc=$rc)"; fi
+
+printf 'envoy' > "$WORK/driver-mismatch"
+rc=$(run_make "$WORK/s3i" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set-file global.ingressDriver=$WORK/driver-mismatch")
+if ! ok "$rc" && log_has "$WORK/s3i" "the global driver mirror must match INGRESS_DRIVER"; then
+  pass "3i file-backed driver differing from INGRESS_DRIVER rejected"
+else fail "3i file-backed driver differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 4
 rc=$(run_make "$WORK/s4" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set service.ingress.gatewayapi.gatewayAddress=1.2.3.4")

@@ -315,7 +315,7 @@ validate_oidc_idp_ca_file() {
 # itself is installer-owned: service.ingress.driver outright, and a
 # global.ingressDriver value that differs from INGRESS_DRIVER.
 reject_gatewayapi_object_assign() {
-    local arg kind assignments next i j key segment value
+    local arg kind assignments next i j key segment value path
     for i in "${!ARGV[@]}"; do
         arg="${ARGV[$i]}"
         # Both spellings reach Helm: --set=key=value and --set key=value.
@@ -404,9 +404,22 @@ reject_gatewayapi_object_assign() {
                 # which the metering integration targets rely on.
                 global.ingressDriver)
                     value="${segment#*=}"
-                    # --set-json wraps the value in double quotes.
-                    value="${value#\"}"
-                    value="${value%\"}"
+                    if [[ "${kind}" == "--set-file" ]]; then
+                        # Helm loads the file's contents as the value,
+                        # so compare those, not the path. An unreadable
+                        # file cannot be verified and is rejected.
+                        path="${value}"
+                        if [[ ! -r "${path}" ]]; then
+                            echo "ERROR: EXTRA_HELM_ARGS --set-file ${key}: cannot read ${path}; the global driver mirror must match INGRESS_DRIVER" >&2
+                            return 1
+                        fi
+                        IFS= read -r -d '' value < "${path}" || true
+                    else
+                        # --set-json wraps the value in double quotes;
+                        # --set strips them in its own parser.
+                        value="${value#\"}"
+                        value="${value%\"}"
+                    fi
                     if [[ "${value:-envoy}" != "${INGRESS_DRIVER:-envoy}" ]]; then
                         echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}=${value}: the global driver mirror must match INGRESS_DRIVER" >&2
                         return 1

@@ -215,6 +215,9 @@ public Gateway. Called from templates gated on driver=gatewayapi.
 */}}
 {{- define "fulfillment-gatewayapi.internalMode" -}}
 {{- if not .Values.ingress.gatewayapi.internalSharedIngress -}}
+{{- if eq .Values.variant "kind" -}}
+{{- fail "ingress.gatewayapi.internalSharedIngress must be true when variant=kind: Kind has no private load balancer, so the internal hostname stays on the shared Gateway" -}}
+{{- end -}}
 {{- $class := required "ingress.gatewayapi.internalGateway.gatewayClassName is required when ingress.driver=gatewayapi: the internal hostname must be served by a private Gateway backed by a provider-network-only load balancer, never the public one (single-network labs may set ingress.gatewayapi.internalSharedIngress=true instead; see the README)" .Values.ingress.gatewayapi.internalGateway.gatewayClassName -}}
 {{- if eq $class .Values.ingress.gatewayapi.gatewayClassName -}}
 {{- fail "ingress.gatewayapi.internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName: a private Gateway on the public class would be reachable from outside the provider network" -}}

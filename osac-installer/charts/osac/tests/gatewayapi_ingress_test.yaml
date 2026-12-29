@@ -581,6 +581,17 @@ tests:
           path: spec.hostnames
           content: osac-gateway-osac-openshift-default.openshift-ingress.svc
 
+  - it: fails closed when split mode is requested on kind
+    set:
+      service.ingress.driver: gatewayapi
+      service.variant: kind
+      service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
+    templates:
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "internalSharedIngress must be true when variant=kind"
+
   - it: fails closed when the private Gateway identity matches the public one
     set:
       service.ingress.driver: gatewayapi

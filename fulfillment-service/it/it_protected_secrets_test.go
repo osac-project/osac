@@ -422,8 +422,8 @@ var _ = Describe("Protected Secret CLI management", Label("cli", "secrets", "are
 		postDeleteOutput, postDeleteStderr, code := runAdminCLI(
 			"get", "secrets", secretID, "-o", "json",
 		)
-		Expect(code).NotTo(Equal(0), "admin Get succeeded after Secret Delete: %s", postDeleteOutput)
-		Expect(postDeleteOutput + postDeleteStderr).To(ContainSubstring("NotFound"))
+		Expect(code).To(Equal(0), "admin Get failed after Secret Delete: %s", postDeleteStderr)
+		Expect(postDeleteOutput).To(MatchJSON("[]"), "admin Get should return an empty JSON list after Secret Delete")
 		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(name))
 		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(updatedValue))
 		secretMayExist = false

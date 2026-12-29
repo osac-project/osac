@@ -284,6 +284,20 @@ func (mr *MockObjectHelperMockRecorder) Plural() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Plural", reflect.TypeOf((*MockObjectHelper)(nil).Plural))
 }
 
+// ServiceName mocks base method.
+func (m *MockObjectHelper) ServiceName() protoreflect.FullName {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ServiceName")
+	ret0, _ := ret[0].(protoreflect.FullName)
+	return ret0
+}
+
+// ServiceName indicates an expected call of ServiceName.
+func (mr *MockObjectHelperMockRecorder) ServiceName() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ServiceName", reflect.TypeOf((*MockObjectHelper)(nil).ServiceName))
+}
+
 // SetProject mocks base method.
 func (m *MockObjectHelper) SetProject(object proto.Message, project string) {
 	m.ctrl.T.Helper()

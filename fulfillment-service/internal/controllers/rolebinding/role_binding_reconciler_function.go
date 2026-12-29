@@ -103,6 +103,10 @@ type function struct {
 
 // Run executes the reconciliation logic for the given role binding.
 func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) error {
+	if binding.GetSpec().HasAccountUse() {
+		// The live binding is evaluated by Fulfillment; it has no Keycloak subjects or finalizer.
+		return nil
+	}
 	oldBinding := proto.Clone(binding).(*privatev1.RoleBinding)
 
 	task := &task{

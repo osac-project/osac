@@ -570,6 +570,19 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(event.GetActor()).To(BeNil())
 		})
 
+		It("does not publish account-use grants to the tenant topic", func() {
+			tenant := "acme-" + uuid.New()
+			insertChange("role_bindings", tenant, "use", fmt.Sprintf(`{
+				"id":"use","tenant":%q,"data":{"spec":{"account_use":{"subject":"provider"}}}
+			}`, tenant))
+			ordinary := insertChange("role_bindings", tenant, "ordinary", "")
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+			events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, 1)
+			Expect(events[0].event.GetId()).To(Equal(ordinary))
+			Expect(metricValue(registry, "event_publish_errors_total")).To(BeZero())
+		})
+
 		It("Serializes a private Event from the change row", func() {
 			tenant := "acme-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant

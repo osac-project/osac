@@ -105,6 +105,13 @@ externalHostname:
 # additional layer of defense.
 internalHostname:
 
+# Active with VMaaS and a configured provider-only group from auth.issuerUrl.
+# Do not use a tenant-controlled group. Enable the audit producer and consumer for history.
+delegation:
+  enabled: true
+  providerGroup: ""
+  clientId: osac-cli
+
 # Ingress driver: how the public and internal APIs are exposed.
 #   envoy      - bundled fulfillment-ingress-proxy Envoy (default; current behavior)
 #   gatewayapi - OpenShift CIO-managed Gateway API; the bundled Envoy is not deployed

@@ -30,8 +30,8 @@ import (
 )
 
 // auditReadTenancyLogic applies the method-authorized tenant or platform scope
-// to record ownership, regardless of project. HomeTenant is not an authorization
-// grant and does not affect audit visibility.
+// to ordinary record ownership or the verified target of a sanitized on-behalf
+// completion. HomeTenant is not an authorization grant.
 type auditReadTenancyLogic struct{}
 
 func (auditReadTenancyLogic) DetermineAssignableTenants(context.Context) (collections.Set[string], error) {
@@ -167,6 +167,13 @@ func mapAuditActor(actor *privatev1.AuditActor) *publicv1.AuditActor {
 			Name:   account.GetName(),
 			Tenant: account.GetTenant(),
 		})
+	} else if details := actor.GetOnBehalf(); details != nil {
+		result.SetOnBehalf(publicv1.AuditOnBehalf_builder{
+			Issuer: details.GetIssuer(), Subject: details.GetSubject(), Username: details.GetUsername(),
+			TargetTenant: details.GetTargetTenant(), EffectiveAccountId: details.GetEffectiveAccountId(),
+		}.Build())
+	} else if actor.HasCategory() {
+		result.SetCategory(actor.GetCategory())
 	}
 	return result
 }

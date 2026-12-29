@@ -16,6 +16,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -71,6 +72,7 @@ type AuthzDecision struct {
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants                   map[string]*authz.Grants
 	AllowSystemRoleBindingMutation bool
+	BindingAdmin                   *BindingAdmin
 }
 
 // AuthContext holds verified token claims and authoritative request metadata.
@@ -349,6 +351,23 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	if err := e.assignRoles(ctx, &subject, identity, method); err != nil {
 		return nil, err
 	}
+	return e.evaluateAssignments(ctx, identity, method, &subject)
+}
+
+// AllowsManagedAccount evaluates live, tenant-scoped account roles without
+// replacing the authenticated human or issuing a service account credential.
+func (e *RoleEvaluator) AllowsManagedAccount(ctx context.Context, account *serviceaccounts.AuthorizationIdentity, method string) (bool, error) {
+	if account == nil || account.Tenant == "" || account.ID == "" {
+		return false, nil
+	}
+	subject := &authorizationSubject{Subject: &Subject{Tenant: account.Tenant, Tenants: collections.NewSet(account.Tenant)}}
+	subject.addManagedRoles(account)
+	decision, err := e.evaluateAssignments(ctx, &AuthContext{Tenant: account.Tenant}, method, subject)
+	return err == nil && decision.Allowed, err
+}
+
+func (e *RoleEvaluator) evaluateAssignments(ctx context.Context, identity *AuthContext, method string, subject *authorizationSubject) (*AuthzDecision, error) {
+	decision := &subject.decision
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
@@ -377,7 +396,15 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	}
 	target := strings.TrimPrefix(method, "/")
 	if subject.usesUserAssignments {
-		return subject.evaluateUserAssignments(identity, method, target, roles, expanded), nil
+		decision = subject.evaluateUserAssignments(identity, method, target, roles, expanded)
+		if decision.BindingAdmin != nil && (identity.ClientID != "" || strings.HasPrefix(identity.Username, "service-account-")) {
+			decision.BindingAdmin = nil
+		}
+		if decision.BindingAdmin != nil {
+			decision.BindingAdmin.Issuer = e.userRoleIssuer
+			decision.BindingAdmin.Subject = identity.TokenSubject
+		}
+		return decision, nil
 	}
 
 	for _, assignment := range subject.roles {
@@ -397,6 +424,7 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 	mutation := roleMutationMethods.Contains(method)
 	systemRoleBindingMutation := slices.Contains(s.decision.SubjectTenants, SystemTenant) &&
 		systemRoleBindingMutationMethods.Contains(method)
+	binding := strings.HasPrefix(method, "/osac.public.v1.RoleBindings/") || strings.HasPrefix(method, "/osac.private.v1.RoleBindings/")
 	allowedTenants := make(map[string]struct{})
 	for _, assignment := range s.roles {
 		if !slices.Contains(expanded[assignment.key], target) || (assignment.limit.ID != "" && len(expanded[assignment.limit]) == 0) {
@@ -405,6 +433,13 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 		if privileged, handled := s.evaluatePrivilegedAssignment(
 			mutation, systemRoleBindingMutation, assignment, expanded,
 		); handled {
+			if binding && assignment.tenant == SystemTenant && IsBuiltInHumanRole(assignment.key, CloudProviderAdminRole) {
+				grants := &authz.Grants{Tenant: SystemTenant, Methods: expanded[assignment.key],
+					Bindings: []authz.BindingGrant{{RoleID: assignment.key.ID, Rules: roles[assignment.key]}}}
+				if canManageBindings(grants) {
+					privileged.BindingAdmin = &BindingAdmin{Platform: grants}
+				}
+			}
 			return privileged
 		}
 		allowedTenants[assignment.tenant] = struct{}{}
@@ -422,18 +457,28 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 		(identity.ID != "" || identity.Tenant == "" || targetAllowed || (identity.Tenant == SharedTenant && read))
 	delete(allowedTenants, "")
 	decision.SubjectTenants = slices.Sorted(maps.Keys(allowedTenants))
-	if !decision.Allowed || !mutation {
+	if !decision.Allowed || (!mutation && !binding) {
 		return decision
 	}
-	if (identity.Tenant == SystemTenant || identity.Tenant == SharedTenant) &&
-		!decision.AllowSystemRoleBindingMutation {
+	if mutation && (identity.Tenant == SystemTenant || identity.Tenant == SharedTenant) && !decision.AllowSystemRoleBindingMutation {
 		decision.Allowed = false
 		return decision
 	}
-	previousGrants := decision.TenantGrants
-	decision.TenantGrants = make(map[string]*authz.Grants, len(allowedTenants)+1)
-	if systemGrant := previousGrants[SystemTenant]; systemGrant != nil {
-		decision.TenantGrants[SystemTenant] = systemGrant
+	s.collectAssignmentGrants(allowedTenants, mutation, binding, roles, expanded)
+	return decision
+}
+
+// Only collect assignment ceilings for methods which need them. Reading a
+// RoleBinding does not itself authorize visibility of account-use grants.
+func (s *authorizationSubject) collectAssignmentGrants(allowedTenants map[string]struct{}, mutation, binding bool,
+	roles map[authz.RoleKey][]*privatev1.PermissionRule, expanded map[authz.RoleKey][]string) {
+	decision := &s.decision
+	if mutation {
+		previousGrants := decision.TenantGrants
+		decision.TenantGrants = make(map[string]*authz.Grants, len(allowedTenants)+1)
+		if systemGrant := previousGrants[SystemTenant]; systemGrant != nil {
+			decision.TenantGrants[SystemTenant] = systemGrant
+		}
 	}
 	for tenant := range allowedTenants {
 		if tenant == SystemTenant || tenant == SharedTenant {
@@ -453,9 +498,34 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 			})
 		}
 		grants.Methods = slices.Sorted(maps.Keys(methods))
-		decision.TenantGrants[tenant] = grants
+		if mutation {
+			decision.TenantGrants[tenant] = grants
+		}
+		if binding && canManageBindings(grants) {
+			if decision.BindingAdmin == nil {
+				decision.BindingAdmin = &BindingAdmin{Tenants: make(map[string]*authz.Grants)}
+			}
+			decision.BindingAdmin.Tenants[tenant] = grants
+		}
 	}
-	return decision
+}
+
+// BindingAdmin is the verified human's ordinary RoleBinding authority, never
+// derived from delegated use. Only a live system admin binding is platform-wide.
+type BindingAdmin struct {
+	Issuer   string
+	Subject  string
+	Platform *authz.Grants
+	Tenants  map[string]*authz.Grants
+}
+
+func canManageBindings(grants *authz.Grants) bool {
+	for _, layer := range []string{"osac.public.v1.RoleBindings/", "osac.private.v1.RoleBindings/"} {
+		if grants.Allows(layer+"Create") || grants.Allows(layer+"Update") || grants.Allows(layer+"Delete") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *authorizationSubject) evaluatePrivilegedAssignment(

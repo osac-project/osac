@@ -178,6 +178,135 @@ replaces that baseline, including when its Role grants no methods. Removing the 
 restores the baseline on the next request with the same token. For example, removing a user's
 only `tenant-reader` binding restores ordinary tenant writes.
 
+#### Delegated VM reads
+
+**Rollout:** With VMaaS enabled, setting `service.delegation.providerGroup` in the installer
+activates delegation by default. Leave it empty or set `service.delegation.enabled: false`
+to omit the listener and routes. For the standalone chart omit the `service.` prefix.
+Enable both the shared audit producer and consumer for queryable history. Disabling the
+producer does not disable delegation. Before production rollout, verify delivery and both
+audit views as well as grant revocation and isolation on the deployed system.
+
+Use only a group reserved for human provider staff by the trusted User RoleBinding issuer
+(`auth.issuerUrl`), with the exact group claim value. Set `delegation.clientId` to a trusted
+interactive client without service accounts (default `osac-cli`). Delegated reads use the
+public API hostname. No additional DNS entry is needed. The dev-full Kind profile uses
+the `admins` group and `https://fulfillment-api.osac.localhost:8443`.
+
+A Cloud Provider Admin uses their own login. Never distribute a service account credential or
+create a human User in the target tenant for this purpose. Each request needs all three grants:
+
+1. A human identity from the configured provider issuer, group and interactive client, with
+   `impersonate` from a live RoleBinding in `system`. Initially only the seeded
+   `cloud-provider-admin` Role has this capability. An RPC wildcard is not sufficient.
+2. An account-use RoleBinding for the exact issuer and subject, the tenant's designated support
+   account ID and the selected project IDs. Project scope is exact, not inherited by descendants.
+3. An ordinary RoleBinding granting the account the requested VM method.
+
+**Set up access on the ordinary API.** The grantor needs ordinary ServiceAccount Create/Get and
+RoleBinding management permissions. To grant use, they must manage every selected project and
+be allowed to assign the account's current permissions. Use the provider issuer selected for
+User RoleBindings, not an email address or a tenant-local username.
+
+```sh
+osac create delegated-access --tenant tenant-a --issuer "$PROVIDER_ISSUER" \
+  --subject "$FIRST_ADMIN_SUB" --project-id "$BLUE_PROJECT_ID" --role compute-instance-viewer
+osac create delegated-access --tenant tenant-a --issuer "$PROVIDER_ISSUER" \
+  --subject "$SECOND_ADMIN_SUB" --project-id "$BLUE_PROJECT_ID"
+```
+
+The first command gives the account VM List and Get permissions and lets the first admin use it in Blue.
+The second adds only the other admin's use grant. Omit `--role` to leave account roles unchanged.
+
+`--role` accepts a role name subject to the same checks as `osac create rolebinding`.
+It adds a role without replacing existing roles. **This affects everyone using the account**,
+each within their own project scope. The viewer role grants both VM List and Get, not writes.
+Repeat `--project-id` for additional projects. Save the binding IDs printed by the command.
+
+If upgrading an earlier development build with `vm-lister` bindings or tenant defaults,
+review and remove those references before migrating. Only assign the viewer role if
+Get is intended. The migration does not widen existing grants.
+
+Equivalent gRPC JSON requests, using placeholders for returned IDs:
+
+1. `ServiceAccounts.Create`:
+   `{"object":{"metadata":{"tenant":"tenant-a","name":"provider-support"}},"ensureTenantSupport":true}`.
+   Retries return the recorded ID. A same-name unrelated account is a conflict, never adopted.
+2. Poll `ServiceAccounts.Get` with `{"id":"ACCOUNT_ID"}` until `SERVICE_ACCOUNT_STATE_READY`.
+   Stop on failure. Creating the account alone grants nothing.
+3. If needed, use `RoleBindings.Create` to bind the shared VM viewer role:
+
+   ```json
+   {"object":{"metadata":{"tenant":"tenant-a","name":"support-viewer"},
+     "spec":{"role":{"name":"compute-instance-viewer"},
+             "serviceAccounts":[{"id":"ACCOUNT_ID"}]}}}
+   ```
+
+4. For each person, use `RoleBindings.Create` with a distinct name:
+
+   ```json
+   {"object":{"metadata":{"tenant":"tenant-a","name":"support-blue-first"},
+     "spec":{"accountUse":{"issuer":"https://provider.example","subject":"FIRST_ADMIN_SUB",
+             "serviceAccount":{"id":"ACCOUNT_ID"},"projects":[{"id":"BLUE_PROJECT_ID"}]}}}}
+   ```
+
+**Revoke on the ordinary API.** Use `RoleBindings.Delete` with `{"id":"USE_BINDING_ID"}` to
+remove one person's grant or `{"id":"ROLE_BINDING_ID"}` to remove the account's grant for
+everyone. Equivalent CLI alternatives:
+
+```sh
+osac delete rolebinding "$USE_BINDING_ID" --tenant tenant-a
+osac delete rolebinding "$ROLE_BINDING_ID" --tenant tenant-a
+```
+
+The next request is denied once the last sufficient binding is gone. Removing the last provider
+`impersonate` binding instead affects that person in every tenant.
+
+**Select a tenant for one request.** Log in to the usual API address using verified TLS.
+The CLI selects a separate route when you pass `--as-tenant`.
+
+```sh
+osac login "$API" --ca-file "$CA_FILE" --flow device
+osac can-i list computeinstances --as-tenant tenant-a
+osac get computeinstances --as-tenant tenant-a -o json
+osac can-i get computeinstances --as-tenant tenant-b
+osac get computeinstances --as-tenant tenant-b -o json
+```
+
+The target is printed on stderr and never saved. Ordinary `--tenant` scopes the ordinary login;
+it does not delegate. A negative preview prints `no` and exits 1. A positive preview is not a
+grant for a later call. The viewer grants List and Get. Each request checks the current
+permissions and project scope.
+
+**API clients.** Use the same login and supply exactly one `x-osac-target-tenant` value.
+For REST, send `X-OSAC-Target-Tenant: tenant-a` on
+`GET /delegated/api/fulfillment/v1/compute_instances` or append `/{id}` for Get.
+For gRPC, use the public request and response types with these method paths:
+
+- `/osac.delegated.v1.ComputeInstances/List`
+- `/osac.delegated.v1.ComputeInstances/Get`
+- `/osac.delegated.v1.SelfSubjectAccessReviews/Create` (VM List/Get only)
+
+The ingress routes delegated gRPC calls to a dedicated internal listener. The REST gateway
+uses that same listener. Permissions and audit actions retain the public RPC names.
+The route selects delegation, not the header: a missing or conflicting selector is invalid
+(HTTP 400), and missing grants deny the read (403). If delegation is disabled or the
+server lacks these routes, the CLI fails rather than retrying as an ordinary read.
+
+**Audit history.** On the dedicated listener, the shared audit interceptor captures
+authenticated delegated attempts, including successful VM List and Get. This does not
+change which ordinary GETs are audited. Each call uses one request (`PENDING`) and one
+completion with distinct event IDs and the same request ID, owned by the authenticated
+caller's tenant (or `system` when unknown). No extra record is published to a target topic.
+
+Use the ordinary `AuditRecords.List` API to read the history. Authorized platform readers
+see the original issuer, subject and username, plus the verified target and effective
+support account ID once resolved. The target tenant sees only a completion attributed
+to **Cloud Provider Admin**, even when the caller's home tenant is the target. An
+unverified selector never grants visibility. These rules apply to filters, totals and
+pages. Delivery is asynchronous and best effort: monitor `audit_records_dropped_total`;
+do not retry a VM operation to compensate for a missing audit event.
+
 ### Token Audience (`aud` Claim)
 
 The realm includes an `osac-api` client scope that adds a custom audience claim to access tokens

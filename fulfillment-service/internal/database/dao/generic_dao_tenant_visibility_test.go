@@ -684,6 +684,49 @@ var _ = Describe("Generic DAO visibility", func() {
 			return names
 		}
 
+		It("confines delegated reads to the selected resource even with unrestricted ordinary visibility", func() {
+			objects := unrestrictedDAO()
+			id := createObject(objects, "p1", "permitted")
+			createObject(objects, "p1.child", "child")
+			projects := []string{"tenant-a-p1"}
+
+			// A different resource in the very same project is not covered by a VM grant.
+			vmScope := WithVMProjectScope(ctx, "tenant-a", projects)
+			page, err := objects.List().Do(vmScope)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(BeZero())
+			Expect(page.GetItems()).To(BeEmpty())
+			_, err = objects.Get().SetId(id).Do(vmScope)
+			Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+
+			// Opt the test resource in explicitly, without enabling any additional public RPC.
+			objectScope := withDelegatedProjectScope(ctx, objects.table, "tenant-a", projects)
+			page, err = objects.List().Do(objectScope)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetTotal()).To(Equal(int32(1)))
+			Expect(page.GetItems()).To(HaveLen(1))
+			Expect(page.GetItems()[0].GetId()).To(Equal(id))
+		})
+
+		It("checks a scoped VM Get against stored tenant and exact live project ID", func() {
+			all := auth.NewMockTenancyLogic(ctrl)
+			all.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
+			vms, err := NewGenericDAO[*privatev1.ComputeInstance]().SetLogger(logger).SetTenancyLogic(all).Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(ctx, `insert into compute_instances (id,name,tenant,project,data) values
+				('permitted','a','tenant-a','p1','{}'),('child','b','tenant-a','p1.child','{}'),
+				('default','c','tenant-a','','{}'),('foreign','d','tenant-b','','{}')`)
+			Expect(err).NotTo(HaveOccurred())
+			scoped := WithVMProjectScope(ctx, "tenant-a", []string{"tenant-a-p1"})
+			got, err := vms.Get().SetId("permitted").Do(scoped)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetObject().GetId()).To(Equal("permitted"))
+			for _, id := range []string{"child", "default", "foreign", "absent"} {
+				_, err = vms.Get().SetId(id).Do(scoped)
+				Expect(err).To(BeAssignableToTypeOf(&ErrNotFound{}))
+			}
+		})
+
 		It("Includes the default project and excludes ungranted named projects", func() {
 			seed := unrestrictedDAO()
 			defaultID := createObject(seed, "", "default-obj")

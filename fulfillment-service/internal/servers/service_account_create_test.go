@@ -122,6 +122,70 @@ var _ = Describe("Service account creation", func() {
 		Entry("system tenant", func(o *publicv1.ServiceAccount) { o.GetMetadata().SetTenant(auth.SystemTenant) }),
 		Entry("project", func(o *publicv1.ServiceAccount) { o.GetMetadata().SetProject("team") }),
 		Entry("bad name", func(o *publicv1.ServiceAccount) { o.GetMetadata().SetName("Invalid_name") }))
+	It("serializes explicit support setup and recovers the committed ID on a lost reply", func() {
+		request.SetEnsureTenantSupport(true)
+		start := make(chan struct{})
+		type result struct {
+			id  string
+			err error
+		}
+		results := make(chan result, 2)
+		for range 2 {
+			go func() {
+				<-start
+				resp, err := create(caller, proto.Clone(request).(*publicv1.ServiceAccountsCreateRequest))
+				results <- result{resp.GetObject().GetId(), err}
+			}()
+		}
+		close(start)
+		a, b := <-results, <-results
+		Expect(a.err).NotTo(HaveOccurred())
+		Expect(b.err).NotTo(HaveOccurred())
+		Expect(a.id).NotTo(BeEmpty())
+		Expect(a.id).To(Equal(b.id))
+		var accounts, mappings int
+		Expect(testPool.QueryRow(ctx, `select (select count(*) from service_accounts where tenant=$1),
+			(select count(*) from tenant_support_accounts where tenant=$1)`, testTenant).Scan(&accounts, &mappings)).To(Succeed())
+		Expect(accounts).To(Equal(1))
+		Expect(mappings).To(Equal(1))
+
+		// Fresh handler and transaction, same durable database, no client-supplied ID.
+		tenancyLogic, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		public, err = NewServiceAccountsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancyLogic).Build()
+		Expect(err).NotTo(HaveOccurred())
+		retry, err := create(caller, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(retry.GetObject().GetId()).To(Equal(a.id))
+		Expect(retry.GetObject().GetStatus().GetState()).To(Equal(publicv1.ServiceAccountState_SERVICE_ACCOUNT_STATE_PENDING))
+		var count int
+		Expect(testPool.QueryRow(ctx, "select count(*) from role_bindings where tenant=$1", testTenant).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
+	})
+	It("does not adopt an ordinary account or disclose a mapping to a foreign caller", func() {
+		_, err := create(caller, request)
+		Expect(err).NotTo(HaveOccurred())
+		request.SetEnsureTenantSupport(true)
+		_, err = create(caller, request)
+		Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
+		request.GetObject().GetMetadata().SetName("support")
+		request.GetObject().GetMetadata().SetTenant(testTenant)
+		_, err = create(caller, request)
+		Expect(err).NotTo(HaveOccurred())
+		foreign := auth.ContextWithSubject(context.Background(), &auth.Subject{User: "other", Tenants: collections.NewSet("foreign")})
+		_, err = create(foreign, request)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+	It("rolls back the account when the support mapping cannot be recorded", func() {
+		_, err := testPool.Exec(ctx, `alter table tenant_support_accounts add constraint reject_fixture check (false)`)
+		Expect(err).NotTo(HaveOccurred())
+		request.SetEnsureTenantSupport(true)
+		_, err = create(caller, request)
+		Expect(err).To(HaveOccurred())
+		var count int
+		Expect(testPool.QueryRow(ctx, "select count(*) from service_accounts").Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
+	})
 	It("rejects a duplicate name", func() {
 		_, err := create(caller, request)
 		Expect(err).ToNot(HaveOccurred())

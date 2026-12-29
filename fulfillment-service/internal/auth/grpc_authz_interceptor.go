@@ -249,6 +249,7 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	if slices.Contains(decision.SubjectTenants, "*") {
 		subject.Tenants = AllTenants
 	}
+	subject.BindingAdmin = decision.BindingAdmin
 	subject.TenantAdminTenants = decision.TenantAdminTenants
 	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
 	result = ContextWithSubject(ctx, &subject)

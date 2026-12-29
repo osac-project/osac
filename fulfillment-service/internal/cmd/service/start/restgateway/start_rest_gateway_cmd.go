@@ -57,6 +57,7 @@ func Cmd() *cobra.Command {
 	network.AddListenerFlags(flags, network.HttpListenerName, network.DefaultHttpAddress)
 	network.AddListenerFlags(flags, network.MetricsListenerName, network.DefaultMetricsAddress)
 	network.AddCorsFlags(flags, network.HttpListenerName)
+	flags.StringVar(&runner.args.delegatedAddress, "delegated-grpc-address", "", "Dedicated TLS backend for delegated VM reads (host:port).")
 	network.AddGrpcClientFlags(flags, network.GrpcClientName, network.DefaultGrpcAddress)
 	flags.StringArrayVar(
 		&runner.args.caFiles,
@@ -75,9 +76,10 @@ type runnerContext struct {
 	grpcClient   *grpc.ClientConn
 	healthClient healthv1.HealthClient
 	args         struct {
-		caFiles   []string
-		tokenFile string
-		services  *services.Flags
+		delegatedAddress string
+		caFiles          []string
+		tokenFile        string
+		services         *services.Flags
 	}
 }
 
@@ -183,7 +185,26 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create CORS middleware: %w", err)
 	}
-	handler := corsMiddleware(gatewayMux)
+	var routes http.Handler = gatewayMux
+	if address := c.args.delegatedAddress; address != "" {
+		if !c.args.services.VMaaS {
+			return errors.New("delegated reads require VMaaS")
+		}
+		conn, err := network.NewGrpcClient().SetLogger(c.logger).SetAddress(address).
+			SetCaPool(caPool).SetUserAgent(userAgent).Build()
+		if err != nil {
+			return fmt.Errorf("creating delegated gRPC client: %w", err)
+		}
+		defer conn.Close()
+		if strings.EqualFold(conn.CanonicalTarget(), c.grpcClient.CanonicalTarget()) {
+			return errors.New("delegated reads require a separate gRPC listener")
+		}
+		routes, err = withDelegatedRoutes(ctx, gatewayMux, conn)
+		if err != nil {
+			return err
+		}
+	}
+	handler := corsMiddleware(routes)
 
 	// Create the metrics server:
 	c.logger.InfoContext(ctx, "Creating metrics listener")
@@ -253,13 +274,15 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	return shutdown.Wait()
 }
 
+func gatewayMarshalerOption() runtime.ServeMuxOption {
+	return runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
+		Marshaler: &runtime.JSONPb{UseProtoNames: true},
+	})
+}
+
 func newGatewayMux() *runtime.ServeMux {
 	return runtime.NewServeMux(
-		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.HTTPBodyMarshaler{
-			Marshaler: &runtime.JSONPb{
-				UseProtoNames: true,
-			},
-		}),
+		gatewayMarshalerOption(),
 		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
 			if strings.EqualFold(key, servers.DryRunHTTPHeader) {
 				return servers.DryRunMetadataKey, true

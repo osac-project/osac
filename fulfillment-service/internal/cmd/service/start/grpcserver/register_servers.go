@@ -84,6 +84,7 @@ type ResourceServerDeps struct {
 // ResourceServers exposes the constructed servers and shared infrastructure that code outside the
 // registration block still needs directly.
 type ResourceServers struct {
+	PublicComputeInstancesServer  publicv1.ComputeInstancesServer
 	PrivateHubsServer             privatev1.HubsServer
 	PrivateComputeInstancesServer privatev1.ComputeInstancesServer
 	PrivateSecretsServer          privatev1.SecretsServer
@@ -304,6 +305,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 
 	// VMaaS: compute instance templates and compute instances.
 	var privateComputeInstancesServer privatev1.ComputeInstancesServer
+	var publicComputeInstancesServer publicv1.ComputeInstancesServer
 	if deps.Services.VMaaS {
 		deps.Logger.InfoContext(ctx, "Creating compute instance templates server")
 		computeInstanceTemplatesServer, err := servers.NewComputeInstanceTemplatesServer().
@@ -342,6 +344,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			return nil, fmt.Errorf("failed to create compute instances server: %w", err)
 		}
 		publicv1.RegisterComputeInstancesServer(registrar, computeInstancesServer)
+		publicComputeInstancesServer = computeInstancesServer
 
 		deps.Logger.InfoContext(ctx, "Creating private compute instances server")
 		privateComputeInstancesServer, err = servers.NewPrivateComputeInstancesServer().
@@ -1471,6 +1474,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	privatev1.RegisterUsersServer(registrar, deps.PrivateUsersServer)
 
 	return &ResourceServers{
+		PublicComputeInstancesServer:  publicComputeInstancesServer,
 		PrivateHubsServer:             privateHubsServer,
 		PrivateComputeInstancesServer: privateComputeInstancesServer,
 		PrivateSecretsServer:          privateSecretsServer,

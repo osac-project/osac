@@ -213,6 +213,7 @@ func (s *ServiceAccountsServer) Create(ctx context.Context,
 
 	privateRequest := &privatev1.ServiceAccountsCreateRequest{}
 	privateRequest.SetObject(privateServiceAccount)
+	privateRequest.SetEnsureTenantSupport(request.GetEnsureTenantSupport())
 	privateResponse, err := s.delegate.Create(ctx, privateRequest)
 	if err != nil {
 		return nil, err

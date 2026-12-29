@@ -131,8 +131,21 @@ static_resources:
                   cluster: rest-gateway
                   timeout: 10s
 
-              # This route is for the REST gateway. The public API endpoints use path prefixes
-              # like /api/fulfillment/ and /api/events/.
+              {{- if include "fulfillment-service.delegationEnabled" . }}
+              # Select the dedicated listener by service name, not by tenant metadata.
+              - name: delegated-grpc
+                match:
+                  prefix: /osac.delegated.
+                route:
+                  cluster: delegated-grpc
+                  timeout: 300s
+              - name: delegated-reads
+                match:
+                  prefix: /delegated/api/fulfillment/
+                route:
+                  cluster: rest-gateway
+                  timeout: 300s
+              {{- end }}
               - name: rest-gateway
                 match:
                   safe_regex:
@@ -336,7 +349,13 @@ static_resources:
                 address: 127.0.0.1
                 port_value: 9901
 
-  - name: grpc-server
+  {{- $grpcBackends := list (dict "name" "grpc-server" "address" "fulfillment-grpc-upstream" "port" 8000) }}
+  {{- if include "fulfillment-service.delegationEnabled" . }}
+  {{- $host := printf "fulfillment-delegated-api.%s.svc.cluster.local" .Release.Namespace }}
+  {{- $grpcBackends = append $grpcBackends (dict "name" "delegated-grpc" "address" $host "port" 8003 "verifyHost" true) }}
+  {{- end }}
+  {{- range $backend := $grpcBackends }}
+  - name: {{ $backend.name }}
     connect_timeout: 1s
     # The Service IP stays stable across pod replacements. Keep the last
     # resolved address through transient DNS failures.
@@ -348,18 +367,21 @@ static_resources:
         explicit_http_config:
           http2_protocol_options: {}
     load_assignment:
-      cluster_name: grpc-server
+      cluster_name: {{ $backend.name }}
       endpoints:
       - lb_endpoints:
         - endpoint:
             address:
               socket_address:
-                address: fulfillment-grpc-upstream
-                port_value: 8000
+                address: {{ $backend.address }}
+                port_value: {{ $backend.port }}
     transport_socket:
       name: envoy.transport_sockets.tls
       typed_config:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        {{- if $backend.verifyHost }}
+        sni: {{ $backend.address }}
+        {{- end }}
         common_tls_context:
           # Envoy clients default tls_maximum_protocol_version to TLSv1_2. The
           # fulfillment backends require TLS 1.3, so raise both bounds explicitly.
@@ -367,8 +389,15 @@ static_resources:
             tls_minimum_protocol_version: TLSv1_3
             tls_maximum_protocol_version: TLSv1_3
           validation_context:
+            {{- if $backend.verifyHost }}
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher:
+                exact: {{ $backend.address }}
+            {{- end }}
             trusted_ca:
               filename: /etc/envoy/tls/ca.crt
+  {{- end }}
 
   - name: rest-gateway
     connect_timeout: 1s

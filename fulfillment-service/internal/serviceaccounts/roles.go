@@ -10,9 +10,11 @@ You may obtain a copy of the License at
 
 package serviceaccounts
 
+const VMViewerRoleID = "edae242d-eaa7-4909-bb46-4ad88feb8f44"
+
 func IsAssignableRole(name string) bool {
 	switch name {
-	case "tenant-automation", "tenant-idp-manager", "tenant-admin", "osac-csi-driver":
+	case "compute-instance-viewer", "tenant-automation", "tenant-idp-manager", "tenant-admin", "osac-csi-driver":
 		return true
 	default:
 		return false

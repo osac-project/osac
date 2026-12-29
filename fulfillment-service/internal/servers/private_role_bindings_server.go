@@ -201,6 +201,9 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if current != nil && current.GetMetadata().GetTenant() != tenant {
 		return status.Error(codes.InvalidArgument, "RoleBinding tenant cannot change")
 	}
+	if current.GetSpec().HasAccountUse() || candidate.GetSpec().HasAccountUse() {
+		return s.validateAccountUse(ctx, current, candidate)
+	}
 	if current != nil && proto.Equal(current.GetSpec(), candidate.GetSpec()) {
 		// Metadata and status updates can proceed even if the stored Role reference no longer resolves.
 		if _, scoped := auth.RoleMutationDecisionFromContext(ctx); scoped {
@@ -328,6 +331,9 @@ func validateServiceAccountRole(role *privatev1.Role, bindingTenant string) erro
 	sharedRole := roleTenant == auth.SharedTenant
 	systemCSIRole := roleName == "osac-csi-driver" && roleTenant == auth.SystemTenant &&
 		bindingTenant == auth.SystemTenant
+	if roleName == "compute-instance-viewer" && role.GetId() != serviceaccounts.VMViewerRoleID {
+		return status.Error(codes.InvalidArgument, "expected the predefined compute instance viewer role")
+	}
 	if !serviceaccounts.IsAssignableRole(roleName) || (!sharedRole && !systemCSIRole) {
 		return status.Error(codes.InvalidArgument, "service accounts may only receive predefined OSAC roles")
 	}

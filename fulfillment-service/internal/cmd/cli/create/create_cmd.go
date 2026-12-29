@@ -78,6 +78,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(help.MarkPrivateAPI(clusterversion.Cmd()))
 	result.AddCommand(computeinstance.Cmd())
 	result.AddCommand(computeinstancecatalogitem.Cmd())
+	result.AddCommand(delegatedAccessCommand())
 	result.AddCommand(diskimage.Cmd())
 	result.AddCommand(externalip.Cmd())
 	result.AddCommand(externalipattachment.Cmd())

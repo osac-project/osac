@@ -16,13 +16,13 @@ package cani
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 
-	"github.com/gobuffalo/flect"
 	"github.com/spf13/cobra"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/delegation"
+	"github.com/osac-project/osac/fulfillment-service/internal/exit"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -80,7 +80,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	conn, err := c.settings.Connect(ctx, cmd.Flags())
+	conn, err := c.settings.ConnectForReads(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
@@ -90,7 +90,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.helper, err = reflection.NewHelper().
 		SetLogger(c.logger).
 		SetConnection(conn).
-		AddPackages(c.settings.Packages()).
+		AddPackages(c.settings.PackagesForReads(ctx)).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create reflection helper: %w", err)
@@ -102,6 +102,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if target := config.DelegatedTenantFromContext(ctx); target != "" {
+		if !delegation.IsSupportedRead(service, method) {
+			return fmt.Errorf("--as-tenant supports only public VM List and Get reviews")
+		}
+	}
 	client := publicv1.NewSelfSubjectAccessReviewsClient(conn)
 
 	review := publicv1.SelfSubjectAccessReview_builder{
@@ -137,7 +142,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Exit with code 1 if denied
 	if !allowed {
-		os.Exit(1)
+		return exit.Error(1)
 	}
 
 	return nil
@@ -172,19 +177,7 @@ func (c *runnerContext) toService(serviceArg string) (string, error) {
 		return "", fmt.Errorf("unknown service %q", serviceArg)
 	}
 
-	// Extract service name from the object's full name
-	// For example: osac.public.v1.Cluster -> osac.public.v1.Clusters
-	fullName := string(objectHelper.FullName())
-	lastDot := strings.LastIndex(fullName, ".")
-	if lastDot == -1 {
-		return "", fmt.Errorf("invalid object type format: %s", fullName)
-	}
-
-	packageName := fullName[:lastDot]
-	// The service name is the package + CamelCased plural form
-	serviceName := packageName + "." + flect.Pascalize(objectHelper.Plural())
-
-	return serviceName, nil
+	return string(objectHelper.ServiceName()), nil
 }
 
 const shortHelp = `Check whether you can perform an action`
@@ -217,5 +210,5 @@ Examples:
 `
 
 const quietFlagHelp = `
-Only return exit code (0 for allowed, 1 for denied). No output is printed.
+_[BOOLEAN]_ - Return only the exit code (0 for allowed, 1 for denied) without printing the decision to stdout.
 `

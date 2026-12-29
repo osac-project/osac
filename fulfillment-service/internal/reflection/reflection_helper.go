@@ -65,6 +65,7 @@ type Helper interface {
 type ObjectHelper interface {
 	Descriptor() protoreflect.MessageDescriptor
 	Instance() proto.Message
+	ServiceName() protoreflect.FullName
 	FullName() protoreflect.FullName
 	String() string
 	Singular() string
@@ -94,7 +95,7 @@ type ObjectHelper interface {
 // Don't create instances of this type directly, use the NewHelper function instead.
 type HelperBuilder struct {
 	logger                      *slog.Logger
-	connection                  *grpc.ClientConn
+	connection                  grpc.ClientConnInterface
 	packages                    map[string]int
 	tenantFunc                  any
 	projectFunc                 any
@@ -104,7 +105,7 @@ type HelperBuilder struct {
 // helper is the default implementation of the Helper interface.
 type helper struct {
 	logger                      *slog.Logger
-	connection                  *grpc.ClientConn
+	connection                  grpc.ClientConnInterface
 	packages                    map[protoreflect.FullName]int
 	scanOnce                    *sync.Once
 	helpers                     []objectHelper
@@ -124,8 +125,8 @@ func (b *HelperBuilder) SetLogger(value *slog.Logger) *HelperBuilder {
 	return b
 }
 
-// SetConnection sets the gRPC connection that will be used to invoke mehods. This is mandatory.
-func (b *HelperBuilder) SetConnection(value *grpc.ClientConn) *HelperBuilder {
+// SetConnection sets the gRPC connection that will be used to invoke methods. This is mandatory.
+func (b *HelperBuilder) SetConnection(value grpc.ClientConnInterface) *HelperBuilder {
 	b.connection = value
 	return b
 }
@@ -430,6 +431,7 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 	helper := objectHelper{
 		parent:                    h,
 		descriptor:                objectDesc,
+		serviceName:               serviceDesc.FullName(),
 		idField:                   idFieldDesc,
 		metadataField:             metadataFieldDesc,
 		singular:                  objectNameSingular,
@@ -642,6 +644,7 @@ func (h *helper) makeTemplate(messageDesc protoreflect.MessageDescriptor) proto.
 type objectHelper struct {
 	parent                    *helper
 	descriptor                protoreflect.MessageDescriptor
+	serviceName               protoreflect.FullName
 	singular                  string
 	plural                    string
 	tenantScoped              bool
@@ -700,6 +703,10 @@ func (h *objectHelper) Descriptor() protoreflect.MessageDescriptor {
 
 func (h *objectHelper) Instance() proto.Message {
 	return proto.Clone(h.template)
+}
+
+func (h *objectHelper) ServiceName() protoreflect.FullName {
+	return h.serviceName
 }
 
 func (h *objectHelper) FullName() protoreflect.FullName {

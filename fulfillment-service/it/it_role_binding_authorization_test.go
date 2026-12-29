@@ -34,6 +34,33 @@ import (
 )
 
 var _ = Describe("Role binding authorization", Label("area:core"), func() {
+	It("returns the same provisioned support account on explicit setup retry", func(ctx context.Context) {
+		target := "delegation-" + uuid.New()[24:]
+		tenants := privatev1.NewTenantsClient(tool.InternalView().EmergencyConn())
+		tenantID := createTenant(ctx, tenants, target)
+		waitForTenantSynced(ctx, tenants, tenantID)
+		accounts := publicv1.NewServiceAccountsClient(tool.ExternalView().EmergencyConn())
+		req := publicv1.ServiceAccountsCreateRequest_builder{
+			EnsureTenantSupport: true,
+			Object:              publicv1.ServiceAccount_builder{Metadata: publicv1.Metadata_builder{Tenant: target, Name: "provider-support"}.Build()}.Build(),
+		}.Build()
+		account, err := accounts.Create(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		id := account.GetObject().GetId()
+		Expect(id).NotTo(BeEmpty())
+		DeferCleanup(func(ctx context.Context) { deleteServiceAccount(ctx, accounts, id) })
+		Eventually(func() publicv1.ServiceAccountState {
+			result, err := accounts.Get(ctx, publicv1.ServiceAccountsGetRequest_builder{Id: id}.Build())
+			if err != nil {
+				return publicv1.ServiceAccountState_SERVICE_ACCOUNT_STATE_UNSPECIFIED
+			}
+			return result.GetObject().GetStatus().GetState()
+		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Equal(publicv1.ServiceAccountState_SERVICE_ACCOUNT_STATE_READY))
+		retry, err := accounts.Create(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(retry.GetObject().GetId()).To(Equal(id))
+	})
+
 	It("provisions an ordinary User on first login without a binding", func(ctx context.Context) {
 		username := "unbound-" + uuid.New()[24:]
 		createFirstLoginIdentity(ctx, username)

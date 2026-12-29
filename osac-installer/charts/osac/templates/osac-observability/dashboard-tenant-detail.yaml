@@ -26,7 +26,7 @@ spec:
             spec:
               datasource:
                 kind: PrometheusDatasource
-                name: osac-thanos
+                name: osac-thanos-keycloak
               labelName: osac_tenant
               matchers:
                 - '{__name__="kubevirt_vm_info",osac_tenant!=""}'
@@ -43,7 +43,7 @@ spec:
             spec:
               datasource:
                 kind: PrometheusDatasource
-                name: osac-thanos
+                name: osac-thanos-keycloak
               labelName: osac_project
               matchers:
                 - '{__name__="kubevirt_vm_info",osac_tenant=~"$osac_tenant"}'

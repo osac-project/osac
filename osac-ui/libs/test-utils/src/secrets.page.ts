@@ -59,8 +59,11 @@ export const searchSecrets = async (page: Page, name: string): Promise<void> => 
 /** Verify a named Secret is absent before creation (an error state is not "absent"). */
 export const expectSecretNotListed = async (page: Page, name: string): Promise<void> => {
   await searchSecrets(page, name);
-  // The search is debounced, so a settled list state and a zero row count must
-  // be read together: a loading view or an error is not evidence of absence.
+  // The search is debounced and keeps the previous data until it applies, and a
+  // unique name matches nothing, so the applied filter settles on the filtered
+  // empty state. That state is the signal the filter was applied; a loading
+  // view or an error is never accepted, and a matching row must not be hidden
+  // by a stale pre-filter table.
   await expect
     .poll(
       async () => {
@@ -68,7 +71,7 @@ export const expectSecretNotListed = async (page: Page, name: string): Promise<v
         if (state === 'error') {
           throw new Error('The secret list failed to load, so absence cannot be verified.');
         }
-        return (await secretRow(page, name).count()) === 0;
+        return state === 'empty' && (await secretRow(page, name).count()) === 0;
       },
       { timeout: 10_000 },
     )

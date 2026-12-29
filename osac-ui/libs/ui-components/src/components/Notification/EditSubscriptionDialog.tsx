@@ -22,10 +22,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { isValidWebhookUrl } from './webhookUrl';
-
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
-const MAX_FILTER_LENGTH = 2048;
+import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;
@@ -37,8 +34,9 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
   const { addToast } = useToast();
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
 
-  // The server compiles the CEL filter at save; syntax errors come back with
-  // the submit and render verbatim below, so there is no client-side parser.
+  // The server compiles the CEL filter at save; the structural check below
+  // only catches truncated or garbled input before the round-trip, and
+  // semantic errors still come back with the submit and render verbatim.
   const validationSchema = useMemo(
     () =>
       Yup.object({
@@ -50,6 +48,11 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
           .required(t('Filter is required'))
           .max(MAX_FILTER_LENGTH, ({ max }) =>
             t('Filter must be at most {{max}} characters.', { max }),
+          )
+          .test(
+            'cel-syntax',
+            t('Check the filter syntax. It must be a valid CEL expression.'),
+            (value) => !value || !filterSyntaxError(value),
           ),
       }),
     [t],
@@ -65,7 +68,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
       variant={ModalVariant.medium}
       isOpen
       onClose={onClose}
-      aria-label={t('Edit notification preferences')}
+      aria-label={t('Edit notification subscriptions')}
     >
       <Formik
         initialValues={initialValues}
@@ -83,16 +86,16 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                 },
               },
             });
-            addToast({ title: t('Preference updated'), variant: 'success' });
+            addToast({ title: t('Subscription updated'), variant: 'success' });
             onClose();
           } catch {
             // The mutation error is rendered between the form and the footer.
           }
         }}
       >
-        {({ isSubmitting, isValid, submitForm }) => (
+        {({ isSubmitting, isValid, dirty, submitForm }) => (
           <>
-            <ModalHeader title={t('Edit notification preferences')} />
+            <ModalHeader title={t('Edit notification subscriptions')} />
             <ModalBody>
               <Stack hasGutter>
                 <StackItem>
@@ -118,7 +121,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                 </StackItem>
                 {updateSubscription.error ? (
                   <StackItem>
-                    <Alert variant="danger" isInline title={t('Failed to update the preference')}>
+                    <Alert variant="danger" isInline title={t('Failed to update the subscription')}>
                       {getErrorMessage(updateSubscription.error)}
                     </Alert>
                   </StackItem>
@@ -129,7 +132,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
               <Button
                 variant="primary"
                 onClick={() => void submitForm()}
-                isDisabled={!isValid || isSubmitting}
+                isDisabled={!isValid || !dirty || isSubmitting}
                 isLoading={isSubmitting}
               >
                 {t('Save')}

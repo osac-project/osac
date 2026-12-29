@@ -12,11 +12,32 @@ export interface Action {
 interface ActionsMenuProps {
   actions: readonly Action[];
   ariaLabel: string;
+  /**
+   * Controlled open state. Callers that own which menu is open — such as the
+   * notification drawer, whose rows share one open menu — pass it; callers
+   * that omit it let the menu manage its own state.
+   */
+  isOpen?: boolean;
+  /** Notifies the owner of every open-state change. */
+  onOpenChange?: (open: boolean) => void;
 }
 
-/** The kebab menu list rows use, so every row acts like every other row. */
-const ActionsMenu = ({ actions, ariaLabel }: ActionsMenuProps) => {
-  const [open, setOpen] = useState(false);
+const ActionsMenu = ({
+  actions,
+  ariaLabel,
+  isOpen: controlledIsOpen,
+  onOpenChange,
+}: ActionsMenuProps) => {
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const isControlled = controlledIsOpen !== undefined;
+  const isOpen = isControlled ? controlledIsOpen : internalIsOpen;
+
+  const setOpen = (open: boolean) => {
+    if (!isControlled) {
+      setInternalIsOpen(open);
+    }
+    onOpenChange?.(open);
+  };
 
   if (actions.length === 0) {
     return null;
@@ -24,15 +45,15 @@ const ActionsMenu = ({ actions, ariaLabel }: ActionsMenuProps) => {
 
   return (
     <Dropdown
-      isOpen={open}
+      isOpen={isOpen}
       onOpenChange={setOpen}
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
           variant="plain"
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => setOpen(!isOpen)}
           aria-label={ariaLabel}
-          isExpanded={open}
+          isExpanded={isOpen}
         >
           <EllipsisVIcon />
         </MenuToggle>

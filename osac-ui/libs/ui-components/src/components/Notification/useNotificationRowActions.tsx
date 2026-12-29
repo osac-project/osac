@@ -11,27 +11,27 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 interface NotificationRowActionsOptions {
   /** Called after a mark-read/unread update succeeded. */
   onUpdated?: () => void;
-  /** Called after a dismiss succeeded. */
-  onDismissed?: () => void;
+  /** Called after a delete succeeded. */
+  onDeleted?: () => void;
 }
 
 /**
  * The row actions shared by every notification surface: the read-state
- * update mutation, the SSAR dismiss gate, the dismiss confirmation modal,
- * and their toasts and error paths. InboxTable and NotificationDetailModal
- * render this hook, so every surface offers the same actions for the same
- * row by construction.
+ * update mutation, the SSAR delete gate, the delete confirmation modal,
+ * and their toasts and error paths. InboxTable, the bell drawer, and
+ * NotificationDetailPage render this hook, so every surface offers the
+ * same actions for the same row by construction.
  */
 export const useNotificationRowActions = (
   notification: Notification,
-  { onUpdated, onDismissed }: NotificationRowActionsOptions = {},
+  { onUpdated, onDeleted }: NotificationRowActionsOptions = {},
 ) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  const [confirmDismiss, setConfirmDismiss] = useState(false);
-  // Dismiss deletes the row; the SelfSubjectAccessReview for Notifications.delete
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Delete deletes the row; the SelfSubjectAccessReview for Notifications.delete
   // is the gate, so no role strings are consulted here.
-  const { allowed: canDismiss } = usePermissions(Notifications, 'delete');
+  const { allowed: canDelete } = usePermissions(Notifications, 'delete');
 
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
@@ -74,35 +74,35 @@ export const useNotificationRowActions = (
     );
   };
 
-  const dismissModal: ReactNode = confirmDismiss ? (
+  const deleteModal: ReactNode = confirmDelete ? (
     <DeleteResourceModal
       resourceName={spec?.title}
-      title={t('Dismiss notification?')}
+      title={t('Delete notification?')}
       label={
         isMasterAnnouncement
           ? t('This deletes the announcement for everyone in its audience. This cannot be undone.')
           : t('This removes the notification only for you.')
       }
-      errorLabel={t('Failed to dismiss the notification')}
-      confirmLabel={t('Dismiss')}
+      errorLabel={t('Failed to delete the notification')}
+      confirmLabel={t('Delete')}
       mutation={deleteResource}
       variables={{ id: notification.id }}
-      onClose={() => setConfirmDismiss(false)}
+      onClose={() => setConfirmDelete(false)}
       onSuccess={() => {
-        addToast({ title: t('Notification dismissed'), variant: 'success' });
-        setConfirmDismiss(false);
-        onDismissed?.();
+        addToast({ title: t('Notification deleted'), variant: 'success' });
+        setConfirmDelete(false);
+        onDeleted?.();
       }}
     />
   ) : null;
 
   return {
-    canDismiss,
+    canDelete,
     canMarkRead,
     canMarkUnread,
     markState,
     markStatePending: updateResource.isPending,
-    requestDismiss: () => setConfirmDismiss(true),
-    dismissModal,
+    requestDelete: () => setConfirmDelete(true),
+    deleteModal,
   };
 };

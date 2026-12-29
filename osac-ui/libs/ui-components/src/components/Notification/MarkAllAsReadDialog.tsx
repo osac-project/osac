@@ -12,10 +12,6 @@ import {
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-const markAllAsReadDialogIds = {
-  title: 'mark-all-as-read-dialog-title',
-} as const;
-
 const MarkAllAsReadDialog = ({
   unreadCount,
   isPending,
@@ -36,9 +32,9 @@ const MarkAllAsReadDialog = ({
       variant={ModalVariant.small}
       isOpen
       onClose={isPending ? undefined : onClose}
-      aria-labelledby={markAllAsReadDialogIds.title}
+      aria-labelledby="mark-all-as-read-dialog-title"
     >
-      <ModalHeader title={t('Mark all as read?')} labelId={markAllAsReadDialogIds.title} />
+      <ModalHeader title={t('Mark all as read?')} labelId="mark-all-as-read-dialog-title" />
       <ModalBody>
         <Stack hasGutter>
           <StackItem>

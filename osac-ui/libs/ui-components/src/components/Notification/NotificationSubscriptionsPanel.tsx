@@ -1,24 +1,36 @@
 import { useState } from 'react';
-import { EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
+import {
+  EmptyState,
+  EmptyStateActions,
+  EmptyStateBody,
+  EmptyStateFooter,
+  Flex,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import {
   useDeleteResource,
-  useListResource,
+  useListAllResources,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
+import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
+import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
-import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import EditSubscriptionDialog from './EditSubscriptionDialog';
 import NotificationDeliveriesModal from './NotificationDeliveriesModal';
+
+/** Route of the subscriptions wizard; the CreateButton links to it. */
+const SUBSCRIPTIONS_CREATE_PATH = '/notifications/subscriptions/create';
 
 const SubscriptionStatusLabel = ({ subscription }: { subscription: NotificationSubscription }) => {
   const { t } = useTranslation();
@@ -53,17 +65,11 @@ const NotificationSubscriptionsPanel = () => {
   const [deliveriesFor, setDeliveriesFor] = useState<NotificationSubscription>();
   const [deleting, setDeleting] = useState<NotificationSubscription>();
 
-  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
-  const { data, isLoading, isPlaceholderData, error } = useListResource(NotificationSubscriptions, {
-    limit,
-    offset,
-  });
+  const { data, isLoading, error } = useListAllResources(NotificationSubscriptions);
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
   const deleteSubscription = useDeleteResource(NotificationSubscriptions);
 
   const subscriptions = data?.items ?? [];
-  const total = data?.total ?? 0;
-  const isListLoading = isLoading || isPlaceholderData;
   const showEmptyState = !isLoading && !error && subscriptions.length === 0;
 
   const togglePaused = (subscription: NotificationSubscription) => {
@@ -74,16 +80,16 @@ const NotificationSubscriptionsPanel = () => {
       {
         onSuccess: () =>
           addToast({
-            title: paused ? t('Preference paused') : t('Preference resumed'),
+            title: paused ? t('Subscription paused') : t('Subscription resumed'),
             variant: 'success',
           }),
         onError: (mutationError) =>
           addToast({
             title: paused
-              ? t('Failed to pause the preference {{name}}', {
+              ? t('Failed to pause the subscription {{name}}', {
                   name: subscription.metadata?.name,
                 })
-              : t('Failed to resume the preference {{name}}', {
+              : t('Failed to resume the subscription {{name}}', {
                   name: subscription.metadata?.name,
                 }),
             description: getErrorMessage(mutationError),
@@ -95,25 +101,32 @@ const NotificationSubscriptionsPanel = () => {
 
   return (
     <Stack hasGutter>
+      {subscriptions.length > 0 ? (
+        <StackItem>
+          <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
+            <CreateButton service={NotificationSubscriptions} to={SUBSCRIPTIONS_CREATE_PATH}>
+              {t('Add subscription')}
+            </CreateButton>
+          </Flex>
+        </StackItem>
+      ) : null}
       <StackItem>
-        <ListPagePaginatedBody
-          hidePagination={isLoading || showEmptyState}
-          itemCount={total}
-          limit={limit}
-          page={page}
-          setPage={setPage}
-          setLimit={setLimit}
-          isLoading={isListLoading}
-          error={error}
-        >
+        <ListPageBody isLoading={isLoading} error={error} mode="inline">
           {showEmptyState ? (
-            <EmptyState titleText={t('No notification preferences yet')} headingLevel="h2">
+            <EmptyState titleText={t('No notification subscriptions yet')} headingLevel="h2">
               <EmptyStateBody>
-                {t('Create a preference to send matching notifications to a webhook.')}
+                {t('Create a subscription to send matching notifications to a webhook.')}
               </EmptyStateBody>
+              <EmptyStateFooter>
+                <EmptyStateActions>
+                  <CreateButton service={NotificationSubscriptions} to={SUBSCRIPTIONS_CREATE_PATH}>
+                    {t('Add subscription')}
+                  </CreateButton>
+                </EmptyStateActions>
+              </EmptyStateFooter>
             </EmptyState>
           ) : (
-            <Table aria-label={t('Notification preferences')} variant="compact" borders>
+            <Table aria-label={t('Notification subscriptions')} variant="compact" borders>
               <Thead>
                 <Tr>
                   <Th>{t('Name')}</Th>
@@ -156,9 +169,19 @@ const NotificationSubscriptionsPanel = () => {
                       <Td dataLabel={t('Status')}>
                         <SubscriptionStatusLabel subscription={subscription} />
                       </Td>
-                      <Td dataLabel={t('Webhook URL')}>{subscription.spec?.channel?.target}</Td>
+                      <Td dataLabel={t('Webhook URL')}>
+                        <TruncatedText
+                          content={subscription.spec?.channel?.target}
+                          maxCharsDisplayed={64}
+                        />
+                      </Td>
                       <Td dataLabel={t('Filter (CEL)')}>
-                        <code>{subscription.spec?.filter}</code>
+                        <code>
+                          <TruncatedText
+                            content={subscription.spec?.filter}
+                            maxCharsDisplayed={64}
+                          />
+                        </code>
                       </Td>
                       <Td dataLabel={t('Last delivery')}>
                         <LastDeliveryLabel status={subscription.status?.lastDeliveryStatus} />
@@ -177,7 +200,7 @@ const NotificationSubscriptionsPanel = () => {
               </Tbody>
             </Table>
           )}
-        </ListPagePaginatedBody>
+        </ListPageBody>
       </StackItem>
       {editing ? (
         <EditSubscriptionDialog subscription={editing} onClose={() => setEditing(undefined)} />
@@ -192,13 +215,13 @@ const NotificationSubscriptionsPanel = () => {
         <DeleteResourceModal
           resourceName={deleting.metadata?.name}
           label={t('Webhook deliveries stop immediately. This cannot be undone.')}
-          errorLabel={t('Failed to delete the preference')}
+          errorLabel={t('Failed to delete the subscription')}
           confirmLabel={t('Delete')}
           mutation={deleteSubscription}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}
           onSuccess={() => {
-            addToast({ title: t('Preference deleted'), variant: 'success' });
+            addToast({ title: t('Subscription deleted'), variant: 'success' });
             setDeleting(undefined);
           }}
         />

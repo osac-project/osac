@@ -156,9 +156,9 @@ describe('InboxTable', () => {
     );
 
     expect(await screen.findByText('Quota hard limit reached')).toBeInTheDocument();
-    // Announcement copies are normal inbox rows and render the pill.
+    // Announcement copies are normal inbox rows; the badge is gone.
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument();
-    expect(screen.getByText('Announcement')).toBeInTheDocument();
+    expect(screen.queryByText('Announcement')).not.toBeInTheDocument();
     // Both queries carry the caller's recipient guard — no kinds clause — so
     // the mark-all count and the inbox agree.
     expect(filters).toEqual(
@@ -379,7 +379,7 @@ describe('InboxTable', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
   });
 
-  it('dismisses a row through the SSAR-gated action', async () => {
+  it('deletees a row through the SSAR-gated action', async () => {
     const user = userEvent.setup();
     render(
       <TestProviders
@@ -393,24 +393,23 @@ describe('InboxTable', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Actions for Quota hard limit reached' }),
     );
-    // The dismiss action appears once the SelfSubjectAccessReview resolves.
-    await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }));
+    // The delete action appears once the SelfSubjectAccessReview resolves.
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
 
-    const dialog = await screen.findByRole('dialog', { name: /Dismiss notification?/ });
+    const dialog = await screen.findByRole('dialog', { name: /Delete notification?/ });
     expect(
       within(dialog).getByText('This removes the notification only for you.'),
     ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
-    expect(await screen.findByText('Notification dismissed')).toBeInTheDocument();
+    expect(await screen.findByText('Notification deleted')).toBeInTheDocument();
     // The row is gone: the mock deleted it and the list refetched.
     await waitFor(() =>
       expect(screen.queryByText('Quota hard limit reached')).not.toBeInTheDocument(),
     );
   });
 
-  it('paginates with the shared controls', async () => {
-    const user = userEvent.setup();
+  it('renders every notification without pagination controls', async () => {
     const notifications = Array.from({ length: 21 }, (_, index) =>
       makeNotification(
         `notif-${index}`,
@@ -423,14 +422,10 @@ describe('InboxTable', () => {
     );
     renderTable(notifications);
 
-    expect(await screen.findByText('Notification 1')).toBeInTheDocument();
-    expect(screen.queryByText('Notification 21')).not.toBeInTheDocument();
-
-    const [nextPage] = screen.getAllByRole('button', { name: 'Go to next page' });
-    await user.click(nextPage);
-
-    expect(await screen.findByText('Notification 21')).toBeInTheDocument();
-    expect(screen.queryByText('Notification 1')).not.toBeInTheDocument();
+    for (const index of [0, 9, 20]) {
+      expect(await screen.findByText(`Notification ${index + 1}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: 'Go to next page' })).toBeNull();
   });
 
   it('shows the empty state when there are no notifications', async () => {

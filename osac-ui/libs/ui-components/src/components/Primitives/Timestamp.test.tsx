@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { TimestampSchema, timestampNow } from '@bufbuild/protobuf/wkt';
 import { describe, expect, it } from 'vitest';
 
-import { toDate } from './protoTimestamp';
+import { toDate } from './Timestamp';
 
 describe('toDate', () => {
   it('uses nanoseconds when present', () => {

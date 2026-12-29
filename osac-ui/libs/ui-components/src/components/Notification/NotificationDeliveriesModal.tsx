@@ -21,6 +21,7 @@ import {
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import {
   ResourceStatusLabel,
   type StatusKind,
@@ -86,7 +87,7 @@ const NotificationDeliveriesModal = ({
           {deliveries.length === 0 ? (
             <EmptyState titleText={t('No deliveries yet.')} headingLevel="h3">
               <EmptyStateBody>
-                {t('Deliveries appear when the preference matches a notification.')}
+                {t('Deliveries appear when the subscription matches a notification.')}
               </EmptyStateBody>
             </EmptyState>
           ) : (
@@ -120,7 +121,9 @@ const NotificationDeliveriesModal = ({
                         </Td>
                         <Td dataLabel={t('Attempts')}>{delivery.status?.attemptCount ?? 0}</Td>
                         <Td dataLabel={t('HTTP')}>{lastHttpStatus === 0 ? '—' : lastHttpStatus}</Td>
-                        <Td dataLabel={t('Last error')}>{lastError || '—'}</Td>
+                        <Td dataLabel={t('Last error')}>
+                          <TruncatedText content={lastError || undefined} maxCharsDisplayed={64} />
+                        </Td>
                         <Td dataLabel={t('First failure')}>
                           <Timestamp value={delivery.status?.firstFailureTime} />
                         </Td>

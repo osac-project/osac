@@ -12,6 +12,15 @@ import { type CelFilter, cel } from '../../api/cel';
 /** Newest first: the shared order for every notifications list query. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
+/** Newest first, by protobuf creation timestamp seconds; nanos are ignored. */
+export const byCreationTimestampDesc = (
+  a: { metadata?: { creationTimestamp?: { seconds: bigint } } },
+  b: { metadata?: { creationTimestamp?: { seconds: bigint } } },
+): number =>
+  Number(
+    (b.metadata?.creationTimestamp?.seconds ?? 0n) - (a.metadata?.creationTimestamp?.seconds ?? 0n),
+  );
+
 type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
   severity?: NotificationSeverity[];
@@ -48,7 +57,12 @@ export const notificationsListFilter = (
       clauses.push(filter.field('spec.state').isIn(criteria.state));
     }
     if (search) {
-      clauses.push(filter.field('spec.title').contains(search));
+      clauses.push(
+        filter.or(
+          filter.field('spec.title').contains(search),
+          filter.field('spec.description').contains(search),
+        ),
+      );
     }
 
     return filter.and(...clauses);

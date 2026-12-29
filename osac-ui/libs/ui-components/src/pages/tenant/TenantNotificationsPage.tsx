@@ -16,20 +16,20 @@ import ListPage from '@osac/ui-components/components/Page/ListPage';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-type TenantNotificationsTabId = 'inbox' | 'preferences';
+type TenantNotificationsTabId = 'inbox' | 'subscriptions';
 
 const TenantNotificationsPage = () => {
   const { t } = useTranslation();
-  const { allowed: preferencesAllowed } = usePermissions(NotificationSubscriptions, 'list');
+  const { allowed: subscriptionsAllowed } = usePermissions(NotificationSubscriptions, 'list');
   const [activeTab, setActiveTab] = useState<TenantNotificationsTabId>('inbox');
-  const canManagePreferences = preferencesAllowed;
+  const canManageSubscriptions = subscriptionsAllowed;
 
   return (
     <ListPage
       title={t('Notifications')}
       description={
-        canManagePreferences
-          ? t('Inbox and webhook preferences for this tenant.')
+        canManageSubscriptions
+          ? t('Inbox and webhook subscriptions for this tenant.')
           : t('Notifications about your workloads and platform activity.')
       }
     >
@@ -49,11 +49,11 @@ const TenantNotificationsPage = () => {
               tabContentId="tenant-notifications-tab-content"
               title={<TabTitleText>{t('Inbox')}</TabTitleText>}
             />
-            {canManagePreferences ? (
+            {canManageSubscriptions ? (
               <Tab
-                eventKey="preferences"
+                eventKey="subscriptions"
                 tabContentId="tenant-notifications-tab-content"
-                title={<TabTitleText>{t('Preferences')}</TabTitleText>}
+                title={<TabTitleText>{t('Subscriptions')}</TabTitleText>}
               />
             ) : null}
           </Tabs>
@@ -67,7 +67,7 @@ const TenantNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {canManagePreferences && activeTab === 'preferences' ? (
+              {canManageSubscriptions && activeTab === 'subscriptions' ? (
                 <NotificationSubscriptionsPanel />
               ) : null}
             </TabContentBody>

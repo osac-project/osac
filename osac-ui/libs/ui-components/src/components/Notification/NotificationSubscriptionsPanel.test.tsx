@@ -93,7 +93,7 @@ const renderPanel = (
   );
 
 describe('NotificationSubscriptionsPanel', () => {
-  it('renders the fixture rows', async () => {
+  it('renders the fixture rows with an add-subscription link above the table', async () => {
     renderPanel([makeSubscription()]);
 
     expect(await screen.findByText('pagerduty-prod', {}, { timeout: 5000 })).toBeInTheDocument();
@@ -101,6 +101,21 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(screen.getByText('this.spec.severity in [2, 3]')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Delivered')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add subscription' })).toHaveAttribute(
+      'href',
+      '/notifications/subscriptions/create',
+    );
+  });
+
+  it('links to the subscriptions wizard from the empty state', async () => {
+    renderPanel([]);
+
+    expect(await screen.findByText('No notification subscriptions yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Add subscription' })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Add subscription' })).toHaveAttribute(
+      'href',
+      '/notifications/subscriptions/create',
+    );
   });
 
   it('pauses an active subscription with an explicit updateMask', async () => {
@@ -131,10 +146,10 @@ describe('NotificationSubscriptionsPanel', () => {
     expect(updates[0].updateMask?.paths).toEqual(['spec.paused']);
   });
 
-  it('shows the empty state when no preferences exist', async () => {
+  it('shows the empty state when no subscriptions exist', async () => {
     renderPanel([]);
 
-    expect(await screen.findByText('No notification preferences yet')).toBeInTheDocument();
+    expect(await screen.findByText('No notification subscriptions yet')).toBeInTheDocument();
   });
 
   it('lists the deliveries of the selected subscription', async () => {

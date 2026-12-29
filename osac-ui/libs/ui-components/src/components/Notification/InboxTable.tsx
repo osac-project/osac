@@ -1,12 +1,11 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   EmptyState,
   EmptyStateActions,
   EmptyStateBody,
   EmptyStateFooter,
-  Flex,
-  Label,
   Stack,
   StackItem,
   ToolbarContent,
@@ -22,20 +21,19 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import {
   type Notification,
-  NotificationKind,
   NotificationSeverity,
   NotificationState,
   Notifications,
 } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import {
-  NEWEST_FIRST_ORDER,
+  byCreationTimestampDesc,
   markAllAsReadFilter,
   myRowsListFilter,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
-import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
+import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -44,19 +42,18 @@ import MultiSelectFilter, {
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
-import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import MarkAllAsReadDialog from './MarkAllAsReadDialog';
-import NotificationDetailModal from './NotificationDetailModal';
 import SeverityLabel from './SeverityLabel';
 import { useMarkAllAsRead } from './useMarkAllAsRead';
 import { useNotificationRowActions } from './useNotificationRowActions';
@@ -80,9 +77,15 @@ const STATE_FILTER_TO_ENUM: Record<StateFilterValue, NotificationState> = {
   read: NotificationState.READ,
 };
 
+const TITLE_COLUMN_WIDTH = 50;
+const SEVERITY_COLUMN_WIDTH = 10;
+const STATUS_COLUMN_WIDTH = 10;
+const RECEIVED_COLUMN_WIDTH = 20;
+const ACTIONS_COLUMN_WIDTH = 10;
+
 const FILTER_PARAMS = [SEVERITY_PARAM, STATE_PARAM];
 
-/** Per-row actions: the shared mark/dismiss behavior behind the kebab menu. */
+/** Per-row actions: the shared mark/delete behavior behind the kebab menu. */
 const InboxRowActions = ({
   notification,
   onViewDetails,
@@ -91,11 +94,11 @@ const InboxRowActions = ({
   onViewDetails: () => void;
 }) => {
   const { t } = useTranslation();
-  const { canDismiss, canMarkRead, canMarkUnread, markState, requestDismiss, dismissModal } =
+  const { canDelete, canMarkRead, canMarkUnread, markState, requestDelete, deleteModal } =
     useNotificationRowActions(notification);
   const spec = notification.spec;
 
-  const actions: Action[] = [];
+  const actions: Action[] = [{ label: t('View details'), onClick: onViewDetails }];
   if (canMarkRead) {
     actions.push({
       label: t('Mark as read'),
@@ -108,23 +111,22 @@ const InboxRowActions = ({
       onClick: () => markState(NotificationState.UNREAD),
     });
   }
-  actions.push({ label: t('View details'), onClick: onViewDetails });
-  if (canDismiss) {
-    actions.push({ label: t('Dismiss'), onClick: requestDismiss });
+  if (canDelete) {
+    actions.push({ label: t('Delete'), onClick: requestDelete });
   }
 
   return (
     <>
       <ActionsMenu ariaLabel={t('Actions for {{name}}', { name: spec?.title })} actions={actions} />
-      {dismissModal}
+      {deleteModal}
     </>
   );
 };
 
 const InboxTable = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { username } = useSession();
-  const [detailTarget, setDetailTarget] = useState<Notification>();
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
@@ -161,21 +163,8 @@ const InboxTable = () => {
     search,
   });
 
-  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
-  const {
-    data,
-    isLoading: dataLoading,
-    isPlaceholderData,
-    error,
-  } = useListResource(Notifications, {
-    filter,
-    order: NEWEST_FIRST_ORDER,
-    limit,
-    offset,
-  });
-  const rows = data?.items ?? [];
-  const total = data?.total ?? 0;
-  const isLoading = dataLoading || isPlaceholderData;
+  const { data, isLoading, error } = useListAllResources(Notifications, filter);
+  const rows = [...(data?.items ?? [])].sort(byCreationTimestampDesc);
   const {
     unreadCount,
     unreadCountLoading,
@@ -188,6 +177,8 @@ const InboxTable = () => {
     confirm: markAllAsRead,
   } = useMarkAllAsRead(markAllFilter);
 
+  const openNotification = (notification: Notification) =>
+    navigate(`/notifications/${notification.id}`);
   const isFiltered = Boolean(search || severityParamFilter.length || stateParam);
   const showEmptyState = !isLoading && !error && rows.length === 0;
   const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
@@ -241,6 +232,7 @@ const InboxTable = () => {
                   selected={isStateFilterValue(stateParam) ? stateParam : undefined}
                   onSelect={(value) => setStateParam(value)}
                   onClear={() => setStateParam('')}
+                  showCount={false}
                 />
               </ToolbarGroup>
             </ToolbarToggleGroup>
@@ -251,11 +243,11 @@ const InboxTable = () => {
                 deleteLabel={() => setSearch('')}
               >
                 <DebounceSearchInput
-                  placeholder={t('Search notifications')}
+                  placeholder={t('Filter by title or message')}
                   value={search}
                   onChange={(value) => setSearch(value)}
                   resetKey={searchResetKey}
-                  aria-label={t('Search notifications')}
+                  aria-label={t('Filter by title or message')}
                 />
               </ToolbarFilter>
             </ToolbarGroup>
@@ -285,71 +277,54 @@ const InboxTable = () => {
         </ListPageToolbar>
       </StackItem>
       <StackItem>
-        <ListPagePaginatedBody
-          hidePagination={dataLoading || showEmptyState}
-          itemCount={total}
-          limit={limit}
-          page={page}
-          setPage={setPage}
-          setLimit={setLimit}
-          isLoading={isLoading}
-          error={error}
-        >
+        <ListPageBody isLoading={isLoading} error={error} mode="inline">
           {showEmptyState ? (
             emptyState
           ) : (
             <Table aria-label={t('Notifications')} variant="compact" borders>
               <Thead>
                 <Tr>
-                  <Th>{t('Severity')}</Th>
-                  <Th>{t('Title')}</Th>
-                  <Th>{t('Created')}</Th>
-                  <Th aria-label={t('Actions')} />
+                  <Th width={TITLE_COLUMN_WIDTH}>{t('Title')}</Th>
+                  <Th width={SEVERITY_COLUMN_WIDTH} className="pf-v6-u-text-align-end">{t('Severity')}</Th>
+                  <Th width={STATUS_COLUMN_WIDTH} className="pf-v6-u-text-align-end">{t('Status')}</Th>
+                  <Th width={RECEIVED_COLUMN_WIDTH} className="pf-v6-u-text-align-end">{t('Received')}</Th>
+                  <Th aria-label={t('Actions')} width={ACTIONS_COLUMN_WIDTH} className="pf-v6-u-text-align-end" />
                 </Tr>
               </Thead>
               <Tbody>
                 {rows.map((notification) => {
                   const spec = notification.spec;
                   const isUnread = spec?.state === NotificationState.UNREAD;
-                  const isAnnouncement = spec?.kind === NotificationKind.ANNOUNCEMENT;
                   return (
                     <Tr key={notification.id}>
-                      <Td dataLabel={t('Severity')}>
+                      <Td dataLabel={t('Title')} width={TITLE_COLUMN_WIDTH}>
+                        <Button
+                          variant="link"
+                          isInline
+                          onClick={() => openNotification(notification)}
+                        >
+                          {isUnread ? (
+                            <strong>
+                              <TruncatedText content={spec?.title} maxCharsDisplayed={80} />
+                            </strong>
+                          ) : (
+                            <TruncatedText content={spec?.title} maxCharsDisplayed={80} />
+                          )}
+                        </Button>
+                      </Td>
+                      <Td dataLabel={t('Severity')} width={SEVERITY_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
                         <SeverityLabel severity={spec?.severity} />
                       </Td>
-                      <Td dataLabel={t('Title')}>
-                        <Flex
-                          alignItems={{ default: 'alignItemsCenter' }}
-                          gap={{ default: 'gapSm' }}
-                        >
-                          <Button
-                            variant="link"
-                            isInline
-                            onClick={() => setDetailTarget(notification)}
-                          >
-                            {isUnread ? (
-                              <>
-                                <strong>{spec?.title}</strong>
-                                <span className="pf-v6-screen-reader">{t('Unread')}</span>
-                              </>
-                            ) : (
-                              spec?.title
-                            )}
-                          </Button>
-                          {isAnnouncement ? (
-                            <Label color="purple" isCompact>
-                              {t('Announcement')}
-                            </Label>
-                          ) : null}
-                        </Flex>
+                      <Td dataLabel={t('Status')} width={STATUS_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
+                        {isUnread ? t('Unread') : t('Read')}
                       </Td>
-                      <Td dataLabel={t('Created')}>
+                      <Td dataLabel={t('Received')} width={RECEIVED_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>
-                      <Td dataLabel={t('Actions')} isActionCell>
+                      <Td dataLabel={t('Actions')} isActionCell width={ACTIONS_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
                         <InboxRowActions
                           notification={notification}
-                          onViewDetails={() => setDetailTarget(notification)}
+                          onViewDetails={() => openNotification(notification)}
                         />
                       </Td>
                     </Tr>
@@ -358,14 +333,8 @@ const InboxTable = () => {
               </Tbody>
             </Table>
           )}
-        </ListPagePaginatedBody>
+        </ListPageBody>
       </StackItem>
-      {detailTarget ? (
-        <NotificationDetailModal
-          notification={detailTarget}
-          onClose={() => setDetailTarget(undefined)}
-        />
-      ) : null}
       {markAllOpen ? (
         <MarkAllAsReadDialog
           unreadCount={unreadCount}

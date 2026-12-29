@@ -132,8 +132,8 @@ describe('notificationsListFilter', () => {
       { state: [NotificationState.UNREAD] },
       `this.spec.state in [${NotificationState.UNREAD}]`,
     ],
-    ['search contains', { search: 'quota' }, 'this.spec.title.contains("quota")'],
-    ['search is trimmed', { search: '  quota  ' }, 'this.spec.title.contains("quota")'],
+    ['search contains', { search: 'quota' }, '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))'],
+    ['search is trimmed', { search: '  quota  ' }, '(this.spec.title.contains("quota") || this.spec.description.contains("quota"))'],
     ['whitespace-only search is ignored', { search: '   ' }, undefined],
     [
       'search escapes quotes and backslashes',
@@ -148,7 +148,7 @@ describe('notificationsListFilter', () => {
         state: [NotificationState.UNREAD, NotificationState.READ],
         search: 'quota',
       },
-      `this.spec.kind == ${NotificationKind.EVENT} && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && this.spec.title.contains("quota")`,
+      `this.spec.kind == ${NotificationKind.EVENT} && this.spec.severity in [${NotificationSeverity.CRITICAL}] && this.spec.state in [${NotificationState.UNREAD}, ${NotificationState.READ}] && (this.spec.title.contains("quota") || this.spec.description.contains("quota"))`,
     ],
   ])('%s', (_name, criteria, expected) => {
     expect(notificationsListFilter(criteria)).toBe(expected);
@@ -202,7 +202,7 @@ describe('markAllAsReadFilter', () => {
     ).toBe(
       `this.spec.recipient_id == "alice" && this.spec.state == ${NotificationState.UNREAD} && ` +
         `this.spec.severity in [${NotificationSeverity.CRITICAL}] && ` +
-        `this.spec.title.contains("quota")`,
+        `(this.spec.title.contains("quota") || this.spec.description.contains("quota"))`,
     );
   });
 

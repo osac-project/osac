@@ -11,6 +11,8 @@ import {
   SecretType,
 } from '@osac/types';
 import {
+  ProjectSchema as PrivateProjectSchema,
+  Projects as PrivateProjects,
   SecretSchema as PrivateSecretSchema,
   SecretType as PrivateSecretType,
   Secrets as PrivateSecrets,
@@ -158,6 +160,10 @@ describe('SecretListPage', () => {
       metadata: { name: 'admin-secret', tenant: 'tenant-a', project: 'system' },
       type: PrivateSecretType.OPAQUE,
     });
+    const systemProject = create(PrivateProjectSchema, {
+      id: 'project-tenant-a-system',
+      metadata: { name: 'system', tenant: 'tenant-a' },
+    });
     let listFilter: string | undefined;
     const transport = wrapWithAuthInterceptor(
       createRouterTransport((router) => {
@@ -170,12 +176,15 @@ describe('SecretListPage', () => {
         router.service(PrivateTenants, {
           list: () => ({ items: [tenant], total: 1, size: 1 }),
         });
+        router.service(PrivateProjects, {
+          list: () => ({ items: [systemProject], total: 1, size: 1 }),
+        });
       }),
     );
     renderWithProviders(<SecretListPage />, {
       transport,
       session: { role: 'admin' },
-      routerEntries: ['/?tenant=tenant-a'],
+      routerEntries: ['/?tenant=tenant-a&tenantProject=system'],
     });
 
     await waitFor(() => {
@@ -204,6 +213,160 @@ describe('SecretListPage', () => {
 
     await waitFor(() => {
       expect(listFilter).toBe('this.metadata.tenant in ["shared", "system"]');
+    });
+  });
+
+  it.each([
+    { tenantId: 'shared', tenantName: 'Shared tenant' },
+    { tenantId: 'system', tenantName: 'System tenant' },
+  ])('lets admins filter Secrets by the $tenantId tenant', async ({ tenantId, tenantName }) => {
+    const tenants = [
+      create(PrivateTenantSchema, { id: 'tenant-a', metadata: { name: 'Tenant A' } }),
+      create(PrivateTenantSchema, { id: 'shared', metadata: { name: 'Shared tenant' } }),
+      create(PrivateTenantSchema, { id: 'system', metadata: { name: 'System tenant' } }),
+    ];
+    let listFilter: string | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          list: (request) => {
+            listFilter = request.filter;
+            return { items: [], total: 0, size: 0 };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: tenants, total: tenants.length, size: tenants.length }),
+        });
+        router.service(PrivateProjects, {
+          list: () => ({ items: [], total: 0, size: 0 }),
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<SecretListPage />, {
+      transport,
+      session: { role: 'admin' },
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Tenant/ }));
+    await user.click(await screen.findByRole('checkbox', { name: tenantName }));
+
+    await waitFor(() => {
+      expect(listFilter).toBe(`this.metadata.tenant == "${tenantId}"`);
+    });
+  });
+
+  it('filters admin Secrets by a selected tenant project, including Root', async () => {
+    const tenant = create(PrivateTenantSchema, {
+      id: 'tenant-a',
+      metadata: { name: 'Tenant A' },
+    });
+    const projects = [
+      create(PrivateProjectSchema, {
+        id: 'project-tenant-a-system',
+        metadata: { name: 'system', tenant: 'tenant-a' },
+      }),
+      create(PrivateProjectSchema, {
+        id: 'project-tenant-a-work',
+        metadata: { name: 'work', tenant: 'tenant-a' },
+      }),
+      create(PrivateProjectSchema, {
+        id: 'project-shared-apps',
+        metadata: { name: 'shared-apps', tenant: 'shared' },
+      }),
+    ];
+    let projectListFilter: string | undefined;
+    let listFilter: string | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          list: (request) => {
+            listFilter = request.filter;
+            return { items: [], total: 0, size: 0 };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: [tenant], total: 1, size: 1 }),
+        });
+        router.service(PrivateProjects, {
+          list: (request) => {
+            projectListFilter = request.filter;
+            return { items: projects, total: projects.length, size: projects.length };
+          },
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<SecretListPage />, {
+      transport,
+      session: { role: 'admin' },
+      routerEntries: ['/?tenant=tenant-a'],
+    });
+
+    await waitFor(() => {
+      expect(projectListFilter).toBe('this.metadata.tenant == "tenant-a"');
+    });
+    await user.click(screen.getByRole('button', { name: 'Project' }));
+    expect(screen.queryByRole('checkbox', { name: 'shared-apps' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('checkbox', { name: 'work' }));
+
+    await waitFor(() => {
+      expect(listFilter).toBe(
+        'this.metadata.tenant == "tenant-a" && this.metadata.project == "work"',
+      );
+    });
+
+    await user.click(screen.getByRole('checkbox', { name: 'Root' }));
+    await waitFor(() => {
+      expect(listFilter).toBe('this.metadata.tenant == "tenant-a" && this.metadata.project == ""');
+    });
+  });
+
+  it('clears the admin project filter when changing tenants', async () => {
+    const tenants = [
+      create(PrivateTenantSchema, { id: 'tenant-a', metadata: { name: 'Tenant A' } }),
+      create(PrivateTenantSchema, { id: 'shared', metadata: { name: 'Shared tenant' } }),
+    ];
+    const project = create(PrivateProjectSchema, {
+      id: 'project-tenant-a-work',
+      metadata: { name: 'work', tenant: 'tenant-a' },
+    });
+    let listFilter: string | undefined;
+    let projectListFilter: string | undefined;
+    const transport = wrapWithAuthInterceptor(
+      createRouterTransport((router) => {
+        router.service(PrivateSecrets, {
+          list: (request) => {
+            listFilter = request.filter;
+            return { items: [], total: 0, size: 0 };
+          },
+        });
+        router.service(PrivateTenants, {
+          list: () => ({ items: tenants, total: tenants.length, size: tenants.length }),
+        });
+        router.service(PrivateProjects, {
+          list: (request) => {
+            projectListFilter = request.filter;
+            return { items: [project], total: 1, size: 1 };
+          },
+        });
+      }),
+    );
+    const { user } = renderWithProviders(<SecretListPage />, {
+      transport,
+      session: { role: 'admin' },
+      routerEntries: ['/?tenant=tenant-a&tenantProject=work'],
+    });
+
+    await waitFor(() => {
+      expect(listFilter).toBe(
+        'this.metadata.tenant == "tenant-a" && this.metadata.project == "work"',
+      );
+    });
+    await user.click(screen.getByRole('button', { name: /^Tenant/ }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Shared tenant' }));
+
+    await waitFor(() => {
+      expect(listFilter).toBe('this.metadata.tenant == "shared"');
+      expect(projectListFilter).toBe('this.metadata.tenant == "shared"');
     });
   });
 });

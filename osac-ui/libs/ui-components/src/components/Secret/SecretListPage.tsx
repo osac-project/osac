@@ -14,7 +14,12 @@ import {
 } from '@patternfly/react-core';
 
 import { Secrets as PublicSecrets, Secret } from '@osac/types';
-import { Secrets as PrivateSecrets, Tenants as PrivateTenants } from '@osac/types/private';
+import {
+  type Project as PrivateProject,
+  Projects as PrivateProjects,
+  Secrets as PrivateSecrets,
+  Tenants as PrivateTenants,
+} from '@osac/types/private';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -49,14 +54,23 @@ import ViewSwitcher from '../Primitives/ViewSwitcher.tsx';
 
 const SECRETS_VIEW_KEY = 'secrets';
 const TENANT_FILTER_PARAM = 'tenant';
+const TENANT_PROJECT_FILTER_PARAM = 'tenantProject';
+const ROOT_TENANT_PROJECT_FILTER_VALUE = '__secret_root_project__';
 
 const SecretListPage = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [deleteTarget, setDeleteTarget] = useState<Secret>();
   const { projects, setProjects, role } = useSession();
-  const [selectedTenant, setSelectedTenant] = usePageFilter(TENANT_FILTER_PARAM);
+  const selectedTenant = searchParams.get(TENANT_FILTER_PARAM) ?? '';
+  const tenantProjectParam = searchParams.get(TENANT_PROJECT_FILTER_PARAM);
+  const selectedTenantProject =
+    !selectedTenant || tenantProjectParam === null
+      ? ''
+      : tenantProjectParam === ''
+        ? ROOT_TENANT_PROJECT_FILTER_VALUE
+        : tenantProjectParam;
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [typeFilter, toggleTypeFilter, clearTypeFilter] = useArrayPageFilter<TypeFilterValue>(
     TYPE_PARAM,
@@ -70,27 +84,120 @@ const SecretListPage = () => {
     isLoading: tenantsLoading,
     error: tenantsError,
   } = useListAllResources(PrivateTenants, undefined, { enabled: role === 'admin' });
+  const privateProjectFilter = selectedTenant
+    ? cel<PrivateProject>((filter) => filter.field('metadata.tenant').equals(selectedTenant))
+    : undefined;
+  const {
+    data: projectData,
+    isLoading: projectsLoading,
+    error: projectsError,
+  } = useListAllResources(PrivateProjects, privateProjectFilter, {
+    enabled: role === 'admin' && Boolean(selectedTenant),
+  });
   const tenantOptions = useMemo(
     () =>
       (tenantsData?.items ?? [])
-        .filter((tenant) => tenant.id !== 'system' && tenant.id !== 'shared')
         .map((tenant) => ({
           value: tenant.id,
-          label: tenant.metadata?.name ?? tenant.id,
+          label: tenant.metadata?.name || tenant.id,
         }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     [tenantsData],
   );
+  const projectOptions = useMemo(() => {
+    const tenantProjects = (projectData?.items ?? [])
+      .filter(
+        (project) => project.metadata?.tenant === selectedTenant && Boolean(project.metadata?.name),
+      )
+      .map((project) => ({
+        value: project.metadata?.name ?? project.id,
+        label: project.metadata?.name ?? project.id,
+      }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+
+    return [{ value: ROOT_TENANT_PROJECT_FILTER_VALUE, label: t('Root') }, ...tenantProjects];
+  }, [projectData, selectedTenant, t]);
+
+  const toggleTenantFilter = (tenant: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if ((next.get(TENANT_FILTER_PARAM) ?? '') === tenant) {
+          next.delete(TENANT_FILTER_PARAM);
+        } else {
+          next.set(TENANT_FILTER_PARAM, tenant);
+        }
+        next.delete(TENANT_PROJECT_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const clearTenantFilter = () => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(TENANT_FILTER_PARAM);
+        next.delete(TENANT_PROJECT_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const toggleTenantProjectFilter = (project: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        const currentProject = next.get(TENANT_PROJECT_FILTER_PARAM);
+        const selectedProject =
+          currentProject === null
+            ? ''
+            : currentProject === ''
+              ? ROOT_TENANT_PROJECT_FILTER_VALUE
+              : currentProject;
+
+        if (selectedProject === project) {
+          next.delete(TENANT_PROJECT_FILTER_PARAM);
+        } else {
+          next.set(
+            TENANT_PROJECT_FILTER_PARAM,
+            project === ROOT_TENANT_PROJECT_FILTER_VALUE ? '' : project,
+          );
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const clearTenantProjectFilter = () => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(TENANT_PROJECT_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const projectAndTenantFilter =
     role === 'admin'
       ? selectedTenant
-        ? cel<Secret>((filter) =>
-            filter.and(
+        ? cel<Secret>((filter) => {
+            const projectName =
+              selectedTenantProject === ROOT_TENANT_PROJECT_FILTER_VALUE
+                ? ''
+                : selectedTenantProject;
+            return filter.and(
               filter.field('metadata.tenant').equals(selectedTenant),
-              filter.field('metadata.project').equals('system'),
-            ),
-          )
+              selectedTenantProject
+                ? filter.field('metadata.project').equals(projectName)
+                : undefined,
+            );
+          })
         : cel<Secret>((filter) => filter.field('metadata.tenant').isIn(['shared', 'system']))
       : projectFilter;
 
@@ -129,7 +236,11 @@ const SecretListPage = () => {
   const handleDelete = (secret: Secret) => setDeleteTarget(secret);
 
   const isFiltered = Boolean(
-    search || selectedTenant || (role !== 'admin' && projects.length) || typeFilter.length,
+    search ||
+    selectedTenant ||
+    (role === 'admin' && selectedTenantProject) ||
+    (role !== 'admin' && projects.length) ||
+    typeFilter.length,
   );
 
   const showEmptyState = !isLoading && !error && items.length === 0;
@@ -144,6 +255,7 @@ const SecretListPage = () => {
           next.delete(SEARCH_PARAM);
           next.delete(PROJECT_FILTER_PARAM);
           next.delete(TENANT_FILTER_PARAM);
+          next.delete(TENANT_PROJECT_FILTER_PARAM);
           next.delete(TYPE_PARAM);
           return next;
         },
@@ -199,16 +311,28 @@ const SecretListPage = () => {
                       label={t('Tenant')}
                       options={tenantOptions}
                       selected={selectedTenant ? [selectedTenant] : []}
-                      onToggle={(tenant) =>
-                        setSelectedTenant(selectedTenant === tenant ? '' : tenant)
-                      }
-                      onClear={() => setSelectedTenant('')}
+                      onToggle={toggleTenantFilter}
+                      onClear={clearTenantFilter}
                       isLoading={tenantsLoading}
                       error={tenantsError}
                       errorTitle={t('Unable to load tenants')}
                     />
                   )}
-                  {role !== 'admin' && <ProjectFilter />}
+                  {role === 'admin' ? (
+                    <MultiSelectFilter
+                      label={t('Project')}
+                      options={projectOptions}
+                      selected={selectedTenantProject ? [selectedTenantProject] : []}
+                      onToggle={toggleTenantProjectFilter}
+                      onClear={clearTenantProjectFilter}
+                      isLoading={projectsLoading}
+                      error={projectsError}
+                      errorTitle={t('Failed to fetch projects')}
+                      isDisabled={!selectedTenant}
+                    />
+                  ) : (
+                    <ProjectFilter />
+                  )}
                   <TypeFilter
                     typeFilter={typeFilter}
                     onToggle={toggleTypeFilter}

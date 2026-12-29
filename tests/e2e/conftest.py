@@ -60,21 +60,29 @@ def default_storage_block_tier() -> str:
     return env("OSAC_STORAGE_BLOCK_TIER", "")
 
 
-def _requires_serial_xdist(args: list[str]) -> bool:
+def _requires_serial_xdist(args: list[str], markexpr: str) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
     CaaS, BMaaS regression/full, enablement and VM storage suites require ``-n 0``.
+    BMaaS does not when the inventory exhaustion test has hosts of its own and ``-m`` leaves out ``runs_alone``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
     if not normalized:
         return False
+    has_exhaustion_hosts = bool(os.environ.get("OSAC_BMI_EXHAUSTION_HOST_LABEL", "").strip())
+    bmaas_is_serial = not (has_exhaustion_hosts and "not runs_alone" in markexpr)
     return any(
-        a.endswith("e2e/bmaas/regression")
-        or "/e2e/bmaas/regression/" in (a + "/")
-        or a.endswith("tests/e2e/bmaas")
-        or a.endswith("/e2e/bmaas")
-        or a == "e2e/bmaas"
+        (
+            bmaas_is_serial
+            and (
+                a.endswith("e2e/bmaas/regression")
+                or "/e2e/bmaas/regression/" in (a + "/")
+                or a.endswith("tests/e2e/bmaas")
+                or a.endswith("/e2e/bmaas")
+                or a == "e2e/bmaas"
+            )
+        )
         or a.endswith("e2e/caas")
         or "/e2e/caas/" in (a + "/")
         or a.endswith("e2e/networking")
@@ -95,7 +103,7 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
     has already populated ``config.option.tx``. Must return None (cmdline_main
     is firstresult).
     """
-    if not _requires_serial_xdist(list(config.args or [])):
+    if not _requires_serial_xdist(list(config.args or []), config.option.markexpr or ""):
         return None
     config.option.numprocesses = 0
     if hasattr(config.option, "dist"):
@@ -126,6 +134,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")
     config.addinivalue_line("markers", "regression: broader/slower coverage, run on a schedule or on demand")
+    config.addinivalue_line("markers", "runs_alone: BMaaS test that needs that no other test uses the inventory")
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)

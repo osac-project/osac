@@ -556,8 +556,14 @@
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
       vars:
+        # Override pullPolicy, not the tag. A tag that exists in no registry
+        # stays in the release for every later dispatch (reuse_values), so
+        # each pod rolled out afterwards ImagePullBackOffs forever and the
+        # CA bundle rollout wait later in this suite never converges.
+        # pullPolicy goes through the same per-key image override path while
+        # keeping the image ref itself pullable.
         csi_driver_install_image:
-          tag: image-override-test
+          pullPolicy: IfNotPresent
 
     - name: Read the csi-driver release after the image change
       kubernetes.core.helm_info:
@@ -569,7 +575,7 @@
       ansible.builtin.assert:
         that:
           - _driver_release_after_image.status.revision | int > _driver_release_before_image.status.revision | int
-          - _driver_release_after_image.status['values'].image.tag == 'image-override-test'
+          - _driver_release_after_image.status['values'].image.pullPolicy == 'IfNotPresent'
         fail_msg: >-
           A changed csi_driver_install_image left the release unchanged:
           {{ _driver_release_before_image.status.revision }} ->

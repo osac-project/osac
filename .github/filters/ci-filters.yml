@@ -358,6 +358,7 @@ netris:
 # The CUDN EVPN Kubernetes manager (with the plain CUDN role) and the EVPN setup of the hub.
 cudn-evpn:
   - "{osac-aap/collections/ansible_collections/osac/templates/plugins/*/cudn_*.py,\
+    osac-aap/collections/ansible_collections/osac/templates/plugins/filter/cudn.py,\
     osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/**,\
     osac-aap/collections/ansible_collections/osac/templates/roles/cudn_net/**,\
     osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh,\

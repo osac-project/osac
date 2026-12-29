@@ -203,7 +203,6 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
-      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default
@@ -243,7 +242,6 @@ tests:
     set:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
-      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
     templates:
@@ -255,7 +253,6 @@ tests:
   - it: dials the Gateway Service from the UI proxy on kind in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      service.ingress.gatewayapi.internalSharedIngress: true
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost

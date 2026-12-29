@@ -60,7 +60,6 @@ spec:
     sectionName: {{ $s }}
   {{- end }}
   {{- end }}
-  {{- end }}
   hostnames:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   {{- if $shared }}

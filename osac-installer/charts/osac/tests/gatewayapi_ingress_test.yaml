@@ -344,6 +344,7 @@ tests:
     # hostname from the public Gateway.
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
     templates:
       - charts/service/templates/gateway-api/httproute-internal.yaml
     asserts:
@@ -353,6 +354,7 @@ tests:
   - it: fails closed when the private GatewayClass equals the public one
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: openshift-default
     templates:
       - charts/service/templates/gateway-api/httproute-internal.yaml
@@ -363,6 +365,7 @@ tests:
   - it: renders a private Gateway alongside the public one in split mode
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
@@ -410,6 +413,7 @@ tests:
     # hostnames.
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
       service.internalHostname: fulfillment-internal-api.ci.example.com
     templates:
@@ -447,6 +451,7 @@ tests:
   - it: attaches the internal route only to the private Gateway in split mode
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
     templates:
       - charts/service/templates/gateway-api/httproute-internal.yaml
@@ -492,6 +497,7 @@ tests:
   - it: routes the Gateway Service hostname on the private Gateway in split mode
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
     templates:
       - charts/service/templates/gateway-api/httproute-gateway-service.yaml
@@ -578,6 +584,7 @@ tests:
   - it: fails closed when the private Gateway identity matches the public one
     set:
       service.ingress.driver: gatewayapi
+      service.variant: openshift
       service.ingress.gatewayapi.internalGateway.gatewayClassName: private-eg
       service.ingress.gatewayapi.internalGateway.name: osac-gateway-osac
     templates:
@@ -595,6 +602,7 @@ tests:
   - it: renders no Gateway of its own on kind
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
     templates:
@@ -606,6 +614,7 @@ tests:
   - it: renders the stable-named Gateway Service on kind
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default
@@ -646,6 +655,7 @@ tests:
     # Pods from the release namespace was never possible.
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
@@ -681,6 +691,7 @@ tests:
   - it: renders no stable-named Gateway Service on OpenShift
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway-service.yaml
     asserts:
@@ -690,6 +701,7 @@ tests:
   - it: issues the certificate into the Envoy Gateway namespace on kind with the Gateway Service SANs
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.externalHostname: fulfillment-api.osac.svc.cluster.local
@@ -722,6 +734,7 @@ tests:
   - it: keeps the hostname SANs when they differ from the service forms on kind
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default
@@ -744,6 +757,7 @@ tests:
   - it: parents the external route to the kind listeners only when the hostname matches a service form
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
@@ -767,6 +781,7 @@ tests:
   - it: parents the external route to the external listener on kind when the hostname is custom
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.externalHostname: fulfillment-api.custom.example.com
@@ -783,6 +798,7 @@ tests:
   - it: renders the gateway-service route on kind for the stable Service hostname
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default
@@ -807,6 +823,7 @@ tests:
   - it: serves the jwks on the gateway-service route on kind
     set:
       service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
       service.mcp.externalHostname: mcp.osac.localhost
       service.ingress.gatewayapi.gatewayName: default

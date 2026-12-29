@@ -564,6 +564,12 @@ PW_ARGS=()
 [[ -n "$PW_REPORTER" ]] && PW_ARGS+=(--reporter="$PW_REPORTER")
 [[ -n "$PW_HEADED" ]] && PW_ARGS+=(--headed)
 
+if [[ "$OSAC_VM_FLOW_MODE" == full &&
+      ( "$FLOW_TAG" == vmaas_full_happy_basic || "$FLOW_TAG" == vmaas_all ) &&
+      "$PW_PROJECT" == "$flow_project" ]]; then
+  export OSAC_VM_HAPPY_FLOW=1
+fi
+
 section "Running OSAC UI E2E flow"
 if [[ "$PW_LIST" == true ]]; then
   pnpm --filter @osac/playwright exec playwright test "${PW_ARGS[@]}" --list

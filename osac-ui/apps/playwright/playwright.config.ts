@@ -52,9 +52,13 @@ const fullFlowProjectRequested = process.argv.some(
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
 
-// Tenant setup and VM creation run in separate workers shared with other flows.
+// The runner sets the flag explicitly. Infer it for direct --project runs and
+// leave it available to the shared tenant setup and VM creation workers.
 if (process.argv.some((arg) => arg === '--project' || arg.startsWith('--project='))) {
-  process.env.OSAC_VM_HAPPY_FLOW = flowMode === 'full' && fullHappyFlowProjectRequested ? '1' : '0';
+  process.env.OSAC_VM_HAPPY_FLOW =
+    flowMode === 'full' && fullHappyFlowProjectRequested
+      ? (process.env.OSAC_VM_HAPPY_FLOW ?? '1')
+      : '0';
 }
 
 const hasExplicitRunState =
@@ -315,6 +319,7 @@ export default defineConfig({
       name: 'vmaas_full_happy_basic',
       testDir: vmaasDir,
       testMatch: /delete\.vm\.spec\.ts/,
+      metadata: { requiresVmHappyFlow: flowMode === 'full' },
       fullyParallel: false,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: flowMode === 'full' ? ['vm-flow'] : [],

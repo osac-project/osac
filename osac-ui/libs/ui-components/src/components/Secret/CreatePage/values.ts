@@ -113,7 +113,7 @@ const hydrateDataFromApi = (
     case SecretType.SSH_PUBLIC_KEY:
       return sortRequiredKeyFirst('public_key', dataEntries);
     default:
-      return [createSecretDataEntry('', emptyValue())];
+      return dataEntries.length > 0 ? dataEntries : [createSecretDataEntry('', emptyValue())];
   }
 };
 

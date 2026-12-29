@@ -32,6 +32,29 @@ const rootProject = create(ProjectSchema, {
   metadata: { name: '' },
 });
 
+const editableAdminCredentialCases: {
+  typeName: string;
+  type: PrivateSecretType;
+  data: Record<string, string>;
+  updateKey: string;
+  updatedValue: string;
+}[] = [
+  {
+    typeName: 'service-account credential',
+    type: PrivateSecretType.SERVICE_ACCOUNT_CREDENTIAL,
+    data: { client_id: 'client-a', client_secret: 'old-secret' },
+    updateKey: 'client_secret',
+    updatedValue: 'new-secret',
+  },
+  {
+    typeName: 'breakglass credential',
+    type: PrivateSecretType.BREAKGLASS_CREDENTIAL,
+    data: { username: 'osac-admin', password: 'old-password' },
+    updateKey: 'password',
+    updatedValue: 'new-password',
+  },
+];
+
 describe('SecretCreatePage', () => {
   it('submits an uploaded SSH public key with its CRLF unchanged', async () => {
     let createdSecret: Secret | undefined;
@@ -445,6 +468,79 @@ describe('SecretCreatePage', () => {
       );
     });
   });
+
+  it.each(editableAdminCredentialCases)(
+    'preserves and updates $typeName data through the private API',
+    async ({ type, data, updateKey, updatedValue }) => {
+      const originalData = Object.fromEntries(
+        Object.entries(data).map(([key, value]) => [key, new TextEncoder().encode(value)] as const),
+      );
+      const updatedValueBytes = new TextEncoder().encode(updatedValue);
+      const secret = create(PrivateSecretSchema, {
+        id: 'secret-1',
+        metadata: { name: 'admin-secret', tenant: 'tenant-a', project: 'system' },
+        type,
+        data: originalData,
+      });
+      let updatedSecret: PrivateSecret | undefined;
+      const tenant = create(PrivateTenantSchema, {
+        id: 'tenant-a',
+        metadata: { name: 'Tenant A' },
+      });
+      const systemProject = create(PrivateProjectSchema, {
+        id: 'project-tenant-a-system',
+        metadata: { name: 'system', tenant: 'tenant-a' },
+      });
+      const transport = wrapWithAuthInterceptor(
+        createRouterTransport((router) => {
+          router.service(PrivateSecrets, {
+            get: () => ({ object: secret }),
+            update: ({ object }) => {
+              updatedSecret = object;
+              return { object };
+            },
+          });
+          router.service(PrivateTenants, {
+            list: () => ({ items: [tenant], total: 1, size: 1 }),
+          });
+          router.service(PrivateProjects, {
+            list: () => ({ items: [systemProject], total: 1, size: 1 }),
+          });
+        }),
+      );
+      const { user } = renderWithProviders(
+        <Routes>
+          <Route path="/secrets/:id/edit" element={<SecretCreatePage />} />
+        </Routes>,
+        {
+          session: { role: 'admin' },
+          routerEntries: ['/secrets/secret-1/edit'],
+          transport,
+        },
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('admin-secret');
+      });
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      const valueField = screen.getByRole('textbox', { name: 'Value' });
+      await user.clear(valueField);
+      await user.type(valueField, updatedValue);
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+      const expectedData = { ...originalData, [updateKey]: updatedValueBytes };
+      await waitFor(() => {
+        expect(updatedSecret?.id).toBe('secret-1');
+        expect(Object.keys(updatedSecret?.data ?? {}).sort()).toEqual(
+          Object.keys(expectedData).sort(),
+        );
+        for (const [key, value] of Object.entries(expectedData)) {
+          expect(Array.from(updatedSecret?.data[key] ?? [])).toEqual(Array.from(value));
+        }
+      });
+    },
+  );
 });
 
 describe('Windows user-data creation', () => {

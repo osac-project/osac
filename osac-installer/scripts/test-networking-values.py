@@ -1292,18 +1292,23 @@ class NetrisOverlayTest(unittest.TestCase):
                     names = {d["metadata"]["name"] for d in docs if d.get("kind") == "ConfigMap"}
                     self.assertNotIn("osac-network-k8s-manager-cudn-evpn", names)
 
-    def test_vmaas_overlay_polls_aap_status_every_five_seconds(self):
-        # An unparsable value silently falls back to 30s, so check the rendered variable, not just the value.
-        docs = self.overlay_docs("vmaas-ci")
-        values = {}
-        for doc in docs:
-            if doc.get("kind") != "Deployment":
-                continue
-            for container in doc["spec"]["template"]["spec"]["containers"]:
-                for env in container.get("env", []):
-                    if env["name"] == "OSAC_AAP_STATUS_POLL_INTERVAL":
-                        values[doc["metadata"]["name"]] = env["value"]
-        self.assertEqual(list(values.values()), ["5s"], values)
+    def test_netris_overlays_poll_aap_status_every_five_seconds(self):
+        # An unparsable value silently falls back to 30s, so check the rendered variables, not just the values.
+        cases = {
+            "vmaas-ci": ["OSAC_AAP_STATUS_POLL_INTERVAL"],
+            "bmaas-ci": ["OSAC_AAP_STATUS_POLL_INTERVAL", "OSAC_PROVISION_POLL_INTERVAL"],
+        }
+        for profile, names in cases.items():
+            with self.subTest(profile=profile):
+                rendered = {}
+                for doc in self.overlay_docs(profile):
+                    if doc.get("kind") != "Deployment":
+                        continue
+                    for container in doc["spec"]["template"]["spec"]["containers"]:
+                        for env in container.get("env", []):
+                            if env["name"] in names:
+                                rendered[env["name"]] = env["value"]
+                self.assertEqual(rendered, dict.fromkeys(names, "5s"))
 
 
 if __name__ == "__main__":

@@ -2784,6 +2784,11 @@
               "description": "Skip TLS certificate verification for AAP API calls (set to 'true' for self-signed certs)",
               "default": ""
             },
+            "provisionPollInterval": {
+              "type": "string",
+              "description": "How often the BMF operator reads the status of an AAP job and of the host's network (Go duration; empty: 30s)",
+              "default": ""
+            },
             "enableNetworkingProvisioning": {
               "type": "string",
               "description": "Enable networking resource provisioning in the BMF operator (set to 'true' or 'false')",

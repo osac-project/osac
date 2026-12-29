@@ -45,10 +45,10 @@ The temporary build context is private. Preserving archive permissions keeps
 the entrypoint executable by the container's non-root user even with a
 restrictive umask.
 
-| Build argument              | Default                                           | Purpose                                                                   |
-| --------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------- |
-| `OC_VERSION`                | `4.22.22`                                         | `oc` client version                                                       |
-| `PNPM_RELEASE`              | `10.34.5`                                         | pnpm version; keep it equal to `packageManager` in `osac-ui/package.json` |
+| Build argument | Default   | Purpose                                                                   |
+| -------------- | --------- | ------------------------------------------------------------------------- |
+| `OC_VERSION`   | `4.22.22` | `oc` client version                                                       |
+| `PNPM_RELEASE` | `10.34.5` | pnpm version; keep it equal to `packageManager` in `osac-ui/package.json` |
 
 The build installs RPMs from the UBI 9 repositories, npm packages, the
 Playwright Chromium build, and the `oc` client, so it needs internet access. It
@@ -173,6 +173,99 @@ podman run --rm \
   --admin-password-file=/work/admin-password
 ```
 
+### Registration-hold flow (opt-in)
+
+The `full_vm_registration_hold` tag runs the held VM registration journey: it
+arms the fulfillment-service `registration-pause` fixture, which restarts the
+fulfillment controller with one extra startup argument so the initial Volume
+registration of one run-owned VM stays pending, verifies the pending state in
+the UI, then releases the hold and removes the fixture. The flow is **opt-in
+and not part of `vmaas_all`**: it restarts the fulfillment controller twice on
+the target cluster (once when the hold is installed, again on cleanup), so it
+must run alone on a disposable or explicitly authorized lab cluster, never on
+a cluster shared with other runs.
+
+Build the static fixture binary from a checkout of `main` (or any branch
+containing the merged OSAC-9440 fixture, PR #3341) — the sources live at
+`fulfillment-service/it/fixtures/registration-pause` there, and the deployed
+controller must already include the fixture's support. The runner image needs
+no Go toolchain because the binary is mounted, like the `osac` CLI:
+
+```bash
+mkdir -p ./out
+cd fulfillment-service
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -o ../out/registration-hold-fixture ./it/fixtures/registration-pause/cmd
+```
+
+The binary is statically linked, so it runs unchanged inside the UBI 9 image.
+Keep the built binary and the whole `out/` directory outside the repository.
+
+Extend the normal run with a read-only mount for the fixture binary next to
+the `osac` CLI mount, plus the fixture environment. The full command:
+
+```bash
+podman run --rm \
+  --network=host \
+  --userns=keep-id \
+  --user "$(id -u):0" \
+  -v "$container_kubeconfig":/work/kubeconfig:ro,Z \
+  -v "$password_file":/work/admin-password:ro,Z \
+  -v "$cli_file":/work/osac-cli:ro,Z \
+  -v ./out/registration-hold-fixture:/work/registration-hold-fixture:ro,Z \
+  -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
+  -v ./test-output:/tmp/test-output:Z \
+  -e KUBECONFIG=/work/kubeconfig \
+  -e OSAC_REGISTRATION_HOLD_BIN=/work/registration-hold-fixture \
+  -e OSAC_REGISTRATION_HOLD_CONTEXT=<explicit-context-in-that-kubeconfig> \
+  -e OSAC_REGISTRATION_HOLD_JOURNAL_DIR=/work/tenant-credentials \
+  osac-ui-e2e \
+  --tag=full_vm_registration_hold \
+  --ignore-tls \
+  --admin-password-file=/work/admin-password
+```
+
+| Variable                                  | Meaning                                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `OSAC_REGISTRATION_HOLD_BIN`              | mounted fixture binary path; enables the flow (required)                     |
+| `OSAC_REGISTRATION_HOLD_CONTEXT`          | explicit context inside the kubeconfig (required; no default)                |
+| `OSAC_REGISTRATION_HOLD_KUBECONFIG`       | defaults to the mounted `KUBECONFIG`                                         |
+| `OSAC_REGISTRATION_HOLD_NAMESPACE`        | controller namespace (default `osac`)                                        |
+| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`       | controller Deployment (default `fulfillment-controller`)                     |
+| `OSAC_REGISTRATION_HOLD_CONTAINER`        | controller container (default `controller`)                                  |
+| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`  | controller ServiceAccount (default `default`)                                |
+| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`) |
+| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 3..10 (default `8`)                       |
+
+The journey also provisions a tenant member through the identity provider, like
+the VM storage suite, so it needs `OSAC_STORAGE_E2E_IDP_URL`,
+`OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` and `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD`
+(see the [VM storage suite](../README.md#vm-storage-suite) settings). Pass them
+with `--env-file` from a private file instead of `-e` on the command line, and
+delete that file after the run. `run-ui-e2e.sh` fails fast naming any of the
+three that is missing, because the spec would otherwise skip itself and the run
+would look green without ever arming the hold.
+
+The journal directory: the harness creates a fresh mode-0700 subdirectory per
+run and the fixture writes its mode-0600 journal inside it. Set
+`OSAC_REGISTRATION_HOLD_JOURNAL_DIR` to the private writable
+`/work/tenant-credentials` mount so the journal survives container removal.
+Retain that mount until the run's cleanup has been verified, and never share
+the journal itself as test evidence.
+
+Safety notes:
+
+- The kubeconfig must be able to patch the `fulfillment-controller`
+  Deployment and create a ConfigMap, Role and RoleBinding in its namespace.
+  It is a credential: keep it private, mount it read-only, and remove the
+  flattened file after the run.
+- The controller restarts when the hold is installed and again on cleanup;
+  anything dispatching through the controller pauses during those rollouts.
+- Run this flow only on a disposable or explicitly authorized lab cluster
+  with no other run in parallel, including other flows and manual users.
+- `run-ui-e2e.sh` fails fast when the fixture binary, kubeconfig or context
+  is missing; `--list` works without them.
+
 ### Choosing a flow
 
 The flow is selected only by `--tag`; the image and the other options stay the
@@ -289,8 +382,9 @@ to untrusted pull request code.
 | Test data                      | committed `extravars.yaml`, or a mounted file with `--extravars=PATH`                                              |
 | Self-signed route certificates | `--ignore-tls`                                                                                                     |
 | Results directory              | a writable directory mounted at `/tmp/test-output`                                                                 |
-| `osac` CLI version             | mount the CLI extracted from the fulfillment-service image the deployment runs                                    |
-| Tenant credential recovery     | mount a private writable directory at `/work/tenant-credentials`; retain it on failure                           |
+| `osac` CLI version             | mount the CLI extracted from the fulfillment-service image the deployment runs                                     |
+| Registration-hold fixture      | opt-in `full_vm_registration_hold` only; see [Registration-hold flow](#registration-hold-flow-opt-in)              |
+| Tenant credential recovery     | mount a private writable directory at `/work/tenant-credentials`; retain it on failure                             |
 
 Do not pass `-e CI=true`: with `CI` set, the Playwright configuration
 retries a failed test once, and a retried create step fails on the object

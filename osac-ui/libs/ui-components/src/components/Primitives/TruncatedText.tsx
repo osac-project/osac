@@ -17,7 +17,7 @@ const TruncatedText = ({
   content,
   maxCharsDisplayed,
   fallback = '—',
-  omissionContent = '…',
+  omissionContent = '...',
 }: TruncatedTextProps) => {
   const normalized = (content || '').replace(/\s+/g, ' ').trim();
 

@@ -78,19 +78,8 @@ export const notificationsListFilter = (
 export const myRowsListFilter = (username: string): CelFilter<Notification> | undefined =>
   cel<Notification>((filter) => filter.field('spec.recipientId').equals(username));
 
-/**
- * The mark-all-as-read predicate: only the caller's own unread rows among the
- * rows the search and severity criteria select — never the tab's state clause.
- *
- * The pin is load-bearing. The server composes its visibility —
- * `recipient_id == <caller> || kind == ANNOUNCEMENT` — into every bulk
- * update, and the announcement arm matches EVERY recipient's copy of an
- * announcement in the caller's scope, so an unpinned filter marks other
- * users' copies tenant-wide and the server's count drifts from the confirm
- * dialog's. Pinning `spec.recipient_id` keeps the operation inside the
- * caller's own rows, and because the dialog's count query and the bulk
- * update share this one filter, the two counts agree by construction.
- */
+/** Pins mark-all-as-read to the caller's own unread rows; sharing this one filter with the
+ * count query keeps the dialog count and the bulk update in agreement. */
 export const markAllAsReadFilter = (
   username: string,
   criteria: Pick<NotificationsListFilterCriteria, 'severity' | 'search'>,

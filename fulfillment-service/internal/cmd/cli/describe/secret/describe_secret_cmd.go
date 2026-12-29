@@ -20,10 +20,15 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -63,98 +68,158 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	defer conn.Close()
 
-	client := publicv1.NewSecretsClient(conn)
+	helper, err := reflection.NewHelper().
+		SetLogger(logging.LoggerFromContext(ctx)).
+		SetConnection(conn).
+		AddPackages(cfg.Packages()).
+		SetTenantFunc(config.TenantFromContext).
+		SetProjectFunc(config.ProjectFromContext).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create reflection helper: %w", err)
+	}
+	objectHelper := helper.Lookup("secret")
+	if objectHelper == nil {
+		return fmt.Errorf("secret type is not available in the selected API package")
+	}
 
-	matched, err := lookup.FindScoped(ctx, ref, "secret", func(filter string, limit int32) ([]*publicv1.Secret, error) {
-		resp, err := client.List(ctx, publicv1.SecretsListRequest_builder{
-			Filter: new(filter),
-			Limit:  new(limit),
-		}.Build())
+	matched, err := lookup.Find(ref, "secret", func(filter string, limit int32) ([]proto.Message, error) {
+		result, err := objectHelper.List(ctx, reflection.ListOptions{Filter: filter, Limit: limit})
 		if err != nil {
 			return nil, fmt.Errorf("failed to describe secret: %w", err)
 		}
-		return resp.GetItems(), nil
+		return result.Items, nil
 	})
 	if err != nil {
 		return err
 	}
 
-	// Fetch the full secret via Get to include data keys.
-	getResp, err := client.Get(ctx, publicv1.SecretsGetRequest_builder{
-		Id: matched.GetId(),
-	}.Build())
+	// Fetch the full Secret via Get to include data keys.
+	secret, err := objectHelper.Get(ctx, objectHelper.GetId(matched))
 	if err != nil {
 		return fmt.Errorf("failed to get secret details: %w", err)
 	}
 
-	RenderSecret(c.console, getResp.GetObject())
+	switch value := secret.(type) {
+	case *publicv1.Secret:
+		RenderSecret(c.console, value)
+	case *privatev1.Secret:
+		renderPrivateSecret(c.console, value)
+	default:
+		return fmt.Errorf("unexpected secret message type %T", secret)
+	}
 
 	return nil
 }
 
 // RenderSecret writes a formatted description of a secret to w.
 func RenderSecret(w io.Writer, secret *publicv1.Secret) {
+	renderSecretDetails(w, secretDetailsFromPublic(secret))
+}
+
+func renderPrivateSecret(w io.Writer, secret *privatev1.Secret) {
+	renderSecretDetails(w, secretDetailsFromPrivate(secret))
+}
+
+type secretDetails struct {
+	id         string
+	name       string
+	tenant     string
+	project    string
+	secretType string
+	created    string
+	labels     map[string]string
+	data       map[string][]byte
+}
+
+func secretDetailsFromPublic(secret *publicv1.Secret) secretDetails {
+	metadata := secret.GetMetadata()
+	return secretDetails{
+		id:         secret.GetId(),
+		name:       metadata.GetName(),
+		tenant:     metadata.GetTenant(),
+		project:    metadata.GetProject(),
+		secretType: formatSecretType(int32(secret.GetType())),
+		created:    formatSecretCreated(metadata.GetCreationTimestamp()),
+		labels:     metadata.GetLabels(),
+		data:       secret.GetData(),
+	}
+}
+
+func secretDetailsFromPrivate(secret *privatev1.Secret) secretDetails {
+	metadata := secret.GetMetadata()
+	return secretDetails{
+		id:         secret.GetId(),
+		name:       metadata.GetName(),
+		tenant:     metadata.GetTenant(),
+		project:    metadata.GetProject(),
+		secretType: formatSecretType(int32(secret.GetType())),
+		created:    formatSecretCreated(metadata.GetCreationTimestamp()),
+		labels:     metadata.GetLabels(),
+		data:       secret.GetData(),
+	}
+}
+
+func formatSecretCreated(timestamp *timestamppb.Timestamp) string {
+	if timestamp == nil {
+		return "-"
+	}
+	return timestamp.AsTime().Format("2006-01-02T15:04:05Z")
+}
+
+func renderSecretDetails(w io.Writer, secret secretDetails) {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
-	name := "-"
-	if v := secret.GetMetadata().GetName(); v != "" {
-		name = v
-	}
-
-	project := "-"
-	if v := secret.GetMetadata().GetProject(); v != "" {
-		project = v
-	}
-
-	created := "-"
-	if v := secret.GetMetadata().GetCreationTimestamp(); v != nil {
-		created = v.AsTime().Format("2006-01-02T15:04:05Z")
-	}
-
-	fmt.Fprintf(writer, "ID:\t%s\n", secret.GetId())
-	fmt.Fprintf(writer, "Name:\t%s\n", name)
-	fmt.Fprintf(writer, "Type:\t%s\n", formatSecretType(secret.GetType()))
-	fmt.Fprintf(writer, "Project:\t%s\n", project)
-	fmt.Fprintf(writer, "Created:\t%s\n", created)
+	fmt.Fprintf(writer, "ID:\t%s\n", secret.id)
+	fmt.Fprintf(writer, "Name:\t%s\n", valueOrDash(secret.name))
+	fmt.Fprintf(writer, "Tenant:\t%s\n", valueOrDash(secret.tenant))
+	fmt.Fprintf(writer, "Project:\t%s\n", valueOrDash(secret.project))
+	fmt.Fprintf(writer, "Type:\t%s\n", secret.secretType)
+	fmt.Fprintf(writer, "Created:\t%s\n", secret.created)
 	writer.Flush()
 
-	labels := secret.GetMetadata().GetLabels()
-	if len(labels) > 0 {
+	if len(secret.labels) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Labels:")
 		lw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		keys := make([]string, 0, len(labels))
-		for k := range labels {
+		keys := make([]string, 0, len(secret.labels))
+		for k := range secret.labels {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Fprintf(lw, "  %s:\t%s\n", k, labels[k])
+			fmt.Fprintf(lw, "  %s:\t%s\n", k, secret.labels[k])
 		}
 		lw.Flush()
 	} else {
 		fmt.Fprintln(w, "Labels:  (none)")
 	}
 
-	data := secret.GetData()
-	if len(data) > 0 {
+	if len(secret.data) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Data:")
-		keys := make([]string, 0, len(data))
-		for k := range data {
+		keys := make([]string, 0, len(secret.data))
+		for k := range secret.data {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Fprintf(w, "  %s  (%d bytes)\n", k, len(data[k]))
+			fmt.Fprintf(w, "  %s  (%d bytes)\n", k, len(secret.data[k]))
 		}
 	} else {
 		fmt.Fprintln(w, "Data:  (none)")
 	}
 }
 
-func formatSecretType(value publicv1.SecretType) string {
-	switch value {
+func valueOrDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+func formatSecretType(value int32) string {
+	switch publicv1.SecretType(value) {
 	case publicv1.SecretType_SECRET_TYPE_PULL_SECRET:
 		return "Pull Secret"
 	case publicv1.SecretType_SECRET_TYPE_KUBECONFIG:
@@ -167,6 +232,12 @@ func formatSecretType(value publicv1.SecretType) string {
 		return "Opaque"
 	case publicv1.SecretType_SECRET_TYPE_VALUE:
 		return "Value"
+	case publicv1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY:
+		return "SSH Public Key"
+	case publicv1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL:
+		return "Service Account Credential"
+	case publicv1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL:
+		return "Breakglass Credential"
 	default:
 		return "Unspecified"
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -119,23 +120,44 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	defer conn.Close()
 
-	client := publicv1.NewSecretsClient(conn)
-
-	metadata := metautil.ForCreate(ctx, c.args.name)
-	metadata.Labels = labels
-	secret := publicv1.Secret_builder{
-		Metadata: metadata.Build(),
-		Data:     data,
-		Type:     secretType,
-	}.Build()
-
-	response, err := client.Create(ctx, publicv1.SecretsCreateRequest_builder{Object: secret}.Build())
-	if err != nil {
-		return fmt.Errorf("failed to create secret: %w", err)
+	var name, id string
+	if c.settings.Private() {
+		client := privatev1.NewSecretsClient(conn)
+		secret := privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:    c.args.name,
+				Tenant:  config.TenantFromContext(ctx),
+				Project: config.ProjectFromContext(ctx),
+				Labels:  labels,
+			}.Build(),
+			Data: data,
+			Type: privatev1.SecretType(secretType),
+		}.Build()
+		response, err := client.Create(ctx, privatev1.SecretsCreateRequest_builder{Object: secret}.Build())
+		if err != nil {
+			return fmt.Errorf("failed to create secret: %w", err)
+		}
+		name = response.GetObject().GetMetadata().GetName()
+		id = response.GetObject().GetId()
+	} else {
+		client := publicv1.NewSecretsClient(conn)
+		metadata := metautil.ForCreate(ctx, c.args.name)
+		metadata.Labels = labels
+		secret := publicv1.Secret_builder{
+			Metadata: metadata.Build(),
+			Data:     data,
+			Type:     secretType,
+		}.Build()
+		response, err := client.Create(ctx, publicv1.SecretsCreateRequest_builder{Object: secret}.Build())
+		if err != nil {
+			return fmt.Errorf("failed to create secret: %w", err)
+		}
+		name = response.GetObject().GetMetadata().GetName()
+		id = response.GetObject().GetId()
 	}
 
 	c.console.Infof(ctx, "Created secret '%s' (ID: %s).\n",
-		response.GetObject().GetMetadata().GetName(), response.GetObject().GetId())
+		name, id)
 
 	return nil
 }

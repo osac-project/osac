@@ -356,7 +356,8 @@ jobs:
           kubectl describe pods -A > it-logs/pod-descriptions.txt 2>&1 || true
           echo "=== Job descriptions ==="
           kubectl describe jobs -A > it-logs/job-descriptions.txt 2>&1 || true
-          .github/scripts/collect_postgres_errors.sh > it-logs/postgres-errors.log 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-caas' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -598,7 +599,8 @@ jobs:
           done
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
-          .github/scripts/collect_postgres_errors.sh > it-logs/postgres-errors.log 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
           # The suite's own cleanup exported the Kind cluster's logs next to its module. It doesn't run when the
           # installation fails before the suite starts.
           if [ -d fulfillment-service/logs ]; then
@@ -714,7 +716,8 @@ jobs:
           done
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
-          .github/scripts/collect_postgres_errors.sh > it-logs/postgres-errors.log 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-osac-operator' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
@@ -861,7 +864,8 @@ jobs:
           done
           echo "=== Pod descriptions ==="
           kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1 || true
-          .github/scripts/collect_postgres_errors.sh > it-logs/postgres-errors.log 2>&1 || true
+          # The bundled PostgreSQL logs to files in its pod, so no container log has them.
+          kubectl exec -n osac-infra deployment/postgres -c server -- sh -c 'cat /var/lib/pgsql/data/userdata/log/*.log' > it-logs/postgres.log 2>&1 || true
       - name: Merge JUnit reports
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && always()
         run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml

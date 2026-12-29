@@ -538,7 +538,7 @@ run if credential setup fails.
 
 ## Browser guest consoles
 
-The `vm-browser-console` project provisions a Fedora guest and its cloud-init
+The opt-in `vmaas-console` project provisions a Fedora guest and its cloud-init
 user-data secret for each test, then deletes both. It uses a fixed ASCII guest
 username and a randomly generated lowercase hexadecimal password. Set
 `tenant_name` in `extravars.yaml` before running the project. It uses the same tenant,
@@ -548,9 +548,14 @@ runner. The AAP VM template must be configured to read Fulfillment user-data
 secrets.
 
 With the VMaaS runner credentials and environment configured, run the console
-project alone or as part of the full suite from `osac-ui/`:
+project from `osac-ui/`:
 
 ```bash
-bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vm_browser_console
-bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_all
+bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_console
 ```
+
+The console flow runs separately from `vmaas_all` because it needs the tools
+and AAP support above. For recovery after an interrupted run, the runner's
+temporary directory contains `osac-console-guests-<instance>.json`. It records
+the test tenant and the shared name of the VM and its user-data secret until
+cleanup succeeds.

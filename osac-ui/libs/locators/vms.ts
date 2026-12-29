@@ -57,6 +57,10 @@ export const VmDetailsActionButtons = {
 } as const satisfies Record<string, VmsLocator>;
 
 export const VmConsolePage = {
+  vncViewerId: ['vnc-console-viewer'],
+  serialViewerId: ['serial-console-viewer'],
+  canvas: ['canvas'],
+  terminalInput: ['textarea'],
   selectType: ['button', { name: 'Select console type', exact: true }],
   paste: ['button', { name: 'Paste from clipboard', exact: true }],
   serial: ['option', { name: 'Serial console', exact: true }],

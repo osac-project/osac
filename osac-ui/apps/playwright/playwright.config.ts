@@ -51,7 +51,7 @@ const fullFlowProjectRequested = process.argv.some(
     argument.includes('vmaas-full-flow') ||
     fullHappyFlowProjectRequested ||
     argument.includes('vm-flow') ||
-    argument.includes('vm-browser-console'),
+    argument.includes('vmaas-console'),
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
 
@@ -199,7 +199,7 @@ export default defineConfig({
       dependencies: ['setup'],
     },
     {
-      name: 'vm-browser-console',
+      name: 'vmaas-console',
       testDir: vmaasDir,
       testMatch: /console\.vm\.spec\.ts/,
       dependencies: ['vmaas-full-flow-pre-resource'],
@@ -345,13 +345,9 @@ export default defineConfig({
       testDir: vmaasDir,
       testMatch: /$^/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
-      // Add future complete VMaaS flows here as they become available.
-      dependencies: [
-        'vmaas_full_happy_basic',
-        'vmaas-full-resize',
-        'vmaas-storage',
-        'vm-browser-console',
-      ],
+      // Console E2E is opt-in because its runner needs OpenSSL and Tesseract,
+      // and its AAP template must support Fulfillment user-data secrets.
+      dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize', 'vmaas-storage'],
     },
     {
       name: 'vmaas-full-flow-pre-resource-delete',

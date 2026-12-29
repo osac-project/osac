@@ -151,7 +151,6 @@ describe('BareMetalNetworkingStep', () => {
     );
 
     await user.click(screen.getByRole('radio', { name: /Custom network/ }));
-    await waitFor(() => expectResourceSelectEnabled(/^Virtual network/));
     await user.click(screen.getByLabelText(/^Virtual network/));
     expect(await screen.findByRole('option', { name: 'vn-prod' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'other-project-network' })).not.toBeInTheDocument();

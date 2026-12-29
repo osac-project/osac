@@ -29,10 +29,13 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"google.golang.org/grpc"
@@ -267,7 +270,8 @@ func (t *Tool) PatchKCIdPDisableTrustManager(ctx context.Context, idpAlias strin
 // The function reads the cluster CA bundle from the osac/ca-bundle ConfigMap,
 // creates an it-cluster-ca ConfigMap in the keycloak namespace, and uses a
 // strategic merge patch to add the volume, volumeMount, and KC_TRUSTSTORE_PATHS
-// env var to the Deployment. It then waits up to 3 minutes for the rollout.
+// env var to the Deployment. It then waits until the new revision is serving
+// and the old revision has fully terminated.
 //
 // The function is idempotent: if the it-cluster-ca ConfigMap already exists (from a
 // previous run against the same Kind cluster), it assumes KC is already configured
@@ -342,10 +346,7 @@ func (t *Tool) EnsureKCTrustsClusterCA(ctx context.Context) error {
 	}
 
 	t.logger.InfoContext(ctx, "Patched Keycloak deployment with cluster CA; waiting for rollout")
-	if err := t.waitForKCRollout(ctx, kcNamespace, kcDeployment); err != nil {
-		return err
-	}
-	return t.waitForKeycloakDiscovery(ctx)
+	return t.waitForKCRollout(ctx, kcNamespace, kcDeployment)
 }
 
 func (t *Tool) waitForKeycloakDiscovery(ctx context.Context) error {
@@ -412,28 +413,115 @@ func waitForOIDCIssuer(ctx context.Context, client *http.Client, endpoint, expec
 	}
 }
 
-// waitForKCRollout polls until the named Deployment has fully rolled out all replicas.
+// waitForKCRollout polls until the new revision of the Deployment is actually
+// serving and the old revision has fully terminated.
+//
+// The Deployment rollout status alone can report the rollout as complete while
+// the new pod is still starting: with the default surge the old pod still
+// counts as Ready and the new pod counts as Updated as soon as it is created.
+// To close that gap, this wait first requires the rollout status, then requires
+// every pod matching the Deployment selector to belong to the current
+// ReplicaSet revision and be Ready with no old-revision pod remaining, and
+// finally requires the Keycloak discovery endpoint to answer — which by then
+// only the new revision can serve.
 func (t *Tool) waitForKCRollout(ctx context.Context, namespace, name string) error {
-	deadline := time.Now().Add(3 * time.Minute)
-	for time.Now().Before(deadline) {
+	key := crclient.ObjectKey{Namespace: namespace, Name: name}
+	if err := waitForDeploymentRollout(ctx, t.KubeClient(), key, deploymentRolloutRequestTimeout); err != nil {
+		return fmt.Errorf("wait for keycloak deployment %s rollout: %w", key, err)
+	}
+	if err := t.waitForKCRevisionPods(ctx, namespace, name); err != nil {
+		return err
+	}
+	return t.waitForKeycloakDiscovery(ctx)
+}
+
+// waitForKCRevisionPods polls until only pods of the current ReplicaSet
+// revision remain and they are all Ready.
+func (t *Tool) waitForKCRevisionPods(ctx context.Context, namespace, name string) error {
+	if err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 		dep, err := t.kubeClientSet.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("get deployment %s/%s during rollout wait: %w", namespace, name, err)
+			return false, fmt.Errorf("get deployment %s/%s during revision wait: %w", namespace, name, err)
 		}
 		desired := int32(1)
 		if dep.Spec.Replicas != nil {
 			desired = *dep.Spec.Replicas
 		}
-		if dep.Status.ObservedGeneration >= dep.Generation &&
-			dep.Status.UpdatedReplicas == desired &&
-			dep.Status.ReadyReplicas == desired {
-			t.logger.InfoContext(ctx, "Keycloak rollout complete",
-				"namespace", namespace, "deployment", name)
-			return nil
+		hash, err := t.currentKCRevisionHash(ctx, dep)
+		if err != nil {
+			return false, err
 		}
-		time.Sleep(5 * time.Second)
+		if hash == "" {
+			// The current ReplicaSet is not observable yet; keep waiting.
+			return false, nil
+		}
+		pods, err := t.kubeClientSet.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: k8slabels.SelectorFromSet(dep.Spec.Selector.MatchLabels).String(),
+		})
+		if err != nil {
+			return false, fmt.Errorf("list keycloak pods in %s: %w", namespace, err)
+		}
+		readyCurrent, oldAlive := 0, 0
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Labels["pod-template-hash"] != hash {
+				// Old-revision pods count until their object is gone or
+				// terminal: a terminating pod can still receive traffic.
+				if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+					oldAlive++
+				}
+				continue
+			}
+			if kcPodIsReady(pod) {
+				readyCurrent++
+			}
+		}
+		if oldAlive == 0 && readyCurrent == int(desired) {
+			t.logger.InfoContext(ctx, "Keycloak new revision is serving and old revision is drained",
+				"namespace", namespace, "deployment", name)
+			return true, nil
+		}
+		return false, nil
+	}); err != nil {
+		return fmt.Errorf("keycloak deployment %s/%s: %w", namespace, name, err)
 	}
-	return fmt.Errorf("keycloak deployment %s/%s did not finish rollout within 3 minutes", namespace, name)
+	return nil
+}
+
+// currentKCRevisionHash returns the pod-template-hash label of the
+// Deployment's current ReplicaSet revision, or an empty string when no
+// matching ReplicaSet is observable yet.
+func (t *Tool) currentKCRevisionHash(ctx context.Context, dep *appsv1.Deployment) (string, error) {
+	revision := dep.Annotations["deployment.kubernetes.io/revision"]
+	if revision == "" {
+		return "", nil
+	}
+	rsList, err := t.kubeClientSet.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: k8slabels.SelectorFromSet(dep.Spec.Selector.MatchLabels).String(),
+	})
+	if err != nil {
+		return "", fmt.Errorf("list replicasets in %s: %w", dep.Namespace, err)
+	}
+	for i := range rsList.Items {
+		rs := &rsList.Items[i]
+		if !metav1.IsControlledBy(rs, dep) {
+			continue
+		}
+		if rs.Annotations["deployment.kubernetes.io/revision"] == revision {
+			return rs.Spec.Template.Labels["pod-template-hash"], nil
+		}
+	}
+	return "", nil
+}
+
+// kcPodIsReady reports whether the pod has a true Ready condition.
+func kcPodIsReady(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 // Use the returned ID as the external subject when linking the user in the osac realm via

@@ -1624,6 +1624,112 @@ var _ = Describe("Synchronization", func() {
 			Expect(membership.GetStatus().GetState()).To(Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED))
 			Expect(membership.GetStatus().GetMessage()).To(ContainSubstring("Failed to find authorization group"))
 		})
+
+		It("should try again until the authorization group of a new project exists", func() {
+			functionObj.maskCalculator = masks.NewCalculator().Build()
+
+			project := privatev1.Project_builder{
+				Id: "project-id",
+				Metadata: privatev1.Metadata_builder{
+					Name:   "my-project",
+					Tenant: "acme",
+				}.Build(),
+				Spec: privatev1.ProjectSpec_builder{}.Build(),
+			}.Build()
+			membership := privatev1.ProjectMembership_builder{
+				Id: "membership-id",
+				Metadata: privatev1.Metadata_builder{
+					Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+					Project:    "project-id",
+					Tenant:     "acme",
+				}.Build(),
+				Spec: privatev1.ProjectMembershipSpec_builder{
+					Users: userRefs("user-id"),
+					Role:  privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_MANAGER,
+				}.Build(),
+			}.Build()
+			user := privatev1.User_builder{
+				Id:     "user-id",
+				Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-id"}.Build(),
+			}.Build()
+
+			mockProjectsClient.EXPECT().
+				Get(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectsGetResponse{Object: project}, nil).
+				AnyTimes()
+			mockUsersClient.EXPECT().
+				Get(gomock.Any(), gomock.Any()).
+				Return(&privatev1.UsersGetResponse{Object: user}, nil).
+				AnyTimes()
+			mockProjectMembershipsClient.EXPECT().
+				Update(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectMembershipsUpdateResponse{}, nil).
+				Times(2)
+			gomock.InOrder(
+				mockIdpClient.EXPECT().
+					GetGroupIDByPath(gomock.Any(), "acme", "/my-project/system:managers").
+					Return("", status.Error(codes.NotFound, "group not found")).
+					Times(2),
+				mockIdpClient.EXPECT().
+					GetGroupIDByPath(gomock.Any(), "acme", "/my-project/system:managers").
+					Return("group-id", nil),
+			)
+			mockIdpClient.EXPECT().
+				AddUserToGroup(gomock.Any(), "acme", "keycloak-id", "group-id").
+				Return(nil)
+
+			// The second attempt doesn't change the status, so there is no event that could start a third one:
+			for range 2 {
+				err := functionObj.Run(ctx, membership)
+				Expect(controllers.IsRequeueable(err)).To(BeTrue())
+				Expect(membership.GetStatus().GetState()).To(
+					Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED),
+				)
+			}
+
+			Expect(functionObj.Run(ctx, membership)).To(Succeed())
+			Expect(membership.GetStatus().GetState()).To(
+				Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY),
+			)
+		})
+
+		It("should not try again when the project is being deleted", func() {
+			functionObj.maskCalculator = masks.NewCalculator().Build()
+
+			project := privatev1.Project_builder{
+				Id: "project-id",
+				Metadata: privatev1.Metadata_builder{
+					Name:              "my-project",
+					Tenant:            "acme",
+					DeletionTimestamp: timestamppb.Now(),
+				}.Build(),
+			}.Build()
+			membership := privatev1.ProjectMembership_builder{
+				Id: "membership-id",
+				Metadata: privatev1.Metadata_builder{
+					Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+					Project:    "project-id",
+					Tenant:     "acme",
+				}.Build(),
+				Spec: privatev1.ProjectMembershipSpec_builder{
+					Users: userRefs("user-id"),
+					Role:  privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_MANAGER,
+				}.Build(),
+				Status: privatev1.ProjectMembershipStatus_builder{
+					State: privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
+				}.Build(),
+			}.Build()
+
+			mockProjectsClient.EXPECT().
+				Get(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectsGetResponse{Object: project}, nil)
+			mockProjectMembershipsClient.EXPECT().
+				Update(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectMembershipsUpdateResponse{}, nil)
+
+			Expect(functionObj.Run(ctx, membership)).To(Succeed())
+			Expect(membership.GetStatus().GetMessage()).To(ContainSubstring("is being deleted"))
+		})
 	})
 })
 

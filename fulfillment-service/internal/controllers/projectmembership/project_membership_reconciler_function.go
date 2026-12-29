@@ -106,6 +106,10 @@ type function struct {
 	maskCalculator           *masks.Calculator
 }
 
+// retryDelay is the initial delay before trying a failed synchronization again. It grows with each attempt, up to one
+// minute.
+const retryDelay = time.Second
+
 // Run executes the reconciliation logic for the given project membership.
 func (r *function) Run(ctx context.Context, membership *privatev1.ProjectMembership) error {
 	oldMembership := proto.Clone(membership).(*privatev1.ProjectMembership)
@@ -132,15 +136,27 @@ func (r *function) Run(ctx context.Context, membership *privatev1.ProjectMembers
 			Object:     membership,
 			UpdateMask: updateMask,
 		}.Build())
+		if err != nil {
+			return err
+		}
 	}
 
-	return err
+	// The reason of a failure can go away without any change of the membership. For example, the authorization group
+	// may not exist yet because the project was just created. Nothing notifies this controller then, so try again.
+	if task.retry {
+		return controllers.RequeueAfter(errors.New(membership.GetStatus().GetMessage()), retryDelay)
+	}
+
+	return nil
 }
 
 // task contains the data needed to reconcile a single project membership.
 type task struct {
 	r          *function
 	membership *privatev1.ProjectMembership
+
+	// retry is set when the synchronization failed for a reason that can go away without a change of the membership.
+	retry bool
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -265,6 +281,12 @@ func (t *task) setDefaults() {
 	}
 }
 
+// isMissing reports whether an error means that a project doesn't exist or can't be identified.
+func isMissing(err error) bool {
+	code := status.Code(err)
+	return code == codes.NotFound || code == codes.FailedPrecondition
+}
+
 // isTerminalFailure validates preconditions that must hold for a retry to
 // succeed. Returns true with a human-readable reason when the failure cannot
 // resolve on its own (e.g. the project was deleted).
@@ -281,8 +303,7 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 
 	project, err := t.getProjectForGrant(ctx, projectNameOrID)
 	if err != nil {
-		code := status.Code(err)
-		if code == codes.NotFound || code == codes.FailedPrecondition {
+		if isMissing(err) {
 			return true, fmt.Sprintf("Project '%s' no longer exists", projectNameOrID), nil
 		}
 		return false, "", nil
@@ -319,6 +340,7 @@ func (t *task) syncProjectMembership(ctx context.Context, existingProject *priva
 		userKey := controllers.RefKeyStr(userRef)
 		if err := t.addUserToGroup(ctx, userKey, organizationName, groupID); err != nil {
 			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userKey, err))
+			t.retry = true
 		} else {
 			successfulUsers = append(successfulUsers, userRef)
 		}
@@ -403,6 +425,7 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 		for _, userID := range usersToRemove {
 			if err := t.removeUserFromGroup(ctx, userID, removalOrganizationName, removalGroupID); err != nil {
 				syncErrors = append(syncErrors, fmt.Sprintf("remove user %s: %v", userID, err))
+				t.retry = true
 			} else {
 				delete(actualUsers, userID)
 			}
@@ -415,6 +438,7 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 			if !syncedSet[key] {
 				if err := t.addUserToGroup(ctx, key, additionOrganizationName, additionGroupID); err != nil {
 					syncErrors = append(syncErrors, fmt.Sprintf("add user %s: %v", key, err))
+					t.retry = true
 				} else {
 					actualUsers[key] = u
 				}
@@ -470,6 +494,7 @@ func (t *task) resolveProjectGroup(
 		if err != nil {
 			t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 			t.membership.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch project: %v", err))
+			t.retry = t.retry || !isMissing(err)
 			return
 		}
 	}
@@ -495,6 +520,7 @@ func (t *task) resolveProjectGroup(
 	if pathErr != nil {
 		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 		t.membership.GetStatus().SetMessage(fmt.Sprintf("Failed to build project hierarchy path: %v", pathErr))
+		t.retry = t.retry || !isMissing(pathErr)
 		err = pathErr
 		return
 	}
@@ -510,6 +536,7 @@ func (t *task) resolveProjectGroup(
 	if err != nil {
 		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 		t.membership.GetStatus().SetMessage(fmt.Sprintf("Failed to find authorization group %s: %v", groupPath, err))
+		t.retry = true
 		return
 	}
 

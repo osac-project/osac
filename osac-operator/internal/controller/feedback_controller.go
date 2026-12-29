@@ -33,12 +33,14 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
+	mchandler "sigs.k8s.io/multicluster-runtime/pkg/handler"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
@@ -122,20 +124,42 @@ func (r *FeedbackReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		return err
 	}
 
-	return ctrl.NewControllerManagedBy(localMgr).
+	// ClusterOrders are hub objects; HostedClusters and NodePools are
+	// infrastructure living on the provider cluster. A single-cluster
+	// install serves both from the local manager, but a vcluster run's
+	// local cluster has no hypershift CRDs and the kind sources time out
+	// at manager start (live-verified: crash loop "timed out waiting for
+	// cache to be synced for kind source: *v1beta1.NodePool"). The
+	// watches now carry explicit engagement: the hub type stays local,
+	// the hypershift types engage the provider clusters only.
+	return mcbuilder.ControllerManagedBy(mgr).
 		Named("clusterorder-feedback").
-		For(&ckv1alpha1.ClusterOrder{}, builder.WithPredicates(NamespacePredicate(r.clusterOrderNamespace))).
+		For(&ckv1alpha1.ClusterOrder{},
+			mcbuilder.WithPredicates(NamespacePredicate(r.clusterOrderNamespace)),
+			mcbuilder.WithEngageWithLocalCluster(true),
+			mcbuilder.WithEngageWithProviderClusters(false),
+		).
 		Watches(
 			&hypershiftv1beta1.HostedCluster{},
-			handler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
-			builder.WithPredicates(labelPredicate),
+			mchandler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
+			mcbuilder.WithPredicates(labelPredicate),
+			mcbuilder.WithEngageWithLocalCluster(false),
+			mcbuilder.WithEngageWithProviderClusters(true),
 		).
 		Watches(
 			&hypershiftv1beta1.NodePool{},
-			handler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
-			builder.WithPredicates(labelPredicate),
+			mchandler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
+			mcbuilder.WithPredicates(labelPredicate),
+			mcbuilder.WithEngageWithLocalCluster(false),
+			mcbuilder.WithEngageWithProviderClusters(true),
 		).
-		Complete(r)
+		Complete(reconcile.TypedFunc[mcreconcile.Request](r.reconcileLocalRequest))
+}
+
+// reconcileLocalRequest drops the request's source cluster: the reconciler
+// picks its clients.
+func (r *FeedbackReconciler) reconcileLocalRequest(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
+	return r.Reconcile(ctx, req.Request)
 }
 
 // mapObjectToCluster maps a watched management-cluster object to its ClusterOrder.

@@ -10,7 +10,7 @@ import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
 } from '../e2e-tests/src/shared/run_state';
-import { requestsVmHappyFlow } from '../e2e-tests/src/shared/vm_projects';
+import { requestsVmProject } from '../e2e-tests/src/shared/vm_projects';
 
 const baseURL = process.env.OSAC_UI_BASE_URL;
 if (!baseURL) {
@@ -40,7 +40,9 @@ if (flowMode !== 'create' && flowMode !== 'delete' && flowMode !== 'full') {
   throw new Error('OSAC_VM_FLOW_MODE must be create, delete, or full.');
 }
 
-const fullHappyFlowProjectRequested = requestsVmHappyFlow(process.argv);
+const allFullFlowsProjectRequested = requestsVmProject(process.argv, 'vmaas-all-full-flows');
+const fullHappyFlowProjectRequested =
+  allFullFlowsProjectRequested || requestsVmProject(process.argv, 'vmaas_full_happy_basic');
 const fullFlowProjectRequested = process.argv.some(
   (argument) =>
     argument.includes('vmaas-full-flow') ||

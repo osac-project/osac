@@ -21,14 +21,21 @@ import {
   expectCreatedVmInList,
   expectVmToBeRunning,
 } from '../../../libs/test-utils/src/vms.page';
-import { requestsVmHappyFlow } from '../src/shared/vm_projects';
+import { requestsVmProject } from '../src/shared/vm_projects';
 import { sshFailureReason, vmSshContext, vmTunnelTarget } from '../src/vmaas/vm_ssh';
 
-test('matches happy-flow project selectors without enabling standalone power actions', () => {
-  expect(requestsVmHappyFlow(['--project=vmaas_full_happy_*'])).toBe(true);
-  expect(requestsVmHappyFlow(['--project', 'vm-flow', 'vmaas-all-full-*'])).toBe(true);
+test('distinguishes happy-flow and all-flows project selectors', () => {
+  const happyFlow = ['--project=VMAAS_FULL_HAPPY_*'];
+  expect(requestsVmProject(happyFlow, 'vmaas_full_happy_basic')).toBe(true);
+  expect(requestsVmProject(happyFlow, 'vmaas-all-full-flows')).toBe(false);
   expect(
-    requestsVmHappyFlow(['--project=vm-flow-power-*', '--grep', 'vmaas_full_happy_basic']),
+    requestsVmProject(['--project', 'vm-flow', 'vmaas-all-full-*'], 'vmaas-all-full-flows'),
+  ).toBe(true);
+  expect(
+    requestsVmProject(
+      ['--project=vm-flow-power-*', '--grep', 'vmaas_full_happy_basic'],
+      'vmaas_full_happy_basic',
+    ),
   ).toBe(false);
 });
 

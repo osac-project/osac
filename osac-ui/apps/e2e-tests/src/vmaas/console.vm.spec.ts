@@ -7,7 +7,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { VmConsolePage, VmDetailsActionButtons } from '../../../../libs/locators/vms';
-import { runOsacCommand } from '../../../../libs/osac-cli/src/cli';
+import { type OsacCommandResult, runOsacCommand } from '../../../../libs/osac-cli/src/cli';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { pasteConsolePassword } from '../../../../libs/test-utils/src/general/paste_console_password';
 import {
@@ -22,6 +22,19 @@ import {
 import { catalogTestData, storageTierTestData, tenantName } from '../shared/test_data';
 
 const guestUser = 'consolecheck';
+
+const requireCliSuccess = (result: OsacCommandResult, operation: string): void => {
+  if (result.exitCode === 0) {
+    return;
+  }
+  // The CLI can print request data or credentials in its raw error text.
+  const rpc =
+    /rpc error: code = (Unauthenticated|PermissionDenied|InvalidArgument|NotFound|AlreadyExists|FailedPrecondition|ResourceExhausted|Aborted|DeadlineExceeded|Unavailable|Internal)\b/.exec(
+      result.stderr,
+    )?.[1];
+  const category = rpc ? `gRPC ${rpc}` : 'CLI error';
+  throw new Error(`${operation} failed (${category}, exit ${result.exitCode}).`);
+};
 
 const consoleTest = test.extend<{ guest: { password: string } }>({
   guest: [
@@ -54,10 +67,13 @@ const consoleTest = test.extend<{ guest: { password: string } }>({
           '--output',
           'json',
         ]);
-        if (result.exitCode !== 0) {
-          throw new Error(`Failed to look up the console test ${kind}.`);
+        requireCliSuccess(result, `Look up console test ${kind}`);
+        let resources: unknown;
+        try {
+          resources = JSON.parse(result.stdout);
+        } catch {
+          throw new Error(`Invalid JSON when listing console test ${kind}.`);
         }
-        const resources: unknown = JSON.parse(result.stdout);
         if (Array.isArray(resources)) {
           return resources.length > 0;
         }
@@ -69,18 +85,32 @@ const consoleTest = test.extend<{ guest: { password: string } }>({
       const removeResource = async (kind: 'computeinstance' | 'secret') => {
         if (await resourceExists(kind)) {
           const result = await runOsacCommand(['--tenant', tenant, 'delete', kind, name]);
-          if (result.exitCode !== 0) {
-            throw new Error(`Failed to delete the console test ${kind}.`);
-          }
+          requireCliSuccess(result, `Delete console test ${kind}`);
           await expect.poll(() => resourceExists(kind), { timeout: 180_000 }).toBe(false);
         }
       };
       const cleanup = async () => {
-        if (vmRequested) {
-          await removeResource('computeinstance');
+        const errors: unknown[] = [];
+        for (const [kind, requested] of [
+          ['computeinstance', vmRequested],
+          ['secret', secretRequested],
+        ] as const) {
+          if (requested) {
+            try {
+              await removeResource(kind);
+            } catch (error) {
+              errors.push(error);
+            }
+          }
         }
-        if (secretRequested) {
-          await removeResource('secret');
+        if (errors.length === 1) {
+          throw errors[0];
+        }
+        if (errors.length > 1) {
+          const details = errors.map((error) =>
+            error instanceof Error ? error.message : 'Unknown cleanup error.',
+          );
+          throw new AggregateError(errors, details.join('\n'));
         }
       };
       try {
@@ -114,9 +144,7 @@ const consoleTest = test.extend<{ guest: { password: string } }>({
           '--from-file',
           `userdata=${userData}`,
         ]);
-        if (secret.exitCode !== 0) {
-          throw new Error('Failed to create the console VM user-data secret.');
-        }
+        requireCliSuccess(secret, 'Create console VM user-data secret');
 
         vmRequested = true;
         const vm = await runOsacCommand([
@@ -135,9 +163,7 @@ const consoleTest = test.extend<{ guest: { password: string } }>({
           '--user-data-secret',
           name,
         ]);
-        if (vm.exitCode !== 0) {
-          throw new Error('Failed to create the console test VM.');
-        }
+        requireCliSuccess(vm, 'Create console test VM');
         await openVmsPage(page);
         await openVmDetailsPage(page, name);
         await waitForVmToBeRunning(page, name);
@@ -150,7 +176,9 @@ const consoleTest = test.extend<{ guest: { password: string } }>({
         }
       }
     },
-    { timeout: 420_000 },
+    // Playwright shares this timeout between fixture setup and teardown.
+    // Both delete paths include CLI calls plus a three-minute poll.
+    { timeout: 900_000 },
   ],
 });
 
@@ -245,6 +273,7 @@ const waitForConsole = async (
   console: Awaited<ReturnType<typeof openConsole>>,
   predicate: (lines: string[]) => boolean,
   message: string,
+  options: { timeout?: number; onPending?: () => Promise<void> } = {},
 ) =>
   expect
     .poll(
@@ -254,9 +283,13 @@ const waitForConsole = async (
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter(Boolean);
-        return predicate(lines);
+        const matched = predicate(lines);
+        if (!matched) {
+          await options.onPending?.();
+        }
+        return matched;
       },
-      { message, timeout: 25_000 },
+      { message, timeout: options.timeout ?? 25_000, intervals: [1_000, 2_000, 3_000] },
     )
     .toBe(true);
 
@@ -266,7 +299,7 @@ for (const transport of ['serial', 'vnc'] as const) {
   consoleTest(
     `OSAC-8906 logs in through browser ${transport} and verifies access after reconnect`,
     async ({ page, guest: { password } }) => {
-      test.setTimeout(240_000);
+      test.setTimeout(360_000);
 
       const atLogin = (lines: string[]) => /\blogin\s*[:;._|]*$/i.test(lines.at(-1) ?? '');
       const atShell = (lines: string[]) => (lines.at(-1) ?? '').includes(`${guestUser}@`);
@@ -299,13 +332,14 @@ for (const transport of ['serial', 'vnc'] as const) {
         const console = await openConsole(page, transport);
         let passwordSubmitted = false;
         try {
-          if (transport === 'serial') {
-            await console.press('Enter');
-          }
           await waitForConsole(
             console,
             (lines) => atLogin(lines) || atShell(lines),
-            'Wait for the guest console',
+            'Wait for the guest console after boot',
+            {
+              timeout: 75_000,
+              onPending: transport === 'serial' ? () => console.press('Enter') : undefined,
+            },
           );
           const screen = await console.read();
           const lastLine = stripVTControlCharacters(screen).trimEnd().split(/\r?\n/).at(-1) ?? '';

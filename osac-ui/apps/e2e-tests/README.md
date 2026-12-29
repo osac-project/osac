@@ -544,11 +544,15 @@ IPv4 and any assigned external IPv4, then runs `whoami` over SSH through
 `virtctl port-forward`. Login works without an external IP.
 
 The [runner image](container/README.md) includes `oc`, `virtctl`, `ssh` and
-`ssh-keygen`. Use TLS-verified kubeconfigs:
+`ssh-keygen`. Use dedicated TLS-verified kubeconfigs with scoped permissions:
 
-- `OSAC_VM_KUBECONFIG`: required for KubeVirt VM port forwarding.
-- `OSAC_HUB_KUBECONFIG`: needed only if a separate context must list
-  ComputeInstances in `osac`.
+- `OSAC_VM_KUBECONFIG`: grant `get` on `virtualmachines/portforward` in the
+  `subresources.kubevirt.io` API group, scoped to the test VM namespaces.
+  KubeVirt resolves the backing VM instance on the server.
+- `OSAC_HUB_KUBECONFIG`: grant `list` on `computeinstances.osac.openshift.io`
+  in the `osac` namespace. The runner looks up the ComputeInstance by UUID
+  label. If this variable is unset, `OSAC_VM_KUBECONFIG` must also have this
+  permission.
 - `OSAC_VM_SSH_USER`: guest account (default `fedora`).
 
 SSH uses the CLI-registered key and pins the first host key across login retries.

@@ -16,12 +16,13 @@ The image is based on UBI 9 with Node.js
 system libraries, `oc`, `virtctl` and OpenSSH. Mount the matching `osac` CLI at runtime.
 UBI 9 repositories have no Xvfb,
 so the image runs headless only; `--headed` stops with `Xvfb is missing`. The
-host needs podman, git, tar, python3, and oc for the examples below,
-a kubeconfig that can read the `osac` namespace, and network access to the
-OSAC UI and Fulfillment API routes. The [VM happy flow](../README.md#vm-happy-flow)
-also needs Kubernetes API access. The examples use one TLS-verified context
-for route discovery, ComputeInstance lookup in `osac` and VM port forwarding.
-For a separate hub, mount its kubeconfig read-only and set `OSAC_HUB_KUBECONFIG`.
+host needs podman, git, tar, python3, and oc for the examples below, plus
+network access to the OSAC UI and Fulfillment API routes. Use a dedicated
+TLS-verified runner context with the
+[VM happy-flow permissions](../README.md#vm-happy-flow). If the runner also
+discovers routes, grant its `KUBECONFIG` context `get` on the `osac-ui` and
+`fulfillment-api` Routes in `osac`. For a separate hub, mount its kubeconfig
+read-only and set `OSAC_HUB_KUBECONFIG`.
 
 ## Build
 
@@ -84,7 +85,9 @@ local image ID with the test results. Only use a trusted image: the extracted
 CLI receives the admin credentials during the run.
 
 Put the Keycloak admin password in a file only you can read, outside the
-repository. Do not pass it on the command line.
+repository. Do not pass it on the command line. Set `KUBECONFIG` to the scoped
+runner context before flattening it below. The host-side image lookup above can
+use a separate context.
 
 ```bash
 umask 077

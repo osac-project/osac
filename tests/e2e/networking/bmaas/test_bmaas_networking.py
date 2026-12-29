@@ -23,6 +23,7 @@ from tests.e2e.core.helpers import (
     wait_for_external_ip_cr,
     wait_for_external_ip_pool_deletion,
     wait_for_grpc_subnet_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
     wait_for_subnet_cr,
@@ -223,6 +224,7 @@ class TestBmaasNetworking:
             self.state.update(vnet_id=vnet_id, vnet_name=name)
         vnet_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vnet_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vnet_cr)
+        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vnet_id)
 
         self.__class__.state["vnet_id"] = vnet_id
         self.__class__.state["vnet_cr"] = vnet_cr

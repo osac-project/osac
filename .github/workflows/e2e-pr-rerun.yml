@@ -25,6 +25,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E VMaaS Netris PR suite"
       - "E2E Gateway API PR suite"
       - "E2E VMaaS Netris VAST PR suite"
+      - "E2E CaaS Netris PR suite"
     types: [in_progress]
 
 permissions: {}

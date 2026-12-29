@@ -113,6 +113,16 @@
             def: >-
               {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'},
                                     'status': {'conditions': [{'type': 'Ready', 'status': 'False', 'reason': 'UnderlayFailed'}]}}) }}
+      # What OpenPERouter reports when the underlay's device is missing.
+      - label: node-wide-failure
+        error: "{{ _not_ready }}ope-node-a"
+        break:
+          - state: patched
+            def: >-
+              {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'},
+                                    'status': {'conditions': [{'type': 'Ready', 'status': 'False', 'reason': 'ConfigurationFailed',
+                                                               'message': 'failed to setup underlay: link not found'}],
+                                               'failedResources': []}}) }}
       - label: underlay-in-failed-resources
         error: "{{ _not_ready }}ope-node-b"
         break:

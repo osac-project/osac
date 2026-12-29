@@ -67,6 +67,13 @@ func Layout(cidr string, plan v1alpha1.SubnetAddressPlan) (*v1alpha1.SubnetIPAM,
 	}, nil
 }
 
+// StaticLayout is the layout of a static Subnet, whatever the address plan
+// (contract §4.8): the whole Subnet is the overlay range, so no manager hands
+// out or uses an address the tenant may set inside a guest.
+func StaticLayout(cidr string) (*v1alpha1.SubnetIPAM, error) {
+	return Layout(cidr, v1alpha1.SubnetAddressPlan{Overlay: 16})
+}
+
 // coverRange returns the fewest aligned CIDRs covering [start, end), ascending.
 func coverRange(start, end uint64) []string {
 	result := []string{}

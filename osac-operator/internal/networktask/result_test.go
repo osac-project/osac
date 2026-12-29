@@ -72,6 +72,11 @@ func TestLayout(t *testing.T) {
 			t.Fatalf("plan %+v: got %+v", tc.plan, ipam)
 		}
 	}
+	static, err := StaticLayout("10.0.1.0/24")
+	if err != nil || !reflect.DeepEqual(static, &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.1",
+		OverlayIPv4CIDRs: []string{"10.0.1.0/24"}, PhysicalIPv4CIDRs: []string{}, LBVIPIPv4CIDRs: []string{}}) {
+		t.Fatalf("static: %+v %v", static, err)
+	}
 	ipam, err := Layout("10.0.1.0/26", v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4})
 	if err != nil || !reflect.DeepEqual(ipam.LBVIPIPv4CIDRs, []string{"10.0.1.48/28"}) {
 		t.Fatalf("/26: %+v %v", ipam, err)
@@ -329,6 +334,16 @@ func TestSnapshotAndInput(t *testing.T) {
 	vars := WithLaunchKeys(loaded, map[string]any{"network_type": "evpn"})
 	if vars["network_type"] != "evpn" || loaded["network_type"] != nil {
 		t.Fatal("launch keys leaked into the stored input")
+	}
+	withStatus := WithResourceStatus(loaded, map[string]any{"l3Vni": 20001})
+	if got := withStatus["resource"].(map[string]any); got["id"] != "g1" || !reflect.DeepEqual(got["status"], map[string]any{"l3Vni": 20001}) {
+		t.Fatalf("resource %v", got)
+	}
+	if _, leaked := loaded["resource"].(map[string]any)["status"]; leaked {
+		t.Fatal("the resource status leaked into the stored input")
+	}
+	if got := WithResourceStatus(loaded, nil); !reflect.DeepEqual(got, loaded) {
+		t.Fatalf("an empty status changed the input: %v", got)
 	}
 }
 

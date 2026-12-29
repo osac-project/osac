@@ -15,3 +15,13 @@ aap:
       config:
         NETRIS_USERNAME: "netris"
         NETRIS_VALIDATE_CERTS: "false"
+
+# As in values/vmaas-ci/netris.yaml: the operators read AAP job status once per interval, so the 30s
+# default adds up to that much to every step. The bare-metal operator has its own setting.
+# Both fall back to 30s if unparsable.
+operator:
+  aap:
+    statusPollInterval: "5s"
+bmf:
+  env:
+    provisionPollInterval: "5s"

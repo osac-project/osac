@@ -51,6 +51,8 @@ env:
   aapTokenSecretName: "osac-aap-api-token"
   aapTokenSecretKey: "token"
   aapInsecureSkipVerify: ""
+  # How often the operator reads the status of an AAP job and of the host's network, such as "10s". Empty: 30s.
+  provisionPollInterval: ""
 
 secretAPI:
   # The chart default keeps the Secret API client on. An explicitly

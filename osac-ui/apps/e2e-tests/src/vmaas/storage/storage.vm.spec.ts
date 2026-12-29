@@ -29,6 +29,7 @@ import {
   confirmVmDeletion,
   deleteVm,
   expectVmDetailsPage,
+  isVmDeleting,
   openVmDeleteDialog,
   openVmsPage,
   waitForVmToBeDeleted,
@@ -259,7 +260,11 @@ const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
   }
   await page.goto(`/vms/${encodeURIComponent(vmId)}`);
   await expectVmDetailsPage(page, vmName);
-  await deleteVm(page, vmName);
+  // Clicking Delete while the VM is already Deleting waits for the disabled
+  // button until timeout. Wait for verified absence instead.
+  if (!(await isVmDeleting(page))) {
+    await deleteVm(page, vmName);
+  }
   await expect
     .poll(async () => ((await findVm(page, vmId)) === undefined ? 'absent' : 'present'), {
       timeout: 180_000,
@@ -795,6 +800,18 @@ test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) =
     await openVmDeleteDialog(page, registered.vmName);
     await confirmVmDeletion(page, registered.vmName);
     await waitForVmToBeDeleted(page, registered.vmName);
+    // The UI list no longer shows the VM; also verify through the tenant
+    // public API that the ComputeInstance is confirmed absent before
+    // recording the scenario's deletion as complete.
+    await expect
+      .poll(
+        async () => ((await findVm(page, registered.vmId)) === undefined ? 'absent' : 'present'),
+        {
+          timeout: 180_000,
+          intervals: [1_000, 2_000, 5_000],
+        },
+      )
+      .toBe('absent');
   });
 
   await testStep(flow, 'Record the completed deletion', async () => {

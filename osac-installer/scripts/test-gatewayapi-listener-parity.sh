@@ -39,6 +39,7 @@ render_instance() {
     --values values/dev/kind-instance.yaml \
     --set-string global.osacDeploymentId=ci/osac \
     --set service.ingress.driver=gatewayapi \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set service.ingress.gatewayapi.gatewayName=default \
     --set service.ingress.gatewayapi.gatewayClassName=default \
     --set service.ingress.gatewayapi.gatewayNamespace=envoy-gateway \

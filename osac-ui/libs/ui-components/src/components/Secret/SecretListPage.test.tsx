@@ -67,7 +67,7 @@ describe('Secret editing', () => {
     );
 
   it.each([SecretType.USER_DATA, SecretType.WINDOWS_USER_DATA])(
-    'disables Edit in the list and redirects direct edit links to details for type %s',
+    'disables Edit and explains the restriction on direct edit links for type %s',
     async (type) => {
       const { user, unmount } = renderSecrets(type);
       await user.click(await screen.findByRole('button', { name: 'Actions for init' }));
@@ -78,6 +78,12 @@ describe('Secret editing', () => {
       unmount();
 
       const details = renderSecrets(type, '/secrets/one/edit');
+      expect(
+        await screen.findByRole('heading', { name: 'User data secrets cannot be edited' }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/To change it, create a new secret/)).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Edit secret' })).not.toBeInTheDocument();
+      await details.user.click(screen.getByRole('button', { name: 'View secret details' }));
       const edit = await screen.findByRole('button', { name: 'Edit' });
       expect(edit).toHaveAttribute('aria-disabled', 'true');
       await details.user.click(edit);

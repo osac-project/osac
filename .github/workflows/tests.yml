@@ -299,6 +299,7 @@ jobs:
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
+            SIMULATOR_BUILD_ARGS="--build-context gomods=$(go env GOMODCACHE)/cache/download" \
             PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
             EXTRA_VALUES="${EXTRA_VALUES}"
 

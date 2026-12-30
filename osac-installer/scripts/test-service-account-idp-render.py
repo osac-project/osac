@@ -138,8 +138,9 @@ def check_notifications_client_reconciliation(infra, client):
     """Drive reconcile-notifications-client.sh with stubs for Kubernetes and
     Keycloak. The hook is the upgrade path for the osac-notifications client:
     Keycloak's --import-realm skips existing realms, so it must create the
-    client, the realm role and the service-account grant on a realm that
-    predates them, and reconcile to the stored state when they exist."""
+    client on a realm that predates it and reconcile to the stored state when
+    it exists. The client's authorization binds to its token identity, so the
+    hook must never provision realm roles or role mappings."""
     hooks = infra / "files/hooks"
     stub = textwrap.dedent(r"""
         #!/usr/bin/env python3
@@ -192,7 +193,6 @@ def check_notifications_client_reconciliation(infra, client):
         assert header == "Authorization: Bearer fixture-admin-token\n"
         admin_url = "https://keycloak:443/admin/realms/osac"
         clients_url = admin_url + "/clients"
-        roles_url = admin_url + "/roles"
         scope_names = [
             "web-origins", "acr", "profile", "roles", "basic", "email",
             "address", "phone", "organization", "offline_access", "microprofile-jwt",
@@ -221,25 +221,6 @@ def check_notifications_client_reconciliation(infra, client):
             # reconciliation has real associations to remove and add.
             current = ["basic", "profile"] if url.endswith("/default-client-scopes") else ["service_account"]
             print(json.dumps([{"name": name, "id": name + "-id"} for name in current]))
-        elif url == roles_url + "/osac-notifications":
-            if not existing and not (state / "role-created").is_file():
-                sys.exit(1)  # 404: the realm role is missing before the hook creates it
-            print(json.dumps({"id": "osac-notifications-role-id", "name": "osac-notifications"}))
-        elif url.endswith("/service-account-user"):
-            print('{"id":"osac-notifications-user-id"}')
-        elif url.endswith("/role-mappings/realm") and method == "GET":
-            if existing or (state / "role-granted").is_file():
-                print(json.dumps([{"id": "osac-notifications-role-id", "name": "osac-notifications"}]))
-            else:
-                print("[]")
-        elif url.endswith("/role-mappings/realm") and method == "POST":
-            roles = json.load(sys.stdin)
-            assert [role["name"] for role in roles] == ["osac-notifications"]
-            (state / "role-granted").write_text("granted")
-        elif url == roles_url and method == "POST":
-            role = json.load(sys.stdin)
-            assert role["name"] == "osac-notifications"
-            (state / "role-created").write_text("created")
     """).lstrip()
 
     with tempfile.TemporaryDirectory() as directory:
@@ -257,8 +238,6 @@ def check_notifications_client_reconciliation(infra, client):
         hook = ["bash", str(hooks / "reconcile-notifications-client.sh")]
         calls = state / "calls"
         clients_url = "https://keycloak:443/admin/realms/osac/clients"
-        roles_url = "https://keycloak:443/admin/realms/osac/roles"
-        user_url = "https://keycloak:443/admin/realms/osac/users/osac-notifications-user-id"
 
         # A resourceVersion conflict on the Secret patch fails the hook
         # before any Keycloak admin call.
@@ -268,23 +247,20 @@ def check_notifications_client_reconciliation(infra, client):
         assert not calls.exists() or not any("/admin/" in r for r in calls.read_text().splitlines())
 
         # Fresh install: the missing key is generated and patched, and the
-        # client, realm role and service-account grant are created.
+        # client is created. Authorization binds to the token identity, so
+        # no realm role is created and no role mapping is granted.
         subprocess.run(hook, env=env, check=True, timeout=30)
         assert (state / "notifications-secret").is_file()
         expected = {key: value for key, value in client.items() if key != "secret"}
         assert json.loads((state / "client-osac-notifications").read_text()) == expected
-        assert (state / "role-created").is_file()
-        assert (state / "role-granted").is_file()
         requests = calls.read_text().splitlines()
         assert f"POST {clients_url}" in requests
-        assert f"POST {roles_url}" in requests
-        assert f"POST {user_url}/role-mappings/realm" in requests
         assert not any(r.startswith(f"PUT {clients_url}/") for r in requests)
+        assert not any("/roles" in r or "/role-mappings/" in r for r in requests)
         calls.unlink()
 
         # Upgrade: the stored key is reused without patching, the existing
-        # client is updated, its scope associations are reconciled, and the
-        # existing realm role and service-account grant are left alone.
+        # client is updated, and its scope associations are reconciled.
         subprocess.run(hook, env={**env, "NOTIFICATIONS_TEST_EXISTING": "1"}, check=True, timeout=30)
         requests = calls.read_text().splitlines()
         client_url = clients_url + "/osac-notifications-id"
@@ -294,8 +270,7 @@ def check_notifications_client_reconciliation(infra, client):
         assert f"DELETE {client_url}/optional-client-scopes/service_account-id" in requests
         for name in ("address", "phone", "organization", "offline_access", "microprofile-jwt"):
             assert f"PUT {client_url}/optional-client-scopes/{name}-id" in requests
-        assert f"POST {roles_url}" not in requests
-        assert f"POST {user_url}/role-mappings/realm" not in requests
+        assert not any("/roles" in r or "/role-mappings/" in r for r in requests)
 
 
 def check():

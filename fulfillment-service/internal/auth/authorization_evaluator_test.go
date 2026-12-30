@@ -412,17 +412,20 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
 			Expect(decision.SubjectTenants).To(ContainElement("*"))
 
-			// Without the realm role the client is denied.
-			denied := &AuthContext{
+			// The grants bind to the verified client identity, not the JWT
+			// realm role: with no realm role at all the client is granted.
+			roleFree := &AuthContext{
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
 				Issuer:          issuer,
-				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+				Audiences:       []string{Audience},
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
 			}
-			decision, err = evaluateAs(evaluator, ctx, denied, "/osac.private.v1.Notifications/Create")
+			decision, err = evaluateAs(evaluator, ctx, roleFree, "/osac.private.v1.Notifications/Create")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(decision.Allowed).To(BeFalse())
+			Expect(decision.Allowed).To(BeTrue())
 		})
 
 		It("grants the notifications client the runtime and signing-secret permissions it calls", func(ctx context.Context) {
@@ -441,7 +444,8 @@ var _ = Describe("Role authorization evaluator", func() {
 
 			// Every private method the runtime calls: inbox fan-out, the
 			// matcher's subscription listing and delivery creation, and the
-			// worker's status writes.
+			// worker's status writes (the subscription update through the
+			// dedicated status-writer role).
 			for _, method := range []string{
 				privatev1.Notifications_Create_FullMethodName,
 				privatev1.NotificationSubscriptions_List_FullMethodName,
@@ -463,18 +467,30 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
 
-			// And the ingest role carries no Secret permissions on its own:
-			// without the realm role no role is assigned at all.
-			withoutRole := &AuthContext{
+			// The ingest role carries no delivery read either: the worker
+			// never calls Deliveries/Get, so no seeded role grants it.
+			decision, err = evaluateAs(evaluator, ctx, identity, privatev1.NotificationSubscriptionDeliveries_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// Both dedicated grants bind to the verified client identity,
+			// not the JWT realm role: with no realm role at all the client
+			// still reads signing Secrets and writes subscription status.
+			roleFree := &AuthContext{
 				Username:        "service-account-osac-notifications",
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
 				Issuer:          issuer,
-				RealmAccess:     map[string]any{"roles": []any{"tenant-user"}},
+				Audiences:       []string{Audience},
 			}
-			decision, err = evaluateAs(evaluator, ctx, withoutRole, privatev1.Secrets_Get_FullMethodName)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(decision.Allowed).To(BeFalse())
+			for _, method := range []string{
+				privatev1.Secrets_Get_FullMethodName,
+				privatev1.NotificationSubscriptions_Update_FullMethodName,
+			} {
+				decision, err = evaluateAs(evaluator, ctx, roleFree, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
 
 			// A token from another trusted issuer never receives the grants
 			// or the platform scope, even with matching client claims.

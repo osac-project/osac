@@ -57,16 +57,16 @@ var _ = DescribeMigration("Seed notifications service role", func() {
 		// Expanding against the live proto catalog proves the seeded rules
 		// name real services and methods, so the evaluator binding grants
 		// exactly the ingest, subscription and delivery access the runtime
-		// calls: inbox fan-out, subscription matching, delivery creation and
-		// the worker's subscription and delivery status writes.
+		// calls: inbox fan-out, subscription matching, delivery creation
+		// and the worker's delivery status writes. The subscription status
+		// write lives only in the dedicated role below, and the delivery
+		// read is absent because the runtime never calls it.
 		Expect(expand(ctx, role)).To(ConsistOf(
 			"osac.private.v1.Notifications/Create",
 			"osac.private.v1.NotificationSubscriptions/Get",
 			"osac.private.v1.NotificationSubscriptions/List",
-			"osac.private.v1.NotificationSubscriptions/Update",
-			"osac.private.v1.NotificationSubscriptionDeliveries/Get",
-			"osac.private.v1.NotificationSubscriptionDeliveries/List",
 			"osac.private.v1.NotificationSubscriptionDeliveries/Create",
+			"osac.private.v1.NotificationSubscriptionDeliveries/List",
 			"osac.private.v1.NotificationSubscriptionDeliveries/Update",
 		))
 	})
@@ -86,5 +86,23 @@ var _ = DescribeMigration("Seed notifications service role", func() {
 		// assigned on Secrets/Get alone, and the ingest role above must
 		// never grow Secret permissions of its own.
 		Expect(expand(ctx, role)).To(ConsistOf("osac.private.v1.Secrets/Get"))
+	})
+
+	It("seeds the dedicated subscription status-writer role and nothing wider", func(ctx context.Context) {
+		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
+
+		name, tenant, data := loadRole(ctx, "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d")
+		Expect(name).To(Equal("osac-notifications-subscription-status-writer"))
+		Expect(tenant).To(Equal("system"))
+
+		role := &privatev1.Role{}
+		Expect(protojson.Unmarshal(data, role)).To(Succeed())
+		Expect(role.GetStatus().GetState()).To(Equal(privatev1.RoleState_ROLE_STATE_READY))
+
+		// The only subscription write the notifications client gets. It is
+		// assigned on NotificationSubscriptions/Update alone, the ingest
+		// role above stays read-only on subscriptions, and the server
+		// denies every update path except the two status fields.
+		Expect(expand(ctx, role)).To(ConsistOf("osac.private.v1.NotificationSubscriptions/Update"))
 	})
 })

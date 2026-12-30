@@ -39,13 +39,14 @@ import (
 const windowsUserDataSecretMaxBytes = 64 * 1024
 
 type PrivateSecretsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	secretStore       vault.SecretStore
-	filterDesc        protoreflect.MessageDescriptor
-	hubSecretFetcher  HubSecretFetcher
+	logger              *slog.Logger
+	attributionLogic    auth.AttributionLogic
+	tenancyLogic        auth.TenancyLogic
+	metricsRegisterer   prometheus.Registerer
+	secretStore         vault.SecretStore
+	filterDesc          protoreflect.MessageDescriptor
+	hubSecretFetcher    HubSecretFetcher
+	notificationsIssuer string
 }
 
 var _ privatev1.SecretsServer = (*PrivateSecretsServer)(nil)
@@ -53,11 +54,12 @@ var _ privatev1.SecretsServer = (*PrivateSecretsServer)(nil)
 type PrivateSecretsServer struct {
 	privatev1.UnimplementedSecretsServer
 
-	logger           *slog.Logger
-	generic          *GenericServer[*privatev1.Secret]
-	secretStore      vault.SecretStore
-	hubSecretFetcher HubSecretFetcher
-	tenancyLogic     auth.TenancyLogic
+	logger              *slog.Logger
+	generic             *GenericServer[*privatev1.Secret]
+	secretStore         vault.SecretStore
+	hubSecretFetcher    HubSecretFetcher
+	tenancyLogic        auth.TenancyLogic
+	notificationsIssuer string
 }
 
 func NewPrivateSecretsServer() *PrivateSecretsServerBuilder {
@@ -103,6 +105,14 @@ func (b *PrivateSecretsServerBuilder) SetHubSecretFetcher(value HubSecretFetcher
 	return b
 }
 
+// SetNotificationsIssuer sets the trusted issuer for the osac-notifications
+// client. Without it, the signing-secret reader grant never applies and the
+// server treats no caller as the notifications client.
+func (b *PrivateSecretsServerBuilder) SetNotificationsIssuer(value string) *PrivateSecretsServerBuilder {
+	b.notificationsIssuer = value
+	return b
+}
+
 func (b *PrivateSecretsServerBuilder) Build() (result *PrivateSecretsServer, err error) {
 	if b.logger == nil {
 		err = errors.New("logger is mandatory")
@@ -118,10 +128,11 @@ func (b *PrivateSecretsServerBuilder) Build() (result *PrivateSecretsServer, err
 	}
 
 	s := &PrivateSecretsServer{
-		logger:           b.logger,
-		secretStore:      b.secretStore,
-		hubSecretFetcher: b.hubSecretFetcher,
-		tenancyLogic:     b.tenancyLogic,
+		logger:              b.logger,
+		secretStore:         b.secretStore,
+		hubSecretFetcher:    b.hubSecretFetcher,
+		tenancyLogic:        b.tenancyLogic,
+		notificationsIssuer: b.notificationsIssuer,
 	}
 
 	s.generic, err = NewGenericServer[*privatev1.Secret]().
@@ -168,7 +179,7 @@ func (s *PrivateSecretsServer) Get(ctx context.Context,
 	if err = s.authorizeProtectedSecret(ctx, obj, false); err != nil {
 		return
 	}
-	if err = authorizeNotificationsSigningSecret(ctx, obj); err != nil {
+	if err = s.authorizeNotificationsSigningSecret(ctx, obj); err != nil {
 		return
 	}
 	if obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
@@ -512,7 +523,7 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 }
 
 func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
-	if auth.IsAAPSecretReader(ctx) || auth.IsNotificationsClient(ctx) {
+	if auth.IsAAPSecretReader(ctx) || auth.IsNotificationsClient(ctx, s.notificationsIssuer) {
 		return false, nil
 	}
 	return s.canManageTenantSystemSecrets(ctx)
@@ -529,12 +540,17 @@ func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context)
 // Secrets/Get to the webhook signing Secret referenced by a live
 // NotificationSubscription. Every other Secret in every tenant is denied,
 // including unprotected VALUE Secrets.
-func authorizeNotificationsSigningSecret(ctx context.Context, secret *privatev1.Secret) error {
-	if secret == nil || !auth.IsNotificationsClient(ctx) {
+func (s *PrivateSecretsServer) authorizeNotificationsSigningSecret(ctx context.Context,
+	secret *privatev1.Secret) error {
+	if secret == nil || !auth.IsNotificationsClient(ctx, s.notificationsIssuer) {
 		return nil
 	}
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve the transaction for the signing Secret authorization",
+			slog.String("secret_id", secret.GetId()),
+			slog.Any("error", err),
+		)
 		return grpcstatus.Error(grpccodes.Internal, "failed to authorize the signing Secret read")
 	}
 	var exists bool
@@ -545,11 +561,16 @@ func authorizeNotificationsSigningSecret(ctx context.Context, secret *privatev1.
 				and data #>> '{status,signing_secret,id}' = $1
 		)`, secret.GetId()).Scan(&exists)
 	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to probe the subscription signing Secret reference",
+			slog.String("secret_id", secret.GetId()),
+			slog.Any("error", err),
+		)
 		return grpcstatus.Error(grpccodes.Internal, "failed to authorize the signing Secret read")
 	}
 	if !exists {
-		return grpcstatus.Error(grpccodes.PermissionDenied,
-			"the notifications client can only read webhook signing Secrets")
+		return grpcstatus.Errorf(grpccodes.PermissionDenied,
+			"the notifications client can only read webhook signing Secrets: secret %q is not referenced by a live subscription",
+			secret.GetId())
 	}
 	return nil
 }
@@ -563,7 +584,8 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	canReadAllCredentials := canManageTenantSystem && !auth.IsAAPSecretReader(ctx) && !auth.IsNotificationsClient(ctx)
+	canReadAllCredentials := canManageTenantSystem &&
+		!auth.IsAAPSecretReader(ctx) && !auth.IsNotificationsClient(ctx, s.notificationsIssuer)
 	if canReadAllCredentials {
 		return request, nil
 	}

@@ -2223,6 +2223,7 @@ var _ = Describe("Private secrets server", func() {
 					SetAttributionLogic(attribution).
 					SetTenancyLogic(readTenancy).
 					SetSecretStore(mockStore).
+					SetNotificationsIssuer(issuer).
 					Build()
 				Expect(err).NotTo(HaveOccurred())
 				notificationsCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
@@ -2297,15 +2298,20 @@ var _ = Describe("Private secrets server", func() {
 					Expect(status.Code(err)).To(Equal(codes.PermissionDenied), "secret %s", protected.GetMetadata().GetName())
 				}
 
-				// Without the realm role the client has no Secrets access.
+				// The signing-secret grant binds to the verified client
+				// identity, not the JWT realm role: with no realm role at
+				// all the client still reads the referenced signing Secret.
 				withoutRoleCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
 					"iss":                issuer,
 					"azp":                clientID,
+					"client_id":          clientID,
+					"aud":                auth.Audience,
 					"preferred_username": "service-account-" + clientID,
-					"realm_access":       map[string]any{"roles": []any{"tenant-user"}},
 				}})
-				_, err = get(withoutRoleCtx, signing)
-				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+				mockStore.EXPECT().Fetch(gomock.Any(), testTenant, "", "whsec-fixture-subscription").Return(signingData, nil)
+				response, err = get(withoutRoleCtx, signing)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(signingData))
 			})
 
 			It("Fetches data from vault", func() {

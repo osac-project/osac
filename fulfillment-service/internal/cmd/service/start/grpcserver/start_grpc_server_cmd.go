@@ -1050,6 +1050,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		PublicAttributionLogic:    publicAttributionLogic,
 		TenancyLogic:              tenancyLogic,
 		ControllerOAuthIssuer:     controllerOAuthIssuer,
+		NotificationsIssuer:       notificationsIssuer,
 		MetricsRegisterer:         metricsRegisterer,
 		BillingProvider:           billingProvider,
 		CatalogOptions:            catalogOptions,

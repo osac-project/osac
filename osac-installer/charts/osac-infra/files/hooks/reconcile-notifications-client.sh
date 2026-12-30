@@ -7,9 +7,10 @@ set -euo pipefail
 # (the import-strategy env vars do not change this on Keycloak 26). Fresh
 # installs import the client with the realm; this hook covers upgrades, and
 # mirrors reconcile-aap-reader-client.sh:
-#   1. upsert the client definition from realm.json with the stored secret,
-#   2. create the osac-notifications realm role if it is missing,
-#   3. grant that role to the client's service-account user.
+#   1. upsert the client definition from realm.json with the stored secret.
+# The client's authorization is bound to its verified token identity
+# (issuer, client and audience claims) by the fulfillment-service evaluator,
+# so no Keycloak realm role or role mapping is provisioned here.
 # Idempotent: on a fresh install every step reconciles to the imported state.
 
 # shellcheck source=ensure-keycloak-client-secret.sh
@@ -20,10 +21,8 @@ KEYCLOAK_CA_FILE=/etc/keycloak/ca/ca.crt
 KEYCLOAK_ADMIN_DIR=/etc/keycloak/admin
 REALM_ADMIN_URL="${KEYCLOAK_URL}/admin/realms/osac"
 CLIENTS_URL="${REALM_ADMIN_URL}/clients"
-ROLES_URL="${REALM_ADMIN_URL}/roles"
 REALM_RAW_PATH="${REALM_RAW_PATH:-/realm-raw/realm.json}"
 CLIENT_ID=osac-notifications
-ROLE_NAME=osac-notifications
 JSON_HELPER="$(dirname "${BASH_SOURCE[0]}")/keycloak-json.py"
 
 keycloak_json() {
@@ -101,46 +100,6 @@ reconcile_client() {
     fi
 }
 
-ensure_realm_role() {
-    local role_name="$1"
-    local role_definition
-    if keycloak_admin --get "${ROLES_URL}/${role_name}" >/dev/null; then
-        echo "Realm role ${role_name} already exists"
-        return 0
-    fi
-    role_definition=$(keycloak_json role-definition "${REALM_RAW_PATH}" "${role_name}")
-    keycloak_admin --request POST "${ROLES_URL}" \
-        --header 'Content-Type: application/json' --data-binary @- <<<"${role_definition}" >/dev/null
-    echo "Realm role ${role_name} created"
-}
-
-grant_service_account_role() {
-    local client_uuid="$1"
-    local role_name="$2"
-    local user_id current_mappings role
-    user_id=$(keycloak_admin --get "${CLIENTS_URL}/${client_uuid}/service-account-user" | keycloak_json user-id)
-    current_mappings=$(keycloak_admin --get "${REALM_ADMIN_URL}/users/${user_id}/role-mappings/realm")
-    if printf '%s' "${current_mappings}" | keycloak_json has-realm-role "${role_name}"; then
-        echo "The ${CLIENT_ID} service account already has the ${role_name} role"
-        return 0
-    fi
-    role=$(keycloak_admin --get "${ROLES_URL}/${role_name}")
-    printf '[%s]' "${role}" | keycloak_admin --request POST \
-        "${REALM_ADMIN_URL}/users/${user_id}/role-mappings/realm" \
-        --header 'Content-Type: application/json' --data-binary @- >/dev/null
-    echo "Granted the ${role_name} role to the ${CLIENT_ID} service account"
-}
-
 reconcile_client "${CLIENT_ID}" "${NOTIFICATIONS_SECRET}"
-
-client_uuid=$(
-    keycloak_admin --get "${CLIENTS_URL}" \
-        --data-urlencode "clientId=${CLIENT_ID}" --data 'exact=true' \
-        | keycloak_json client-id "${CLIENT_ID}"
-)
-[[ -n "${client_uuid}" ]] || { echo "ERROR: ${CLIENT_ID} client not found after reconcile" >&2; exit 1; }
-
-ensure_realm_role "${ROLE_NAME}"
-grant_service_account_role "${client_uuid}" "${ROLE_NAME}"
 
 echo "${CLIENT_ID} Keycloak client reconciled"

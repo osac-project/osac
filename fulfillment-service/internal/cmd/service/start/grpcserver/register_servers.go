@@ -44,6 +44,7 @@ type ResourceServerDeps struct {
 	PublicAttributionLogic  auth.AttributionLogic
 	TenancyLogic            auth.TenancyLogic
 	ControllerOAuthIssuer   string
+	NotificationsIssuer     string
 	MetricsRegisterer       prometheus.Registerer
 	BillingProvider         *billing.Provider
 	CatalogOptions          pricing.CatalogOptions
@@ -790,6 +791,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		SetSecretStore(deps.SecretStore).
 		SetHubSecretFetcher(hubSecretFetcher).
+		SetNotificationsIssuer(deps.NotificationsIssuer).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private secrets server: %w", err)
@@ -1010,6 +1012,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		SetSecretsServer(privateSecretsServer).
+		SetNotificationsIssuer(deps.NotificationsIssuer).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private notification subscriptions server: %w", err)

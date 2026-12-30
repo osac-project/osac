@@ -67,6 +67,7 @@ var errTransientK8sError = errors.New("transient kubernetes error")
 // Registration errors retain their private detail for the retry log, while the
 // public PROVISIONED condition is derived separately from persisted state.
 var errDiskRegistrationRetry = errors.New("disk registration retry")
+var errStaleDiskRegistrationSnapshot = status.Error(codes.Aborted, "ComputeInstance changed during disk registration")
 
 func diskRegistrationRetry(err error) error {
 	if err != nil {
@@ -220,6 +221,9 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 	} else {
 		reconcileErr = t.update(ctx)
 	}
+	if errors.Is(reconcileErr, errStaleDiskRegistrationSnapshot) {
+		return reconcileErr
+	}
 	// The handoff is attempted once per task, so success and failure are mutually exclusive.
 	if t.savedDiskHandoffStatus != nil {
 		// Advance the baseline for status saved or observed before the Kubernetes
@@ -318,6 +322,9 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		_, updateErr = r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 			Object:     computeInstance,
 			UpdateMask: updateMask,
+			// Conditions are replaced as a list, even when only adding a default.
+			// Reject stale lists so reconciliation retries against fresh feedback.
+			Lock: slices.Contains(updateMask.GetPaths(), "status.conditions"),
 		}.Build())
 	}
 
@@ -504,7 +511,7 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		handoffStatus.SetStateTransitionTime(transitionTime)
 		paths = append(paths, "status.state", "status.state_transition_time")
 	}
-	_, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+	response, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 		Object: privatev1.ComputeInstance_builder{
 			Id:       t.computeInstance.GetId(),
 			Metadata: privatev1.Metadata_builder{Version: latest.GetMetadata().GetVersion()}.Build(),
@@ -514,6 +521,7 @@ func (t *task) persistDiskHandoff(ctx context.Context) error {
 		Lock:       true,
 	}.Build())
 	if err == nil {
+		t.computeInstance.GetMetadata().SetVersion(response.GetObject().GetMetadata().GetVersion())
 		t.computeInstance.GetStatus().SetState(state)
 		t.computeInstance.GetStatus().SetStateTransitionTime(transitionTime)
 	}
@@ -672,6 +680,11 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
 	}
+	// For an existing workload, volume sync still uses the mappings from the
+	// start of this pass. Retry rather than pairing them with a newer version.
+	if !workloadAbsent && latest.GetMetadata().GetVersion() > t.computeInstance.GetMetadata().GetVersion() {
+		return false, errStaleDiskRegistrationSnapshot
+	}
 	prepared, err := prepareDiskRegistrations(latest)
 	if err != nil {
 		return false, diskRegistrationRetry(err)
@@ -688,6 +701,7 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	// only the latest conditions so the outer field mask cannot resend stale
 	// registration state or Volume IDs.
 	t.computeInstance.GetStatus().SetConditions(proto.Clone(latest.GetStatus()).(*privatev1.ComputeInstanceStatus).GetConditions())
+	t.computeInstance.GetMetadata().SetVersion(latest.GetMetadata().GetVersion())
 	t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, reason, message)
 	if registrationErr != nil {

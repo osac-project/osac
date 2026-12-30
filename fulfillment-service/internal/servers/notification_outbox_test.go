@@ -27,6 +27,10 @@ import (
 )
 
 var _ = Describe("notification outbox CloudEvent mapping", func() {
+	// The conversion reads no publisher state; an empty publisher is the
+	// receiver the method hangs on.
+	publisher := &NotificationOutboxPublisher{}
+
 	It("maps a kind-aware outbox row to a notification event", func() {
 		id := uuid.MustParse("019a0000-0000-7000-8000-000000000002")
 		data, err := json.Marshal(notificationOutboxPayload{
@@ -46,7 +50,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, legacyRecipients, err := publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -77,7 +81,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		event, _, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, _, err := publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -99,7 +103,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			"recipient": "user-019a7f3e-6b2d-7c1a-9e0f-1a2b3c4d5e6f"
 		}`)
 
-		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, legacyRecipients, err := publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -120,7 +124,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			"recipients": ["bob"]
 		}`)
 
-		_, _, err := notificationEventFromOutbox(notificationOutboxRow{
+		_, _, err := publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -138,7 +142,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
+		_, _, err = publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -161,7 +165,7 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
+		event, legacyRecipients, err := publisher.notificationEventFromOutbox(notificationOutboxRow{
 			id:        id,
 			tenant:    "acme",
 			data:      data,
@@ -176,69 +180,6 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 			Scope:    "tenant",
 		}))
 		Expect(legacyRecipients).To(BeEmpty())
-	})
-
-	It("rejects an announcement row without the envelope", func() {
-		id := uuid.MustParse("019a0000-0000-7000-8000-000000000008")
-		data, err := json.Marshal(notificationOutboxPayload{
-			Kind:     notificationKindAnnouncement,
-			TypeName: "maintenance",
-			Title:    "Maintenance",
-		})
-		Expect(err).ToNot(HaveOccurred())
-
-		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
-			id:        id,
-			tenant:    "acme",
-			data:      data,
-			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
-		})
-		Expect(err).To(MatchError(ContainSubstring("carries no announcement envelope")))
-	})
-
-	It("rejects an announcement row that requests subscription matching", func() {
-		id := uuid.MustParse("019a0000-0000-7000-8000-000000000009")
-		data, err := json.Marshal(notificationOutboxPayload{
-			Kind:               notificationKindAnnouncement,
-			TypeName:           "maintenance",
-			Title:              "Maintenance",
-			MatchSubscriptions: true,
-			Announcement: &notificationOutboxAnnouncement{
-				MasterID: "master-1",
-				Scope:    "platform",
-			},
-		})
-		Expect(err).ToNot(HaveOccurred())
-
-		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
-			id:        id,
-			tenant:    "acme",
-			data:      data,
-			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
-		})
-		Expect(err).To(MatchError(ContainSubstring("subscription matching for an announcement")))
-	})
-
-	It("rejects a non-announcement row carrying the announcement envelope", func() {
-		id := uuid.MustParse("019a0000-0000-7000-8000-000000000010")
-		data, err := json.Marshal(notificationOutboxPayload{
-			Kind:     notificationKindQuota,
-			TypeName: "warning",
-			Title:    "Quota warning",
-			Announcement: &notificationOutboxAnnouncement{
-				MasterID: "master-1",
-				Scope:    "tenant",
-			},
-		})
-		Expect(err).ToNot(HaveOccurred())
-
-		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
-			id:        id,
-			tenant:    "acme",
-			data:      data,
-			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
-		})
-		Expect(err).To(MatchError(ContainSubstring("announcement envelope for kind")))
 	})
 })
 

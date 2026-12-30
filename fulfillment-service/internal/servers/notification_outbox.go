@@ -266,7 +266,7 @@ func (p *NotificationOutboxPublisher) drainBatch(ctx context.Context) (drainErr,
 		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("notification outbox drain aborted: %w", err), nil
 		}
-		event, legacyRecipients, convErr := notificationEventFromOutbox(row)
+		event, legacyRecipients, convErr := p.notificationEventFromOutbox(row)
 		if convErr != nil {
 			// Invalid rows are poison. Enqueue-time validation prevents new
 			// ones, but a bad row left by an older writer must not block the
@@ -326,8 +326,12 @@ func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx da
 // notificationEventFromOutbox converts one outbox row into a publishable
 // event. Rows written before the recipients rename carry a single `recipient`
 // key; its value is returned separately so the drain can resolve it to a
-// login username before publishing.
-func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationEvent, legacyRecipients []string, err error) {
+// login username before publishing. The wire contract — the announcement
+// envelope, forbidden subscription matching, empty recipients — belongs to
+// cevent.Validate on the ingest side; the conversion here rejects only rows
+// too malformed to map at all.
+func (p *NotificationOutboxPublisher) notificationEventFromOutbox(
+	row notificationOutboxRow) (event NotificationEvent, legacyRecipients []string, err error) {
 	var body notificationOutboxPayload
 	if err = json.Unmarshal(row.data, &body); err != nil {
 		return NotificationEvent{}, nil, fmt.Errorf("unmarshal notification outbox data: %w", err)
@@ -342,19 +346,6 @@ func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationE
 	}
 	if _, ok := notificationProducerKinds[kind]; !ok {
 		return NotificationEvent{}, nil, fmt.Errorf("unsupported notification kind %q", kind)
-	}
-	if kind == notificationKindAnnouncement && body.MatchSubscriptions {
-		return NotificationEvent{}, nil, fmt.Errorf(
-			"notification outbox row %s requests subscription matching for an announcement", row.id)
-	}
-	if kind == notificationKindAnnouncement {
-		if body.Announcement == nil || body.Announcement.MasterID == "" || body.Announcement.Scope == "" {
-			return NotificationEvent{}, nil, fmt.Errorf(
-				"notification outbox row %s carries no announcement envelope", row.id)
-		}
-	} else if body.Announcement != nil {
-		return NotificationEvent{}, nil, fmt.Errorf(
-			"notification outbox row %s carries an announcement envelope for kind %q", row.id, kind)
 	}
 	// Rows written by the previous writer carry the recipient in a single
 	// legacy string key instead of the recipients list.

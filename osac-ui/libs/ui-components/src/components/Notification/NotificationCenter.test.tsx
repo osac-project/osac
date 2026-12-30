@@ -22,7 +22,6 @@ import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationBell from './NotificationBell';
 import NotificationCenter from './NotificationCenter';
-import { formatTimestamp } from '../Primitives/Timestamp';
 
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -622,7 +621,15 @@ describe('NotificationCenter', () => {
 
     const item = screen.getByText('Quota warning').closest('li');
     const created = new Date(Number(NOW_SECONDS - 60n) * 1000);
-    const time = within(item as HTMLElement).getByText(formatTimestamp(created));
+    const expected = new Intl.DateTimeFormat('en-US', {
+      month: 'numeric',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(created);
+    const time = within(item as HTMLElement).getByText(expected);
     // One timestamp format across surfaces: the shared absolute Timestamp,
     // never a relative age.
     expect(time.tagName).toBe('TIME');

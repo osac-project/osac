@@ -66,8 +66,10 @@ touches only their own rows, including their announcement copies, and each
 admin class only the scope it manages. Master announcements never match —
 like the single-object update, they do not support update, and only the
 single-object delete may remove them, because it also removes their copies;
-a bulk delete leaves a master and its copies alone until the master itself is
-deleted. Rows outside the caller's visibility are neither counted nor touched.
+a bulk delete preserves every master and never cascades through one to its
+copies. An announcement copy that matches the filter on its own is deleted
+like any other row. Rows outside the caller's visibility are neither counted
+nor touched.
 
 Without a filter, `Update` and `Delete` behave exactly as before: one object
 by `id`, `lock` honored, the updated object returned.

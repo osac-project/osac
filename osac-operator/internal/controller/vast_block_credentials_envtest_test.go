@@ -78,7 +78,9 @@ var _ = Describe("VAST block backend selection", Label("vast-block-selection"), 
 		alias.Data[secretKeyVastEndpoint] = []byte("array-b.example")
 		for _, secret := range []*corev1.Secret{backendA, backendB, alias} {
 			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
-			DeferCleanup(k8sClient.Delete, ctx, secret)
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, secret))).To(Succeed())
+			})
 		}
 		catalogEndpoint = "https://array-a.example/"
 		backends = &mockStorageBackendsClient{getFunc: func(_ context.Context, req *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
@@ -112,7 +114,11 @@ var _ = Describe("VAST block backend selection", Label("vast-block-selection"), 
 		Expect(k8sClient.Status().Update(ctx, vol)).To(Succeed())
 	})
 
-	It("provisions with the selected Secret and persists the handle and binding through a conflict and restart", func() {
+	DescribeTable("provisions with the selected Secret and persists the handle and binding through a conflict and restart", func(hasAlias bool) {
+		if !hasAlias {
+			Expect(k8sClient.Delete(ctx, alias)).To(Succeed())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(alias), &corev1.Secret{}))).To(BeTrue())
+		}
 		tempClient := &conflictOnceStatusClient{Client: k8sClient}
 		csiClient := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-handle"}}}
 		r := newReconciler(tempClient, csiClient)
@@ -133,8 +139,12 @@ var _ = Describe("VAST block backend selection", Label("vast-block-selection"), 
 		Expect(syncVolumeVendorFields(vol, remote)).To(Succeed())
 		Expect(remote.GetStatus().GetVendorContext()).To(Equal(csiClient.createReq.GetParameters()))
 
-		alias.Data[secretKeyVastEndpoint] = []byte("array-c.example")
-		Expect(k8sClient.Update(ctx, alias)).To(Succeed())
+		if hasAlias {
+			alias.Data[secretKeyVastEndpoint] = []byte("array-c.example")
+			Expect(k8sClient.Update(ctx, alias)).To(Succeed())
+		} else {
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(alias), &corev1.Secret{}))).To(BeTrue())
+		}
 		Expect(k8sClient.Delete(ctx, vol)).To(Succeed())
 
 		deleteClient := &fakeCSIClient{}
@@ -148,7 +158,7 @@ var _ = Describe("VAST block backend selection", Label("vast-block-selection"), 
 		Expect(deleteClient.deleteReq.GetSecrets()["endpoint"]).To(Equal("array-a.example"))
 		Expect(deleteClient.deleteReq.GetSecrets()["tenant"]).To(Equal("acme"))
 		Expect(deleteClient.deleteReq.GetSecrets()).To(HaveLen(4))
-	})
+	}, Entry("with a stale compatibility alias", true), Entry("without a compatibility alias", false))
 
 	It("preserves an existing handle and binding if provisioning is entered again", func() {
 		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
@@ -182,32 +192,51 @@ var _ = Describe("VAST block backend selection", Label("vast-block-selection"), 
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, vol))).To(BeTrue())
 	})
 
-	It("retains a bound Volume when its catalog endpoint changes", func() {
-		csiClient := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-handle"}}}
-		r := newReconciler(k8sClient, csiClient)
-		key := client.ObjectKeyFromObject(vol)
-		req := storageReconcileRequest(key)
-		_, err := r.Reconcile(ctx, req)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(k8sClient.Get(ctx, key, vol)).To(Succeed())
-		Expect(vol.Status.VendorVolumeID).To(Equal("vendor-handle"))
+	DescribeTable("retains a bound Volume when the original target cannot be verified",
+		func(change func(*VastVendorProvisioner), reason string) {
+			csiClient := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-handle"}}}
+			r := newReconciler(k8sClient, csiClient)
+			key := client.ObjectKeyFromObject(vol)
+			req := storageReconcileRequest(key)
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, vol)).To(Succeed())
+			Expect(vol.Status.VendorVolumeID).To(Equal("vendor-handle"))
 
-		catalogEndpoint = "array-b.example"
-		backendA.Data[secretKeyVastEndpoint] = []byte(catalogEndpoint)
-		Expect(k8sClient.Update(ctx, backendA)).To(Succeed())
-		Expect(k8sClient.Delete(ctx, vol)).To(Succeed())
-		deleteClient := &fakeCSIClient{}
-		r = newReconciler(k8sClient, deleteClient)
-		_, err = r.Reconcile(ctx, req)
-		Expect(err).ToNot(HaveOccurred())
-		_, err = r.Reconcile(ctx, req)
-		Expect(err).To(MatchError(ContainSubstring("no longer matches the original selection")))
-		Expect(deleteClient.dials).To(BeZero())
-		Expect(k8sClient.Get(ctx, key, vol)).To(Succeed())
-		Expect(vol.Status.VendorVolumeID).To(Equal("vendor-handle"))
-		Expect(vol.Status.VendorContext[volumecontext.BackendBinding]).ToNot(BeEmpty())
-		Expect(vol.Finalizers).To(ContainElement(osacVolumeFinalizer))
-	})
+			Expect(k8sClient.Delete(ctx, vol)).To(Succeed())
+			deleteClient := &fakeCSIClient{}
+			r = newReconciler(k8sClient, deleteClient)
+			change(r.VendorProvisioners["vast"].(*VastVendorProvisioner))
+			_, err = r.Reconcile(ctx, req)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = r.Reconcile(ctx, req)
+			Expect(err).To(MatchError(ContainSubstring(reason)))
+			Expect(deleteClient.dials).To(BeZero())
+			Expect(k8sClient.Get(ctx, key, vol)).To(Succeed())
+			Expect(vol.Status.VendorVolumeID).To(Equal("vendor-handle"))
+			Expect(vol.Status.VendorContext[volumecontext.BackendBinding]).ToNot(BeEmpty())
+			Expect(vol.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		},
+		Entry("the catalog and Secret point to a replacement endpoint", func(_ *VastVendorProvisioner) {
+			catalogEndpoint = "array-b.example"
+			backendA.Data[secretKeyVastEndpoint] = []byte(catalogEndpoint)
+			Expect(k8sClient.Update(ctx, backendA)).To(Succeed())
+		}, "no longer matches the original selection"),
+		Entry("the catalog record is unavailable", func(_ *VastVendorProvisioner) {
+			backends.getFunc = func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+				return nil, errors.New("fixture backend unavailable")
+			}
+		}, "cannot read the selected VAST block storage backend"),
+		Entry("the selected Secret has been recreated with the same labels", func(_ *VastVendorProvisioner) {
+			Expect(k8sClient.Delete(ctx, backendA)).To(Succeed())
+			replacement := newSecret("be-a", "array-a.example")
+			Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+			Expect(replacement.UID).NotTo(Equal(backendA.UID))
+		}, errVASTBlockBinding.Error()),
+		Entry("the configured block controller route changes", func(p *VastVendorProvisioner) {
+			p.endpoints["vast/block"] = "replacement.svc:50051"
+		}, errVASTBlockBinding.Error()),
+	)
 
 	It("retains the original selection if persisting a successful create fails", func() {
 		csiClient := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-handle"}}}

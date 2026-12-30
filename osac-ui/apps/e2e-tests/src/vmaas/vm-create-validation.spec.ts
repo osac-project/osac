@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
-import { VmCreatePage, VmsMainPage } from '../../../../libs/locators/vms';
+import { VmCreatePage } from '../../../../libs/locators/vms';
 import {
   expectComputeInstanceAbsentByName,
   findComputeInstanceIdByName,

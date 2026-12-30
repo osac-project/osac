@@ -92,8 +92,13 @@ The CloudEvent on the wire:
 }
 ```
 
-The `id`, `time`, and `datacontenttype` attributes are required: ingest
-validation rejects a CloudEvent without them.
+Ingest validation requires `specversion` to be `1.0`, `id` and `source` to be
+non-empty and at most 1024 bytes each, `type` and `time` to be set, the
+`osactenant` extension to match the topic's tenant, the `kind` extension to be
+set, and `severity` to be one of `info`, `warning`, or `critical`. The `type`
+must match `osac.notification.<kind>.<name>` with its `<kind>` segment equal
+to the `kind` extension, and `data.title` must be non-empty. `datacontenttype`
+is never checked.
 
 ## Announcements
 
@@ -143,7 +148,10 @@ Available fields include `this.spec.kind`, `this.spec.severity`,
 `this.spec.type`, `this.spec.title`, `this.spec.source`,
 `this.spec.object.<type>.id`, `this.spec.details` keys, and the metadata
 fields. Kind and severity compare as enum integers. Only lifecycle events
-carry `spec.object`.
+carry `spec.object`. Of the metadata fields, subscription matching populates
+only `metadata.tenant`, building `this` from the CloudEvent: a filter on any
+other metadata field reads an empty value. The full metadata is available in
+List filters only.
 
 Subscription matching has no `has()` macro, and an unset oneof arm reads as a
 zero value. The List translator supports `has()`.

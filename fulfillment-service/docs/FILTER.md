@@ -169,18 +169,14 @@ String matching in List filters is case-insensitive for every object type: `cont
 `this.metadata.name.contains("TEST")` matches a row named `test-vm`. Equality comparisons of
 strings stay exact.
 
-Notification subscription filters are the one exception: the subscription engine evaluates
-`contains`, `startsWith`, and `endsWith` case-sensitively for now, so a subscription filter
-`this.spec.title.contains("quota")` does not match a row titled `Quota usage at 90%` that the
-same List filter would return.
-
 ## Absent string fields
 
 String fields an object does not set read as the empty string in List filters, for every
 object type. So `this.spec.some_field == ""` matches rows that never set the field, and
 `this.spec.some_field != "value"` also matches them: previously an unset field compared as
-SQL `NULL`, which matched nothing. Use `has(this.spec.some_field)` when you need to
-distinguish an absent field from a field explicitly set to `""`.
+SQL `NULL`, which matched nothing. An absent field and a field explicitly set to `""` are
+indistinguishable: the stored JSON omits zero-value strings, so `has(this.spec.some_field)`
+is `false` in both cases.
 
 ## The `has` macro
 

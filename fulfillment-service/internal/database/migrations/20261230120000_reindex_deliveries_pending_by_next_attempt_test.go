@@ -48,7 +48,7 @@ var _ = DescribeMigration("Reindex deliveries pending by next attempt", func() {
 		// pg_get_indexdef prints 'epoch' as its UTC instant, so the assertion
 		// uses the normalized literal, like the other index-def specs.
 		Expect(def).To(ContainSubstring(
-			"WHERE (deletion_timestamp = '1970-01-01 00:00:00+00'::timestamp with time zone"))
+			"WHERE ((deletion_timestamp = '1970-01-01 00:00:00+00'::timestamp with time zone"))
 		Expect(def).To(ContainSubstring("NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING"))
 	})
 })

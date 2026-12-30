@@ -13,20 +13,9 @@ import { VmCreatePage } from '../../../../libs/locators/vms';
  * must start and end with an alphanumeric.
  */
 export const DNS_LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const DNS_LABEL_CHARSET = /^[a-z0-9-]+$/;
 
-export const isValidDnsLabel = (value: string): boolean => {
-  if (value.length === 0 || value.length > 63) {
-    return false;
-  }
-  if (!DNS_LABEL_CHARSET.test(value)) {
-    return false;
-  }
-  if (value.startsWith('-') || value.endsWith('-')) {
-    return false;
-  }
-  return DNS_LABEL_PATTERN.test(value);
-};
+export const isValidDnsLabel = (value: string): boolean =>
+  value.length > 0 && value.length <= 63 && DNS_LABEL_PATTERN.test(value);
 
 // ---------------------------------------------------------------------------
 // Invalid name cases — one per Yup test in resourceNameSchema
@@ -98,8 +87,9 @@ export const getVmNameHelperErrorLocator = (page: Page) =>
  * matches the expected pattern, or that the Next/Create button is disabled
  * (both are valid UX signals for an invalid name).
  *
- * The helper tolerates either rendering path because the UI may disable
- * navigation before showing the helper text, depending on focus/blur timing.
+ * If helper text is visible but does not match the expected pattern, fails
+ * fast instead of falling back to the disabled-button signal, which would
+ * mask incorrect copy.
  */
 export const expectVmNameValidationError = async (
   page: Page,
@@ -109,14 +99,16 @@ export const expectVmNameValidationError = async (
   const nextButton = page.getByRole(...VmCreatePage.next);
   const createButton = page.getByRole(...VmCreatePage.create);
 
-  // Give Formik validation a moment to render; poll rather than sleep.
   await expect
     .poll(
       async () => {
         const helperVisible = await helperError.isVisible().catch(() => false);
         if (helperVisible) {
           const text = (await helperError.textContent()) ?? '';
-          return expectedError.test(text) ? 'helper' : '';
+          if (expectedError.test(text)) {
+            return 'helper';
+          }
+          return `mismatch:${text.slice(0, 200)}`;
         }
         const nextDisabled = await nextButton.isDisabled().catch(() => false);
         const createDisabled = await createButton.isDisabled().catch(() => false);
@@ -129,7 +121,6 @@ export const expectVmNameValidationError = async (
     )
     .toMatch(/^(helper|disabled)$/);
 
-  // If helper is visible, double-check its content for diagnosability.
   if (await helperError.isVisible().catch(() => false)) {
     await expect(helperError).toHaveText(expectedError);
   }
@@ -182,7 +173,6 @@ export const parseCliError = (raw: string): ParsedCliError => {
     const parsed: unknown = JSON.parse(trimmed);
     if (typeof parsed === 'object' && parsed !== null) {
       const record = parsed as Record<string, unknown>;
-      // Direct gRPC status JSON: { code: 3, message: "...", details: [...] }
       if (typeof record.code === 'number' && typeof record.message === 'string') {
         const details = Array.isArray(record.details) ? record.details : [];
         const field = extractFieldFromDetails(details) ?? extractFieldFromMessage(record.message);
@@ -193,7 +183,6 @@ export const parseCliError = (raw: string): ParsedCliError => {
           field,
         };
       }
-      // Wrapped CLI error: { error: { code: ..., message: ... } }
       const nested = record.error as Record<string, unknown> | undefined;
       if (nested && typeof nested.code === 'number' && typeof nested.message === 'string') {
         const details = Array.isArray(nested.details) ? nested.details : [];
@@ -204,7 +193,6 @@ export const parseCliError = (raw: string): ParsedCliError => {
           field: extractFieldFromDetails(details) ?? extractFieldFromMessage(nested.message),
         };
       }
-      // Plain message string in JSON
       if (typeof record.message === 'string') {
         return {
           code: typeof record.code === 'number' ? record.code : 0,
@@ -227,7 +215,6 @@ const extractFieldFromDetails = (details: unknown[]): string | undefined => {
       if (typeof record.field === 'string' && record.field.length > 0) {
         return record.field;
       }
-      // BadRequest FieldViolation shape: { fieldViolations: [{ field, description }] }
       const violations = record.fieldViolations as unknown[] | undefined;
       if (Array.isArray(violations)) {
         for (const v of violations) {
@@ -242,8 +229,7 @@ const extractFieldFromDetails = (details: unknown[]): string | undefined => {
 };
 
 const extractFieldFromMessage = (message: string): string | undefined => {
-  // Common server message shapes: "field 'metadata.name': ..." or "metadata.name: ..."
-  const fieldMatch = /field\s+'([^']+)'/i.exec(message) ?? /^(metadata\.name|spec\.instance_type|metadata\.project)\b/.exec(message);
+  const fieldMatch = /field\s+'([^']+)'/i.exec(message) ?? /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk)\b/.exec(message);
   return fieldMatch?.[1];
 };
 

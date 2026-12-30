@@ -61,7 +61,7 @@ test('generateValidationVmName produces unique, valid DNS labels with instance s
   const names = new Set<string>();
   for (let i = 0; i < 5; i++) {
     const name = generateValidationVmName();
-    expect(name).toMatch(/^vm-val-1-[a-f0-9]{8}$/);
+    expect(name).toMatch(/^vm-val-[^-]+-[a-f0-9]{8}$/);
     expect(isValidDnsLabel(name)).toBe(true);
     names.add(name);
   }

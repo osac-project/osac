@@ -81,6 +81,7 @@ For more on admin access, see the
 |---|---|
 | Register the VAST StorageBackend with its management endpoint | [StorageBackend](../concepts/storagebackend.md) |
 | Create an NFS StorageTier on that backend | [StorageTier](../concepts/storagetier.md) |
+| Add the CA that signed the VAST management certificate | [VAST management certificate](#vast-management-certificate) |
 | Only when quota enforcement is on: give the tenant its limits right after you create it | [Quota limits](#quota-limits) |
 | Supply the tenant's VAST settings and credential | [VAST NFS preparation for CLaaS](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
 | Turn on the CSI install and VAST NFS | [OSAC values](#osac-values) |
@@ -156,6 +157,29 @@ osac --tenant <tenant> get subnet
 
 To set a dimension for every tenant instead, use the QuotaDefaultLimits API
 (`/api/private/v1/quota_default_limits`).
+
+### VAST management certificate
+
+The VAST NFS controller checks the certificate of the VAST management endpoint
+against the hub's `ca-bundle` ConfigMap. Two things must hold:
+
+- `ca-bundle` contains the CA that signed the certificate. Add it as described
+  in [Adding CA roots to the shared bundle at runtime](../../guides/installation/helm-deployment-guide.md#adding-ca-roots-to-the-shared-bundle-at-runtime).
+  Public CAs are not in `ca-bundle` by default, so add the root for a publicly
+  signed certificate too.
+- The certificate names the host in the StorageBackend's endpoint. If the
+  endpoint is an IP address, the certificate needs that address as a subject
+  alternative name. The certificate that VAST ships with has none.
+
+Add the CA before the tenant creates a cluster: the cluster storage job copies
+`ca-bundle` to the controller, and OSAC does not refresh the copy when the
+bundle changes.
+
+For a test appliance without a usable certificate, you can turn the check off:
+enable `aap.instanceGroups.storageFulfillment` and set
+`VAST_VALIDATE_CERTS: "false"` in its `config`. The hub then sends the tenant's
+VAST credential to whatever answers at the endpoint, so do not do this in
+production.
 
 ### Check that the tenant is ready
 

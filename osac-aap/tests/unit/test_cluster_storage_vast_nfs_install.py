@@ -49,6 +49,8 @@ if (kind, p.get("namespace"), name) == ("Tenant", "osac", "tenant-a"):
     done(resources=[{"metadata": {"uid": "tenant-uid-1"}}])
 ready = {"desiredNumberScheduled": 1, "numberReady": 1, "numberAvailable": 1,
          "updatedNumberScheduled": 1, "observedGeneration": 1}
+if kind == "ConfigMap":
+    done(resources=[{"data": {"bundle.pem": "hub-cas"}}])
 if kind == "CSIDriver":
     done(resources=[{"metadata": {"name": name}}])
 if kind == "DaemonSet":

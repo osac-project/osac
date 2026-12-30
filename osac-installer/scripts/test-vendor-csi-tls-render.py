@@ -31,6 +31,29 @@ def resource(manifests: list[dict], kind: str, name: str) -> dict:
     return matches[0]
 
 
+def check_vast_ca_bundle() -> None:
+    """Both controllers get the bundle in the only file the VAST driver trusts."""
+    values = ("vast.enabled=true", "vast.protocols.block.enabled=true", "vast.protocols.nfs.enabled=true")
+    manifests = render(
+        BACKENDS, *values,
+        "vast.config.caBundle.configMap=vms-ca", "vast.config.caBundle.key=bundle.pem",
+    )
+    for name in (BLOCK, NFS):
+        pod = resource(manifests, "Deployment", name)["spec"]["template"]["spec"]
+        vendor = next(c for c in pod["containers"] if c["name"] == "vast-csi")
+        assert {"name": "vms-ca-bundle", "mountPath": "/etc/ssl/certs", "readOnly": True} in vendor["volumeMounts"]
+        assert {
+            "name": "vms-ca-bundle",
+            "configMap": {"name": "vms-ca", "items": [{"key": "bundle.pem", "path": "ca-certificates.crt"}]},
+        } in pod["volumes"]
+
+    without = render(BACKENDS, *values)
+    for name in (BLOCK, NFS):
+        pod = resource(without, "Deployment", name)["spec"]["template"]["spec"]
+        assert "vms-ca-bundle" not in {volume["name"] for volume in pod.get("volumes") or []}
+    assert render(BACKENDS, *values, "vast.config.caBundle=null") == without
+
+
 def check_vendor() -> None:
     assert not render(BACKENDS, "vast.protocols.nfs.enabled=true")
     block_values = (
@@ -200,4 +223,5 @@ def check_operator() -> None:
 
 if __name__ == "__main__":
     check_vendor()
+    check_vast_ca_bundle()
     check_operator()

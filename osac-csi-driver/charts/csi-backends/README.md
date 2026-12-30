@@ -63,7 +63,19 @@ vast:
       enabled: true        # vast-csi-controller-nfs, --plugin nfs
   config:
     mode: controller       # controller (controller-only) | controller_and_node
+    caBundle:
+      configMap: vms-ca    # in the chart namespace
+      key: ca.crt
 ```
+
+Both controllers verify the VMS certificate by default
+(`vast.config.verifySsl: "true"`), and the driver image ships no CA
+certificates. Put the PEM certificate of the CA that signed the VMS certificate
+in a ConfigMap in the chart namespace and name it in `vast.config.caBundle`.
+Without it every VMS request fails. The ConfigMap must exist before the pods
+start, and the certificate must name the host or IP address in the VMS
+endpoint. The OSAC AAP jobs set this themselves from the hub's `ca-bundle`; see
+[VAST NFS storage on CLaaS clusters](../../../docs/storage/guides/claas-vast-nfs.md#vast-management-certificate).
 
 The NFS controller never mounts `vast.config.credentialsSecret`: NFS create
 and delete carry the tenant's credential, and the OSAC CSI controller never

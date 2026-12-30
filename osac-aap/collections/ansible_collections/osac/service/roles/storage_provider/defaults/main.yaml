@@ -27,6 +27,14 @@ storage_provider_csi_backends_wait_for_controllers: true
 storage_provider_csi_backends_lease: csi-backends-install-lock
 storage_provider_csi_backends_release_name: "osac-csi-backends"
 storage_provider_csi_backends_namespace: "osac-csi-backends"
+# CA bundle the VAST controllers verify the VMS certificate with: this key of
+# this ConfigMap on the hub, which trust-manager writes. The namespace is the
+# job's own, the OSAC namespace.
+storage_provider_csi_backends_vast_ca_source_namespace: "{{ lookup('env', 'POD_NAMESPACE') }}"
+storage_provider_csi_backends_vast_ca_source_config_map: ca-bundle
+storage_provider_csi_backends_vast_ca_source_key: bundle.pem
+# The copy of that key in the csi-backends namespace.
+storage_provider_csi_backends_vast_ca_config_map: osac-csi-vast-ca
 
 # Automatic approval lets OLM install the current stable-channel bundle and
 # approve subsequent stable-channel upgrades without waiting for another AAP job.

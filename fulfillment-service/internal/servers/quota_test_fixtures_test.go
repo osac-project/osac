@@ -68,17 +68,18 @@ func insertQuotaLimit(tenant, project, dimension string, value int64) {
 		`{"spec":{"dimension":"`+dimension+`","value":`+fmt.Sprint(value)+`}}`)
 }
 
-// insertTenantAdmin seeds one live user of tenant and a tenant-admin Role binding
-// referencing the user by id, the way the API stores bindings. The name is the
-// sanitized metadata.name, which may differ from the login username the
-// notification recipients must carry.
+// insertTenantAdmin seeds one live, enabled user of tenant and a tenant-admin
+// Role binding referencing the user by id, the way the API stores bindings. The
+// name is the sanitized metadata.name, which may differ from the login username
+// the notification recipients must carry. Enabled mirrors the provisioned spec
+// the authorization path requires, since only enabled users are recipients.
 func insertTenantAdmin(tenant, bindingID, userID, name, login string) {
 	tx, err := database.TxFromContext(ctx)
 	Expect(err).ToNot(HaveOccurred())
 	_, err = tx.Exec(ctx,
 		`insert into users (id, name, tenant, data)
 		values ($1, $2, $3, jsonb_build_object('spec',
-		jsonb_build_object('username', $4::text)))`, userID, name, tenant, login)
+		jsonb_build_object('username', $4::text, 'enabled', true)))`, userID, name, tenant, login)
 	Expect(err).ToNot(HaveOccurred())
 	refs, err := json.Marshal([]map[string]string{{"id": userID, "name": name}})
 	Expect(err).ToNot(HaveOccurred())

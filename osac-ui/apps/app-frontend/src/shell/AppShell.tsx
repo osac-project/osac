@@ -72,8 +72,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
-  // The notifications console is role-scoped: the provider admin and both
-  // tenant roles get it. Destructive actions inside still go through SSAR.
   const hasNotificationsRoute =
     role === 'tenant-admin' || role === 'tenant-user' || role === 'admin';
 

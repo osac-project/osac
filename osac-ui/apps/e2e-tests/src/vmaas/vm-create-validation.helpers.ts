@@ -274,7 +274,7 @@ export const pollForPresentVm = async (
 // ---------------------------------------------------------------------------
 
 export const isQuotaTestConfigured = (): boolean =>
-  Boolean(process.env.OSAC_QUOTA_TENANT && process.env.KUBECONFIG);
+  Boolean(process.env.OSAC_QUOTA_TENANT);
 
 /**
  * Build a human-readable parity row for the test report: UI cause vs CLI cause.

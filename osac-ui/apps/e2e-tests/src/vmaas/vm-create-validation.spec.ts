@@ -27,6 +27,7 @@ import {
   catalogTestRunId,
   instanceTypeTestData,
   storageTierTestData,
+  tenantName,
   tenantNameOrSkip,
 } from '../shared/test_data';
 
@@ -191,41 +192,57 @@ const attemptCliCreate = async (
 
 // Track owned VMs for cleanup across tests in this file.
 const ownedVmNames: string[] = [];
-let pendingQuotaRestore: { tenantName: string; originalQuota: unknown } | undefined;
+let pendingQuotaRestore: { limitId: string; created: boolean; originalValue?: number } | undefined;
 
 test.afterEach(async ({ page }) => {
-  // Always clear owned names even when tenant lookup fails, to avoid stale state.
-  const tenantName = tenantNameOrSkip();
+  const tName = tenantName;
   try {
     if (pendingQuotaRestore) {
-      const { tenantName: quotaTenant, originalQuota } = pendingQuotaRestore;
+      const { limitId, created, originalValue } = pendingQuotaRestore;
       pendingQuotaRestore = undefined;
       try {
-        const restoreResponse = await page.request.patch(
-          new URL(`/api/private/v1/tenants/${encodeURIComponent(quotaTenant)}/quota`, page.url()).href,
-          { data: originalQuota as Record<string, unknown>, headers: { 'Connect-Protocol-Version': '1' } },
-        );
-        if (!restoreResponse.ok()) {
-          logProgress(flow, `afterEach quota restore failed (${restoreResponse.status()}) — manual cleanup may be needed`);
-        } else {
-          logProgress(flow, 'afterEach quota restored');
+        if (created) {
+          const del = await page.request.delete(
+            new URL(`/api/private/v1/quota_limits/${encodeURIComponent(limitId)}`, page.url()).href,
+            { headers: { 'Connect-Protocol-Version': '1' } },
+          );
+          if (!del.ok()) {
+            logProgress(flow, `afterEach quota delete failed (${del.status()}) — manual cleanup may be needed`);
+          } else {
+            logProgress(flow, 'afterEach quota limit deleted');
+          }
+          await del.dispose().catch(() => {});
+        } else if (originalValue !== undefined) {
+          const patchBack = await page.request.patch(
+            new URL(`/api/private/v1/quota_limits/${encodeURIComponent(limitId)}`, page.url()).href,
+            {
+              data: { object: { id: limitId, spec: { value: originalValue } }, updateMask: 'spec.value' },
+              headers: { 'Connect-Protocol-Version': '1' },
+            },
+          );
+          if (!patchBack.ok()) {
+            logProgress(flow, `afterEach quota restore failed (${patchBack.status()}) — manual cleanup may be needed`);
+          } else {
+            logProgress(flow, `afterEach quota restored to ${originalValue}`);
+          }
+          await patchBack.dispose().catch(() => {});
         }
       } catch (error) {
         logProgress(flow, `afterEach quota restore error: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
-    if (!tenantName || ownedVmNames.length === 0) {
+    if (!tName || ownedVmNames.length === 0) {
       return;
     }
     for (const vmName of [...ownedVmNames]) {
       try {
-        const vmId = await findComputeInstanceIdByName(tenantName, vmName).catch(() => undefined);
+        const vmId = await findComputeInstanceIdByName(tName, vmName).catch(() => undefined);
         if (!vmId) {
           await deleteVmIfPresent(page, vmName).catch(() => {});
         } else {
           await deleteVmIfPresent(page, vmName).catch(() => {});
-          await expectComputeInstanceAbsentByName(tenantName, vmName).catch(() => {});
+          await expectComputeInstanceAbsentByName(tName, vmName).catch(() => {});
         }
         logProgress(flow, `Cleanup: removed owned VM "${vmName}"`);
       } catch (error) {
@@ -495,21 +512,9 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         await testStep(flow, 'Skip instance type and try to proceed', async () => {
           const next = page.getByRole(...VmCreatePage.next);
           await next.click().catch(() => {});
-          const helperError = page.locator('#vm-instance-type-helper-error');
-          await expect
-            .poll(
-              async () => {
-                if (await helperError.isVisible().catch(() => false)) return 'helper';
-                if (await next.isDisabled().catch(() => false)) return 'disabled';
-                if (page.url().includes('/launch')) return 'stayed';
-                return '';
-              },
-              { timeout: 5_000, intervals: [250, 500] },
-            )
-            .toMatch(/^(helper|disabled|stayed)$/);
-          if (await helperError.isVisible().catch(() => false)) {
-            await expect(helperError).toContainText(testCase.expectedUiError);
-          }
+          const helperError = page.locator(...VmCreatePage.vmInstanceTypeHelperError);
+          await expect(helperError).toBeVisible({ timeout: 5_000 });
+          await expect(helperError).toContainText(testCase.expectedUiError);
         });
 
         await testStep(flow, 'Verify API rejects missing instance_type', async () => {
@@ -523,25 +528,25 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         });
       } else if (testCase.reason === 'missing project (empty)') {
         await testStep(flow, 'Try to proceed with empty project', async () => {
+          // Clear project selection by setting empty value via helpers
+          await page.locator(...VmCreatePage.project).click().catch(() => {});
+          await page.keyboard.press('Escape').catch(() => {});
+          // Directly clear the Formik field via page evaluate to ensure empty project
+          await page.evaluate(() => {
+            const input = document.querySelector('[id="metadata.project"]') as HTMLInputElement | null;
+            if (input) {
+              (input as HTMLInputElement).value = '';
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          }).catch(() => {});
           await page.locator(...VmCreatePage.vmName).fill(vmName);
           const next = page.getByRole(...VmCreatePage.next);
           await next.click().catch(() => {});
-          const projectHelper = page.locator('#metadata\\.project-helper-error, [id*="project-helper-error"]');
-          await expect
-            .poll(
-              async () => {
-                if (await projectHelper.first().isVisible().catch(() => false)) return 'helper';
-                if (await next.isDisabled().catch(() => false)) return 'disabled';
-                if (page.url().includes('/launch')) return 'stayed';
-                return '';
-              },
-              { timeout: 5_000, intervals: [250, 500] },
-            )
-            .toMatch(/^(helper|disabled|stayed)$/);
-          if (await projectHelper.first().isVisible().catch(() => false)) {
-            await expect(projectHelper.first()).toContainText(/required/i);
-          }
-          expect(page.url()).toContain('/launch');
+          const projectHelper = page.locator(...VmCreatePage.projectHelperError);
+          await expect(projectHelper).toBeVisible({ timeout: 5_000 });
+          await expect(projectHelper).toContainText(/required/i);
+          // Wizard should remain on General step
+          await expect(page.getByRole('heading', { name: 'General', exact: true }).or(page.locator(...VmCreatePage.vmName))).toBeVisible();
         });
 
         await testStep(flow, 'Verify API rejects missing project', async () => {
@@ -568,23 +573,9 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         await testStep(flow, 'Clear boot disk and try to proceed', async () => {
           await page.locator(...VmCreatePage.bootDisk).fill('');
           await page.getByRole(...VmCreatePage.next).click().catch(() => {});
-          const helper = page.locator('#vm-boot-disk-size-helper-error');
-          await expect
-            .poll(
-              async () => {
-                if (await helper.isVisible().catch(() => false)) return 'helper';
-                if (await page.getByRole(...VmCreatePage.next).isDisabled().catch(() => false)) return 'disabled';
-                if (page.url().includes('/launch')) return 'stayed';
-                return '';
-              },
-              { timeout: 5_000, intervals: [250, 500] },
-            )
-            .toMatch(/^(helper|disabled|stayed)$/);
-          if (await helper.isVisible().catch(() => false)) {
-            await expect(helper).toContainText(/required/i);
-          } else {
-            logProgress(flow, 'Boot disk UI did not show inline error — checking API parity only');
-          }
+          const helper = page.locator(...VmCreatePage.bootDiskHelperError);
+          await expect(helper).toBeVisible({ timeout: 5_000 });
+          await expect(helper).toContainText(/required/i);
         });
 
         await testStep(flow, 'Verify API rejects missing boot disk', async () => {
@@ -616,7 +607,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     test.setTimeout(300_000);
 
     if (!isQuotaTestConfigured()) {
-      test.skip(true, 'Quota test requires OSAC_QUOTA_TENANT + KUBECONFIG — Not run');
+      test.skip(true, 'Quota test requires OSAC_QUOTA_TENANT — Not run');
       return;
     }
 
@@ -644,38 +635,87 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
     );
 
-    let originalQuota: unknown | undefined;
     let catalogItemIdForQuota = '';
-    await testStep(flow, 'Save current quota (private API)', async () => {
-      const response = await page.request.get(
-        new URL(`/api/private/v1/tenants/${encodeURIComponent(tenantName)}/quota`, page.url()).href,
-        { headers: { 'Connect-Protocol-Version': '1' } },
-      );
-      if (!response.ok()) {
-        logProgress(flow, `Quota GET failed (${response.status()}) — skipping quota test as Not run`);
-        test.skip(true, 'Private quota API not available for this tenant — Not run');
-        return;
-      }
-      originalQuota = await response.json().catch(() => undefined);
-      logProgress(flow, `Original quota: ${JSON.stringify(originalQuota)?.slice(0, 500)}`);
-      pendingQuotaRestore = { tenantName, originalQuota };
-    });
+    let quotaLimitId: string | undefined;
+    let quotaWasCreated = false;
+    let quotaOriginalValue: number | undefined;
 
-    await testStep(flow, 'Patch quota to exceed limit', async () => {
-      const patchResponse = await page.request.patch(
-        new URL(`/api/private/v1/tenants/${encodeURIComponent(tenantName)}/quota`, page.url()).href,
-        {
-          data: { spec: { limits: { vcpus: 0 } } },
-          headers: { 'Connect-Protocol-Version': '1', 'Content-Type': 'application/json' },
+    await testStep(flow, 'Create tenant quota override for compute.vcpus=0 (private API)', async () => {
+      // Use private QuotaLimits Create: POST /api/private/v1/quota_limits
+      // Tenant scope (1) with empty project caps whole tenant to 0 vCPUs.
+      const createBody = {
+        object: {
+          metadata: { name: `limit-compute-vcpus-${generateValidationVmName('q').slice(-8)}`, tenant: tenantName, project: '' },
+          spec: { dimension: 'compute.vcpus', value: 0, scope: 1 },
         },
+      };
+      const createRes = await page.request.post(
+        new URL('/api/private/v1/quota_limits', page.url()).href,
+        { data: createBody, headers: { 'Connect-Protocol-Version': '1' } },
       );
-      if (!patchResponse.ok()) {
-        pendingQuotaRestore = undefined;
-        logProgress(flow, `Quota PATCH failed (${patchResponse.status()}) — skipping as Not run`);
-        test.skip(true, 'Quota patch not authorized — Not run');
+      if (createRes.ok()) {
+        const created = (await createRes.json().catch(() => ({}))) as { object?: { id?: string } };
+        quotaLimitId = created.object?.id ?? (created as unknown as { id?: string }).id;
+        if (!quotaLimitId) {
+          const alt = await createRes.json().catch(() => ({}));
+          logProgress(flow, `Quota create ok but no id in response: ${JSON.stringify(alt).slice(0, 500)}`);
+          test.skip(true, 'Quota create response missing id — Not run');
+          return;
+        }
+        quotaWasCreated = true;
+        pendingQuotaRestore = { limitId: quotaLimitId, created: true };
+        logProgress(flow, `Quota limit created ${quotaLimitId} compute.vcpus=0 for tenant ${tenantName}`);
+        await createRes.dispose().catch(() => {});
         return;
       }
-      logProgress(flow, `Quota patched to vcpus=0 for test "${vmName}"`);
+
+      const createText = await createRes.text().catch(() => '');
+      const status = createRes.status();
+      await createRes.dispose().catch(() => {});
+      if (status === 409 || /already exists/i.test(createText)) {
+        // Dimension already has an override — list and patch existing
+        logProgress(flow, `Quota create conflict (${status}), listing existing limits`);
+        const listRes = await page.request.get(
+          new URL('/api/private/v1/quota_limits', page.url()).href + `?filter=${encodeURIComponent(`this.spec.dimension == "compute.vcpus" && this.metadata.tenant == "${tenantName}"`)}`,
+          { headers: { 'Connect-Protocol-Version': '1' } },
+        );
+        if (!listRes.ok()) {
+          logProgress(flow, `Quota list failed (${listRes.status()}) — Not run`);
+          test.skip(true, 'Private quota API not available — Not run');
+          return;
+        }
+        const listBody = (await listRes.json().catch(() => ({}))) as { items?: Array<{ id: string; spec?: { value?: number | string } }> };
+        await listRes.dispose().catch(() => {});
+        const existing = listBody.items?.[0];
+        if (!existing?.id) {
+          logProgress(flow, `No existing quota limit found despite 409: ${JSON.stringify(listBody).slice(0, 500)} — Not run`);
+          test.skip(true, 'Quota limit not found for patch — Not run');
+          return;
+        }
+        quotaLimitId = existing.id;
+        const val = existing.spec?.value;
+        quotaOriginalValue = typeof val === 'string' ? Number(val) : val;
+        pendingQuotaRestore = { limitId: quotaLimitId, created: false, originalValue: quotaOriginalValue };
+        const patchRes = await page.request.patch(
+          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
+          {
+            data: { object: { id: quotaLimitId, spec: { value: 0 } }, updateMask: 'spec.value' },
+            headers: { 'Connect-Protocol-Version': '1' },
+          },
+        );
+        if (!patchRes.ok()) {
+          pendingQuotaRestore = undefined;
+          logProgress(flow, `Quota patch failed (${patchRes.status()}) — Not run`);
+          test.skip(true, 'Quota patch not authorized — Not run');
+          return;
+        }
+        await patchRes.dispose().catch(() => {});
+        logProgress(flow, `Quota limit patched ${quotaLimitId} compute.vcpus 0 (was ${quotaOriginalValue})`);
+        return;
+      }
+
+      logProgress(flow, `Quota create failed (${status}): ${createText.slice(0, 500)} — Not run`);
+      test.skip(true, `Private quota API not available (${status}) — Not run`);
     });
 
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
@@ -719,19 +759,39 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       expect(vmNames, 'Quota rejection should not leak a VM').not.toContain(vmName);
     });
 
-    if (originalQuota) {
-      await testStep(flow, 'Restore original quota', async () => {
-        const restoreResponse = await page.request.patch(
-          new URL(`/api/private/v1/tenants/${encodeURIComponent(tenantName)}/quota`, page.url()).href,
-          { data: originalQuota as Record<string, unknown>, headers: { 'Connect-Protocol-Version': '1' } },
+    await testStep(flow, 'Restore original quota', async () => {
+      if (!quotaLimitId) {
+        logProgress(flow, 'No quota limit to restore — skipping');
+        return;
+      }
+      if (quotaWasCreated) {
+        const del = await page.request.delete(
+          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
+          { headers: { 'Connect-Protocol-Version': '1' } },
         );
-        if (!restoreResponse.ok()) {
-          logProgress(flow, `Quota restore failed (${restoreResponse.status()}) — manual cleanup may be needed`);
+        if (!del.ok()) {
+          logProgress(flow, `Quota delete failed (${del.status()}) — manual cleanup may be needed`);
         } else {
-          logProgress(flow, 'Quota restored after test');
-          pendingQuotaRestore = undefined;
+          logProgress(flow, 'Quota limit deleted after test');
         }
-      });
-    }
+        await del.dispose().catch(() => {});
+        pendingQuotaRestore = undefined;
+      } else if (quotaOriginalValue !== undefined) {
+        const patchBack = await page.request.patch(
+          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
+          {
+            data: { object: { id: quotaLimitId, spec: { value: quotaOriginalValue } }, updateMask: 'spec.value' },
+            headers: { 'Connect-Protocol-Version': '1' },
+          },
+        );
+        if (!patchBack.ok()) {
+          logProgress(flow, `Quota restore patch failed (${patchBack.status()}) — manual cleanup may be needed`);
+        } else {
+          logProgress(flow, `Quota restored to ${quotaOriginalValue}`);
+        }
+        await patchBack.dispose().catch(() => {});
+        pendingQuotaRestore = undefined;
+      }
+    });
   });
 });

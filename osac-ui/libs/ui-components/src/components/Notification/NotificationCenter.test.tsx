@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type Notification,
-  Notifications,
   NotificationKind,
   NotificationSchema,
   NotificationScope,
@@ -18,7 +17,6 @@ import {
   type NotificationsUpdateRequest,
 } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
-import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -158,17 +156,15 @@ const NotificationHarness = ({
   );
 };
 
-/** The same gate as the shell, evaluated inside the session: tenant roles
- * bypass, everyone else needs the notifications List review. */
+/** The same gate as the shell: the console roles get it, nobody else. */
 const HarnessBody = ({ role, onClose }: { role: UserRole; onClose: () => void }) => {
   const [isOpen, setIsOpen] = useState(false);
   const closeDrawer = () => {
     onClose();
     setIsOpen(false);
   };
-  const notificationsRouteByRole = role === 'tenant-admin' || role === 'tenant-user';
-  const { allowed: canListNotifications } = usePermissions(Notifications, 'list');
-  const hasNotificationsRoute = notificationsRouteByRole || canListNotifications;
+  const hasNotificationsRoute =
+    role === 'tenant-admin' || role === 'tenant-user' || role === 'admin';
 
   return (
     <Page

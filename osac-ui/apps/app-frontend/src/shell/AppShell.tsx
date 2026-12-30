@@ -25,7 +25,6 @@ import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBi
 import SecretRoutes from '@osac/ui-components/components/Secret/SecretRoutes';
 import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/VmCatalogLaunchPage';
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
-import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
@@ -73,22 +72,10 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
-  // Tenant roles get the route by role. Everyone else, the provider admin
-  // included, gets it from the notifications List review — the same
-  // permission the inbox API itself enforces.
-  const notificationsRouteByRole = role === 'tenant-admin' || role === 'tenant-user';
-  const { allowed: canListNotifications, isLoading: isNotificationsPermissionLoading } =
-    usePermissions(Notifications, 'list');
-  const hasNotificationsRoute = notificationsRouteByRole || canListNotifications;
-  // Non-tenant roles see a spinner at the catch-all until the review answers;
-  // the shell stays mounted. Tenant roles are final immediately.
-  if (!notificationsRouteByRole && isNotificationsPermissionLoading) {
-    return (
-      <Bullseye>
-        <Spinner aria-label={t('Loading notifications')} />
-      </Bullseye>
-    );
-  }
+  // The notifications console is role-scoped: the provider admin and both
+  // tenant roles get it. Destructive actions inside still go through SSAR.
+  const hasNotificationsRoute =
+    role === 'tenant-admin' || role === 'tenant-user' || role === 'admin';
 
   return (
     <Page

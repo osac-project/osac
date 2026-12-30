@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginDescriptorsContext } from '@osac/extensions';
 import type { PluginDescriptor } from '@osac/extensions';
-import { type SelfSubjectAccessReviewsCreateRequest, ServiceTier } from '@osac/types';
+import { ServiceTier } from '@osac/types';
 import { AddOnOperatorSchema } from '@osac/types/private';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
@@ -73,14 +73,6 @@ const renderAppShell = (
       transportOverrides,
     },
   );
-
-// Denies only the notifications List review the bell gate asks for; every
-// other review keeps the transport's default allowed answer.
-const denyNotificationsList = (req: SelfSubjectAccessReviewsCreateRequest) =>
-  req.object?.spec?.service === 'osac.public.v1.Notifications' &&
-  req.object?.spec?.method === 'List'
-    ? { object: { status: { allowed: false } } }
-    : { object: { status: { allowed: true } } };
 
 const pluginDescriptor: PluginDescriptor = {
   apiVersion: 'osac.ui.plugin.v1',
@@ -460,31 +452,16 @@ describe('AppShell', () => {
     ).toBeInTheDocument();
   });
 
-  it.each(['admin', 'tenant-idp-manager'] as const)(
-    'hides the notification bell from %s when the notifications list review denies',
-    async (role) => {
-      const onSelfSubjectAccessReview = vi.fn(denyNotificationsList);
-      renderAppShell('/admin/tenants', role, undefined, [], { onSelfSubjectAccessReview });
+  it('does not show the notification bell to the tenant-idp-manager', async () => {
+    renderAppShell('/admin/tenants', 'tenant-idp-manager');
 
-      await waitFor(() => {
-        expect(onSelfSubjectAccessReview).toHaveBeenCalled();
-      });
-      const listReview = onSelfSubjectAccessReview.mock.calls.find(
-        (call) =>
-          call[0].object?.spec?.service === 'osac.public.v1.Notifications' &&
-          call[0].object?.spec?.method === 'List',
-      );
-      expect(listReview).toBeDefined();
-      expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();
-    },
-  );
+    expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();
+  });
 
   it.each(['tenant-admin', 'tenant-user'] as const)(
-    'keeps the notification bell for %s when the notifications list review denies',
+    'shows the notification bell to %s',
     async (role) => {
-      renderAppShell('/notifications', role, undefined, [], {
-        onSelfSubjectAccessReview: denyNotificationsList,
-      });
+      renderAppShell('/notifications', role);
 
       expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     },

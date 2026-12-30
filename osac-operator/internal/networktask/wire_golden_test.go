@@ -57,6 +57,10 @@ func TestParsersAcceptTheWireResultGoldens(t *testing.T) {
 	if err != nil || address != "203.0.113.1" {
 		t.Fatalf("external ip result: %q %v", address, err)
 	}
+	address, err = ParseExternalIP(wireResult(t, "create_external_ip.kubernetes.json"), "203.0.113.0/30")
+	if err != nil || address != "203.0.113.1" {
+		t.Fatalf("kubernetes external ip result: %q %v", address, err)
+	}
 	lease, err := ParseDHCPLease(
 		wireResult(t, "query_dhcp_lease.physical.fabric.json"),
 		"aa:bb:cc:dd:ee:ff",

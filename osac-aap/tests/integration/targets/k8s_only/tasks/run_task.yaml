@@ -10,6 +10,8 @@
 #   sft_job          osac_job_vars without manager (added here)
 #   sft_env          optional settings overriding sft_settings
 #   sft_ready_cudn   optional CUDN name: once it exists, report it ready
+#   sft_ready_services optional [{name, namespace, address}]: once each exists,
+#                    report its MetalLB loadBalancer status
 #   sft_short_waits  optional: run files/short_waits.yml, the generic playbook
 #                    with the role's waits cut to seconds
 # Output: sft_last (parse_job.yaml).
@@ -60,6 +62,43 @@
             conditions:
               - {type: NetworkCreated, status: "True", reason: Created}
               - {type: NetworkAllocationSucceeded, status: "True", reason: Allocated}
+
+- name: "Play MetalLB for the Services - {{ sft_label }}"
+  when: sft_ready_services | default([]) | length > 0
+  block:
+    - name: "Wait for the Services to be created - {{ sft_label }}"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+      loop: "{{ sft_ready_services }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _sft_services
+      until: _sft_services.resources | length > 0
+      retries: 120
+      delay: 1
+
+    - name: "Report the claimed address assigned - {{ sft_label }}"
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - patch
+          - service
+          - "{{ item.name }}"
+          - --namespace
+          - "{{ item.namespace }}"
+          - --subresource=status
+          - --type=merge
+          - --patch
+          - "{{ {'status': {'loadBalancer': {'ingress': [{'ip': item.address}]}}} | to_json }}"
+      loop: "{{ sft_ready_services }}"
+      loop_control:
+        label: "{{ item.name }}"
+      changed_when: true
+      environment:
+        KUBECONFIG: "{{ sft.kubeconfig }}"
 
 - name: "Wait for the job - {{ sft_label }}"
   ansible.builtin.async_status:

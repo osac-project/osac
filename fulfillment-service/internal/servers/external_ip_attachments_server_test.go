@@ -538,9 +538,19 @@ var _ = Describe("External IP attachments server", func() {
 				computeInstance := publicv1.ComputeInstanceLocalReference_builder{Id: ci.GetId()}.Build()
 
 				Expect(create(externalIP, computeInstance)).To(Succeed())
+				listAttachments := func() []*publicv1.ExternalIPAttachment {
+					response, listErr := externalIPAttachmentsServer.List(ctx,
+						publicv1.ExternalIPAttachmentsListRequest_builder{
+							Filter: proto.String(fmt.Sprintf("this.spec.external_ip.id == %q", eip.GetId())),
+						}.Build())
+					Expect(listErr).ToNot(HaveOccurred())
+					return response.GetItems()
+				}
+				Expect(listAttachments()).To(HaveLen(1))
 
 				err := create(externalIP, computeInstance)
 				Expect(grpcstatus.Code(err)).To(Equal(codes.FailedPrecondition))
+				Expect(listAttachments()).To(HaveLen(1))
 			})
 		})
 	})

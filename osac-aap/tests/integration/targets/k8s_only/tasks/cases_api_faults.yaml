@@ -48,6 +48,231 @@
 - name: API faults - nothing was claimed
   ansible.builtin.assert: {that: ce_obj | length == 0, quiet: true}
 
+- name: API faults - claim an address for the one-shot Service fault
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eip-setup
+    sft_expect: success
+    ce_task: create_external_ip
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    sft_job: "{{ ce_eip_job }}"
+
+- name: API faults - recreate the VirtualNetwork namespace deleted above
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-vn-setup
+    sft_expect: success
+    ce_task: create_virtual_network
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    sft_job: "{{ ce_vn_job }}"
+
+- name: API faults - fail the first UDP Service apply once
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - {path: faults/clear}
+      - {path: calls/clear}
+      - path: faults
+        body:
+          # Both Services are created with POST; let the TCP create pass and
+          # fail the UDP create once.
+          key: "POST /api/v1/namespaces/osac-vn-{{ ce_id.vn1 }}/services"
+          skip: 1
+          status: 503
+          reason: ServiceUnavailable
+          message: one-shot UDP Service apply failure
+
+- name: API faults - retry the partial Service apply
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eipa-udp-once
+    sft_expect: success
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: attach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa_fault }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+    sft_ready_services:
+      - {name: "osac-eip-{{ ce_id.eip_fault }}-tcp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+      - {name: "osac-eip-{{ ce_id.eip_fault }}-udp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+
+- name: API faults - read the TCP Service after the retry
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: Service
+    ce_name: "osac-eip-{{ ce_id.eip_fault }}-tcp"
+    ce_ns: "osac-vn-{{ ce_id.vn1 }}"
+
+- name: API faults - the TCP Service converged
+  ansible.builtin.assert:
+    that:
+      - ce_obj.spec.loadBalancerIP == '198.51.100.1'
+      - ce_obj.spec.ports | length == 2
+    quiet: true
+
+- name: API faults - read the UDP Service after the retry
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: Service
+    ce_name: "osac-eip-{{ ce_id.eip_fault }}-udp"
+    ce_ns: "osac-vn-{{ ce_id.vn1 }}"
+
+- name: API faults - the UDP Service converged
+  ansible.builtin.assert:
+    that:
+      - ce_obj.spec.loadBalancerIP == '198.51.100.1'
+      - ce_obj.spec.ports[0].protocol == 'UDP'
+    quiet: true
+
+- name: API faults - clear the one-shot fault
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults/clear}]
+
+- name: API faults - fail a claim with a non-conflict API error
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - {path: faults/clear}
+      - {path: calls/clear}
+      - path: faults
+        body:
+          key: "PATCH /api/v1/namespaces/osac-networking/configmaps/osac-eip-claim-*"
+          status: 500
+          reason: InternalError
+          message: one-shot claim failure
+          sticky: true
+
+- name: API faults - a non-conflict claim failure is retryable
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eip-claim-500
+    sft_expect: retryable
+    sft_message_search: "failed to claim"
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: create_external_ip
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    ce_eip_id: "{{ ce_id.eip_fault_claim }}"
+    sft_job: "{{ ce_eip_job }}"
+
+- name: API faults - fail the claim list of delete
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - {path: faults/clear}
+      - {path: calls/clear}
+      - path: faults
+        body:
+          key: "GET /api/v1/namespaces/osac-networking/configmaps"
+          status: 503
+          reason: ServiceUnavailable
+          message: one-shot claim list failure
+          sticky: true
+
+- name: API faults - a claim list failure is retryable
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eip-delete-list-503
+    sft_expect: retryable
+    sft_message_search: 'step "List the claims owned by this ExternalIP" failed'
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: delete_external_ip
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    sft_job: "{{ ce_eip_job }}"
+
+- name: API faults - fail the pool read of delete
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - {path: faults/clear}
+      - {path: calls/clear}
+      - path: faults
+        body:
+          key: "GET /apis/metallb.io/v1beta1/namespaces/metallb-system/l2advertisements/*"
+          status: 503
+          reason: ServiceUnavailable
+          message: one-shot pool read failure
+          sticky: true
+
+- name: API faults - a pool read failure is retryable
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eip-pool-delete-read-503
+    sft_expect: retryable
+    sft_message_search: 'step "Read the L2Advertisement" failed'
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: delete_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    sft_job: "{{ ce_pool_job }}"
+
+- name: API faults - fail the Service read of detach
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps:
+      - {path: faults/clear}
+      - {path: calls/clear}
+      - path: faults
+        body:
+          key: "GET /api/v1/namespaces/osac-vn-{{ ce_id.vn1 }}/services/*"
+          status: 503
+          reason: ServiceUnavailable
+          message: one-shot Service read failure
+          sticky: true
+
+- name: API faults - a Service read failure is retryable
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eipa-detach-read-503
+    sft_expect: retryable
+    sft_message_search: 'step "Read the Services" failed'
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: detach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa_fault }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+
+- name: API faults - clear the failure-path faults
+  ansible.builtin.include_tasks: proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults/clear}]
+
+- name: API faults - remove the Services of the fault case
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eipa-cleanup
+    sft_expect: success
+    sft_env: {K8S_AUTH_KUBECONFIG: "{{ ce_proxy.kubeconfig }}"}
+    ce_task: detach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa_fault }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+
+- name: API faults - release the address of the fault case
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: fault-eip-cleanup
+    sft_expect: success
+    ce_task: delete_external_ip
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    ce_eip_id: "{{ ce_id.eip_fault }}"
+    sft_job: "{{ ce_eip_job }}"
+
 - name: API faults - stop the proxy
   ansible.builtin.include_tasks: proxy.yaml
   vars:

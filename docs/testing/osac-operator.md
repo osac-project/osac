@@ -52,7 +52,9 @@ under `../tests/contract/network-task/` bind covered producer inputs and result
 parsers at Unit/Envtest tier, not the deployed AAP boundary. Physical
 NetworkAttachment apply, delete and query_dhcp_lease inputs are bound with the
 same fixtures as osac-aap; the DHCP lease result is parsed against the input
-MAC and Subnet IPAM. NetworkAttachment overlay delete/detach, other
+MAC and Subnet IPAM. The standalone ExternalIPPool, ExternalIP and
+ExternalIPAttachment lifecycle inputs and the create_external_ip address
+result are bound as well. NetworkAttachment overlay delete/detach, other
 delete/detach tasks, SecurityGroup and FabricDomain shapes remain unbound.
 
 Physical NetworkAttachment tasks run one at a time per Fabric Manager. Unit

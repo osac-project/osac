@@ -80,7 +80,7 @@
       kind: ExternalIPPool
       id: "{{ ce_pool_id }}"
       metadata: {name: "pool-{{ ce_pool_id[:8] }}", namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
-      spec: {cidrs: ["198.51.100.0/29"], ipFamily: IPv4}
+      spec: {cidrs: "{{ ce_pool_cidrs | default(['198.51.100.0/29']) }}", ipFamily: IPv4}
     ce_eip_snapshot:
       apiVersion: osac.openshift.io/v1alpha1
       kind: ExternalIP
@@ -100,6 +100,24 @@
       tenant: "{{ sft_tenant }}"
       resource: "{{ ce_eip_snapshot }}"
       external_ip_pool: "{{ ce_pool_snapshot }}"
+    ce_eipa_snapshot:
+      apiVersion: osac.openshift.io/v1alpha1
+      kind: ExternalIPAttachment
+      id: "{{ ce_eipa_id }}"
+      metadata: {name: "eipa-{{ ce_eipa_id[:8] }}", namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
+      spec: {externalIP: "{{ ce_eip_id }}", computeInstance: "{{ ce_vm_id }}"}
+    ce_eipa_job:
+      task: "{{ ce_task }}"
+      tenant: "{{ sft_tenant }}"
+      resource: "{{ ce_eipa_snapshot }}"
+      external_ip: {id: "{{ ce_eip_id }}", address: "{{ ce_eip_address }}"}
+      destination:
+        address: 10.0.1.5
+        routing_domain: {type: tenant_virtual_network, virtual_network_id: "{{ ce_vn_id }}", subnet_id: "{{ ce_subnet_id }}"}
+      external_ip_protocol_ports:
+        - {protocol: TCP, port: 22}
+        - {protocol: TCP, port: 443}
+        - {protocol: UDP, port: 53}
     ce_subnet_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
@@ -130,8 +148,8 @@
       ipam: "{{ ce_ipam }}"
     ce_crds:
       - {kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks}
-      - {kind: IPAddressPool, plural: ipaddresspools, group: metallb.io, scope: Namespaced}
-      - {kind: L2Advertisement, plural: l2advertisements, group: metallb.io, scope: Namespaced}
+      - {kind: IPAddressPool, plural: ipaddresspools, group: metallb.io, version: v1beta1, scope: Namespaced}
+      - {kind: L2Advertisement, plural: l2advertisements, group: metallb.io, version: v1beta1, scope: Namespaced}
     ce_ns_policies: /apis/networking.k8s.io/v1/namespaces/*/networkpolicies
     ce_cudns: /apis/k8s.ovn.org/v1/clusteruserdefinednetworks
     # cases_api_faults.yaml: the job, the request that fails and the error.
@@ -210,7 +228,8 @@
         ce_hub: "osac-vn-{{ ('vn1' | regex_replace('^', sft.run ~ '-')) | to_uuid }}"
       vars:
         ce_names: [vn1, vn2, vn3, vn_h, vn_p, vn_t, vn_n, vn_never, s1, s2, s3, s_h, s_t, s_n, s_never,
-                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h, pool1, eip1, eip2, eip3]
+                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h, pool1, pool2, eip1, eip2, eip3, eip4,
+                   eip5, eip_fault, eip_fault_claim, eipa1, eipa_fault]
 
     - name: Name the hub network of the hub state cases
       ansible.builtin.set_fact:
@@ -232,7 +251,7 @@
                 scope: "{{ item.scope | default('Cluster') }}"
                 names: {kind: "{{ item.kind }}", plural: "{{ item.plural }}", singular: "{{ item.kind | lower }}"}
                 versions:
-                  - name: v1
+                  - name: "{{ item.version | default('v1') }}"
                     served: true
                     storage: true
                     schema:

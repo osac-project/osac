@@ -31,6 +31,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_netris_attachment as netris_attachment  # noqa: E402
 from test_cudn_evpn_role import ce  # noqa: E402
+import test_k8s_only_role as k8s_only  # noqa: E402
 import test_netris_vn_subnet as vs  # noqa: E402
 from test_netris_role import ROOT  # noqa: E402
 from test_netris_vn_subnet import err, netris, ok, run  # noqa: E402,F401
@@ -95,8 +96,11 @@ def test_every_golden_is_used_by_a_test() -> None:
         "apply_network_attachment.kubernetes.json",
         "apply_network_attachment.physical.fabric.json",
         "attach_external_ip.fabric.json",
+        "attach_external_ip.kubernetes.json",
         "create_external_ip.fabric.json",
+        "create_external_ip.kubernetes.json",
         "create_external_ip_pool.fabric.json",
+        "create_external_ip_pool.kubernetes.json",
         "create_nat_gateway.fabric.json",
         "create_subnet.fabric.json",
         "create_subnet.kubernetes.json",
@@ -105,13 +109,17 @@ def test_every_golden_is_used_by_a_test() -> None:
         "create_virtual_network.fabric.json",
         "create_virtual_network.kubernetes.json",
         "create_virtual_network.secondary.fabric.json",
+        "delete_external_ip.kubernetes.json",
+        "delete_external_ip_pool.kubernetes.json",
         "delete_network_attachment.physical.fabric.json",
+        "detach_external_ip.kubernetes.json",
         "query_dhcp_lease.physical.fabric.json",
     ]
     results = sorted(p.name for p in (GOLDEN / "results").glob("*.json"))
     assert results == [
         "apply_network_attachment.kubernetes.json",
         "create_external_ip.fabric.json",
+        "create_external_ip.kubernetes.json",
         "create_subnet.fabric.json",
         "create_virtual_network.fabric.json",
         "query_dhcp_lease.physical.fabric.json",
@@ -195,6 +203,41 @@ def test_the_kubernetes_goldens_are_valid_cudn_evpn_inputs_with_the_accepted_vni
     assert evpn["ipVRF"]["vni"] == golden_result("create_virtual_network", "fabric")["l3_vni"]
     assert evpn["macVRF"]["vni"] == golden_result("create_subnet", "fabric")["network_segment"]["l2_vni"]
     assert subnet["cudn_manifest"]["spec"]["network"]["layer2"]["subnets"] == ["10.0.1.0/24"]
+
+
+def test_the_external_ip_kubernetes_goldens_are_valid_k8s_only_inputs() -> None:
+    pool = k8s_only.ce.k8s_only_plan(golden_input("create_external_ip_pool", "kubernetes"))
+    assert pool["error"] is None
+    assert pool["pool_manifest"]["spec"]["addresses"] == ["203.0.113.0/30"]
+    assert pool["pool_manifest"]["metadata"]["labels"][k8s_only.ce.LABEL_MANAGER] == "k8s_only"
+
+    eip = k8s_only.ce.k8s_only_plan(golden_input("create_external_ip", "kubernetes"))
+    assert eip["error"] is None
+    assert eip["pool_cidrs"] == ["203.0.113.0/30"]
+    assert eip["claim_namespace"] == "osac-networking"
+
+    attach = k8s_only.ce.k8s_only_plan(golden_input("attach_external_ip", "kubernetes"))
+    assert attach["error"] is None
+    assert attach["service_names"] == [f"osac-eip-{attach['external_ip_id']}-tcp"]
+    service = attach["service_manifests"][0]
+    assert service["metadata"]["namespace"] == "osac-vn-3f1c9a2e-7b4d-4e8a-9c6f-0d2e4b6a8c10"
+    assert service["spec"]["loadBalancerIP"] == "203.0.113.1"
+    assert service["spec"]["externalTrafficPolicy"] == "Local"
+    assert service["spec"]["ports"] == [
+        {"name": "tcp-22", "protocol": "TCP", "port": 22, "targetPort": 22}
+    ]
+
+    detach = k8s_only.ce.k8s_only_plan(golden_input("detach_external_ip", "kubernetes"))
+    assert detach["error"] is None
+    assert detach["service_names"] == attach["service_names"]
+    assert "service_manifests" not in detach
+
+    assert k8s_only.ce.k8s_only_plan(golden_input("delete_external_ip", "kubernetes"))["error"] is None
+    assert k8s_only.ce.k8s_only_plan(golden_input("delete_external_ip_pool", "kubernetes"))["error"] is None
+
+
+def test_the_kubernetes_external_ip_result_is_the_contract_value() -> None:
+    same(golden_result("create_external_ip", "kubernetes"), {"external_ip": {"address": "203.0.113.1"}})
 
 
 def test_the_cudn_evpn_apply_result_equals_its_golden() -> None:

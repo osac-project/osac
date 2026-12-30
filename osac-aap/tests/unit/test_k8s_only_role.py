@@ -213,6 +213,14 @@ def test_external_ip_pool_rejects_bad_cidrs(cidrs) -> None:
     assert err["message"].startswith("k8s_only received an invalid task input:")
 
 
+def test_external_ip_pool_requires_a_name() -> None:
+    resource = snapshot("ExternalIPPool", POOL, {"cidrs": ["198.51.100.0/24"]}, "pool-a")
+    resource["metadata"]["name"] = ""
+    err = error("create_external_ip_pool", resource=resource)
+    assert err["retryable"] is False
+    assert "resource.metadata.name must be a non-empty string" in err["message"]
+
+
 def test_external_ip_plans_claim_ownership() -> None:
     p = plan("create_external_ip")
     assert p["pool_id"] == POOL
@@ -237,6 +245,33 @@ def test_external_ip_rejects_a_pool_snapshot_mismatch() -> None:
     err = error("create_external_ip", external_ip_pool=other)
     assert err["retryable"] is False
     assert "resource.spec.pool must equal external_ip_pool.id" in err["message"]
+
+
+@pytest.mark.parametrize("metadata", [
+    {"name": "eip-a"},
+    {"namespace": "osac-networking"},
+    {"namespace": "", "name": "eip-a"},
+    {"namespace": "osac-networking", "name": ""},
+])
+def test_external_ip_requires_its_metadata_identity(metadata) -> None:
+    resource = snapshot("ExternalIP", EIP, {"pool": POOL}, "eip-a")
+    resource["metadata"] = metadata
+    err = error("create_external_ip", resource=resource)
+    assert err["retryable"] is False
+    assert "resource.metadata" in err["message"]
+
+
+@pytest.mark.parametrize("cidrs", [
+    None,
+    [],
+    "198.51.100.0/24",
+    ["198.51.100.0/24", "198.51.100.0/24"],
+])
+def test_external_ip_rejects_bad_pool_cidrs(cidrs) -> None:
+    pool = snapshot("ExternalIPPool", POOL, {"cidrs": cidrs}, "pool-a")
+    err = error("create_external_ip", external_ip_pool=pool)
+    assert err["retryable"] is False
+    assert "external_ip_pool.spec.cidrs" in err["message"]
 
 
 def _claim(address: str, owner: str = VM) -> dict:
@@ -278,6 +313,25 @@ def test_claim_candidate_reports_an_exhausted_pool() -> None:
     p = plan("create_external_ip")
     claims = [_claim(f"198.51.100.{i}") for i in range(1, 255)]
     assert ce.k8s_only_claim_candidate(p, claims) == {}
+
+
+def test_claim_candidate_validates_its_inputs() -> None:
+    p = plan("create_external_ip")
+    with pytest.raises(ce._InputError, match="claims must be a list"):
+        ce.k8s_only_claim_candidate(p, {})
+    with pytest.raises(ce._InputError, match="attempted must be a list of addresses"):
+        ce.k8s_only_claim_candidate(p, [], "198.51.100.1")
+    with pytest.raises(ce._InputError, match="attempted must be a list of addresses"):
+        ce.k8s_only_claim_candidate(p, [], [1])
+
+
+def test_claim_candidate_ignores_malformed_claims() -> None:
+    p = plan("create_external_ip")
+    wrong_kind = _claim("198.51.100.1", owner=EIP)
+    wrong_kind["metadata"]["labels"][ce.LABEL_OWNER_KIND] = "other"
+    wrong_address = _claim("not-an-address", owner=EIP)
+    claims = [None, wrong_kind, {**_claim("198.51.100.2"), "data": {"address": 2}}, wrong_address]
+    assert ce.k8s_only_claim_candidate(p, claims)["address"] == "198.51.100.1"
 
 
 # ---------------------------------------------------------------------------
@@ -381,6 +435,12 @@ def test_external_ip_attachment_requires_the_allocated_ipv4(external_ip) -> None
     err = error("attach_external_ip", external_ip=external_ip)
     assert err["retryable"] is False
     assert "external_ip" in err["message"]
+
+
+def test_external_ip_attachment_requires_the_matching_external_ip() -> None:
+    err = error("attach_external_ip", external_ip={"id": VM, "address": "198.51.100.10"})
+    assert err["retryable"] is False
+    assert "resource.spec.externalIP must equal external_ip.id" in err["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -647,6 +707,12 @@ def test_manager_type_must_be_kubernetes() -> None:
     err = ce.k8s_only_plan({**job("create_virtual_network"),
                             "manager": {**MANAGER, "type": "fabric"}})["error"]
     assert err["message"].endswith("k8s_only is a Kubernetes Manager; manager.type must be kubernetes")
+
+
+def test_unknown_manager_is_rejected() -> None:
+    err = ce._plan_result(job("create_virtual_network"), "unknown")["error"]
+    assert err["retryable"] is False
+    assert "unknown Kubernetes Manager 'unknown'" in err["message"]
 
 
 def test_malformed_common_input_is_final() -> None:

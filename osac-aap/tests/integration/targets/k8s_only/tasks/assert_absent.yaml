@@ -1,0 +1,15 @@
+---
+# Read one object and assert it is absent. Input: ce_absent
+# {api, kind, name, namespace}.
+- name: Read the object expected to be absent
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: "{{ ce_absent.api }}"
+    ce_kind: "{{ ce_absent.kind }}"
+    ce_name: "{{ ce_absent.name }}"
+    ce_ns: "{{ ce_absent.namespace }}"
+
+- name: Check the object is absent
+  ansible.builtin.assert:
+    that: ce_obj | length == 0
+    quiet: true

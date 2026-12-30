@@ -52,6 +52,42 @@
     ce_pool_id: "{{ ce_id.pool1 }}"
     sft_job: "{{ ce_pool_job }}"
 
+- name: ExternalIP - a foreign IPAddressPool blocks creation
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: metallb.io/v1beta1
+          kind: IPAddressPool
+          metadata:
+            name: "pool-{{ ce_id.pool2[:8] }}"
+            namespace: metallb-system
+            labels: {app: foreign}
+          spec:
+            autoAssign: false
+            addresses: ["198.51.100.8/30"]
+
+- name: ExternalIP - the foreign IPAddressPool is refused finally
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip-pool-foreign-address-pool
+    sft_expect: final
+    sft_message_search: "exists without"
+    ce_task: create_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - remove the foreign IPAddressPool
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: absent
+        def:
+          apiVersion: metallb.io/v1beta1
+          kind: IPAddressPool
+          metadata: {name: "pool-{{ ce_id.pool2[:8] }}", namespace: metallb-system}
+
 # ---------------------------------------------------------------- claims
 - name: ExternalIP - claim the first address
   ansible.builtin.include_tasks: run_task.yaml
@@ -143,6 +179,330 @@
     that: sft_last.result.external_ip.address == '198.51.100.4'
     quiet: true
 
+# A claim can be invisible to the owner-labelled list yet still make the
+# server-side apply conflict. The role must try the next address.
+- name: ExternalIP - create a small pool for claim races
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip-pool2-create
+    sft_expect: success
+    ce_task: create_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - a foreign L2Advertisement blocks creation
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: metallb.io/v1beta1
+          kind: L2Advertisement
+          metadata:
+            name: "pool-{{ ce_id.pool2[:8] }}-l2adv"
+            namespace: metallb-system
+            labels:
+              app: foreign
+              osac.openshift.io/owner-kind: externalippool
+              osac.openshift.io/owner-id: "{{ ce_id.pool1 }}"
+              osac.openshift.io/tenant: ""
+              osac.openshift.io/k8s-manager: k8s_only
+          spec:
+            ipAddressPools: ["pool-{{ ce_id.pool2[:8] }}"]
+
+- name: ExternalIP - the foreign L2Advertisement is refused finally
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip-pool-foreign-l2
+    sft_expect: final
+    sft_message_search: "exists without"
+    ce_task: create_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - remove the foreign L2Advertisement
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: absent
+        def:
+          apiVersion: metallb.io/v1beta1
+          kind: L2Advertisement
+          metadata: {name: "pool-{{ ce_id.pool2[:8] }}-l2adv", namespace: metallb-system}
+
+- name: ExternalIP - restore the pool after the foreign object
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip-pool2-restore
+    sft_expect: success
+    ce_task: create_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - hold .8 without the owner-kind label
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "osac-eip-claim-{{ '198.51.100.8' | hash('sha256') }}"
+            namespace: osac-networking
+          data: {address: 198.51.100.8, pool: "{{ ce_id.pool2 }}", owner: someone-else}
+
+- name: ExternalIP - claim around the unlabelled conflict
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip4-create-conflict
+    sft_expect: success
+    ce_task: create_external_ip
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    ce_eip_id: "{{ ce_id.eip4 }}"
+    sft_job: "{{ ce_eip_job }}"
+- name: ExternalIP - the racing claim moves to the next address
+  ansible.builtin.assert:
+    that: sft_last.result.external_ip.address == '198.51.100.9'
+    quiet: true
+
+- name: ExternalIP - fill the rest of the small pool
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "osac-eip-claim-{{ '198.51.100.8' | hash('sha256') }}"
+            namespace: osac-networking
+            labels:
+              osac.openshift.io/tenant: "{{ sft_tenant }}"
+              osac.openshift.io/owner-kind: externalip
+              osac.openshift.io/owner-id: "{{ ce_id.eip3 }}"
+              osac.openshift.io/k8s-manager: k8s_only
+          data: {address: 198.51.100.8, pool: "{{ ce_id.pool2 }}", owner: "{{ ce_id.eip3 }}"}
+      - def:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "osac-eip-claim-{{ '198.51.100.10' | hash('sha256') }}"
+            namespace: osac-networking
+            labels:
+              osac.openshift.io/tenant: "{{ sft_tenant }}"
+              osac.openshift.io/owner-kind: externalip
+              osac.openshift.io/owner-id: "{{ ce_id.eip3 }}"
+              osac.openshift.io/k8s-manager: k8s_only
+          data: {address: 198.51.100.10, pool: "{{ ce_id.pool2 }}", owner: "{{ ce_id.eip3 }}"}
+      - def:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "osac-eip-claim-{{ '198.51.100.11' | hash('sha256') }}"
+            namespace: osac-networking
+            labels:
+              osac.openshift.io/tenant: "{{ sft_tenant }}"
+              osac.openshift.io/owner-kind: externalip
+              osac.openshift.io/owner-id: "{{ ce_id.eip3 }}"
+              osac.openshift.io/k8s-manager: k8s_only
+          data: {address: 198.51.100.11, pool: "{{ ce_id.pool2 }}", owner: "{{ ce_id.eip3 }}"}
+
+- name: ExternalIP - an exhausted pool fails finally
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip5-create-exhausted
+    sft_expect: final
+    sft_message_search: "has no free address"
+    ce_task: create_external_ip
+    ce_pool_id: "{{ ce_id.pool2 }}"
+    ce_pool_cidrs: ["198.51.100.8/30"]
+    ce_eip_id: "{{ ce_id.eip5 }}"
+    sft_job: "{{ ce_eip_job }}"
+
+# ---------------------------------------------------------- attachments
+- name: ExternalIP - attach the first ExternalIP to a VM
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip1-attach
+    sft_expect: success
+    ce_task: attach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa1 }}"
+    ce_eip_id: "{{ ce_id.eip1 }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+    sft_ready_services:
+      - {name: "osac-eip-{{ ce_id.eip1 }}-tcp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+      - {name: "osac-eip-{{ ce_id.eip1 }}-udp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+
+- name: ExternalIP - read the TCP Service
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: Service
+    ce_name: "osac-eip-{{ ce_id.eip1 }}-tcp"
+    ce_ns: "osac-vn-{{ ce_id.vn1 }}"
+- name: ExternalIP - the TCP Service carries both TCP ports and the VIP
+  ansible.builtin.assert:
+    that:
+      - ce_obj.spec.type == 'LoadBalancer'
+      - ce_obj.spec.loadBalancerIP == '198.51.100.1'
+      - ce_obj.spec.externalTrafficPolicy == 'Local'
+      - >-
+        ce_obj.spec.selector == {'osac.openshift.io/compute-instance-id': ce_id.vm1}
+      - ce_obj.spec.ports | map(attribute='name') | list == ['tcp-22', 'tcp-443']
+      - ce_obj.spec.ports | map(attribute='protocol') | list == ['TCP', 'TCP']
+      - ce_obj.spec.ports | map(attribute='port') | list == [22, 443]
+      - ce_obj.spec.ports | map(attribute='targetPort') | list == [22, 443]
+      - ce_obj.metadata.annotations['metallb.io/allow-shared-ip'] == 'osac-eip-' ~ ce_id.eip1
+      - ce_obj.metadata.annotations['osac.openshift.io/owner-reference'] == 'ExternalIPAttachment/eipa-' ~ ce_id.eipa1[:8]
+      - ce_obj.metadata.labels['osac.openshift.io/owner-id'] == ce_id.eipa1
+    quiet: true
+
+- name: ExternalIP - read the UDP Service
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: Service
+    ce_name: "osac-eip-{{ ce_id.eip1 }}-udp"
+    ce_ns: "osac-vn-{{ ce_id.vn1 }}"
+- name: ExternalIP - the UDP Service shares the VIP
+  ansible.builtin.assert:
+    that:
+      - ce_obj.spec.loadBalancerIP == '198.51.100.1'
+      - ce_obj.spec.ports | map(attribute='name') | list == ['udp-53']
+      - ce_obj.spec.ports | map(attribute='protocol') | list == ['UDP']
+      - ce_obj.spec.ports | map(attribute='port') | list == [53]
+      - ce_obj.spec.ports | map(attribute='targetPort') | list == [53]
+    quiet: true
+
+- name: ExternalIP - rerun the attachment
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip1-attach-rerun
+    sft_expect: success
+    ce_task: attach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa1 }}"
+    ce_eip_id: "{{ ce_id.eip1 }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+    sft_ready_services:
+      - {name: "osac-eip-{{ ce_id.eip1 }}-tcp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+      - {name: "osac-eip-{{ ce_id.eip1 }}-udp", namespace: "osac-vn-{{ ce_id.vn1 }}", address: 198.51.100.1}
+
+- name: ExternalIP - detach the first ExternalIP
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip1-detach
+    sft_expect: success
+    ce_task: detach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa1 }}"
+    ce_eip_id: "{{ ce_id.eip1 }}"
+    ce_vm_id: "{{ ce_id.vm1 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.1
+    sft_job: "{{ ce_eipa_job }}"
+- name: ExternalIP - the attachment Services are gone
+  loop:
+    - {kind: Service, name: "osac-eip-{{ ce_id.eip1 }}-tcp"}
+    - {kind: Service, name: "osac-eip-{{ ce_id.eip1 }}-udp"}
+  loop_control: {loop_var: ce_gone_service}
+  ansible.builtin.include_tasks: assert_absent.yaml
+  vars:
+    ce_absent:
+      api: v1
+      kind: "{{ ce_gone_service.kind }}"
+      name: "{{ ce_gone_service.name }}"
+      namespace: "osac-vn-{{ ce_id.vn1 }}"
+- name: ExternalIP - the address claim survives detach
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: ConfigMap
+    ce_name: "osac-eip-claim-{{ '198.51.100.1' | hash('sha256') }}"
+    ce_ns: osac-networking
+- name: ExternalIP - the claim is still owned by the ExternalIP
+  ansible.builtin.assert:
+    that: ce_obj.data.address == '198.51.100.1'
+    quiet: true
+
+- name: ExternalIP - a Service of someone else blocks the attachment
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: "osac-eip-{{ ce_id.eip2 }}-tcp"
+            namespace: "osac-vn-{{ ce_id.vn1 }}"
+            labels: {app: foreign}
+          spec:
+            type: LoadBalancer
+            ports: [{port: 22, protocol: TCP}]
+- name: ExternalIP - attaching over the foreign Service fails as final
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip2-attach-foreign
+    sft_expect: final
+    sft_message_search: "exists without ExternalIPAttachment .* owner labels"
+    ce_task: attach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa1 }}"
+    ce_eip_id: "{{ ce_id.eip2 }}"
+    ce_vm_id: "{{ ce_id.vm2 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.2
+    sft_job: "{{ ce_eipa_job }}"
+
+- name: ExternalIP - detach leaves the foreign Service alone
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip2-detach-foreign
+    sft_expect: success
+    ce_task: detach_external_ip
+    ce_eipa_id: "{{ ce_id.eipa1 }}"
+    ce_eip_id: "{{ ce_id.eip2 }}"
+    ce_vm_id: "{{ ce_id.vm2 }}"
+    ce_vn_id: "{{ ce_id.vn1 }}"
+    ce_subnet_id: "{{ ce_id.s1 }}"
+    ce_eip_address: 198.51.100.2
+    sft_job: "{{ ce_eipa_job }}"
+
+- name: ExternalIP - read the foreign Service after detach
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: Service
+    ce_name: "osac-eip-{{ ce_id.eip2 }}-tcp"
+    ce_ns: "osac-vn-{{ ce_id.vn1 }}"
+
+- name: ExternalIP - the foreign Service is untouched
+  ansible.builtin.assert:
+    that:
+      - ce_obj.metadata.labels.app == 'foreign'
+      - ce_obj.spec.ports[0].port == 22
+      - ce_obj.spec.ports[0].protocol == 'TCP'
+    quiet: true
+
+- name: ExternalIP - remove the foreign Service
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - state: absent
+        def:
+          apiVersion: v1
+          kind: Service
+          metadata: {name: "osac-eip-{{ ce_id.eip2 }}-tcp", namespace: "osac-vn-{{ ce_id.vn1 }}"}
+
 # ---------------------------------------------------------------- deletes
 - name: ExternalIP - delete the third ExternalIP
   ansible.builtin.include_tasks: run_task.yaml
@@ -176,6 +536,23 @@
     that: ce_obj.data.address == '198.51.100.3'
     quiet: true
 
+- name: ExternalIP - a claim with the owner labels but another manager is foreign
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "osac-eip-claim-{{ '198.51.100.6' | hash('sha256') }}"
+            namespace: osac-networking
+            labels:
+              osac.openshift.io/tenant: "{{ sft_tenant }}"
+              osac.openshift.io/owner-kind: externalip
+              osac.openshift.io/owner-id: "{{ ce_id.eip1 }}"
+              osac.openshift.io/k8s-manager: another-manager
+          data: {address: 198.51.100.6, pool: "{{ ce_id.pool1 }}", owner: "{{ ce_id.eip1 }}"}
+
 - name: ExternalIP - delete the first and second ExternalIPs
   ansible.builtin.include_tasks: run_task.yaml
   loop:
@@ -192,18 +569,28 @@
 - name: ExternalIP - the released claims are gone
   loop: ['198.51.100.1', '198.51.100.2']
   loop_control: {loop_var: ce_released}
-  block:
-    - name: ExternalIP - read the released claim
-      ansible.builtin.include_tasks: read.yaml
-      vars:
-        ce_api: v1
-        ce_kind: ConfigMap
-        ce_name: "osac-eip-claim-{{ ce_released | hash('sha256') }}"
-        ce_ns: osac-networking
-    - name: ExternalIP - the claim is gone
-      ansible.builtin.assert:
-        that: ce_obj | length == 0
-        quiet: true
+  ansible.builtin.include_tasks: assert_absent.yaml
+  vars:
+    ce_absent:
+      api: v1
+      kind: ConfigMap
+      name: "osac-eip-claim-{{ ce_released | hash('sha256') }}"
+      namespace: osac-networking
+
+- name: ExternalIP - read the claim owned by another manager
+  ansible.builtin.include_tasks: read.yaml
+  vars:
+    ce_api: v1
+    ce_kind: ConfigMap
+    ce_name: "osac-eip-claim-{{ '198.51.100.6' | hash('sha256') }}"
+    ce_ns: osac-networking
+
+- name: ExternalIP - delete left the other manager's claim alone
+  ansible.builtin.assert:
+    that:
+      - ce_obj.data.address == '198.51.100.6'
+      - ce_obj.metadata.labels['osac.openshift.io/k8s-manager'] == 'another-manager'
+    quiet: true
 
 - name: ExternalIP - delete the pool
   ansible.builtin.include_tasks: run_task.yaml
@@ -215,21 +602,16 @@
     sft_job: "{{ ce_pool_job }}"
 - name: ExternalIP - the pool objects are gone
   loop:
-    - {kind: IPAddressPool, name: "pool-{{ ce_id.pool1[:8] }}"}
-    - {kind: L2Advertisement, name: "pool-{{ ce_id.pool1[:8] }}-l2adv"}
+    - {kind: IPAddressPool, name: "pool-{{ ce_id.pool1[:8] }}", api: metallb.io/v1beta1}
+    - {kind: L2Advertisement, name: "pool-{{ ce_id.pool1[:8] }}-l2adv", api: metallb.io/v1beta1}
   loop_control: {loop_var: ce_pool_obj}
-  block:
-    - name: ExternalIP - read the deleted pool object
-      ansible.builtin.include_tasks: read.yaml
-      vars:
-        ce_api: metallb.io/v1beta1
-        ce_kind: "{{ ce_pool_obj.kind }}"
-        ce_name: "{{ ce_pool_obj.name }}"
-        ce_ns: metallb-system
-    - name: ExternalIP - the pool object is gone
-      ansible.builtin.assert:
-        that: ce_obj | length == 0
-        quiet: true
+  ansible.builtin.include_tasks: assert_absent.yaml
+  vars:
+    ce_absent:
+      api: "{{ ce_pool_obj.api }}"
+      kind: "{{ ce_pool_obj.kind }}"
+      name: "{{ ce_pool_obj.name }}"
+      namespace: metallb-system
 
 - name: ExternalIP - delete a pool that was never created
   ansible.builtin.include_tasks: run_task.yaml
@@ -239,3 +621,54 @@
     ce_task: delete_external_ip_pool
     ce_pool_id: "{{ ce_id.pool1 }}"
     sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - foreign pool objects are not deleted
+  ansible.builtin.include_tasks: hub.yaml
+  vars:
+    ce_hub_steps:
+      - def:
+          apiVersion: metallb.io/v1beta1
+          kind: IPAddressPool
+          metadata:
+            name: "pool-{{ ce_id.pool1[:8] }}"
+            namespace: metallb-system
+            labels: {app: foreign}
+          spec:
+            autoAssign: false
+            addresses: ["198.51.100.0/29"]
+      - def:
+          apiVersion: metallb.io/v1beta1
+          kind: L2Advertisement
+          metadata:
+            name: "pool-{{ ce_id.pool1[:8] }}-l2adv"
+            namespace: metallb-system
+            labels: {app: foreign}
+          spec:
+            ipAddressPools: ["pool-{{ ce_id.pool1[:8] }}"]
+
+- name: ExternalIP - delete the pool with foreign objects
+  ansible.builtin.include_tasks: run_task.yaml
+  vars:
+    sft_label: eip-pool-delete-foreign
+    sft_expect: success
+    ce_task: delete_external_ip_pool
+    ce_pool_id: "{{ ce_id.pool1 }}"
+    sft_job: "{{ ce_pool_job }}"
+
+- name: ExternalIP - read the foreign pool objects
+  kubernetes.core.k8s_info:
+    api_version: metallb.io/v1beta1
+    kind: "{{ item.kind }}"
+    namespace: metallb-system
+    name: "{{ item.name }}"
+  loop:
+    - {kind: IPAddressPool, name: "pool-{{ ce_id.pool1[:8] }}"}
+    - {kind: L2Advertisement, name: "pool-{{ ce_id.pool1[:8] }}-l2adv"}
+  register: _ce_foreign_pool_objects
+
+- name: ExternalIP - both foreign pool objects remain
+  ansible.builtin.assert:
+    that:
+      - _ce_foreign_pool_objects.results | map(attribute='resources') | map('length') | list == [1, 1]
+      - _ce_foreign_pool_objects.results | map(attribute='resources') | map('first') | map(attribute='metadata.labels.app') | list == ['foreign', 'foreign']
+    quiet: true

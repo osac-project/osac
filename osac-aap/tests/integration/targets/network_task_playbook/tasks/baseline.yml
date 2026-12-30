@@ -54,6 +54,8 @@
       - delete_external_ip_pool
       - create_external_ip
       - delete_external_ip
+      - attach_external_ip
+      - detach_external_ip
     # A role that does not exist: a job rejected before the role lookup must run no manager task.
     ntp_absent_role: osac.test_overrides.absent_network
     # A real role with a task that needs no backend: the Netris SecurityGroup no-op.
@@ -88,10 +90,10 @@
               missing {{ ntp_fabric_tasks | difference(_ntp_play.vars.osac_network_fabric_tasks) }},
               unexpected {{ _ntp_play.vars.osac_network_fabric_tasks | difference(ntp_fabric_tasks) }}
 
-        - name: Check the playbook's Kubernetes task set is the contract's 12 tasks
+        - name: Check the playbook's Kubernetes task set is the contract's 14 tasks
           ansible.builtin.assert:
             that:
-              - _ntp_play.vars.osac_network_kubernetes_tasks | length == 12
+              - _ntp_play.vars.osac_network_kubernetes_tasks | length == 14
               - _ntp_play.vars.osac_network_kubernetes_tasks | sort == ntp_kubernetes_tasks | sort
             fail_msg: >-
               osac_network_kubernetes_tasks is {{ _ntp_play.vars.osac_network_kubernetes_tasks }};

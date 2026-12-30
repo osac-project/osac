@@ -352,6 +352,65 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 		}
 	})
 
+	It("launches the golden Kubernetes inputs of standalone ExternalIP resources", func() {
+		h := newNetHarness(true)
+		g := newWireGolden(h.ns)
+		h.standaloneNetworkClass()
+		pools := &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		eips := &ExternalIPReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		eipas := &ExternalIPAttachmentReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+
+		pool := &v1alpha1.ExternalIPPool{ObjectMeta: h.meta(kindExternalIPPool, wirePool),
+			Spec: v1alpha1.ExternalIPPoolSpec{CIDRs: []string{"203.0.113.0/30"}, IPFamily: "IPv4"}}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		g.register(pool, "externalippool-5d6a0f1e", 3)
+		reconcileNet(pools, pool)
+		g.expectLaunch(h, networktask.CreateExternalIPPool, netK8s)
+		h.aap.succeed(networktask.CreateExternalIPPool, netK8s)
+		reconcileNet(pools, pool)
+		expectReady(pool, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		eip := &v1alpha1.ExternalIP{ObjectMeta: h.meta(kindExternalIP, wireEIP), Spec: v1alpha1.ExternalIPSpec{Pool: wirePool}}
+		Expect(k8sClient.Create(ctx, eip)).To(Succeed())
+		g.register(eip, "externalip-7b6a5c4d", 4)
+		reconcileNet(eips, eip)
+		g.expectLaunch(h, networktask.CreateExternalIP, netK8s)
+		h.aap.finish(networktask.CreateExternalIP, netK8s, "successful", wireResult(networktask.CreateExternalIP, netK8s))
+		reconcileNet(eips, eip)
+		Expect(eip.Status.Address).To(Equal("203.0.113.1"))
+		expectReady(eip, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		h.standaloneSubnet(wireSubnet, wireVN)
+		h.computeInstance(wireVM, wireSubnet, "10.0.1.17")
+		eipa := &v1alpha1.ExternalIPAttachment{ObjectMeta: h.meta(kindExternalIPAttachment, wireEIPA),
+			Spec: v1alpha1.ExternalIPAttachmentSpec{ExternalIP: wireEIP, ComputeInstance: ptr.To(wireVM)}}
+		Expect(k8sClient.Create(ctx, eipa)).To(Succeed())
+		g.register(eipa, "externalipattachment-9c8b7a6d", 5)
+		reconcileNet(eipas, eipa)
+		g.expectLaunch(h, networktask.AttachExternalIP, netK8s)
+		h.aap.succeed(networktask.AttachExternalIP, netK8s)
+		reconcileNet(eipas, eipa)
+		expectReady(eipa, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		deleteNet(eipa)
+		reconcileNet(eipas, eipa)
+		g.expectLaunch(h, networktask.DetachExternalIP, netK8s)
+		h.aap.succeed(networktask.DetachExternalIP, netK8s)
+		reconcileNet(eipas, eipa)
+
+		deleteNet(eip)
+		reconcileNet(eips, eip)
+		g.expectLaunch(h, networktask.DeleteExternalIP, netK8s)
+		h.aap.succeed(networktask.DeleteExternalIP, netK8s)
+		reconcileNet(eips, eip)
+
+		deleteNet(pool)
+		reconcileNet(pools, pool)
+		g.expectLaunch(h, networktask.DeleteExternalIPPool, netK8s)
+		h.aap.succeed(networktask.DeleteExternalIPPool, netK8s)
+		reconcileNet(pools, pool)
+	})
+
 	It("launches the golden Fabric inputs of a secondary-role VirtualNetwork and its DHCP and static Subnets", func() {
 		h := newNetHarness(true)
 		g := newWireGolden(h.ns)

@@ -143,10 +143,13 @@ in `osac-aap/Makefile`.
 
 The shared goldens bind physical NetworkAttachment apply, delete and
 query_dhcp_lease inputs plus the DHCP lease result; both the operator producer
-and this AAP consumer read the same files. The AAP contract runs the generic
-playbook against a fake Netris endpoint, with no deployed AAP or provider.
-NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
-SecurityGroup and FabricDomain shapes remain unbound.
+and this AAP consumer read the same files. They also bind the standalone
+ExternalIPPool, ExternalIP and ExternalIPAttachment lifecycle, including the
+per-protocol Service inputs and the create_external_ip address result. The AAP
+contract runs the generic playbook against a fake Netris endpoint, with no
+deployed AAP or provider. NetworkAttachment overlay delete/detach, other
+unbound delete/detach tasks, SecurityGroup and FabricDomain shapes remain
+unbound.
 The `secondary` and `static` input variants are the operator's Fabric launches
 for a secondary-role VirtualNetwork and its DHCP and static Subnets. No golden
 binds the `openperouter_evpn` inputs.
@@ -166,7 +169,7 @@ ingress reservation or release task.
 
 ## Network role coverage gate
 
-`make test` measures `roles/netris`, `roles/cudn_evpn`,
+`make test` measures `roles/netris`, `roles/cudn_evpn`, `roles/k8s_only`,
 `roles/openperouter_evpn` and their five plugins.
 `make role-coverage` runs the focused Unit/Kind targets on its own cluster.
 CI runs it next to `make test-unit` and `make test-integration` (everything

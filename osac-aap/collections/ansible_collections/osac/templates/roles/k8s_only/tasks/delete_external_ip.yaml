@@ -11,7 +11,8 @@
         api_version: v1
         kind: ConfigMap
         namespace: "{{ k8s_only.claim_namespace }}"
-        label_selector: "osac.openshift.io/owner-kind=externalip,osac.openshift.io/owner-id={{ k8s_only.resource_id }}"
+        label_selectors:
+          - "osac.openshift.io/owner-kind=externalip,osac.openshift.io/owner-id={{ k8s_only.resource_id }}"
       register: _k8s_only_claims
 
     - name: Delete each owned claim

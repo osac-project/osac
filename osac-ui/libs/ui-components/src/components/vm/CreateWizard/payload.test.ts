@@ -107,13 +107,10 @@ describe('buildComputeInstanceCreatePayload', () => {
     // A tenant-omitted reference resolves in the owner tenant and the server
     // rejects a global-public item with "reference must belong to the
     // selected tenant", so the payload must repeat the item's tenant.
-    const sharedCatalogItem: ComputeInstanceCatalogItem = create(
-      ComputeInstanceCatalogItemSchema,
-      {
-        ...vmCatalogItem,
-        metadata: { ...vmCatalogItem.metadata!, tenant: 'shared' },
-      },
-    );
+    const sharedCatalogItem: ComputeInstanceCatalogItem = create(ComputeInstanceCatalogItemSchema, {
+      ...vmCatalogItem,
+      metadata: { ...vmCatalogItem.metadata, tenant: 'shared' },
+    });
 
     const payload = buildComputeInstanceCreatePayload(buildValues(''), sharedCatalogItem);
 

@@ -202,9 +202,9 @@ test.afterEach(async ({ page }) => {
       pendingQuotaRestore = undefined;
       try {
         if (created) {
-          const del = await page.request.delete(
-            new URL(`/api/private/v1/quota_limits/${encodeURIComponent(limitId)}`, page.url()).href,
-            { headers: { 'Connect-Protocol-Version': '1' } },
+          const del = await page.request.post(
+            new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
+            { data: { id: limitId }, headers: { 'Connect-Protocol-Version': '1' } },
           );
           if (!del.ok()) {
             logProgress(flow, `afterEach quota delete failed (${del.status()}) — manual cleanup may be needed`);
@@ -213,10 +213,10 @@ test.afterEach(async ({ page }) => {
           }
           await del.dispose().catch(() => {});
         } else if (originalValue !== undefined) {
-          const patchBack = await page.request.patch(
-            new URL(`/api/private/v1/quota_limits/${encodeURIComponent(limitId)}`, page.url()).href,
+          const patchBack = await page.request.post(
+            new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
             {
-              data: { object: { id: limitId, spec: { value: originalValue } }, updateMask: 'spec.value' },
+              data: { object: { id: limitId, spec: { value: String(originalValue) } }, updateMask: { paths: ['spec.value'] } },
               headers: { 'Connect-Protocol-Version': '1' },
             },
           );
@@ -226,6 +226,8 @@ test.afterEach(async ({ page }) => {
             logProgress(flow, `afterEach quota restored to ${originalValue}`);
           }
           await patchBack.dispose().catch(() => {});
+        } else {
+          logProgress(flow, `afterEach quota limit ${limitId} kept at 0 — original value unknown, manual cleanup may be needed`);
         }
       } catch (error) {
         logProgress(flow, `afterEach quota restore error: ${error instanceof Error ? error.message : String(error)}`);
@@ -501,7 +503,22 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
       );
 
-      const { catalogItemId } = await openWizardToGeneral(page, tenantName);
+      let catalogItemId = '';
+      // For missing project we must not pre-select a project; open wizard without selection
+      if (testCase.reason === 'missing project (empty)') {
+        catalogItemId = await testStep(flow, 'Open wizard without project selection', async () => {
+          const sshKey = await readSshKeyRunState(catalogTestRunId);
+          if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
+            throw new Error('VM validation requires the SSH key recorded by this run.');
+          }
+          await openCatalogPage(page);
+          await openCatalogItemDetails(page, catalogTestData.name);
+          return launchCatalogItem(page, catalogTestData.name);
+        });
+      } else {
+        const opened = await openWizardToGeneral(page, tenantName);
+        catalogItemId = opened.catalogItemId;
+      }
 
       if (testCase.reason === 'missing instance_type') {
         await testStep(flow, 'Fill valid name and proceed to configuration', async () => {
@@ -528,24 +545,12 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         });
       } else if (testCase.reason === 'missing project (empty)') {
         await testStep(flow, 'Try to proceed with empty project', async () => {
-          // Clear project selection by setting empty value via helpers
-          await page.locator(...VmCreatePage.project).click().catch(() => {});
-          await page.keyboard.press('Escape').catch(() => {});
-          // Directly clear the Formik field via page evaluate to ensure empty project
-          await page.evaluate(() => {
-            const input = document.querySelector('[id="metadata.project"]') as HTMLInputElement | null;
-            if (input) {
-              (input as HTMLInputElement).value = '';
-              input.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-          }).catch(() => {});
           await page.locator(...VmCreatePage.vmName).fill(vmName);
           const next = page.getByRole(...VmCreatePage.next);
           await next.click().catch(() => {});
           const projectHelper = page.locator(...VmCreatePage.projectHelperError);
           await expect(projectHelper).toBeVisible({ timeout: 5_000 });
-          await expect(projectHelper).toContainText(/required/i);
-          // Wizard should remain on General step
+          await expect(projectHelper).toContainText(testCase.expectedUiError);
           await expect(page.getByRole('heading', { name: 'General', exact: true }).or(page.locator(...VmCreatePage.vmName))).toBeVisible();
         });
 
@@ -641,16 +646,14 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     let quotaOriginalValue: number | undefined;
 
     await testStep(flow, 'Create tenant quota override for compute.vcpus=0 (private API)', async () => {
-      // Use private QuotaLimits Create: POST /api/private/v1/quota_limits
-      // Tenant scope (1) with empty project caps whole tenant to 0 vCPUs.
       const createBody = {
         object: {
           metadata: { name: `limit-compute-vcpus-${generateValidationVmName('q').slice(-8)}`, tenant: tenantName, project: '' },
-          spec: { dimension: 'compute.vcpus', value: 0, scope: 1 },
+          spec: { dimension: 'compute.vcpus', value: '0', scope: 'QUOTA_SCOPE_TENANT' },
         },
       };
       const createRes = await page.request.post(
-        new URL('/api/private/v1/quota_limits', page.url()).href,
+        new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Create', page.url()).href,
         { data: createBody, headers: { 'Connect-Protocol-Version': '1' } },
       );
       if (createRes.ok()) {
@@ -675,9 +678,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       if (status === 409 || /already exists/i.test(createText)) {
         // Dimension already has an override — list and patch existing
         logProgress(flow, `Quota create conflict (${status}), listing existing limits`);
-        const listRes = await page.request.get(
-          new URL('/api/private/v1/quota_limits', page.url()).href + `?filter=${encodeURIComponent(`this.spec.dimension == "compute.vcpus" && this.metadata.tenant == "${tenantName}"`)}`,
-          { headers: { 'Connect-Protocol-Version': '1' } },
+        const listRes = await page.request.post(
+          new URL('/api/fulfillment/osac.private.v1.QuotaLimits/List', page.url()).href,
+          { data: { filter: `this.spec.dimension == "compute.vcpus" && this.metadata.tenant == "${tenantName}"` }, headers: { 'Connect-Protocol-Version': '1' } },
         );
         if (!listRes.ok()) {
           logProgress(flow, `Quota list failed (${listRes.status()}) — Not run`);
@@ -695,11 +698,12 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         quotaLimitId = existing.id;
         const val = existing.spec?.value;
         quotaOriginalValue = typeof val === 'string' ? Number(val) : val;
+        if (Number.isNaN(quotaOriginalValue)) quotaOriginalValue = undefined;
         pendingQuotaRestore = { limitId: quotaLimitId, created: false, originalValue: quotaOriginalValue };
-        const patchRes = await page.request.patch(
-          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
+        const patchRes = await page.request.post(
+          new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
           {
-            data: { object: { id: quotaLimitId, spec: { value: 0 } }, updateMask: 'spec.value' },
+            data: { object: { id: quotaLimitId, spec: { value: '0' } }, updateMask: { paths: ['spec.value'] } },
             headers: { 'Connect-Protocol-Version': '1' },
           },
         );
@@ -765,9 +769,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         return;
       }
       if (quotaWasCreated) {
-        const del = await page.request.delete(
-          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
-          { headers: { 'Connect-Protocol-Version': '1' } },
+        const del = await page.request.post(
+          new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
+          { data: { id: quotaLimitId }, headers: { 'Connect-Protocol-Version': '1' } },
         );
         if (!del.ok()) {
           logProgress(flow, `Quota delete failed (${del.status()}) — manual cleanup may be needed`);
@@ -777,10 +781,10 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         await del.dispose().catch(() => {});
         pendingQuotaRestore = undefined;
       } else if (quotaOriginalValue !== undefined) {
-        const patchBack = await page.request.patch(
-          new URL(`/api/private/v1/quota_limits/${encodeURIComponent(quotaLimitId)}`, page.url()).href,
+        const patchBack = await page.request.post(
+          new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
           {
-            data: { object: { id: quotaLimitId, spec: { value: quotaOriginalValue } }, updateMask: 'spec.value' },
+            data: { object: { id: quotaLimitId, spec: { value: String(quotaOriginalValue) } }, updateMask: { paths: ['spec.value'] } },
             headers: { 'Connect-Protocol-Version': '1' },
           },
         );

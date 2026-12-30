@@ -32,7 +32,7 @@ import {
   notificationResourcePath,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
-import { severityStatus } from '@osac/ui-components/components/Notification/inbox/severity';
+import { severityStatus } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
@@ -41,9 +41,8 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import DeleteAllDialog from './DeleteAllDialog';
-import MarkAllAsReadDialog from './inbox/MarkAllAsReadDialog';
+import MarkAllAsReadDialog, { useMarkAllAsRead } from './inbox/MarkAllAsReadDialog';
 import { useDeleteAll } from './useDeleteAll';
-import { useMarkAllAsRead } from './inbox/useMarkAllAsRead';
 import { useNotificationRowActions } from './inbox/useNotificationRowActions';
 
 const SECTION_LIMIT = 10;
@@ -85,8 +84,7 @@ const NotificationDrawerItem = ({
 }: NotificationDrawerItemProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { canDelete, canMarkRead, canMarkUnread, markState, requestDelete, deleteModal } =
-    useNotificationRowActions(notification);
+  const { actions, deleteModal } = useNotificationRowActions(notification, { onViewDetails });
   const spec = notification.spec;
   const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
   // The shared severity status is the drawer variant; the platform palette
@@ -94,22 +92,6 @@ const NotificationDrawerItem = ({
   const variant = severityStatus[severity];
   const isUnread = spec?.state === NotificationState.UNREAD;
   const resourcePath = notificationResourcePath(spec?.object);
-  const actions: Action[] = [{ label: t('View details'), onClick: onViewDetails }];
-  if (canMarkRead) {
-    actions.push({
-      label: t('Mark as read'),
-      onClick: () => markState(NotificationState.READ),
-    });
-  }
-  if (canMarkUnread) {
-    actions.push({
-      label: t('Mark as unread'),
-      onClick: () => markState(NotificationState.UNREAD),
-    });
-  }
-  if (canDelete) {
-    actions.push({ label: t('Delete'), onClick: requestDelete });
-  }
 
   return (
     <>

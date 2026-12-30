@@ -73,16 +73,15 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
-  // Tenant roles get the route by role; others (the provider admin) get it
-  // exactly when RBAC grants the notifications List review — the permission
-  // the inbox itself needs. No re-derived role list.
+  // Tenant roles get the route by role. Everyone else, the provider admin
+  // included, gets it from the notifications List review — the same
+  // permission the inbox API itself enforces.
   const notificationsRouteByRole = role === 'tenant-admin' || role === 'tenant-user';
   const { allowed: canListNotifications, isLoading: isNotificationsPermissionLoading } =
     usePermissions(Notifications, 'list');
   const hasNotificationsRoute = notificationsRouteByRole || canListNotifications;
-  // PatternFly rebuilds the page around the drawer, and a route cannot
-  // register after the catch-all redirected — hold the shell until the
-  // review answers. Tenant roles are final immediately.
+  // Non-tenant roles see a spinner at the catch-all until the review answers;
+  // the shell stays mounted. Tenant roles are final immediately.
   if (!notificationsRouteByRole && isNotificationsPermissionLoading) {
     return (
       <Bullseye>

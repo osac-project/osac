@@ -152,6 +152,7 @@ describe('AppShell', () => {
     renderAppShell('/admin/billing');
 
     expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
+    screen.debug(undefined, 100000);
     expect(await screen.findByText('Billing is not configured')).toBeInTheDocument();
   });
 

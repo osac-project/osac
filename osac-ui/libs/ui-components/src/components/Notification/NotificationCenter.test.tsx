@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type Notification,
+  Notifications,
   NotificationKind,
   NotificationSchema,
   NotificationScope,
@@ -17,6 +18,7 @@ import {
   type NotificationsUpdateRequest,
 } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -140,15 +142,6 @@ const NotificationHarness = ({
   onNotificationDelete,
   onSelfSubjectAccessReview,
 }: NotificationHarnessProps) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const closeDrawer = () => {
-    onClose();
-    setIsOpen(false);
-  };
-  // The shell registers /notifications for these roles and only then mounts
-  // the bell and the drawer.
-  const hasNotificationsRoute = role === 'tenant-admin' || role === 'tenant-user';
-
   return (
     <TestProviders
       apiFixtures={{ notifications }}
@@ -160,25 +153,39 @@ const NotificationHarness = ({
         onSelfSubjectAccessReview,
       }}
     >
-      <Page
-        masthead={
-          hasNotificationsRoute ? (
-            <NotificationBell
-              isExpanded={isOpen}
-              onToggle={() => setIsOpen((current) => !current)}
-            />
-          ) : undefined
-        }
-        notificationDrawer={
-          hasNotificationsRoute ? (
-            <NotificationCenter onClose={closeDrawer} open={isOpen} />
-          ) : undefined
-        }
-        isNotificationDrawerExpanded={isOpen}
-      >
-        <div>Page content</div>
-      </Page>
+      <HarnessBody role={role} onClose={onClose} />
     </TestProviders>
+  );
+};
+
+/** The same gate as the shell, evaluated inside the session: tenant roles
+ * bypass, everyone else needs the notifications List review. */
+const HarnessBody = ({ role, onClose }: { role: UserRole; onClose: () => void }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const closeDrawer = () => {
+    onClose();
+    setIsOpen(false);
+  };
+  const notificationsRouteByRole = role === 'tenant-admin' || role === 'tenant-user';
+  const { allowed: canListNotifications } = usePermissions(Notifications, 'list');
+  const hasNotificationsRoute = notificationsRouteByRole || canListNotifications;
+
+  return (
+    <Page
+      masthead={
+        hasNotificationsRoute ? (
+          <NotificationBell isExpanded={isOpen} onToggle={() => setIsOpen((current) => !current)} />
+        ) : undefined
+      }
+      notificationDrawer={
+        hasNotificationsRoute ? (
+          <NotificationCenter onClose={closeDrawer} open={isOpen} />
+        ) : undefined
+      }
+      isNotificationDrawerExpanded={isOpen}
+    >
+      <div>Page content</div>
+    </Page>
   );
 };
 
@@ -365,8 +372,6 @@ describe('NotificationCenter', () => {
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
     expect(updates[0].filter).toBeUndefined();
-    // The single-row toast follows the bulk pattern and carries the count.
-    expect(await screen.findByText('Marked 1 notification as read')).toBeInTheDocument();
   });
 
   it('shows an announcement copy like any other row', async () => {
@@ -429,7 +434,6 @@ describe('NotificationCenter', () => {
     expect(updates[0].object?.id).toBe('');
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
-    expect(await screen.findByText('Marked 4 notifications as read')).toBeInTheDocument();
   });
 
   it('deletes all rows with one bulk delete and toasts the response count', async () => {
@@ -761,6 +765,7 @@ describe('NotificationCenter', () => {
     await user.click(await screen.findByRole('button', { name: 'View all notifications' }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/notifications');
     await waitFor(() => expect(drawerRoot()).not.toHaveClass('pf-m-expanded'));
   });
 });

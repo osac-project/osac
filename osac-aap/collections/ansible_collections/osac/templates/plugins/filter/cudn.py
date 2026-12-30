@@ -59,6 +59,7 @@ ANNOTATION_OWNER_SUBNET = "osac.openshift.io/owner-subnet"
 BASELINE_POLICY = "osac-baseline-deny"
 NAMESPACE_PREFIX = "osac-vn-"
 POLICY_PREFIX = "osac-sg-"
+METALLB_NAMESPACE = "metallb-system"
 
 # Conditions OVN-Kubernetes 4.22 sets on an EVPN ClusterUserDefinedNetwork. It
 # reports no Ready condition and no observedGeneration.
@@ -80,6 +81,16 @@ TASKS = (
     "apply_network_attachment",
     "delete_network_attachment",
 )
+# The standalone manager owns the ExternalIP family; the Fabric-paired
+# cudn_evpn manager keeps the shared eight and leaves ExternalIP to Fabric.
+K8S_ONLY_TASKS = TASKS + (
+    "create_external_ip_pool",
+    "delete_external_ip_pool",
+)
+_TASKS_BY_MANAGER = {
+    CUDN_EVPN_MANAGER: TASKS,
+    K8S_ONLY_MANAGER: K8S_ONLY_TASKS,
+}
 _KIND_OF_TASK = {
     "create_virtual_network": "VirtualNetwork",
     "delete_virtual_network": "VirtualNetwork",
@@ -89,6 +100,8 @@ _KIND_OF_TASK = {
     "delete_security_group": "SecurityGroup",
     "apply_network_attachment": "NetworkAttachment",
     "delete_network_attachment": "NetworkAttachment",
+    "create_external_ip_pool": "ExternalIPPool",
+    "delete_external_ip_pool": "ExternalIPPool",
 }
 
 
@@ -499,33 +512,73 @@ def _policy_manifest(tenant: str, vn: dict, sg: dict, rules: dict, manager: str 
 # ---------------------------------------------------------------------------
 
 
+def _external_ip_pool_name(pool: dict) -> str:
+    metadata = _mapping(pool.get("metadata"), "resource.metadata")
+    name = metadata.get("name")
+    if not isinstance(name, str) or not name:
+        raise _InputError("resource.metadata.name must be a non-empty string")
+    return name
+
+
+def _external_ip_pool_manifests(tenant: str, pool: dict, manager: str) -> tuple[dict, dict]:
+    name = _external_ip_pool_name(pool)
+    labels = {
+        LABEL_TENANT: tenant,
+        LABEL_OWNER_KIND: "externalippool",
+        LABEL_OWNER_ID: pool["id"],
+        LABEL_MANAGER: manager,
+        "osac.openshift.io/externalippool": name,
+        "osac.openshift.io/managed-by": "osac-fulfillment",
+    }
+    annotations = {
+        ANNOTATION_TENANT: tenant,
+        ANNOTATION_OWNER_REFERENCE: _owner_reference(pool, "ExternalIPPool"),
+    }
+    pool_manifest = {
+        "apiVersion": "metallb.io/v1beta1",
+        "kind": "IPAddressPool",
+        "metadata": _meta(name, labels, annotations, METALLB_NAMESPACE),
+        "spec": {
+            "autoAssign": False,
+            "avoidBuggyIPs": True,
+            "addresses": list((pool.get("spec") or {}).get("cidrs") or []),
+        },
+    }
+    l2_manifest = {
+        "apiVersion": "metallb.io/v1beta1",
+        "kind": "L2Advertisement",
+        "metadata": _meta(name + "-l2adv", labels, annotations, METALLB_NAMESPACE),
+        "spec": {"ipAddressPools": [name]},
+    }
+    return pool_manifest, l2_manifest
+
+
 def _plan_for(job: dict, manager_name: str) -> dict:
     job = _mapping(job, "osac_job_vars")
     task = job.get("task")
-    if task not in TASKS:
+    tasks = _TASKS_BY_MANAGER.get(manager_name)
+    if tasks is None:
+        raise _InputError(f"unknown Kubernetes Manager {manager_name!r}")
+    if task not in tasks:
         raise _InputError(f"task {task!r} is not a Kubernetes Manager task")
     manager = _mapping(job.get("manager"), "manager")
     if manager.get("type") != "kubernetes":
         raise _InputError(f"{manager_name} is a Kubernetes Manager; manager.type must be kubernetes")
-    tenant = _label_value(job.get("tenant"), "tenant")
     kind = _KIND_OF_TASK[task]
     resource = _snapshot(job, "resource", kind)
     creates = task.startswith(("create_", "apply_"))
-
-    if kind == "VirtualNetwork":
-        vn = resource
+    tenant_value = job.get("tenant")
+    if kind == "ExternalIPPool":
+        # ExternalIPPool is provider-scoped, so the operator sends no tenant.
+        tenant = _label_value(tenant_value, "tenant") if tenant_value else ""
     else:
-        vn = _snapshot(job, "virtual_network", "VirtualNetwork")
+        tenant = _label_value(tenant_value, "tenant")
 
     plan: dict = {
         "task": task,
         "manager": manager_name,
         "tenant": tenant,
         "resource_id": resource["id"],
-        "vn_id": vn["id"],
-        "namespace": NAMESPACE_PREFIX + vn["id"],
-        "cudn_name": NAMESPACE_PREFIX + vn["id"],
-        "baseline_name": BASELINE_POLICY,
         "labels": {
             "tenant": LABEL_TENANT,
             "vn": LABEL_VN,
@@ -540,70 +593,100 @@ def _plan_for(job: dict, manager_name: str) -> dict:
         plan["vtep_name"] = VTEP_NAME
 
     if kind == "VirtualNetwork":
+        vn = resource
+        plan.update(
+            vn_id=vn["id"],
+            namespace=NAMESPACE_PREFIX + vn["id"],
+            cudn_name=NAMESPACE_PREFIX + vn["id"],
+            baseline_name=BASELINE_POLICY,
+        )
         plan["namespace_manifest"] = _namespace_manifest(tenant, vn, manager_name)
         plan["baseline_manifest"] = _baseline_manifest(tenant, vn, manager_name)
 
-    elif kind == "Subnet":
-        plan["subnet_id"] = resource["id"]
+    elif kind == "ExternalIPPool":
+        plan["pool_name"] = _external_ip_pool_name(resource)
+        plan["pool_namespace"] = METALLB_NAMESPACE
+        plan["l2_advertisement_name"] = plan["pool_name"] + "-l2adv"
         if creates:
-            cidr = _cidr((resource.get("spec") or {}).get("ipv4Cidr"), "resource.spec.ipv4Cidr")
-            vn_cidr = (vn.get("spec") or {}).get("ipv4Cidr")
-            if vn_cidr is not None and not cidr.subnet_of(_cidr(vn_cidr, "virtual_network.spec.ipv4Cidr")):
-                raise _InputError("the Subnet CIDR must be inside the VirtualNetwork CIDR")
-            ipam = _ipam(job, cidr)
-            addressing = layer2_addressing(
-                str(cidr),
-                {
-                    "gateway_ipv4": str(ipam["gateway"]),
-                    "overlay_ipv4_cidrs": [str(n) for n in ipam["overlay_ipv4_cidrs"]],
-                },
-                manager_name,
-            )
-            if manager_name == CUDN_EVPN_MANAGER:
-                l2_vni, l3_vni = segment_vnis(job)
-                plan["cudn_manifest"] = _cudn_manifest(tenant, vn, resource, addressing, l2_vni, l3_vni)
-            else:
-                plan["cudn_manifest"] = _k8s_only_cudn_manifest(tenant, vn, resource, addressing)
+            cidrs = (resource.get("spec") or {}).get("cidrs")
+            if not isinstance(cidrs, list) or not cidrs:
+                raise _InputError("resource.spec.cidrs must be a non-empty list")
+            for i, cidr in enumerate(cidrs):
+                _cidr(cidr, f"resource.spec.cidrs[{i}]")
+            if len(set(cidrs)) != len(cidrs):
+                raise _InputError("resource.spec.cidrs must not repeat a CIDR")
+            plan["pool_manifest"], plan["l2_advertisement_manifest"] = _external_ip_pool_manifests(
+                tenant, resource, manager_name)
 
-    elif kind == "SecurityGroup":
-        plan["sg_id"] = resource["id"]
-        plan["policy_name"] = POLICY_PREFIX + resource["id"]
-        if creates:
-            rules = policy_rules(resource.get("spec"), manager_name)
-            plan["rules"] = rules
-            plan["policy_manifest"] = _policy_manifest(tenant, vn, resource, rules, manager_name)
-
-    else:  # NetworkAttachment
-        subnet = _snapshot(job, "subnet", "Subnet")
-        target = _mapping(job.get("target"), "target")
-        if target.get("kind") != "ComputeInstance":
-            raise _InputError(f"{manager_name} attaches only VMs: target.kind must be ComputeInstance")
-        target_id = _api_id(target.get("id"), "target.id")
-        if target_id != resource["id"]:
-            raise _InputError("target.id must equal resource.id")
-        attachment = _mapping(job.get("network_attachment"), "network_attachment")
-        if attachment.get("subnet") != subnet["id"]:
-            raise _InputError("network_attachment.subnet must equal subnet.id")
-        interface = _mapping(attachment.get("interface"), "network_attachment.interface")
-        if interface.get("type") != "overlay":
-            raise _InputError(f"{manager_name} attaches only overlay interfaces")
-        groups = attachment.get("security_group_ids")
-        if not isinstance(groups, list):
-            raise _InputError("network_attachment.security_group_ids must be a list")
-        groups = [_api_id(g, f"network_attachment.security_group_ids[{i}]") for i, g in enumerate(groups)]
-        if creates and not groups:
-            raise _InputError("network_attachment.security_group_ids must not be empty")
-        if len(set(groups)) != len(groups):
-            raise _InputError("network_attachment.security_group_ids must not repeat an ID")
+    else:
+        vn = _snapshot(job, "virtual_network", "VirtualNetwork")
         plan.update(
-            {
-                "subnet_id": subnet["id"],
-                "target_id": target_id,
-                "security_group_ids": groups,
-                "policy_names": [POLICY_PREFIX + g for g in groups],
-                "result": {"vm_attachment": {"namespace": NAMESPACE_PREFIX + vn["id"]}},
-            }
+            vn_id=vn["id"],
+            namespace=NAMESPACE_PREFIX + vn["id"],
+            cudn_name=NAMESPACE_PREFIX + vn["id"],
+            baseline_name=BASELINE_POLICY,
         )
+        if kind == "Subnet":
+            plan["subnet_id"] = resource["id"]
+            if creates:
+                cidr = _cidr((resource.get("spec") or {}).get("ipv4Cidr"), "resource.spec.ipv4Cidr")
+                vn_cidr = (vn.get("spec") or {}).get("ipv4Cidr")
+                if vn_cidr is not None and not cidr.subnet_of(_cidr(vn_cidr, "virtual_network.spec.ipv4Cidr")):
+                    raise _InputError("the Subnet CIDR must be inside the VirtualNetwork CIDR")
+                ipam = _ipam(job, cidr)
+                addressing = layer2_addressing(
+                    str(cidr),
+                    {
+                        "gateway_ipv4": str(ipam["gateway"]),
+                        "overlay_ipv4_cidrs": [str(n) for n in ipam["overlay_ipv4_cidrs"]],
+                    },
+                    manager_name,
+                )
+                if manager_name == CUDN_EVPN_MANAGER:
+                    l2_vni, l3_vni = segment_vnis(job)
+                    plan["cudn_manifest"] = _cudn_manifest(tenant, vn, resource, addressing, l2_vni, l3_vni)
+                else:
+                    plan["cudn_manifest"] = _k8s_only_cudn_manifest(tenant, vn, resource, addressing)
+
+        elif kind == "SecurityGroup":
+            plan["sg_id"] = resource["id"]
+            plan["policy_name"] = POLICY_PREFIX + resource["id"]
+            if creates:
+                rules = policy_rules(resource.get("spec"), manager_name)
+                plan["rules"] = rules
+                plan["policy_manifest"] = _policy_manifest(tenant, vn, resource, rules, manager_name)
+
+        else:  # NetworkAttachment
+            subnet = _snapshot(job, "subnet", "Subnet")
+            target = _mapping(job.get("target"), "target")
+            if target.get("kind") != "ComputeInstance":
+                raise _InputError(f"{manager_name} attaches only VMs: target.kind must be ComputeInstance")
+            target_id = _api_id(target.get("id"), "target.id")
+            if target_id != resource["id"]:
+                raise _InputError("target.id must equal resource.id")
+            attachment = _mapping(job.get("network_attachment"), "network_attachment")
+            if attachment.get("subnet") != subnet["id"]:
+                raise _InputError("network_attachment.subnet must equal subnet.id")
+            interface = _mapping(attachment.get("interface"), "network_attachment.interface")
+            if interface.get("type") != "overlay":
+                raise _InputError(f"{manager_name} attaches only overlay interfaces")
+            groups = attachment.get("security_group_ids")
+            if not isinstance(groups, list):
+                raise _InputError("network_attachment.security_group_ids must be a list")
+            groups = [_api_id(g, f"network_attachment.security_group_ids[{i}]") for i, g in enumerate(groups)]
+            if creates and not groups:
+                raise _InputError("network_attachment.security_group_ids must not be empty")
+            if len(set(groups)) != len(groups):
+                raise _InputError("network_attachment.security_group_ids must not repeat an ID")
+            plan.update(
+                {
+                    "subnet_id": subnet["id"],
+                    "target_id": target_id,
+                    "security_group_ids": groups,
+                    "policy_names": [POLICY_PREFIX + g for g in groups],
+                    "result": {"vm_attachment": {"namespace": NAMESPACE_PREFIX + vn["id"]}},
+                }
+            )
     return plan
 
 

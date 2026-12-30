@@ -29,8 +29,6 @@
       - query_dhcp_lease
       - create_external_ip_pool
       - delete_external_ip_pool
-      - create_external_ip
-      - delete_external_ip
       - attach_external_ip
       - detach_external_ip
       - create_nat_gateway
@@ -46,6 +44,8 @@
       - delete_security_group
       - apply_network_attachment
       - delete_network_attachment
+      - create_external_ip_pool
+      - delete_external_ip_pool
 
   pre_tasks:
     # The operator launches every networking job with only osac_job_vars; AAP

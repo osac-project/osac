@@ -1,8 +1,43 @@
 ---
-# k8s_only delegates ExternalIPPool deletion to metallb_l2 (MetalLB IPAddressPool
-# + L2Advertisement). See README.md for the rationale.
+# Kubernetes delete_external_ip_pool: remove only the MetalLB objects this
+# ExternalIPPool owns, L2Advertisement first.
+- name: Run k8s_only delete_external_ip_pool
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate ExternalIPPool deletion to metallb_l2 role
-  ansible.builtin.include_role:
-    name: osac.templates.metallb_l2
-    tasks_from: delete_external_ip_pool
+    - name: Read the L2Advertisement
+      kubernetes.core.k8s_info:
+        api_version: metallb.io/v1beta1
+        kind: L2Advertisement
+        namespace: "{{ k8s_only.pool_namespace }}"
+        name: "{{ k8s_only.l2_advertisement_name }}"
+      register: _k8s_only_l2
+
+    - name: Delete the L2Advertisement and wait until it is gone
+      when:
+        - _k8s_only_l2.resources | length > 0
+        - _k8s_only_l2.resources[0] | osac.templates.k8s_only_owned('externalippool', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager)
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: "{{ _k8s_only_l2.resources[0] | combine({'apiVersion': 'metallb.io/v1beta1', 'kind': 'L2Advertisement'}) }}"
+
+    - name: Read the IPAddressPool
+      kubernetes.core.k8s_info:
+        api_version: metallb.io/v1beta1
+        kind: IPAddressPool
+        namespace: "{{ k8s_only.pool_namespace }}"
+        name: "{{ k8s_only.pool_name }}"
+      register: _k8s_only_pool
+
+    - name: Delete the IPAddressPool and wait until it is gone
+      when:
+        - _k8s_only_pool.resources | length > 0
+        - _k8s_only_pool.resources[0] | osac.templates.k8s_only_owned('externalippool', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager)
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: "{{ _k8s_only_pool.resources[0] | combine({'apiVersion': 'metallb.io/v1beta1', 'kind': 'IPAddressPool'}) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

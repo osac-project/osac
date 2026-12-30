@@ -75,11 +75,20 @@
       id: "{{ ce_sg_id }}"
       metadata: {name: web, namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
       spec: "{{ ce_sg_spec }}"
+    ce_pool_snapshot:
+      apiVersion: osac.openshift.io/v1alpha1
+      kind: ExternalIPPool
+      id: "{{ ce_pool_id }}"
+      metadata: {name: "pool-{{ ce_pool_id[:8] }}", namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
+      spec: {cidrs: ["198.51.100.0/29"], ipFamily: IPv4}
     # Task inputs, shaped as osac-operator input.go and the unit tests.
     ce_vn_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
       resource: "{{ ce_vn_snapshot }}"
+    ce_pool_job:
+      task: "{{ ce_task }}"
+      resource: "{{ ce_pool_snapshot }}"
     ce_subnet_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
@@ -110,6 +119,8 @@
       ipam: "{{ ce_ipam }}"
     ce_crds:
       - {kind: ClusterUserDefinedNetwork, plural: clusteruserdefinednetworks}
+      - {kind: IPAddressPool, plural: ipaddresspools, group: metallb.io, scope: Namespaced}
+      - {kind: L2Advertisement, plural: l2advertisements, group: metallb.io, scope: Namespaced}
     ce_ns_policies: /apis/networking.k8s.io/v1/namespaces/*/networkpolicies
     ce_cudns: /apis/k8s.ovn.org/v1/clusteruserdefinednetworks
     # cases_api_faults.yaml: the job, the request that fails and the error.
@@ -149,7 +160,7 @@
       kubernetes.core.k8s_info:
         api_version: apiextensions.k8s.io/v1
         kind: CustomResourceDefinition
-        name: "{{ item.plural }}.k8s.ovn.org"
+        name: "{{ item.plural }}.{{ item.group | default('k8s.ovn.org') }}"
       loop: "{{ ce_crds }}"
       register: _ce_existing_crds
 
@@ -188,7 +199,7 @@
         ce_hub: "osac-vn-{{ ('vn1' | regex_replace('^', sft.run ~ '-')) | to_uuid }}"
       vars:
         ce_names: [vn1, vn2, vn3, vn_h, vn_p, vn_t, vn_n, vn_never, s1, s2, s3, s_h, s_t, s_n, s_never,
-                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h]
+                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h, pool1]
 
     - name: Name the hub network of the hub state cases
       ansible.builtin.set_fact:
@@ -204,10 +215,10 @@
               apiVersion: apiextensions.k8s.io/v1
               kind: CustomResourceDefinition
               metadata:
-                name: "{{ item.plural }}.k8s.ovn.org"
+                name: "{{ item.plural }}.{{ item.group | default('k8s.ovn.org') }}"
               spec:
-                group: k8s.ovn.org
-                scope: Cluster
+                group: "{{ item.group | default('k8s.ovn.org') }}"
+                scope: "{{ item.scope | default('Cluster') }}"
                 names: {kind: "{{ item.kind }}", plural: "{{ item.plural }}", singular: "{{ item.kind | lower }}"}
                 versions:
                   - name: v1
@@ -220,6 +231,16 @@
             wait: true
             wait_condition: {type: Established, status: "True"}
           loop: "{{ ce_crds }}"
+
+        - name: Create the MetalLB and OSAC namespaces
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: "{{ item }}"
+          loop: [metallb-system, osac-networking]
 
         # ----------------------------------------- create_virtual_network
         - name: Create the VirtualNetwork namespace
@@ -879,9 +900,18 @@
             state: absent
             api_version: v1
             kind: Namespace
-            name: "osac-vn-{{ ce_id[item] }}"
+            name: "{{ item }}"
             wait: true
-          loop: [vn1, vn2, vn3, vn_h, vn_p, vn_t, vn_n]
+          loop:
+            - metallb-system
+            - osac-networking
+            - "osac-vn-{{ ce_id.vn1 }}"
+            - "osac-vn-{{ ce_id.vn2 }}"
+            - "osac-vn-{{ ce_id.vn3 }}"
+            - "osac-vn-{{ ce_id.vn_h }}"
+            - "osac-vn-{{ ce_id.vn_p }}"
+            - "osac-vn-{{ ce_id.vn_t }}"
+            - "osac-vn-{{ ce_id.vn_n }}"
           failed_when: false
 
         - name: Remove the fake CRDs, which removes their objects
@@ -889,7 +919,7 @@
             state: absent
             api_version: apiextensions.k8s.io/v1
             kind: CustomResourceDefinition
-            name: "{{ item.plural }}.k8s.ovn.org"
+            name: "{{ item.plural }}.{{ item.group | default('k8s.ovn.org') }}"
             wait: true
           loop: "{{ ce_crds }}"
           failed_when: false

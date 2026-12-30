@@ -21,9 +21,10 @@ logic (`plugins/filter/cudn.py`), but its hub network is a plain Layer 2
 ClusterUserDefinedNetwork on the cluster's default transport: no VTEP, VNI,
 route targets or fabric readiness step.
 
-The ExternalIP entry points remain the legacy delegations to `metallb_l2`
-until OSAC-7850 implements the generic ExternalIPPool/ExternalIP/
-ExternalIPAttachment contract.
+`create_external_ip_pool` / `delete_external_ip_pool` own the MetalLB
+`IPAddressPool` and `L2Advertisement`. The ExternalIP and
+ExternalIPAttachment entry points remain legacy delegations to `metallb_l2`
+until OSAC-7850 implements their generic contract.
 
 ## Dispatcher contract
 
@@ -46,7 +47,7 @@ IPAM, DNAT/SNAT, or bare-metal networking semantics.
 | `create_subnet.yaml` / `delete_subnet.yaml` | one Layer 2 CUDN per VirtualNetwork, owned by one Subnet |
 | `create_security_group.yaml` / `delete_security_group.yaml` | NetworkPolicy |
 | `apply_network_attachment.yaml` / `delete_network_attachment.yaml` | VM binding to SecurityGroup policies |
-| `create_external_ip_pool.yaml` / `delete_external_ip_pool.yaml` | legacy delegation to `metallb_l2` (OSAC-7850) |
+| `create_external_ip_pool.yaml` / `delete_external_ip_pool.yaml` | MetalLB `IPAddressPool` + `L2Advertisement` |
 | `create_external_ip.yaml` / `delete_external_ip.yaml` | legacy delegation to `metallb_l2` (OSAC-7850) |
 | `attach_external_ip.yaml` / `detach_external_ip.yaml` | legacy delegation to `metallb_l2` (OSAC-7850) |
 

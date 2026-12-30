@@ -31,6 +31,8 @@ SUBNET = "8a2b4c6d-1e3f-4a5b-9c7d-2e4f6a8b0c12"
 SUBNET2 = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
 SG = "7b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
 SG2 = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2e"
+POOL = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+EIP = "2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d"
 VM = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 VM2 = "0f1e2d3c-4b5a-4968-8776-655443322110"
 MANAGER = {"name": "k8s_only", "type": "kubernetes", "ansible_role": "osac.templates.k8s_only"}
@@ -63,7 +65,13 @@ def job(task: str, **overrides) -> dict:
     network_segment and no VirtualNetwork l3Vni.
     """
     base: dict = {"manager": MANAGER, "task": task, "tenant": TENANT}
-    if task.endswith("virtual_network"):
+    if task in ("create_external_ip_pool", "delete_external_ip_pool"):
+        # ExternalIPPool is provider-scoped: the operator sends no tenant.
+        base.pop("tenant")
+        base["resource"] = snapshot(
+            "ExternalIPPool", POOL,
+            {"cidrs": ["198.51.100.0/24"], "ipFamily": "IPv4"}, "pool-a")
+    elif task.endswith("virtual_network"):
         base["resource"] = VN_SNAP
     elif task.endswith("subnet"):
         base.update(resource=snapshot("Subnet", SUBNET, {"ipv4Cidr": "10.0.1.0/24"}, "subnet-a"),
@@ -106,7 +114,7 @@ def error(task: str, **overrides) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("task", ce.TASKS)
+@pytest.mark.parametrize("task", ce.K8S_ONLY_TASKS)
 def test_every_task_plans(task: str) -> None:
     p = plan(task)
     assert p["task"] == task
@@ -126,6 +134,55 @@ def test_no_fabric_input_is_needed_or_synthesized() -> None:
 def test_delete_subnet_needs_no_layout() -> None:
     p = plan("delete_subnet", ipam=None)
     assert p["cudn_name"] == f"osac-vn-{VN}" and p["subnet_id"] == SUBNET
+
+
+def test_external_ip_pool_plans_metallb_resources_without_tenant() -> None:
+    p = plan("create_external_ip_pool")
+    assert p["tenant"] == ""
+    assert p["pool_name"] == "pool-a"
+    assert p["pool_namespace"] == "metallb-system"
+    assert p["l2_advertisement_name"] == "pool-a-l2adv"
+    pool = p["pool_manifest"]
+    assert pool["apiVersion"] == "metallb.io/v1beta1"
+    assert pool["kind"] == "IPAddressPool"
+    assert pool["metadata"]["name"] == "pool-a"
+    assert pool["metadata"]["namespace"] == "metallb-system"
+    assert pool["metadata"]["labels"][ce.LABEL_OWNER_KIND] == "externalippool"
+    assert pool["metadata"]["labels"][ce.LABEL_OWNER_ID] == POOL
+    assert pool["metadata"]["labels"][ce.LABEL_MANAGER] == "k8s_only"
+    assert pool["spec"] == {
+        "autoAssign": False,
+        "avoidBuggyIPs": True,
+        "addresses": ["198.51.100.0/24"],
+    }
+    l2 = p["l2_advertisement_manifest"]
+    assert l2["apiVersion"] == "metallb.io/v1beta1"
+    assert l2["kind"] == "L2Advertisement"
+    assert l2["metadata"]["name"] == "pool-a-l2adv"
+    assert l2["metadata"]["namespace"] == "metallb-system"
+    assert l2["spec"] == {"ipAddressPools": ["pool-a"]}
+
+
+def test_external_ip_pool_delete_plans_names_only() -> None:
+    p = plan("delete_external_ip_pool")
+    assert p["pool_name"] == "pool-a"
+    assert p["l2_advertisement_name"] == "pool-a-l2adv"
+    assert "pool_manifest" not in p
+    assert "l2_advertisement_manifest" not in p
+
+
+@pytest.mark.parametrize("cidrs", [
+    [],
+    "198.51.100.0/24",
+    ["198.51.100.1/24"],
+    ["2001:db8::/64"],
+    ["198.51.100.0/24", "198.51.100.0/24"],
+])
+def test_external_ip_pool_rejects_bad_cidrs(cidrs) -> None:
+    resource = snapshot("ExternalIPPool", POOL, {"cidrs": cidrs, "ipFamily": "IPv4"}, "pool-a")
+    err = error("create_external_ip_pool", resource=resource)
+    assert err["retryable"] is False
+    assert err["message"].startswith("k8s_only received an invalid task input:")
 
 
 # ---------------------------------------------------------------------------
@@ -425,17 +482,17 @@ def _tasks_of(tasks: list) -> list:
     return out
 
 
-def test_role_has_the_eight_generic_task_files() -> None:
+def test_role_has_the_generic_task_files() -> None:
     files = {p.stem for p in (ROLE / "tasks").glob("*.yaml") if not p.stem.startswith("_")}
-    assert set(ce.TASKS) <= files
-    # The legacy ExternalIP entry points stay until OSAC-7850.
-    assert {"create_external_ip", "delete_external_ip", "create_external_ip_pool",
-            "delete_external_ip_pool", "attach_external_ip", "detach_external_ip"} <= files
+    assert set(ce.K8S_ONLY_TASKS) <= files
+    # The remaining legacy ExternalIP entry points stay until OSAC-7850.
+    assert {"create_external_ip", "delete_external_ip", "attach_external_ip",
+            "detach_external_ip"} <= files
 
 
 def test_every_entry_point_takes_only_osac_job_vars() -> None:
     specs = yaml.safe_load((ROLE / "meta/argument_specs.yaml").read_text())["argument_specs"]
-    assert set(specs) == set(ce.TASKS)
+    assert set(specs) == set(ce.K8S_ONLY_TASKS)
     for spec in specs.values():
         assert spec["options"] == {
             "osac_job_vars": {"type": "dict", "required": True, "description": "Network manager contract task input"}
@@ -449,7 +506,7 @@ def test_role_metadata_registers_the_ipv4_k8s_manager() -> None:
     assert meta["capabilities"] == {"supports_ipv4": True, "supports_ipv6": False, "supports_dual_stack": False}
 
 
-@pytest.mark.parametrize("task", ce.TASKS)
+@pytest.mark.parametrize("task", ce.K8S_ONLY_TASKS)
 def test_every_task_rescues_into_osac_error(task: str) -> None:
     top = yaml.safe_load((ROLE / f"tasks/{task}.yaml").read_text())
     assert len(top) == 1 and "block" in top[0]
@@ -458,8 +515,8 @@ def test_every_task_rescues_into_osac_error(task: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("task", ce.TASKS)
-def test_only_apply_and_subnet_create_publish_results(task: str) -> None:
+@pytest.mark.parametrize("task", ce.K8S_ONLY_TASKS)
+def test_only_expected_tasks_publish_results(task: str) -> None:
     stats = [t for t in _tasks(ROLE / f"tasks/{task}.yaml") if "ansible.builtin.set_stats" in t]
     if task == "apply_network_attachment":
         assert len(stats) == 1

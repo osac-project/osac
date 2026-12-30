@@ -1,8 +1,70 @@
 ---
-# k8s_only delegates ExternalIPPool provisioning to metallb_l2 (MetalLB IPAddressPool
-# + L2Advertisement). See README.md for the rationale.
+# Kubernetes create_external_ip_pool: own the MetalLB IPAddressPool and its
+# L2Advertisement. The pool stays autoAssign: false; ExternalIP claims choose
+# addresses from it.
+- name: Run k8s_only create_external_ip_pool
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate ExternalIPPool creation to metallb_l2 role
-  ansible.builtin.include_role:
-    name: osac.templates.metallb_l2
-    tasks_from: create_external_ip_pool
+    - name: Read the IPAddressPool
+      kubernetes.core.k8s_info:
+        api_version: metallb.io/v1beta1
+        kind: IPAddressPool
+        namespace: "{{ k8s_only.pool_namespace }}"
+        name: "{{ k8s_only.pool_name }}"
+      register: _k8s_only_pool
+
+    - name: Stop when the IPAddressPool belongs to something else
+      when:
+        - _k8s_only_pool.resources | length > 0
+        - not (_k8s_only_pool.resources[0] | osac.templates.k8s_only_owned('externalippool', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager))
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_external_ip_pool: IPAddressPool {{ k8s_only.pool_name }} exists without
+            ExternalIPPool {{ k8s_only.resource_id }}'s owner labels. A cluster administrator must remove it.
+          retryable: false
+
+    - name: Create or update the IPAddressPool
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ k8s_only.pool_manifest }}"
+      register: _k8s_only_pool_apply
+      retries: 60
+      delay: 10
+      until: _k8s_only_pool_apply is successful
+
+    - name: Read the L2Advertisement
+      kubernetes.core.k8s_info:
+        api_version: metallb.io/v1beta1
+        kind: L2Advertisement
+        namespace: "{{ k8s_only.pool_namespace }}"
+        name: "{{ k8s_only.l2_advertisement_name }}"
+      register: _k8s_only_l2
+
+    - name: Stop when the L2Advertisement belongs to something else
+      when:
+        - _k8s_only_l2.resources | length > 0
+        - not (_k8s_only_l2.resources[0] | osac.templates.k8s_only_owned('externalippool', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager))
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_external_ip_pool: L2Advertisement {{ k8s_only.l2_advertisement_name }} exists without
+            ExternalIPPool {{ k8s_only.resource_id }}'s owner labels. A cluster administrator must remove it.
+          retryable: false
+
+    - name: Create or update the L2Advertisement
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ k8s_only.l2_advertisement_manifest }}"
+      register: _k8s_only_l2_apply
+      retries: 60
+      delay: 10
+      until: _k8s_only_l2_apply is successful
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

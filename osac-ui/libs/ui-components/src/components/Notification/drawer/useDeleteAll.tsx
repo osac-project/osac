@@ -20,7 +20,7 @@ export const useDeleteAll = (activeFilter?: CelFilter<Notification>) => {
   const deletableCount = deletableCountQuery.data?.total ?? 0;
 
   const deleteAll = useDeleteResource(Notifications, {
-    onSuccess: async (response) => {
+    onSuccess: (response) => {
       addToast({
         variant: 'success',
         title: t('Deleted {{count}} notifications', { count: response.count }),

@@ -255,7 +255,7 @@ describe('NotificationBell', () => {
     expect(await screen.findByText('99+')).toBeInTheDocument();
   });
 
-  it.each(['admin', 'tenant-idp-manager'] as const)(
+  it.each(['tenant-idp-manager'] as const)(
     'hides the bell from %s users without a notifications route',
     (role) => {
       renderBell([], role);

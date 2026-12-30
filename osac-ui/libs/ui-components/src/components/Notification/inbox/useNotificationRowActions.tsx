@@ -2,9 +2,9 @@ import { type ReactNode, useState } from 'react';
 
 import { type Notification, NotificationKind, NotificationState, Notifications } from '@osac/types';
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
+import { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
-import { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';

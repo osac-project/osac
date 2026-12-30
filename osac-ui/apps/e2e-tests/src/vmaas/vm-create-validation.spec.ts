@@ -871,9 +871,10 @@ test.describe('VM-10 missing required fields — required field errors', () => {
       'Verify the API rejects the storage-tier-less payload with InvalidArgument (3)',
       async () => {
         const probeName = generateValidationVmName('vm-tier');
-        // Registered before the request: a wrongly accepted probe must
-        // still be cleaned up by afterEach.
-        ownedVmNames.push(probeName);
+        // NOT registered in ownedVmNames: the server is expected to reject
+        // this create, so the VM never exists. The absence is proven by the
+        // assertion below; registering it for UI cleanup would fail because
+        // deleteVmIfPresent cannot navigate to a VM that was never created.
         const apiResult = await attemptCreateViaApi(page, {
           metadata: { name: probeName },
           spec: { catalogItem: { id: catalogItemId, tenant: 'shared' } },
@@ -1152,9 +1153,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       // Full valid payload: the quota check only runs after validation, so the
       // storage tier must be present for the rejection to be about quota.
       const apiProbeName = generateValidationVmName('vm-quota-cli');
-      // Registered before the request: a wrongly accepted probe must
-      // still be cleaned up by afterEach and proved absent below.
-      ownedVmNames.push(apiProbeName);
+      // NOT registered in ownedVmNames: the server is expected to reject
+      // this create (quota), so the VM never exists. Absence is proven
+      // by the quotaProbeNames check below.
       quotaProbeNames.push(apiProbeName);
       const apiResult = await attemptCreateViaApi(
         page,
@@ -1175,9 +1176,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         return;
       }
       const cliProbeName = generateValidationVmName('vm-quota-cli2');
-      // Registered before the request: a wrongly accepted probe must
-      // still be cleaned up by afterEach and proved absent below.
-      ownedVmNames.push(cliProbeName);
+      // NOT registered in ownedVmNames: the server is expected to reject
+      // this create (quota), so the VM never exists. Absence is proven
+      // by the quotaProbeNames check below.
       quotaProbeNames.push(cliProbeName);
       const cliResult = await attemptCliCreate(tenantName, cliProbeName, catalogItemIdForQuota, [
         '--boot-disk-storage-tier',

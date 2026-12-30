@@ -1,0 +1,81 @@
+---
+# After the VM was unbound: when no attachment of the Subnet is left in the
+# namespace, remove the label that exposes the network, wait until the network is
+# gone from the namespace and only then delete the baseline deny. An apply can add
+# another VM to the baseline at any moment; the label is then set again.
+# The file takes one step for what it reads and includes itself until nothing is
+# left to do, which is also how it completes a run that was stopped.
+- name: Read the baseline deny, then the namespace, then the network in it
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ item.namespace | default(omit) }}"
+  loop:
+    - api: k8s.cni.cncf.io/v1beta1
+      kind: MultiNetworkPolicy
+      name: "osac-baseline-deny-{{ openperouter_evpn.subnet_id }}"
+      namespace: "{{ openperouter_evpn.vm_namespace }}"
+    - {api: v1, kind: Namespace, name: "{{ openperouter_evpn.vm_namespace }}"}
+    - api: k8s.cni.cncf.io/v1
+      kind: NetworkAttachmentDefinition
+      name: "{{ openperouter_evpn.network }}"
+      namespace: "{{ openperouter_evpn.vm_namespace }}"
+  loop_control:
+    label: "{{ item.kind }} {{ item.name }}"
+  register: _openperouter_evpn_exposed
+
+- name: Find the next step
+  vars:
+    _limits:
+      conflict_retries: "{{ openperouter_evpn_conflict_retries | int }}"
+      gone_retries: "{{ openperouter_evpn_gone_retries | int }}"
+      gone_delay: "{{ openperouter_evpn_gone_delay | int }}"
+  ansible.builtin.set_fact:
+    _openperouter_evpn_next: >-
+      {{ _openperouter_evpn_exposed.results
+         | osac.templates.openperouter_evpn_withdrawal(openperouter_evpn, _openperouter_evpn_steps | default([]), _limits) }}
+
+- name: Stop when the network or the baseline deny does not go
+  when: _openperouter_evpn_next.error is not none
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    openperouter_evpn_stop: "{{ _openperouter_evpn_next.error }}"
+
+- name: Set or remove the label of the network
+  when: _openperouter_evpn_next.step in ['label', 'unlabel']
+  kubernetes.core.k8s_json_patch:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ openperouter_evpn.vm_namespace }}"
+    patch: "{{ openperouter_evpn.subnet_id | osac.templates.openperouter_evpn_expose_patch(_openperouter_evpn_next.step == 'label') }}"
+
+- name: Delete the baseline deny if no VM was added since it was read
+  when: _openperouter_evpn_next.step == 'delete'
+  kubernetes.core.k8s:
+    kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+    state: absent
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ openperouter_evpn.vm_namespace }}"
+    name: "osac-baseline-deny-{{ openperouter_evpn.subnet_id }}"
+    delete_options:
+      preconditions:
+        resourceVersion: "{{ _openperouter_evpn_next.version }}"
+  register: _openperouter_evpn_deleted
+  failed_when: _openperouter_evpn_deleted is failed and _openperouter_evpn_deleted.reason | default('') not in ['Conflict', 'Not Found']
+
+- name: Wait before the next read
+  when: _openperouter_evpn_next.step == 'wait'
+  ansible.builtin.pause:
+    seconds: "{{ openperouter_evpn_gone_delay }}"
+
+- name: Record the step
+  ansible.builtin.set_fact:
+    _openperouter_evpn_steps: "{{ _openperouter_evpn_steps | default([]) + [_openperouter_evpn_next.step] }}"
+
+- name: Take the next step
+  when: _openperouter_evpn_next.step != 'done'
+  ansible.builtin.include_tasks: _withdraw.yaml

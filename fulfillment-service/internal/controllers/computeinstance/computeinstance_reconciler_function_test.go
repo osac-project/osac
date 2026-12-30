@@ -1279,14 +1279,16 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
 				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
 			})
+			replica := task{computeInstance: stored.object}
+			replica.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, waitingForVMReason, "Waiting for VM")
 			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
 		}
 		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-		// The concurrent progress is preserved and never regressed to the
-		// held condition.
+		// The concurrent progress survives both the held write and the final save.
 		Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
-		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
 		Expect(volumesClient.createRequests).To(BeEmpty())
 	})
 
@@ -1304,7 +1306,13 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		f.registrationHold = hold
 		// Progress moves the stored version ahead between the held write's
 		// fresh read and its versioned update, so the locked write aborts.
-		stored.beforeUpdate = func(int) {
+		stored.beforeUpdate = func(call int) {
+			if call != 1 {
+				return
+			}
+			replica := task{computeInstance: stored.object}
+			replica.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, waitingForVMReason, "Waiting for VM")
 			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
 		}
 		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
@@ -1313,7 +1321,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(stored.updateRequests).NotTo(BeEmpty())
 		Expect(stored.updateRequests[0].GetLock()).To(BeTrue())
 		Expect(stored.updateRequests[0].GetUpdateMask().GetPaths()).To(ContainElement("status.conditions"))
-		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
 	})
 
 	Describe("routing disk registration by storage backend", func() {
@@ -1433,6 +1441,85 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
 		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
 		Expect(volumes.createRequests).To(HaveLen(1))
+	})
+
+	It("retries a stale disk registration reread before saving an existing workload's volumes", func() {
+		ctx := context.Background()
+		instance := newInstance()
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumes := &registrationVolumesClient{
+			create: func(_ context.Context, req *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+				return privatev1.VolumesCreateResponse_builder{
+					Object: registrationTestVolume(req, "volume-boot", "system"),
+				}.Build(), nil
+			},
+		}
+		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		var stale *privatev1.ComputeInstance
+		stored.beforeUpdate = func(call int) {
+			if slices.Contains(stored.updateRequests[call-1].GetUpdateMask().GetPaths(), "status.volumes") {
+				stale = proto.Clone(stored.object).(*privatev1.ComputeInstance)
+			}
+		}
+		Expect(f.run(ctx, instance)).To(Succeed())
+		stored.beforeUpdate = nil
+		Expect(stale).NotTo(BeNil())
+		Expect(stale.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(stale.GetMetadata().GetVersion()).To(BeNumerically("<", stored.object.GetMetadata().GetVersion()))
+		bootMapping := And(HaveField("DiskKey", "boot"), HaveField("VolumeId", "volume-boot"))
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+		volumes.list = func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			return registrationTestListResponse([]*privatev1.Volume{
+				registrationTestVolume(volumes.createRequests[0], "volume-boot", "system"),
+			}, 1), nil
+		}
+
+		writes := len(stored.updateRequests)
+		Expect(status.Code(f.run(ctx, stale))).To(Equal(codes.Aborted))
+		Expect(stored.updateRequests).To(HaveLen(writes))
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+
+		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+	})
+
+	It("preserves retry feedback when defaulting conditions after workload creation", func() {
+		ctx := context.Background()
+		instance := newInstance()
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumes := &registrationVolumesClient{
+			create: func(_ context.Context, req *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+				return privatev1.VolumesCreateResponse_builder{
+					Object: registrationTestVolume(req, "volume-boot", "system"),
+				}.Build(), nil
+			},
+		}
+		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		Expect(f.run(ctx, instance)).To(Succeed())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
+
+		// Feedback commits after the next pass reads the handoff but before it
+		// saves missing condition defaults.
+		stored.beforeUpdate = func(_ int) {
+			stored.beforeUpdate = nil
+			feedback := proto.Clone(stored.object).(*privatev1.ComputeInstance)
+			provisioned(feedback).SetReason(retryScheduledReason)
+			_, err := stored.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: feedback, Lock: true,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		runFresh := func() error {
+			return f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))
+		}
+		Expect(status.Code(runFresh())).To(Equal(codes.Aborted))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(retryScheduledReason))
+
+		Expect(runFresh()).To(Succeed())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(retryScheduledReason))
+		Expect(stored.object.GetStatus().GetConditions()).To(ContainElement(HaveField(
+			"Type", privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_READY)))
 	})
 
 	It("reads the parent once after the last resolution write", func() {

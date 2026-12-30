@@ -76,11 +76,15 @@ func (t *task) syncOwnedVolumeIDs(ctx context.Context) error {
 	}
 	updated := proto.Clone(instance).(*privatev1.ComputeInstance)
 	updated.GetStatus().SetVolumes(inventory)
-	_, err = t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+	response, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 		Object:     updated,
 		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.volumes"}},
 		Lock:       true,
 	}.Build())
+	if err == nil {
+		// This locked, volume-only update advanced the version without changing conditions.
+		instance.GetMetadata().SetVersion(response.GetObject().GetMetadata().GetVersion())
+	}
 	return err
 }
 

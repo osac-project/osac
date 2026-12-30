@@ -56,6 +56,7 @@ status and pool accounting, not provider IPAM visibility; see the canonical
 | BMaaS inventory backend (metal3/netbox) | Deployed backend routing via the bmaas service suites |
 | Netris VMaaS networking and billing | Whole ordered lifecycle: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_networking.py` |
 | Netris BMaaS connectivity/isolation | `uv run pytest -n 0 tests/e2e/networking/bmaas` against its real backend |
+| Netris CaaS cluster on a tenant network | `uv run pytest -n 0 tests/e2e/networking/caas` against its real backend |
 | Stretched networking | `uv run pytest -n 0 tests/e2e/networking/stretched` against its real backends |
 | Natural bare-metal CaaS teardown | `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_create.py::test_cluster_create`; two-NodeSet coverage is in `caas/regression/test_cluster_node_sets.py` |
 

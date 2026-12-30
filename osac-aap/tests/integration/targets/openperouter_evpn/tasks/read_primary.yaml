@@ -1,0 +1,26 @@
+---
+# Read what cudn_evpn wrote to the shared namespace.
+# Output: ope_primary_state {labels, annotations, policies: by name {labels, annotations, spec}}
+- name: Read the namespace and its NetworkPolicies
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name | default(omit) }}"
+    namespace: "{{ ope_vm_namespace }}"
+  loop:
+    - {api: v1, kind: Namespace, name: "{{ ope_vm_namespace }}"}
+    - {api: networking.k8s.io/v1, kind: NetworkPolicy}
+  loop_control: {label: "{{ item.kind }}"}
+  register: _ope_primary
+
+- name: Keep them
+  vars:
+    _namespace: "{{ _ope_primary.results[0].resources[0].metadata }}"
+    _policies: "{{ _ope_primary.results[1].resources }}"
+    _contents: >-
+      {{ _policies | map(attribute='metadata.labels') | zip(_policies | map(attribute='metadata.annotations'), _policies | map(attribute='spec')) }}
+  ansible.builtin.set_fact:
+    ope_primary_state:
+      labels: "{{ _namespace.labels }}"
+      annotations: "{{ _namespace.annotations }}"
+      policies: "{{ dict(_policies | map(attribute='metadata.name') | zip(_contents)) }}"

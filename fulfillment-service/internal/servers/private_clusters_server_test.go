@@ -10379,6 +10379,35 @@ var _ = Describe("Private clusters server", func() {
 				Expect(nodeSet.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 			})
 
+			DescribeTable("Rejects a Subnet of a VirtualNetwork with interface role secondary",
+				func(securityGroups ...string) {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.200.0.0/16",
+						privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+					subnet := seedSubnet(vn, "oob", "10.200.5.0/24", privatev1.SubnetState_SUBNET_STATE_READY, nil)
+					attachment := privatev1.ClusterNetworkAttachment_builder{
+						Subnet: privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+					}.Build()
+					for _, id := range securityGroups {
+						attachment.SetSecurityGroups(append(attachment.GetSecurityGroups(),
+							privatev1.SecurityGroupLocalReference_builder{Id: id}.Build()))
+					}
+					_, err := server.Create(ctx, newCaaSNodeSetCreateRequest("secondary-role",
+						map[string]*privatev1.ClusterNodeSet{
+							"compute": privatev1.ClusterNodeSet_builder{
+								Size: proto.Int32(3),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									Id: "acme-bmit-id", Shared: true,
+								}.Build()}.Build(),
+							}.Build(),
+						}, attachment))
+					expectStatus(err, grpccodes.InvalidArgument, "Subnet "+subnet.GetId()+
+						" belongs to a VirtualNetwork with interface role secondary; "+
+						"only ComputeInstance secondary interfaces can use it")
+				},
+				Entry("with SecurityGroups", "default-sg"),
+				Entry("without SecurityGroups"),
+			)
+
 			It("Rejects an omitted network attachment when tenant defaults are not ready", func() {
 				seedReadyDefaultNetworking(testTenant, 0)
 				tenantDao := fixtureDAO[*privatev1.Tenant]()

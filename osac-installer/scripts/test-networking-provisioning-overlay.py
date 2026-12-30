@@ -55,7 +55,7 @@ INPUT_CASES: tuple[tuple[str, bool | None, bool], ...] = (
 
 # Profiles that deploy the BMF subchart (global.services.bmaas.enabled) and one
 # that does not, so the BMF assertion cannot pass vacuously.
-BMF_PROFILES = ("full-ci", "bmaas-ci")
+BMF_PROFILES = ("full-ci", "bmaas-ci", "caas-ci")
 NO_BMF_PROFILE = "vmaas-ci"
 
 # Values only the lab knows. The role's overlay carries the networking contract.

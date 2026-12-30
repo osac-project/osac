@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -408,6 +409,32 @@ func ndReadyVirtualNetwork(ctx context.Context, c ndClients, tenant, cidr string
 	ndWaitVirtualNetworkPlaced(ctx, c, object.GetId())
 	By(fmt.Sprintf("reporting VirtualNetwork %s READY (no operator in the service-only phase)", object.GetId()))
 	ndSetVirtualNetworkState(ctx, c, object.GetId(), privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+	return object
+}
+
+// ndReadySecondaryVirtualNetwork stores a VirtualNetwork with interface role secondary and reports it READY. The suites
+// deploy with provider networking disabled, where the API rejects one, so this writes the record that an accepted create
+// stores; the change trigger makes the controller create its hub CR as for any other.
+func ndReadySecondaryVirtualNetwork(ctx context.Context, c ndClients, tenant, cidr string) *privatev1.VirtualNetwork {
+	GinkgoHelper()
+	id, name := uuid.New(), ndUniqueName("nd-oob")
+	By(fmt.Sprintf("storing secondary-role VirtualNetwork %s in tenant %s", cidr, tenant))
+	DeferCleanup(func(cleanupCtx context.Context) {
+		Expect(cleanupVirtualNetworkFixture(cleanupCtx, c.virtualNetworks, id)).To(Succeed())
+	})
+	command := exec.CommandContext(ctx, kubectlCmd, "exec", "-i", "-n", "osac-infra", "deployment/postgres",
+		"-c", "server", "--", "psql", "-X", "-U", "postgres", "-d", "osac_service", "-Atq",
+		"-v", "ON_ERROR_STOP=1", "-v", "id="+id, "-v", "name="+name, "-v", "tenant="+tenant, "-v", "cidr="+cidr)
+	command.Stdin = strings.NewReader(`
+insert into virtual_networks (id, name, tenant, data) values (:'id', :'name', :'tenant', jsonb_build_object(
+    'spec', jsonb_build_object('ipv4_cidr', :'cidr'::text,
+        'interface_role', 'VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY'),
+    'status', jsonb_build_object('state', 'VIRTUAL_NETWORK_STATE_PENDING')));
+`)
+	output, err := command.CombinedOutput()
+	Expect(err).ToNot(HaveOccurred(), string(output))
+	object := ndWaitVirtualNetworkPlaced(ctx, c, id)
+	ndSetVirtualNetworkState(ctx, c, id, privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
 	return object
 }
 

@@ -43,6 +43,7 @@ from tests.e2e.core.helpers import (
     wait_for_external_ip_pool_cr,
     wait_for_external_ip_pool_grpc_ready,
     wait_for_external_ip_pool_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
     wait_for_subnet_cr,
@@ -369,6 +370,7 @@ class TestCrossTenantBmaasNetworking:
             )
             net["vnet_cr"] = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=net["vnet_id"])
             wait_for_virtual_network_ready(k8s=k8s_hub_client, name=net["vnet_cr"])
+            wait_for_grpc_virtual_network_ready(grpc=private_grpc, vn_id=net["vnet_id"])
             net["sub_a_id"] = private_grpc.create_subnet(
                 name=f"{key}-sa-{net_test_run_id}",
                 virtual_network=net["vnet_id"],

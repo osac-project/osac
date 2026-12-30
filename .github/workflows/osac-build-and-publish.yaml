@@ -141,8 +141,8 @@ jobs:
     outputs:
       temp-branch: ${{ steps.push.outputs.branch }}
       nightly-suffix: ${{ steps.versions.outputs.nightly-suffix }}
-      component-versions: ${{ steps.versions.outputs.component-versions }}
-      components-needing-build: ${{ steps.versions.outputs.components-needing-build }}
+      component-versions: ${{ steps.umbrella-version.outputs.component-versions }}
+      components-needing-build: ${{ steps.umbrella-version.outputs.components-needing-build }}
       components-to-tag: ${{ steps.versions.outputs.components-to-tag }}
       version: ${{ steps.umbrella-version.outputs.version }}
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
@@ -387,6 +387,8 @@ jobs:
         RELEASE_LINE: ${{ steps.versions.outputs.release-line }}
         MODE: ${{ inputs.mode }}
         RELEASE_VERSION: ${{ inputs.release_version }}
+        COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
+        COMPONENTS_NEEDING_BUILD: ${{ steps.versions.outputs.components-needing-build }}
       run: |
         set -euo pipefail
         source ./scripts/lib.sh
@@ -408,6 +410,17 @@ jobs:
 
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
         echo "base-version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
+
+        # The conformance suite image is not a component: it always builds
+        # and follows this umbrella version, with no independent component
+        # version or release tag. Recording it in the same plan the matrices
+        # consume removes every conformance-specific version decision from
+        # the build and promote jobs.
+        versions_json=$(jq -c --arg v "${VERSION}" '. + {conformance: $v}' <<<"${COMPONENT_VERSIONS}")
+        build_json=$(jq -c '. + ["conformance"]' <<<"${COMPONENTS_NEEDING_BUILD}")
+        echo "component-versions=${versions_json}" >> "$GITHUB_OUTPUT"
+        echo "components-needing-build=${build_json}" >> "$GITHUB_OUTPUT"
+
         echo "Version: ${VERSION} (base: ${BASE_VERSION})"
 
     # Surface the resolved versions in the run's own job summary as soon as
@@ -420,7 +433,7 @@ jobs:
       env:
         MODE: ${{ inputs.mode }}
         RELEASE_VERSION: ${{ inputs.release_version }}
-        COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
+        COMPONENT_VERSIONS: ${{ steps.umbrella-version.outputs.component-versions }}
       run: |
         set -euo pipefail
 
@@ -755,6 +768,16 @@ jobs:
             target: image-build
             push_target: image-push
             image: ghcr.io/osac-project/osac-ui
+          # Not a component: prepare's version plan always builds it for the
+          # umbrella release version. Its Makefile smoke-tests before push.
+          - name: conformance
+            component: conformance
+            dir: tests/conformance
+            target: image-build
+            push_target: image-push
+            image: ghcr.io/osac-project/osac-conformance
+            version_arg: true
+            requires_image_digest: true
     steps:
     - name: Checkout temporary branch
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -844,16 +867,62 @@ jobs:
         make -C "${{ matrix.dir }}" "${{ matrix.push_target }}" "${BUILD_ARGS[@]}"
         echo "image-ref=${IMG_REF}" >> "$GITHUB_OUTPUT"
 
+    # A Makefile that captures its pushed digest (image.digest) publishes a
+    # new GHCR package that starts private; prove it is anonymously pullable
+    # before anything else promotes or publishes.
+    - name: Verify anonymous image pull
+      id: verify-image
+      if: steps.resolve.outputs.skip != 'true' && matrix.requires_image_digest
+      run: |
+        set -euo pipefail
+        digest_file="${{ matrix.dir }}/image.digest"
+        if [[ ! -f "${digest_file}" ]]; then
+          echo "::error::Missing required image digest file: ${digest_file}" >&2
+          exit 1
+        fi
+        digest=$(<"${digest_file}")
+        if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Invalid digest in ${digest_file}" >&2
+          exit 1
+        fi
+        pull_dir=$(mktemp -d)
+        trap 'rm -rf -- "$pull_dir"' EXIT
+        if ! skopeo copy --src-no-creds --preserve-digests \
+          "docker://${{ matrix.image }}@${digest}" "dir:${pull_dir}"; then
+          echo "::error::Anonymous image pull failed. See the conformance package bootstrap in docs/RELEASING.md." >&2
+          exit 1
+        fi
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
     # make image-push (plain `podman push`) doesn't report a digest, so
     # resolve what's actually in the registry via skopeo -- inspecting the
     # local image instead could sign a different digest than what a
     # consumer actually pulls (e.g. under multi-arch/manifest-list builds).
     - name: Sign image with cosign
       if: steps.resolve.outputs.skip != 'true'
+      env:
+        CAPTURED_DIGEST: ${{ steps.verify-image.outputs.digest }}
       run: |
         set -euo pipefail
-        digest=$(skopeo inspect "docker://${{ steps.build.outputs.image-ref }}" | jq -r '.Digest')
+        if [[ "${{ matrix.requires_image_digest }}" == "true" ]]; then
+          digest="${CAPTURED_DIGEST:?Captured image digest is required}"
+        else
+          digest=$(skopeo inspect "docker://${{ steps.build.outputs.image-ref }}" | jq -r '.Digest')
+        fi
         cosign sign --yes "${{ matrix.image }}@${digest}"
+
+    # Keep one artifact name per component within the run. Rebuilding the
+    # image replaces the artifact; retrying only promotion reuses it.
+    - name: Upload image digest
+      if: steps.resolve.outputs.skip != 'true' && matrix.requires_image_digest
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: image-digest-${{ matrix.component }}
+        path: ${{ matrix.dir }}/image.digest
+        # GitHub allows reruns for 30 days, subject to the server's retention cap.
+        retention-days: 30
+        overwrite: true
+        if-no-files-found: error
 
   # -------------------------------------------------------------------
   # Code quality — unit tests, integration tests, and CodeQL SAST
@@ -1037,8 +1106,9 @@ jobs:
   # `if:` (not just `needs:`) because a skipped job is not a `success()`
   # by GitHub's default job-gating -- explicitly tolerating skipped
   # alongside success for unit tests (skip_unit), integration tests
-  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security
-  # tests hard-required in every case, on both modes.
+  # (skip_integration), and the three e2e jobs (skip_e2e) keeps security tests
+  # required in both modes. The conformance row in both matrices makes its
+  # build and publication gate this job and publish-umbrella like a component.
   # -------------------------------------------------------------------
   promote-and-publish:
     name: Promote and publish (${{ matrix.component }})
@@ -1057,6 +1127,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read  # Download the digest across attempts of this run.
       # Push/pull chart OCI artifacts to GHCR
       packages: write
       # cosign's keyless chart signing (see push_and_sign_chart in
@@ -1066,14 +1137,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component:
-          - osac-operator
-          - fulfillment-service
-          - osac-aap
-          - bare-metal-fulfillment-operator
-          - osac-metering
-          - osac-csi-driver
-          - osac-ui
+        include:
+          - component: osac-operator
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/osac-operator
+          - component: fulfillment-service
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/fulfillment-service
+          - component: osac-aap
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/osac-aap
+          - component: bare-metal-fulfillment-operator
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/bare-metal-fulfillment-operator
+          - component: osac-metering
+            publish_charts: true
+            image_repos: >-
+              ghcr.io/osac-project/metering-service
+              ghcr.io/osac-project/metering-m360-adapter
+              ghcr.io/osac-project/metering-echo-adapter
+          - component: osac-csi-driver
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/osac-csi-driver
+          - component: osac-ui
+            publish_charts: true
+            image_repos: ghcr.io/osac-project/osac-ui
+          - component: conformance
+            publish_charts: false
+            image_repos: ghcr.io/osac-project/osac-conformance
+            requires_image_digest: true
 
     steps:
     - name: Checkout temporary branch
@@ -1110,7 +1202,7 @@ jobs:
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
     - name: Set up Helm
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
       uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
       with:
         version: v3.22.0
@@ -1126,7 +1218,7 @@ jobs:
         sudo apt-get install -y -qq skopeo
 
     - name: Log in to GHCR (helm)
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
       env:
         GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GHCR_USER: ${{ github.actor }}
@@ -1144,34 +1236,62 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
 
+    # Use the run ID and stable name so a promotion retry can read an
+    # artifact from the successful build in an earlier attempt.
+    - name: Download captured image digest
+      if: steps.check.outputs.needs-build == 'true' && matrix.requires_image_digest
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      with:
+        name: image-digest-${{ matrix.component }}
+        path: ${{ runner.temp }}/image-digest
+        github-token: ${{ github.token }}
+        run-id: ${{ github.run_id }}
+
     - name: Promote image(s) to final version
       if: steps.check.outputs.needs-build == 'true'
       env:
         SUB_VERSION: ${{ steps.check.outputs.version }}
+        IMAGE_REPOS: ${{ matrix.image_repos }}
+        REQUIRES_IMAGE_DIGEST: ${{ matrix.requires_image_digest }}
       run: |
         set -euo pipefail
         source osac-installer/scripts/nightly-charts.sh
 
         MAIN_SHORT_SHA="${GITHUB_SHA:0:7}"
+        read -r -a images <<< "${IMAGE_REPOS}"
 
-        # osac-metering fans out to 3 independently-built images; every
-        # other component builds exactly one. Mirrors build's own matrix.
-        case "${{ matrix.component }}" in
-          osac-operator) IMAGES=(ghcr.io/osac-project/osac-operator) ;;
-          fulfillment-service) IMAGES=(ghcr.io/osac-project/fulfillment-service) ;;
-          osac-aap) IMAGES=(ghcr.io/osac-project/osac-aap) ;;
-          bare-metal-fulfillment-operator) IMAGES=(ghcr.io/osac-project/bare-metal-fulfillment-operator) ;;
-          osac-metering) IMAGES=(ghcr.io/osac-project/metering-service ghcr.io/osac-project/metering-m360-adapter ghcr.io/osac-project/metering-echo-adapter) ;;
-          osac-csi-driver) IMAGES=(ghcr.io/osac-project/osac-csi-driver) ;;
-          # osac-ui uses the same bare SemVer target as every other component.
-          # Historical v* tags came from the archived standalone publish job.
-          osac-ui) IMAGES=(ghcr.io/osac-project/osac-ui) ;;
-        esac
+        if [[ "${REQUIRES_IMAGE_DIGEST}" == "true" ]]; then
+          digest_file="${RUNNER_TEMP}/image-digest/image.digest"
+          if [[ ! -f "${digest_file}" ]]; then
+            echo "::error::Missing required image digest file: ${digest_file}" >&2
+            exit 1
+          fi
+          if (( ${#images[@]} != 1 )); then
+            echo "::error::A captured image digest requires exactly one image repository" >&2
+            exit 1
+          fi
+          digest=$(<"${digest_file}")
+        fi
 
-        echo "Promoting ${{ matrix.component }} image(s) sha-${MAIN_SHORT_SHA} -> ${SUB_VERSION}..."
-        for IMAGE_REPO in "${IMAGES[@]}"; do
-          retag_component_image "${IMAGE_REPO}" "${MAIN_SHORT_SHA}" "${SUB_VERSION}"
+        for image_repo in "${images[@]}"; do
+          if [[ "${REQUIRES_IMAGE_DIGEST}" == "true" ]]; then
+            # The push digest isolates concurrent releases from the same
+            # commit. The helper checks whether a signed release can be reused.
+            promote_signed_image "${image_repo}" "${digest}" "${SUB_VERSION}" "${GITHUB_SHA}" \
+              "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/osac-build-and-publish.yaml@${GITHUB_REF}"
+          else
+            retag_component_image "${image_repo}" "${MAIN_SHORT_SHA}" "${SUB_VERSION}"
+          fi
         done
+
+    - name: Package, push, and sign chart(s)
+      if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
+      env:
+        SUB_VERSION: ${{ steps.check.outputs.version }}
+      run: |
+        set -euo pipefail
+        # Repo root (not osac-installer/) — sub-charts live under component directories.
+        source osac-installer/scripts/nightly-charts.sh
 
         # Stamps this component's OWN sub-chart values.yaml to the final
         # version (needed below, before packaging) -- also touches the
@@ -1180,15 +1300,6 @@ jobs:
         # publish-umbrella re-stamps the umbrella's copy for real, for
         # every component at once, in its own single checkout.
         stamp_component_image_refs "${{ matrix.component }}" "osac-installer/charts/osac/values.yaml" "${SUB_VERSION}"
-
-    - name: Package, push, and sign chart(s)
-      if: steps.check.outputs.needs-build == 'true'
-      env:
-        SUB_VERSION: ${{ steps.check.outputs.version }}
-      run: |
-        set -euo pipefail
-        # Repo root (not osac-installer/) — sub-charts live under component directories.
-        source osac-installer/scripts/nightly-charts.sh
 
         mkdir -p ./packaged-charts
         : > chart-source.txt
@@ -1221,7 +1332,7 @@ jobs:
     # publish-umbrella merges every component's fragment into one
     # chart-sources.txt after this whole matrix finishes.
     - name: Upload chart source fragment
-      if: steps.check.outputs.needs-build == 'true'
+      if: steps.check.outputs.needs-build == 'true' && matrix.publish_charts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: chart-source-${{ matrix.component }}
@@ -1496,16 +1607,34 @@ jobs:
         set -euo pipefail
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --pin-digests
 
+    - name: Resolve conformance image digest
+      id: conformance
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+      run: |
+        set -euo pipefail
+        digest=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' \
+          "docker://ghcr.io/osac-project/osac-conformance:${VERSION}")
+        if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error::Conformance tag ${VERSION} did not resolve to a SHA-256 digest" >&2
+          exit 1
+        fi
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
     - name: Add image inventory header
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
         BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
+        CONFORMANCE_DIGEST: ${{ steps.conformance.outputs.digest }}
       run: |
         set -euo pipefail
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
           --print-image-header >> images.txt
+        echo "" >> images.txt
+        echo "# Conformance suite image: osac-conformance:${VERSION}" >> images.txt
+        printf 'ghcr.io/osac-project/osac-conformance@%s\n' "${CONFORMANCE_DIGEST}" >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
@@ -4186,7 +4315,7 @@ jobs:
     # this job deletes, and without a direct needs: entry they'd run as
     # concurrent dependency-graph siblings (both only directly need
     # trigger-konflux-staging-release) instead of rollback finishing first.
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
     runs-on: ubuntu-latest
     # notify-failure (and now notify-release, create-component-releases,
     # publish-fulfillment-service-binaries/-proto, rollback-tags-on-failure)

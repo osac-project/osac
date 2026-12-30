@@ -61,6 +61,9 @@ VirtualNetwork (tenant network with an IPv4 CIDR)
 - The provider configures one **NetworkClass** for the deployment at installation;
   tenants do not select or see it.
 - A **VirtualNetwork** is a tenant-scoped network. It defines an overall IPv4 CIDR range.
+  Its interface role is `primary` (the default) or `secondary`. A `secondary` network
+  serves only the secondary interfaces of compute instances, without a default route,
+  NAT gateway or external IP.
 - A **Subnet** is a CIDR range within a VirtualNetwork. Compute instances attach to
   subnets via network attachments.
 - A **SecurityGroup** defines ingress and egress firewall rules scoped to a
@@ -82,6 +85,10 @@ osac create virtualnetwork \
   --name <virtualnetwork_name> \
   --ipv4-cidr 192.168.0.0/16
 ```
+
+For a management or storage network, add `--interface-role secondary`. The role
+can't be changed later. `osac get capabilities` shows `Secondary interfaces: true`
+when the deployment supports it.
 
 **gRPC:**
 
@@ -158,6 +165,9 @@ osac create subnet \
   --virtual-network <virtualnetwork-id> \
   --ipv4-cidr 192.168.1.0/24
 ```
+
+In a VirtualNetwork with interface role `secondary`, add `--static` for a Subnet
+without DHCP: you set the address of each interface inside the guest.
 
 > **Note:** The CLI accepts a VirtualNetwork name or ID for the `--virtual-network`
 > flag and resolves it to the VirtualNetwork's UUID. When calling the API directly,

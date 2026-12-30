@@ -399,7 +399,7 @@ release's policy. `helm uninstall` removes the policy first;
 |---|---|---|---|
 | `vmaas-ci`, `caas-ci`, `full-ci`, `dev` | disabled | `netris` | `cudn_evpn` |
 | `bmaas-ci` (and `bmaas-netbox-ci`) | disabled | `netris` | `""` |
-| `vmaas-ci`, `full-ci` with `netris.yaml` | enabled | `netris` | `cudn_evpn` |
+| `vmaas-ci`, `caas-ci`, `full-ci` with `netris.yaml` | enabled | `netris` | `cudn_evpn` |
 | `bmaas-ci` with `netris.yaml` | enabled | `netris` | `""` |
 
 With provider networking disabled the profiles need no network manager

@@ -17,7 +17,6 @@
 
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
-import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
 import type { SecretLocalReference } from "./secret_type_pb";
 import { file_osac_private_v1_secret_type } from "./secret_type_pb";
@@ -27,10 +26,11 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/user_data_source_type.proto.
  */
 export const file_osac_private_v1_user_data_source_type: GenFile = /*@__PURE__*/
-  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvdXNlcl9kYXRhX3NvdXJjZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEibAoOVXNlckRhdGFTb3VyY2USEAoGaW5saW5lGAEgASgJSAASNwoGc2VjcmV0GAIgASgLMiUub3NhYy5wcml2YXRlLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlSABCDwoGc291cmNlEgW6SAIIAUIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_osac_private_v1_secret_type]);
+  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvdXNlcl9kYXRhX3NvdXJjZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEiZQoOVXNlckRhdGFTb3VyY2USEAoGaW5saW5lGAEgASgJSAASNwoGc2VjcmV0GAIgASgLMiUub3NhYy5wcml2YXRlLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlSABCCAoGc291cmNlQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_osac_private_v1_secret_type]);
 
 /**
  * Selects inline user data or a tenant-local Secret containing a non-empty `userdata` entry.
+ * An empty message explicitly requests no user data where the containing resource permits it.
  *
  * @generated from message osac.private.v1.UserDataSource
  */

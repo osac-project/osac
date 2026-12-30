@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from tests.e2e.bmaas.conftest import BMI_DISK_IMAGE_SOURCE_REF
+from tests.e2e.bmaas.conftest import BMI_DISK_IMAGE_SOURCE_REF, ExhaustionPool
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     assert_bmi_does_not_become_running,
@@ -58,7 +58,7 @@ def test_baremetal_instance_inventory_exhausted(
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
-    catalog_item: str,
+    exhaustion_pool: ExhaustionPool,
     inventory_backend: InventoryBackend,
     inventory_hosts: None,
     test_run_id: str,
@@ -68,7 +68,8 @@ def test_baremetal_instance_inventory_exhausted(
 
     Portable across labs/CI and inventory backends (e.g. 2 virtual hosts →
     BMI #1, #2, then #3 overflow; BMHs on metal3, pre-staged devices on
-    netbox):
+    netbox). When the lab labeled hosts for this test (exhaustion_pool), N counts only those, and the
+    other tests keep their hosts:
     1. Create N BMIs up front so cluster-side provisioning can overlap
     2. Wait for all N to reach RUNNING, then run full lifecycle checks on BMI #1
     3. Create BMI N+1 and assert it does not reach RUNNING (no free host)
@@ -76,7 +77,7 @@ def test_baremetal_instance_inventory_exhausted(
     5. Assert the overflow BMI recovers to RUNNING
     6. Cleanup remaining instances
     """
-    available_count: int = inventory_backend.count_available()
+    available_count: int = inventory_backend.count_available(host_selector=exhaustion_pool.host_selector)
     assert available_count >= 1, (
         f"Need at least 1 available host to exercise inventory exhaustion; found {available_count}"
     )
@@ -86,7 +87,9 @@ def test_baremetal_instance_inventory_exhausted(
         # Kick off all claim BMIs first so provisioning can proceed in parallel.
         for idx in range(1, available_count + 1):
             bmi_id, _ = cli.create_baremetal_instance(
-                name=f"e2e-bmi-inv-{test_run_id}-{idx}", catalog_item=catalog_item, ssh_key=ssh_key_secret
+                name=f"e2e-bmi-inv-{test_run_id}-{idx}",
+                catalog_item=exhaustion_pool.catalog_item,
+                ssh_key=ssh_key_secret,
             )
             bmi_ids.append(bmi_id)
 
@@ -103,14 +106,16 @@ def test_baremetal_instance_inventory_exhausted(
             expected_image_url=BMI_DISK_IMAGE_SOURCE_REF,
         )
 
-        available_after_claim: int = inventory_backend.count_available()
+        available_after_claim: int = inventory_backend.count_available(host_selector=exhaustion_pool.host_selector)
         assert available_after_claim == 0, (
             f"Expected 0 available hosts after claiming {available_count}; found {available_after_claim}"
         )
 
         overflow_idx = available_count + 1
         overflow_id, _ = cli.create_baremetal_instance(
-            name=f"e2e-bmi-inv-{test_run_id}-{overflow_idx}", catalog_item=catalog_item, ssh_key=ssh_key_secret
+            name=f"e2e-bmi-inv-{test_run_id}-{overflow_idx}",
+            catalog_item=exhaustion_pool.catalog_item,
+            ssh_key=ssh_key_secret,
         )
         bmi_ids.append(overflow_id)
         assert overflow_id in grpc.list_baremetal_instance_ids()
@@ -119,7 +124,7 @@ def test_baremetal_instance_inventory_exhausted(
         overflow_state: str = assert_bmi_does_not_become_running(grpc=grpc, bmi_id=overflow_id)
         assert overflow_state != "BARE_METAL_INSTANCE_STATE_RUNNING"
 
-        available_during_overflow: int = inventory_backend.count_available()
+        available_during_overflow: int = inventory_backend.count_available(host_selector=exhaustion_pool.host_selector)
         assert available_during_overflow == 0, (
             f"Overflow BMI must not claim a host; available count={available_during_overflow}"
         )

@@ -12,8 +12,12 @@ import {
   tenantCredentialsFilePath,
 } from '../../../libs/test-utils/src/tenants.page';
 import {
+  getTenantSshKeyForCleanup,
+  markSshKeyCreationStarted,
   readTenantRunState,
+  removeSshKeyRunState,
   removeTenantRunState,
+  writeSshKeyRunState,
   writeTenantRunState,
 } from '../src/shared/run_state';
 
@@ -72,7 +76,11 @@ test('records the created tenant before a credentials page failure', async ({ br
       createTenant(page, tenantName, (tenant) => writeTenantRunState(runId, tenant)),
     ).rejects.toThrow(/Reveal values/);
     expect(visitedCredentials).toBe(true);
-    await expect(readTenantRunState(runId)).resolves.toEqual({ id: tenantName, creationTimestamp });
+    await expect(readTenantRunState(runId)).resolves.toEqual({
+      id: tenantName,
+      creationTimestamp,
+      sshKeyCreationStarted: false,
+    });
   } finally {
     await removeTenantRunState(runId);
     await context.close();
@@ -149,5 +157,42 @@ test('reads tenant credentials from the credentials page', async ({ browser }) =
       process.env.OSAC_E2E_CREDENTIALS_DIR = previousDir;
     }
     await rm(credentialsDir, { recursive: true, force: true });
+  }
+});
+
+test('only a recorded pre-key failure can skip SSH-key cleanup', async () => {
+  const runId = randomBytes(8).toString('hex');
+  const tenant = { id: 'tenant-owned', creationTimestamp: '2026-01-01T12:00:00Z' };
+  const key = {
+    id: 'key-owned',
+    name: 'key',
+    tenant: tenant.id,
+    project: '',
+    projectName: 'Root',
+    creationTimestamp: tenant.creationTimestamp,
+  };
+  try {
+    await writeTenantRunState(runId, tenant);
+    const before = await readTenantRunState(runId);
+    if (!before) {
+      throw new Error('Tenant state was not recorded.');
+    }
+    await expect(getTenantSshKeyForCleanup(runId, before)).resolves.toBeUndefined();
+    await expect(getTenantSshKeyForCleanup(runId, tenant)).rejects.toThrow('ownership');
+
+    await markSshKeyCreationStarted(runId);
+    const started = await readTenantRunState(runId);
+    if (!started) {
+      throw new Error('Tenant state was not recorded.');
+    }
+    expect(started.sshKeyCreationStarted).toBe(true);
+    await expect(getTenantSshKeyForCleanup(runId, started)).rejects.toThrow('ownership');
+    await writeSshKeyRunState(runId, { ...key, tenant: 'other-tenant' });
+    await expect(getTenantSshKeyForCleanup(runId, started)).rejects.toThrow('ownership');
+    await writeSshKeyRunState(runId, key);
+    await expect(getTenantSshKeyForCleanup(runId, started)).resolves.toEqual(key);
+  } finally {
+    await removeSshKeyRunState(runId);
+    await removeTenantRunState(runId);
   }
 });

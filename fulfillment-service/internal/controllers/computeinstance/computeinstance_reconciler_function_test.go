@@ -16,6 +16,7 @@ package computeinstance
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1093,6 +1094,227 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			computeInstance: instance,
 		}, computeClient, volumesClient
 	}
+
+	installHold := func(client clnt.Client, instance *privatev1.ComputeInstance, now *time.Time) (RegistrationHold, clnt.ObjectKey) {
+		data, err := json.Marshal(map[string]any{
+			"version": 1, "runID": "controller-test", "tenant": instance.GetMetadata().GetTenant(),
+			"project": instance.GetMetadata().GetProject(), "vmName": instance.GetMetadata().GetName(),
+			"armedAt": now.Add(-time.Second), "expiresAt": now.Add(time.Minute), "vmID": "", "released": false,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		name, err := TestRegistrationHoldName(string(data))
+		Expect(err).NotTo(HaveOccurred())
+		object := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "fixture", Name: name, UID: "lease-test"},
+			Data:       map[string]string{"lease.json": string(data)},
+		}
+		Expect(client.Create(context.Background(), object)).To(Succeed())
+		key := clnt.ObjectKeyFromObject(object)
+		hold, err := NewTestRegistrationHold(context.Background(), TestRegistrationHoldOptions{
+			Client: client, ConfigMap: key, UID: object.UID, Now: func() time.Time { return *now },
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return hold, key
+	}
+
+	DescribeTable("holds initial registration before dispatch and resumes without duplicate Volumes", func(expire bool) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumesClient := &registrationVolumesClient{}
+		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
+		}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, key := installHold(hubClient, instance, &now)
+		f.registrationHold = hold
+		for range 3 {
+			current := proto.Clone(stored.object).(*privatev1.ComputeInstance)
+			err := f.run(context.Background(), current)
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			var retry interface{ UseExponentialBackoff() bool }
+			Expect(errors.As(err, &retry)).To(BeTrue())
+			Expect(retry.UseExponentialBackoff()).To(BeFalse())
+			Expect(provisioned(stored.object).GetReason()).To(Equal(registrationPendingReason))
+			Expect(provisioned(stored.object).GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
+			Expect(volumesClient.createRequests).To(BeEmpty())
+			Expect(volumesClient.listRequests).To(BeEmpty())
+			workloads := &osacv1alpha1.ComputeInstanceList{}
+			Expect(hubClient.List(context.Background(), workloads)).To(Succeed())
+			Expect(workloads.Items).To(BeEmpty())
+		}
+		if expire {
+			now = now.Add(time.Minute)
+		} else {
+			object := &corev1.ConfigMap{}
+			Expect(hubClient.Get(context.Background(), key, object)).To(Succeed())
+			var document map[string]any
+			Expect(json.Unmarshal([]byte(object.Data["lease.json"]), &document)).To(Succeed())
+			document["released"] = true
+			data, err := json.Marshal(document)
+			Expect(err).NotTo(HaveOccurred())
+			object.Data["lease.json"] = string(data)
+			Expect(hubClient.Update(context.Background(), object)).To(Succeed())
+		}
+		Expect(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
+		Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
+		Expect(stored.object.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-boot"))
+		Expect(f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(volumesClient.createRequests).To(HaveLen(1))
+	},
+		Entry("explicit release", false),
+		Entry("automatic expiry", true),
+	)
+
+	It("retries hold control errors without publishing them as provisioning failure", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		volumesClient := &registrationVolumesClient{}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, key := installHold(hubClient, instance, &now)
+		object := &corev1.ConfigMap{}
+		Expect(hubClient.Get(context.Background(), key, object)).To(Succeed())
+		object.Data["lease.json"] = "sensitive-control-error"
+		Expect(hubClient.Update(context.Background(), object)).To(Succeed())
+		f.registrationHold = hold
+		err := f.run(context.Background(), instance)
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(stored.object.GetStatus().GetState()).NotTo(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+		Expect(provisioned(stored.object).GetMessage()).NotTo(ContainSubstring("sensitive-control-error"))
+		Expect(volumesClient.createRequests).To(BeEmpty())
+	})
+
+	It("writes the held condition for a VM that has no status yet", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.ClearStatus()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumesClient := &registrationVolumesClient{}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, _ := installHold(hubClient, instance, &now)
+		f.registrationHold = hold
+		// A fresh public record has no status; the versioned held write must
+		// create it instead of panicking on a nil status.
+		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(provisioned(stored.object).GetReason()).To(Equal(registrationPendingReason))
+		Expect(provisioned(stored.object).GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(stored.object.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(stored.object.GetStatus().GetVolumeRegistration()).To(BeEmpty())
+		Expect(volumesClient.createRequests).To(BeEmpty())
+	})
+
+	DescribeTable("does not hold registration that is outside initial fixture scope", func(attempted bool) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumesClient := &registrationVolumesClient{}
+		volumesClient.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+			return privatev1.VolumesCreateResponse_builder{Object: registrationTestVolume(request, "volume-boot", "system")}.Build(), nil
+		}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, key := installHold(hubClient, instance, &now)
+		f.registrationHold = hold
+		if attempted {
+			instance.GetStatus().SetVolumeRegistration([]*privatev1.ComputeInstanceVolumeRegistration{
+				privatev1.ComputeInstanceVolumeRegistration_builder{DiskKey: "boot", State: privatev1.ComputeInstanceVolumeRegistration_STATE_UNKNOWN}.Build(),
+			})
+		} else {
+			instance.GetMetadata().SetName("unrelated-vm")
+		}
+		stored.object = proto.Clone(instance).(*privatev1.ComputeInstance)
+		err := f.run(context.Background(), instance)
+		if attempted {
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(volumesClient.createRequests).To(BeEmpty())
+			Expect(volumesClient.listRequests).NotTo(BeEmpty())
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(volumesClient.createRequests).To(HaveLen(1))
+		}
+		object := &corev1.ConfigMap{}
+		Expect(hubClient.Get(context.Background(), key, object)).To(Succeed())
+		var document map[string]any
+		Expect(json.Unmarshal([]byte(object.Data["lease.json"]), &document)).To(Succeed())
+		Expect(document["vmID"]).To(BeEmpty())
+	},
+		Entry("unrelated VM", false),
+		Entry("uncertain Create recovery", true),
+	)
+
+	It("keeps registration progress that lands before the held write", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumesClient := &registrationVolumesClient{}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, _ := installHold(hubClient, instance, &now)
+		f.registrationHold = hold
+		// Another replica completes registration between this reconcile's
+		// stale read and the held condition's fresh read.
+		stored.beforeGet = func(int) {
+			stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+			})
+			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
+		}
+		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		// The concurrent progress is preserved and never regressed to the
+		// held condition.
+		Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
+		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+		Expect(volumesClient.createRequests).To(BeEmpty())
+	})
+
+	It("requeues when progress lands between the held read and its versioned write", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instance := newInstance()
+		instance.GetMetadata().SetName("run-owned-vm")
+		now := time.Now().UTC()
+		instance.GetMetadata().SetCreationTimestamp(timestamppb.New(now))
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumesClient := &registrationVolumesClient{}
+		f, stored, hubClient := newHarness(ctrl, instance, volumesClient, interceptor.Funcs{})
+		hold, _ := installHold(hubClient, instance, &now)
+		f.registrationHold = hold
+		// Progress moves the stored version ahead between the held write's
+		// fresh read and its versioned update, so the locked write aborts.
+		stored.beforeUpdate = func(int) {
+			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
+		}
+		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		// The held write was the first, locked update and was rejected.
+		Expect(stored.updateRequests).NotTo(BeEmpty())
+		Expect(stored.updateRequests[0].GetLock()).To(BeTrue())
+		Expect(stored.updateRequests[0].GetUpdateMask().GetPaths()).To(ContainElement("status.conditions"))
+		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+	})
 
 	Describe("routing disk registration by storage backend", func() {
 		ctx := context.Background()

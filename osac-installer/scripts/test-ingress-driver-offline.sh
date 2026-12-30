@@ -13,6 +13,14 @@
 #  2  bridge failure      -> make install-osac fails with the bridge error
 #                            even though helm succeeded
 #  3  --set driver        -> rejected (INGRESS_DRIVER is the only source)
+#  3c backslash pair      -> comma after an escaped backslash still
+#                            splits assignments for the guard, like Helm
+#  3d escaped comma       -> odd backslash run keeps one assignment,
+#                            allowed when its key is unrelated
+#  3e global mirror       -> a global.ingressDriver value differing
+#                            from INGRESS_DRIVER rejected (empty is the
+#                            chart's envoy default; --set-file compares
+#                            the file's contents)
 #  4  gatewayAddress      -> rejected with the installer bridge enabled
 #  5  GatewayClass missing-> fails fast with the install-infra pointer,
 #                            helm never runs
@@ -22,6 +30,13 @@
 #  8  gatewayapi uninstll -> fails loudly without oc, with manual steps
 #  9  gatewayapi uninstll -> removes the bridge slices when oc exists
 # 10  envoy install       -> no bridge, no GatewayClass preflight
+# 16 gatewayapi w/o private Gateway class
+#                         -> fails closed at make level, helm never runs
+# 16b private Gateway class
+#                         -> passed through; shared flag pinned false
+# 16c values-file override
+#                         -> internalSharedIngress in a values file loses
+#                            to the unconditional --set flags
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -189,7 +204,10 @@ NO_OC_PATH="$WORK/bin-nooc:$WORK/essentials"
 # charts/osac/charts) so the test cannot disturb the working tree's built
 # dependencies.
 REF="stub-chart@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-COMMON=(PLATFORM=openshift PROFILE=vmaas-ci NS=gwtest OSAC_CHART_OCI_REF="$REF")
+# this stubbed, single-network harness exercises the wiring, not
+# the provider-network boundary, so every gatewayapi scenario opts into the
+# shared-Gateway escape hatch. The fail-closed gate itself is scenario 15.
+COMMON=(PLATFORM=openshift PROFILE=vmaas-ci NS=gwtest OSAC_CHART_OCI_REF="$REF" INTERNAL_SHARED_INGRESS=true)
 LICENSE="$WORK/license.zip"; echo stub-license > "$LICENSE"
 # A values overlay that tries to select gatewayapi behind the installer's back
 printf 'service:\n  ingress:\n    driver: gatewayapi\n' > "$WORK/gatewayapi-overlay.yaml"
@@ -275,6 +293,68 @@ if ! ok "$rc" && log_has "$WORK/s3b" "set the ingress driver with INGRESS_DRIVER
    && { [ ! -f "$WORK/s3b/logs/helm.log" ] || helm_not "$WORK/s3b" "upgrade --install"; }; then
   pass "3b comma-joined driver override rejected"
 else fail "3b comma-joined driver override rejected (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3c
+# Helm consumes a backslash pair as one literal backslash, so a comma
+# after an even-length run still separates assignments. Quoted
+# EXTRA_HELM_ARGS preserve both backslashes, and the unquoted escaped
+# dot dodges the Makefile substring check: without run-aware splitting
+# the guard absorbs the comma into the first assignment and the second
+# one flips the shared-ingress gate behind the installer's back.
+rc=$(run_make "$WORK/s3c" -- install-osac EXTRA_HELM_ARGS="--set 'service.aiGrid.git.branch=release\\\\,'service.ingress.gatewayapi\\.internalSharedIngress=true")
+if ! ok "$rc" && log_has "$WORK/s3c" "EXTRA_HELM_ARGS cannot assign" \
+   && { [ ! -f "$WORK/s3c/logs/helm.log" ] || helm_not "$WORK/s3c" "upgrade --install"; }; then
+  pass "3c backslash-pair comma split exposes hidden gatewayapi override"
+else fail "3c backslash-pair comma split exposes hidden gatewayapi override (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3d
+# An odd-length backslash run escapes the comma for Helm too, so the
+# assignment stays one and an unrelated key with a literal comma in its
+# value remains allowed.
+rc=$(run_make "$WORK/s3d" -- install-osac EXTRA_HELM_ARGS="--set 'service.aiGrid.git.branch=release\\,patch'")
+if ok "$rc"; then
+  pass "3d odd-run escaped comma stays one allowed assignment"
+else fail "3d odd-run escaped comma stays one allowed assignment (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3e
+# The global driver mirror feeds the hook and AAP dial-URL template, so
+# an EXTRA value differing from the rendered driver dials a topology the
+# chart did not render.
+rc=$(run_make "$WORK/s3e" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set global.ingressDriver=envoy")
+if ! ok "$rc" && log_has "$WORK/s3e" "the global driver mirror must match INGRESS_DRIVER" \
+   && { [ ! -f "$WORK/s3e/logs/helm.log" ] || helm_not "$WORK/s3e" "upgrade --install"; }; then
+  pass "3e global driver mirror differing from INGRESS_DRIVER rejected"
+else fail "3e global driver mirror differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
+
+# An empty mirror value is the chart's envoy default; the metering
+# integration targets pass it with the default driver and must keep working.
+rc=$(run_make "$WORK/s3f" -- install-osac EXTRA_HELM_ARGS="--set global.ingressDriver=")
+if ok "$rc"; then
+  pass "3f empty global driver mirror allowed with the default driver"
+else fail "3f empty global driver mirror allowed with the default driver (rc=$rc)"; fi
+
+# The same empty value against gatewayapi would flip the dial URL back
+# to the internal listener, so it is rejected too.
+rc=$(run_make "$WORK/s3g" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set global.ingressDriver=")
+if ! ok "$rc" && log_has "$WORK/s3g" "the global driver mirror must match INGRESS_DRIVER"; then
+  pass "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi"
+else fail "3g empty global driver mirror rejected with INGRESS_DRIVER=gatewayapi (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 3h
+# --set-file loads the file's contents as the value, so a file holding
+# exactly the rendered driver is a matching override, and one holding
+# anything else is a mismatch.
+printf 'gatewayapi' > "$WORK/driver-match"
+rc=$(run_make "$WORK/s3h" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set-file global.ingressDriver=$WORK/driver-match")
+if ok "$rc"; then
+  pass "3h file-backed driver matching INGRESS_DRIVER allowed"
+else fail "3h file-backed driver matching INGRESS_DRIVER allowed (rc=$rc)"; fi
+
+printf 'envoy' > "$WORK/driver-mismatch"
+rc=$(run_make "$WORK/s3i" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set-file global.ingressDriver=$WORK/driver-mismatch")
+if ! ok "$rc" && log_has "$WORK/s3i" "the global driver mirror must match INGRESS_DRIVER"; then
+  pass "3i file-backed driver differing from INGRESS_DRIVER rejected"
+else fail "3i file-backed driver differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 4
 rc=$(run_make "$WORK/s4" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set service.ingress.gatewayapi.gatewayAddress=1.2.3.4")
@@ -768,6 +848,34 @@ rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VA
 if ok "$rc"; then
   pass "14b empty values-file gatewayAddress allowed"
 else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi
+
+# ------------------------------------------------------- 16
+# gatewayapi without the private Gateway class and without the
+# shared-ingress escape hatch fails closed at make level, before helm.
+# INTERNAL_SHARED_INGRESS= rides the make command line (after COMMON) so
+# the last assignment wins and overrides the COMMON default to empty.
+rc=$(run_make "$WORK/s16" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_SHARED_INGRESS=)
+if ! ok "$rc" && log_has "$WORK/s16" "requires INTERNAL_GATEWAY_CLASS_NAME" \
+   && { [ ! -f "$WORK/s16/logs/helm.log" ] || helm_not "$WORK/s16" "upgrade --install"; }; then
+  pass "16 gatewayapi without a private Gateway class fails closed"
+else fail "16 gatewayapi without a private Gateway class fails closed (rc=$rc)"; fi
+
+# The same install passes when the class is provided, and the class
+# reaches the service chart's values.
+rc=$(run_make "$WORK/s16b" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=stub-private-class INTERNAL_SHARED_INGRESS=)
+if ok "$rc" && helm_has "$WORK/s16b" "internalGateway.gatewayClassName=stub-private-class" \
+   && helm_has "$WORK/s16b" "internalSharedIngress=false"; then
+  pass "16b private Gateway class passed through, shared flag pinned false"
+else fail "16b private Gateway class passed through, shared flag pinned false (rc=$rc)"; fi
+
+# A values file trying to enable the shared-ingress escape hatch behind the
+# gate cannot win: the --set flags are unconditional and take precedence.
+printf 'service:\n  ingress:\n    gatewayapi:\n      internalSharedIngress: true\n' > "$WORK/shared-escape.yaml"
+rc=$(run_make "$WORK/s16c" -- install-osac INGRESS_DRIVER=gatewayapi INTERNAL_GATEWAY_CLASS_NAME=stub-private-class INTERNAL_SHARED_INGRESS= INSTANCE_VALUES_EXTRA="-f $WORK/shared-escape.yaml")
+if ok "$rc" && helm_has "$WORK/s16c" "internalSharedIngress=false" \
+   && helm_not "$WORK/s16c" "internalSharedIngress=true"; then
+  pass "16c values-file shared-ingress override loses to --set"
+else fail "16c values-file shared-ingress override loses to --set (rc=$rc)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then

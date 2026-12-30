@@ -232,6 +232,9 @@ endif
 # replacing a gateway Pod can leave the bridge EndpointSlices pointing at
 # old addresses until the installer is re-run (manual recovery).
 INGRESS_DRIVER ?= envoy
+# Exported so reject_gatewayapi_object_assign can compare an EXTRA_HELM_ARGS
+# global.ingressDriver value against the driver the installer renders.
+export INGRESS_DRIVER
 GATEWAY_NAMESPACE ?= openshift-ingress
 # Release-qualified by default: gateway-namespace objects are shared between
 # releases and must not collide (the chart computes the same default).
@@ -241,6 +244,15 @@ GATEWAY_NAMESPACE ?= openshift-ingress
 # longer than 32 chars need an explicit, shorter GATEWAY_NAME.
 GATEWAY_NAME ?= osac-gateway-$(NS)
 GATEWAY_CLASS_NAME ?= openshift-default
+# private Gateway for the internal hostname. The class is the
+# load balancer boundary and is REQUIRED for a production gatewayapi
+# install (the service chart fails rendering without it, unless
+# INTERNAL_SHARED_INGRESS=true is set explicitly for single-network
+# labs). Name/namespace are optional and default in the chart.
+INTERNAL_GATEWAY_CLASS_NAME ?=
+INTERNAL_GATEWAY_NAME ?=
+INTERNAL_GATEWAY_SERVICE_DNS ?=
+INTERNAL_SHARED_INGRESS ?=
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
 # overlay cannot silently select a different one than the installer acts on
@@ -249,7 +261,41 @@ GATEWAY_CLASS_NAME ?= openshift-default
 # once under service.ingress.gatewayapi (the fulfillment subchart) and once
 # under global.gatewayapi (the UI subchart, which cannot see the service
 # subchart's values).
-INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) --set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+# The internalGateway class and the shared-ingress flag are passed
+# UNCONDITIONALLY (empty string / false when unset): --set takes
+# precedence over values files, so a values file can neither enable the
+# shared-ingress escape hatch nor inject a private class behind the
+# make-level fail-closed gate below. The optional identity fields stay
+# conditional; the chart defaults are authoritative there.
+# The driver and the identity it needs, assembled in readable steps. Both
+# value trees (service.* for the fulfillment subchart, global.* for the
+# charts that cannot see it) always receive the same values together.
+INGRESS_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) \
+	--set service.ingress.driver=$(INGRESS_DRIVER)
+
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) \
+	--set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) \
+	--set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
+	--set global.gatewayapi.gatewayName=$(GATEWAY_NAME) \
+	--set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) \
+	--set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
+	--set service.ingress.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME) \
+	--set global.gatewayapi.internalGateway.gatewayClassName=$(INTERNAL_GATEWAY_CLASS_NAME)
+ifneq ($(INTERNAL_GATEWAY_NAME),)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME) \
+	--set global.gatewayapi.internalGateway.name=$(INTERNAL_GATEWAY_NAME)
+endif
+ifneq ($(INTERNAL_GATEWAY_SERVICE_DNS),)
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS) \
+	--set global.gatewayapi.internalGateway.serviceDns=$(INTERNAL_GATEWAY_SERVICE_DNS)
+endif
+INGRESS_DRIVER_HELM_ARGS += --set service.ingress.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false) \
+	--set global.gatewayapi.internalSharedIngress=$(if $(INTERNAL_SHARED_INGRESS),$(INTERNAL_SHARED_INGRESS),false)
+ifeq ($(PLATFORM)$(INGRESS_DRIVER),kindgatewayapi)
+INGRESS_DRIVER_HELM_ARGS += --set operator.fulfillment.serverAddress=$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME).$(GATEWAY_NAMESPACE).svc:443
+endif
+endif
 # Exact comparison, not filter: filter of an empty value returns an empty
 # string that compares equal to it, and a multiword value matches both
 # words, so both slipped through to --set service.ingress.driver=.
@@ -275,9 +321,41 @@ endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
 endif
+# Fail-closed, at make level so the message surfaces before helm:
+# a gatewayapi install must name the private GatewayClass for the internal
+# hostname, or explicitly opt into the shared-Gateway escape hatch. Only
+# goals that install or render the deployment are gated: parameter-free
+# goals (help, helm-lint, unittests) must not require install inputs.
+# Teardown goals are excluded: uninstall must work on an install whose
+# inputs are gone.
+ifneq (,$(filter install% validate-inputs,$(MAKECMDGOALS)))
+ifeq (,$(filter uninstall%,$(MAKECMDGOALS)))
+ifneq ($(INTERNAL_GATEWAY_CLASS_NAME),)
+ifneq ($(INTERNAL_SHARED_INGRESS),)
+$(error set either INTERNAL_GATEWAY_CLASS_NAME or INTERNAL_SHARED_INGRESS, not both)
+endif
+else
+ifneq ($(INTERNAL_SHARED_INGRESS),true)
+$(error INGRESS_DRIVER=gatewayapi requires INTERNAL_GATEWAY_CLASS_NAME (a private GatewayClass whose load balancer is unreachable from outside the provider network); single-network labs may set INTERNAL_SHARED_INGRESS=true instead)
+endif
+endif
+endif
+endif
+ifneq ($(INTERNAL_SHARED_INGRESS),)
+ifneq ($(INTERNAL_SHARED_INGRESS),true)
+$(error INTERNAL_SHARED_INGRESS must be true or empty)
+endif
+endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
 endif
+# Whole-object assignments evade the literal-key check above: --set-json
+# 'service.ingress.gatewayapi={"internalSharedIngress":true}' (or either
+# parent key) applies AFTER INGRESS_DRIVER_HELM_ARGS and silently enables
+# shared mode, bypassing the fail-closed private-class gate. The values are
+# caller data and must never expand into shell code here: lib.sh's
+# reject_gatewayapi_object_assign inspects the split_argv result instead,
+# and every recipe that splits EXTRA_HELM_ARGS before Helm runs calls it.
 endif
 
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
@@ -1008,7 +1086,7 @@ ifeq ($(PLATFORM),kind)
 		$(MCP_SCOPE_UPGRADE_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
-	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -1062,7 +1140,7 @@ else
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
-	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -1159,7 +1237,7 @@ endif
 	if [[ -n "$${REMOTE_KUBECONFIG:-}" ]]; then \
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
 	fi; \
-	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; \
+	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; reject_gatewayapi_object_assign; \
 	bridge_pid=""; \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
 		cluster_cli() { \
@@ -1434,7 +1512,7 @@ else
 		$(INFRA_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS)
 endif
-	source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+	source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && reject_gatewayapi_object_assign && \
 	helm template osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
 		--namespace $(NS) \
@@ -1652,7 +1730,7 @@ endif
 	# token is never logged. It is set inline, like the compute-storage phase
 	# above, so the operator phase needs no extra values file.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set global.ingressDriver= --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && IT_TEST_SUITE=operator $(GINKGO) run $(call junit-report,operator) --timeout 30m -v test/integration
 ifeq ($(PLATFORM),kind)
 	cd ../osac-operator && KUBECONFIG="$$KIND_KUBECONFIG" \
@@ -1664,7 +1742,7 @@ endif
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set global.ingressDriver= --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
 endif
 ifneq ($(BMF_TEST_PHASES),)
@@ -1687,7 +1765,7 @@ endif
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set global.ingressDriver= --set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS)"
 	cd ../bare-metal-fulfillment-operator && $(GINKGO) run $(call junit-report,bmf) --timeout 30m -v --label-filter '!bmf-netbox' test/integration
 	# Keep the cluster-mutating phases in a script so dry-run never executes the block.
 	METERING_IT_IMAGE_ARGS='$(METERING_IT_IMAGE_ARGS)' \

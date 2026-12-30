@@ -310,6 +310,8 @@ def test_kubemacpool_must_work_without_an_opt_in(webhooks: list, message: str) -
 @pytest.mark.parametrize("statuses", [
     [],
     [router_status("node-a", "False", "UnderlayFailed")],
+    [router_status("node-a", "False", "ConfigurationFailed")],
+    [router_status("node-a", "False", "ConfigurationFailed", [])],
     [router_status("node-a", failed=[{"kind": "L2VNI", "name": "x"}, {"kind": "Underlay", "name": "u"}])],
 ])
 def test_a_node_whose_underlay_failed_is_named(statuses: list) -> None:
@@ -900,6 +902,34 @@ def test_a_node_without_a_router_status_is_waited_for() -> None:
     state = F["router_state"]([router_status("a")], NODES, objects()[L2VNI])
     assert state["done"] is False
     assert "node b has no RouterNodeConfigurationStatus" in state["error"]["message"]
+
+
+def test_a_node_that_applies_nothing_is_waited_for() -> None:
+    broken = router_status("b", "False", "ConfigurationFailed")
+    broken["status"]["conditions"][1]["message"] = "failed to setup underlay: link not found"
+    state = F["router_state"]([router_status("a"), broken], NODES, objects()[L2VNI])
+    assert state["done"] is False
+    assert state["error"]["retryable"] is True
+    assert "node b reports ConfigurationFailed: failed to setup underlay: link not found" in state["error"]["message"]
+
+
+@pytest.mark.parametrize("failed", [
+    None,
+    [{"kind": "Underlay", "name": "u", "reason": "ValidationFailed", "message": "bad underlay"}],
+    [failure("ValidationFailed", name="osac-sn-other"),
+     {"kind": "Underlay", "name": "u", "reason": "ValidationFailed", "message": "bad underlay"}],
+])
+def test_an_underlay_that_fails_during_the_wait_is_waited_for(failed: list | None) -> None:
+    broken = router_status("b", "False", "UnderlayFailed", failed)
+    state = F["router_state"]([router_status("a"), broken], NODES, objects()[L2VNI])
+    assert state["done"] is False
+    assert state["error"]["retryable"] is True
+    assert ("node b reports ValidationFailed: bad underlay" if failed else "node b reports UnderlayFailed") in state["error"]["message"]
+
+
+def test_the_failure_of_another_vni_does_not_hold_this_one() -> None:
+    other = router_status("b", "False", "ConfigurationFailed", [failure("ValidationFailed", name="osac-sn-other")])
+    assert F["router_state"]([router_status("a"), other], NODES, objects()[L2VNI]) == {"done": True, "error": None}
 
 
 def test_a_final_error_is_reported_before_a_retryable_one() -> None:

@@ -104,6 +104,20 @@ Nothing else turns VAST on. When the tenant has a VAST NFS tier, the cluster
 storage job adds the VAST NFS controller to the shared `csi-backends` release
 on the hub and the VAST NFS node plugin to the hosted cluster.
 
+Settings for the storage jobs, such as `VAST_VALIDATE_CERTS`, take effect only
+with `storageFulfillment` enabled:
+
+```yaml
+aap:
+  instanceGroups:
+    storageFulfillment:
+      enabled: true
+      config:
+        VAST_VALIDATE_CERTS: "true"
+```
+
+Leave it out if you need no such setting.
+
 Set `operator.vendorControllers` key `vast/nfs` to the controller's address only
 if `csi-backends` runs outside the `osac-csi-backends` namespace.
 

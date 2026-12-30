@@ -22,7 +22,6 @@ interface DeleteMutation<TVariables> {
 }
 
 interface DeleteResourceModalProps<TVariables> {
-  /** Name of the resource being deleted; required whenever no explicit title overrides the heading. */
   resourceName?: string;
   label: ReactNode;
   errorLabel: string;

@@ -117,6 +117,7 @@ def pytest_configure(config: pytest.Config) -> None:
     pace; gather-osac-logs.sh merges the per-worker files back into one sorted
     e2e.log artifact.
     """
+    config.addinivalue_line("markers", "iam: hub identity and access management tests (tenant onboarding, IdP, RBAC)")
     config.addinivalue_line("markers", "metering: test verifies metering events via the test adapter HTTP API")
     config.addinivalue_line("markers", "caas_cluster_create_focus: temporarily isolate the primary CaaS PR E2E")
     config.addinivalue_line("markers", "requires_caas: test requires the CaaS service to be enabled")

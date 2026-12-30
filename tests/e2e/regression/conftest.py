@@ -24,11 +24,6 @@ logger = logging.getLogger(__name__)
 _NOT_FOUND = re.compile(r"Code:\s*NotFound")
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    """Register the iam marker without changing the shared e2e conftest."""
-    config.addinivalue_line("markers", "iam: hub identity and access management tests (tenant onboarding, IdP, RBAC)")
-
-
 _SECRET_VALUE = re.compile(r"(?i)((?:password|token|secret|authorization:\s*bearer|authorization|bearer)[:\s=]+)\S+")
 
 

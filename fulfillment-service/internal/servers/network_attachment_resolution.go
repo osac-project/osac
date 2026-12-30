@@ -19,7 +19,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"sort"
+	"net/netip"
+	"slices"
 	"strings"
 
 	grpccodes "google.golang.org/grpc/codes"
@@ -60,9 +61,10 @@ type networkAttachmentRequest struct {
 	source string
 }
 
-// networkAttachmentResolution is the stored network attachment field: one Subnet and at least one SecurityGroup, all
-// READY, locked, and in one VirtualNetwork.
+// networkAttachmentResolution is one resolved network attachment: one Subnet and at least one SecurityGroup, in one
+// VirtualNetwork. lockNetworkAttachments locks them and checkAttachmentResolution checks that they are READY.
 type networkAttachmentResolution struct {
+	request        networkAttachmentRequest
 	subnet         *privatev1.Subnet
 	virtualNetwork *privatev1.VirtualNetwork
 	securityGroups []*privatev1.SecurityGroup
@@ -111,39 +113,131 @@ func (r *networkAttachmentResolution) hubReferences() []networkingHubReference {
 	return result
 }
 
-// resolveNetworkAttachment resolves the network attachment field of a workload create with the defaulting rules of
-// the unified networking design, and checks the workload gates. It locks the Subnet, then the SecurityGroups by ID.
+// maxComputeNetworkAttachments is the number of network attachments that a ComputeInstance can have, the primary one
+// included.
+const maxComputeNetworkAttachments = 8
+
+// resolveComputeNetworkAttachments resolves the network attachment list of a ComputeInstance create and returns it in
+// stored order: the primary attachment first, then the secondary ones in request order. The base request holds the
+// scope and the DAOs of every attachment. The order of the checks is part of the API, because a request that breaks
+// several rules gets the error of the first one:
+//
+//  1. Each attachment is resolved on its own, with the defaulting rules of the unified networking design.
+//  2. Without an attachment on a primary-role VirtualNetwork, the tenant defaults are added as the primary one.
+//  3. The list rules.
+//  4. The workload gates, on the locked Subnets and SecurityGroups of every attachment.
+//
 // The caller has locked the Tenant.
-func resolveNetworkAttachment(ctx context.Context, logger *slog.Logger, guards *networkingGuards,
-	settings NetworkingSettings, request networkAttachmentRequest) (*networkAttachmentResolution, error) {
-	result := &networkAttachmentResolution{}
+func resolveComputeNetworkAttachments(ctx context.Context, logger *slog.Logger, guards *networkingGuards,
+	settings NetworkingSettings, base networkAttachmentRequest,
+	attachments []*privatev1.ComputeNetworkAttachment) ([]*networkAttachmentResolution, error) {
+	var primary, secondary []*networkAttachmentResolution
+	for i, attachment := range attachments {
+		request := base
+		request.subnet = attachment.GetSubnet()
+		request.securityGroups = attachment.GetSecurityGroups()
+		request.source = fmt.Sprintf("spec.network_attachments[%d]", i)
+		resolution, err := resolveNetworkAttachment(ctx, guards, request)
+		if err != nil {
+			return nil, err
+		}
+		if hasSecondaryRole(resolution.virtualNetwork) {
+			secondary = append(secondary, resolution)
+		} else {
+			primary = append(primary, resolution)
+		}
+	}
+	if len(primary) == 0 {
+		request := base
+		request.source = "spec.network_attachments"
+		resolution, err := resolveNetworkAttachment(ctx, guards, request)
+		if err != nil {
+			return nil, err
+		}
+		primary = append(primary, resolution)
+	}
+	result := slices.Concat(primary, secondary)
+	if err := checkComputeNetworkAttachments(result); err != nil {
+		return nil, err
+	}
+	if err := lockNetworkAttachments(ctx, guards, result); err != nil {
+		return nil, err
+	}
+	for _, resolution := range result {
+		if err := checkAttachmentResolution(resolution.request, resolution); err != nil {
+			return nil, err
+		}
+	}
+	// Only the primary attachment can come from the tenant defaults: the default VirtualNetwork is primary-role.
+	if result[0].usedDefaults {
+		if settings.ProvisioningEnabled {
+			if err := requireDefaultNetworkingReady(ctx, guards.tenants, base.tenant); err != nil {
+				return nil, err
+			}
+		}
+		logger.InfoContext(ctx, "PopulatedNetworkAttachmentsDefaults",
+			slog.String("tenant", base.tenant),
+			slog.String("subnet_id", result[0].subnet.GetId()),
+			slog.Any("security_group_ids", result[0].securityGroupIDs()))
+	}
+	return result, nil
+}
+
+// checkComputeNetworkAttachments applies the list rules of the unified networking design, in its order. It needs no
+// locks: the VirtualNetwork and the CIDR of a Subnet and the role of a VirtualNetwork are immutable.
+func checkComputeNetworkAttachments(attachments []*networkAttachmentResolution) error {
+	primaries := 0
+	for _, attachment := range attachments {
+		if !hasSecondaryRole(attachment.virtualNetwork) {
+			primaries++
+		}
+	}
+	if primaries != 1 {
+		return grpcstatus.Error(grpccodes.InvalidArgument,
+			"exactly one network attachment must use a VirtualNetwork with interface role primary")
+	}
+	virtualNetworks := make(map[string]bool, len(attachments))
+	for _, attachment := range attachments {
+		id := attachment.virtualNetwork.GetId()
+		if virtualNetworks[id] {
+			return grpcstatus.Error(grpccodes.InvalidArgument, "at most one network attachment per VirtualNetwork")
+		}
+		virtualNetworks[id] = true
+	}
+	var prefixes []netip.Prefix
+	for _, attachment := range attachments {
+		prefix, err := netip.ParsePrefix(attachment.subnet.GetSpec().GetIpv4Cidr())
+		if err != nil {
+			return grpcstatus.Errorf(grpccodes.Internal, "failed to parse the CIDR of Subnet '%s'",
+				attachment.subnet.GetId())
+		}
+		if slices.ContainsFunc(prefixes, prefix.Overlaps) {
+			return grpcstatus.Error(grpccodes.InvalidArgument, "network attachments have overlapping Subnet CIDRs")
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	if len(attachments) > maxComputeNetworkAttachments {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "at most %d network attachments are supported",
+			maxComputeNetworkAttachments)
+	}
+	return nil
+}
+
+// resolveNetworkAttachment resolves one network attachment with the defaulting rules of the unified networking design.
+// It takes no locks and checks no gates.
+func resolveNetworkAttachment(ctx context.Context, guards *networkingGuards,
+	request networkAttachmentRequest) (*networkAttachmentResolution, error) {
+	result := &networkAttachmentResolution{request: request}
 	if err := resolveAttachmentSubnet(ctx, guards, request, result); err != nil {
 		return nil, err
 	}
 	if err := resolveAttachmentSecurityGroups(ctx, guards, request, result); err != nil {
 		return nil, err
 	}
-	if err := lockAttachmentSecurityGroups(ctx, guards, result); err != nil {
-		return nil, err
-	}
-	if err := checkAttachmentResolution(request, result); err != nil {
-		return nil, err
-	}
-	if result.usedDefaults {
-		if settings.ProvisioningEnabled {
-			if err := requireDefaultNetworkingReady(ctx, guards.tenants, request.tenant); err != nil {
-				return nil, err
-			}
-		}
-		logger.InfoContext(ctx, "PopulatedNetworkAttachmentsDefaults",
-			slog.String("tenant", request.tenant),
-			slog.String("subnet_id", result.subnet.GetId()),
-			slog.Any("security_group_ids", result.securityGroupIDs()))
-	}
 	return result, nil
 }
 
-// resolveAttachmentSubnet finds the requested Subnet, or the tenant's default, locks it and reads its VirtualNetwork.
+// resolveAttachmentSubnet finds the requested Subnet, or the tenant's default, and reads its VirtualNetwork.
 func resolveAttachmentSubnet(ctx context.Context, guards *networkingGuards, request networkAttachmentRequest,
 	result *networkAttachmentResolution) error {
 	var err error
@@ -171,10 +265,6 @@ func resolveAttachmentSubnet(ctx context.Context, guards *networkingGuards, requ
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"%s.subnet: Subnet '%s' does not exist", request.source, refKey(request.subnet))
 		}
-	}
-	result.subnet, err = lockRecord(ctx, guards.subnets, result.subnet.GetId())
-	if err != nil {
-		return err
 	}
 	virtualNetworkID := refKey(result.subnet.GetSpec().GetVirtualNetwork())
 	virtualNetworks, err := guards.virtualNetworks.List().
@@ -362,27 +452,28 @@ func resolveRequestedSecurityGroupsWithLookup(ctx context.Context, request netwo
 	return groups, nil
 }
 
-// lockAttachmentSecurityGroups locks the resolved SecurityGroups by ID and replaces them with the locked rows.
-func lockAttachmentSecurityGroups(ctx context.Context, guards *networkingGuards,
-	result *networkAttachmentResolution) error {
-	ids := result.securityGroupIDs()
-	if len(ids) == 0 {
-		return nil
+// lockNetworkAttachments locks the Subnets of all the attachments, then their SecurityGroups, each kind in ID order, and
+// replaces them with the locked rows.
+func lockNetworkAttachments(ctx context.Context, guards *networkingGuards,
+	attachments []*networkAttachmentResolution) error {
+	var subnetIDs, groupIDs []string
+	for _, attachment := range attachments {
+		subnetIDs = append(subnetIDs, attachment.subnet.GetId())
+		groupIDs = append(groupIDs, attachment.securityGroupIDs()...)
 	}
-	sort.Strings(ids)
-	response, err := guards.securityGroups.Lock().AddIds(ids...).SetReturnObjects(true).Do(ctx)
+	subnets, err := lockRecords(ctx, guards.subnets, subnetIDs)
 	if err != nil {
-		return translateLifecycleError(err)
+		return err
 	}
-	locked := make(map[string]*privatev1.SecurityGroup, len(ids))
-	for _, group := range response.GetObjects() {
-		locked[group.GetId()] = group
+	groups, err := lockRecords(ctx, guards.securityGroups, groupIDs)
+	if err != nil {
+		return err
 	}
-	if len(locked) != len(ids) {
-		return grpcstatus.Error(grpccodes.Internal, "failed to load locked SecurityGroups")
-	}
-	for i, group := range result.securityGroups {
-		result.securityGroups[i] = locked[group.GetId()]
+	for _, attachment := range attachments {
+		attachment.subnet = subnets[attachment.subnet.GetId()]
+		for i, group := range attachment.securityGroups {
+			attachment.securityGroups[i] = groups[group.GetId()]
+		}
 	}
 	return nil
 }
@@ -586,6 +677,24 @@ func lockRecord[O lifecycleResource](ctx context.Context, objectDao *dao.Generic
 		return zero, translateLifecycleError(err)
 	}
 	return response.GetObject(), nil
+}
+
+// lockRecords locks the records of one kind found by a guard DAO, in ID order, and returns them by ID. It fails when one
+// of them doesn't exist.
+func lockRecords[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O],
+	ids []string) (map[string]O, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	response, err := objectDao.Lock().AddIds(ids...).SetReturnObjects(true).Do(ctx)
+	if err != nil {
+		return nil, translateLifecycleError(err)
+	}
+	result := make(map[string]O, len(ids))
+	for _, object := range response.GetObjects() {
+		result[object.GetId()] = object
+	}
+	return result, nil
 }
 
 func lockRecordIfPresent[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], id string) (O, bool, error) {

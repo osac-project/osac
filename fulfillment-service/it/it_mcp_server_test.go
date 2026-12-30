@@ -855,12 +855,10 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		_, err = callMCPTool[mcpserver.CreateComputeInstanceOutput](
 			ctx, session, "create_compute_instance", mcpserver.CreateComputeInstanceInput{
 				Name: invalidName, CatalogItem: catalogItemID,
-				NetworkAttachments: []mcpserver.ComputeInstanceNetworkAttachmentInput{
-					{SubnetID: subnetID}, {SubnetID: otherNetwork.subnetID},
-				},
+				NetworkAttachments: make([]mcpserver.ComputeInstanceNetworkAttachmentInput, 9),
 			},
 		)
-		Expect(err).To(MatchError(ContainSubstring("network_attachments must contain at most one attachment")))
+		Expect(err).To(MatchError(ContainSubstring("network_attachments must contain at most 8 attachments")))
 		deniedName := fmt.Sprintf("mcp-denied-compute-%s", uuid.New()[24:32])
 		_, err = callMCPTool[mcpserver.CreateComputeInstanceOutput](
 			ctx, session, "create_compute_instance", mcpserver.CreateComputeInstanceInput{

@@ -9,31 +9,33 @@ metadata:
   labels:
     {{- include "osac.labels" . | nindent 4 }}
 spec:
-  display:
-    name: OSAC Thanos (Keycloak admin gate)
-  # Project default: the OSAC UI panel relies on the project default
-  # datasource, and that surface goes through the Keycloak gate. The ACM
-  # console path names osac-thanos-admin explicitly in its dashboards,
-  # so it does not rely on the default.
-  default: true
-  plugin:
-    kind: PrometheusDatasource
-    spec:
-      # The Keycloak-mode gate Route. The browser reaches it directly
-      # through the cluster router over HTTPS; 443 is the router port,
-      # not the in-cluster service port.
-      url: https://thanos-query-admin-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}
-      # Forwards the viewer's Keycloak access token to the gate. The gate
-      # accepts azp/aud osac-ui,osac-cli and requires the realm role
-      # cloud-provider-admin; visibility scope platform|provider.
-      client:
-        oauth:
-          # The realm token endpoint; credentials come from the Secret
-          # referenced below (clientIDPath/clientSecretPath keys).
-          tokenURL: {{ .Values.observability.dashboards.datasource.keycloak.tokenURL | quote }}
-          type: secret
-          name: {{ .Values.observability.dashboards.datasource.keycloak.credentialsSecret | quote }}
-          clientIDPath: clientID
-          clientSecretPath: clientSecret
+  config:
+    display:
+      name: OSAC Thanos (Keycloak admin gate)
+    # Project default: the OSAC UI panel relies on the project default
+    # datasource, and that surface goes through the Keycloak gate. The ACM
+    # console path names osac-thanos-admin explicitly in its dashboards,
+    # so it does not rely on the default.
+    default: true
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        # The Keycloak-mode gate Route. The browser reaches it directly
+        # through the cluster router over HTTPS; 443 is the router port,
+        # not the in-cluster service port.
+        url: https://thanos-query-admin-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}
+        # Forwards the viewer's Keycloak access token to the gate. The gate
+        # accepts azp/aud osac-ui,osac-cli and requires the realm role
+        # cloud-provider-admin; visibility scope platform|provider.
+        client:
+          oauth:
+            # The realm token endpoint; credentials come from the Secret
+            # referenced below (clientIDPath/clientSecretPath keys).
+            tokenURL: {{ .Values.observability.dashboards.datasource.keycloak.tokenURL | quote }}
+            type: secret
+            name: {{ .Values.observability.dashboards.datasource.keycloak.credentialsSecret | quote }}
+            clientIDPath: clientID
+            clientSecretPath: clientSecret
+  instanceSelector: {}
 {{- end }}
 {{- end }}

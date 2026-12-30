@@ -27,6 +27,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: up{job=~"fulfillment-.*|osac-metering|echo-adapter"}
       scrape-freshness:
         kind: Panel
@@ -42,6 +45,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: time() - max by (job) (timestamp(up{job=~"fulfillment-.*|osac-metering|echo-adapter"}))
       api-throughput:
         kind: Panel
@@ -57,12 +63,18 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: sum by (job) (rate(inbound_unary_request_count[5m]))
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: sum by (job) (rate(inbound_stream_messages_received[5m]))
       api-latency:
         kind: Panel
@@ -78,6 +90,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: histogram_quantile(0.95, sum by (job, le) (rate(inbound_unary_request_duration_bucket[5m])))
       metering-pipeline:
         kind: Panel
@@ -93,12 +108,18 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: osac_metering_outbox_depth
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: osac_metering_dlq_depth
       metering-rounds:
         kind: Panel
@@ -114,6 +135,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: time() - osac_metering_round_last_time_seconds
       reference-validation:
         kind: Panel
@@ -129,12 +153,18 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: rate(osac_reference_validation_total[5m])
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: histogram_quantile(0.95, sum by (le) (rate(osac_reference_validation_duration_seconds_bucket[5m])))
     layouts:
       - kind: Grid

@@ -62,18 +62,27 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: count by (namespace) (kubevirt_vm_info{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"})
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: sum by (namespace) (kubevirt_vm_resource_requests_cpu_cores{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"})
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: sum by (namespace) (kubevirt_vm_resource_requests_memory_bytes{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"})
       volumes:
         kind: Panel
@@ -89,18 +98,27 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: kube_persistentvolumeclaim_status_phase{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"}
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: kube_persistentvolumeclaim_resource_requests_storage_bytes{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"}
             - kind: TimeSeriesQuery
               spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-keycloak
                     query: kubelet_volume_stats_used_bytes{osac_tenant=~"$osac_tenant",osac_project=~"$osac_project"}
     layouts:
       - kind: Grid

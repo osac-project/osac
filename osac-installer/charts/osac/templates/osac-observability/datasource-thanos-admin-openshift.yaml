@@ -8,22 +8,24 @@ metadata:
   labels:
     {{- include "osac.labels" . | nindent 4 }}
 spec:
-  display:
-    name: OSAC Thanos (OpenShift admin gate)
-  default: false
-  plugin:
-    kind: PrometheusDatasource
-    spec:
-      # The gate Route, not the bare service: the browser reaches the
-      # Route directly through the cluster router over HTTPS; 443 is
-      # the router port, not the in-cluster service port.
-      url: https://thanos-query-admin-openshift-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}
-      # Forwards the viewer's own OpenShift session token to the gate
-      # (TokenReview + group osac-cloud-infrastructure-admins). The gate
-      # injects the visibility matcher and forwards upstream over mTLS;
-      # the viewer token is never sent upstream.
-      client:
-        kubernetesAuth:
-          enable: true
+  config:
+    display:
+      name: OSAC Thanos (OpenShift admin gate)
+    default: false
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        # The gate Route, not the bare service: the browser reaches the
+        # Route directly through the cluster router over HTTPS; 443 is
+        # the router port, not the in-cluster service port.
+        url: https://thanos-query-admin-openshift-{{ include "osac.dashboardsNamespace" . }}.{{ .Values.global.clusterDomain }}
+        # Forwards the viewer's own OpenShift session token to the gate
+        # (TokenReview + group osac-cloud-infrastructure-admins). The gate
+        # injects the visibility matcher and forwards upstream over mTLS;
+        # the viewer token is never sent upstream.
+        client:
+          kubernetesAuth:
+            enable: true
+  instanceSelector: {}
 {{- end }}
 {{- end }}

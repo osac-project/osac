@@ -41,6 +41,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: sum by (job) (rate(grpc_server_handled_total{visibility="platform"}[5m]))
       node-capacity:
         kind: Panel
@@ -56,6 +59,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: sum by (node) (instance:node_cpu_utilisation:rate5m)
       cluster-health:
         kind: Panel
@@ -71,6 +77,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: sum by (cluster) (up{job=~"kube-apiserver|control-plane"})
       collection-health:
         kind: Panel
@@ -86,6 +95,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: time() - max by (cluster, job) (timestamp(up)) > $stale_seconds
       tenants:
         kind: Panel
@@ -101,6 +113,9 @@ spec:
                 plugin:
                   kind: PrometheusTimeSeriesQuery
                   spec:
+                    datasource:
+                      kind: PrometheusDatasource
+                      name: osac-thanos-admin
                     query: count by (osac_tenant, osac_project) (kubevirt_vm_info{osac_tenant!=""})
     layouts:
       - kind: Grid

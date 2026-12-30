@@ -100,15 +100,19 @@ Realm name: **`osac`**
 
 ### Clients
 
-OSAC defines four application-specific clients. Standard Keycloak clients
+OSAC defines the application-specific clients below. Standard Keycloak clients
 (`account`, `admin-cli`, `broker`, etc.) are also present with default settings.
 
 | Client ID | Type | Auth Method | Purpose |
 |-----------|------|-------------|---------|
 | `osac-cli` | Public | Direct access grants (password flow) | CLI tool authentication for end users |
+| `osac-ui` | Public | Standard flow (authorization code with PKCE) | Browser login for the OSAC web console |
+| `osac-aap-secret-reader` | Confidential | Client credentials (service account) | AAP automation reading private Fulfillment Secrets |
 | `osac-controller` | Confidential | Client credentials (service account) | Fulfillment controller → fulfillment API |
 | `osac-notifications` | Confidential | Client credentials (service account) | Notifications service → fulfillment internal API |
 | `osac-admin` | Confidential | Client credentials (service account) | Administrative operations |
+| `osac-ui-backend` | Confidential | Client credentials (service account) | OSAC UI proxy (gRPC reflection and internal calls) |
+| `osac-csi-driver` | Confidential | Client credentials (service account) | OSAC CSI driver → fulfillment service |
 
 #### osac-cli
 

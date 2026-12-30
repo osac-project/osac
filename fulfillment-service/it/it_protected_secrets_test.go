@@ -403,8 +403,8 @@ var _ = Describe("Protected Secret CLI management", Label("cli", "secrets", "are
 			"--tenant="+usersGroup,
 			"get", "secrets", secretID, "-o", "json",
 		)
-		Expect(code).NotTo(Equal(0), "tenant Get unexpectedly returned the protected Secret: %s", tenantOutput)
-		Expect(tenantOutput + tenantStderr).To(ContainSubstring("NotFound"))
+		Expect(code).To(Equal(0), "tenant Get failed: %s", tenantStderr)
+		Expect(tenantOutput).To(MatchJSON("[]"), "tenant Get should return an empty JSON list for the protected Secret")
 		Expect(tenantOutput + tenantStderr).NotTo(ContainSubstring(name))
 		Expect(tenantOutput + tenantStderr).NotTo(ContainSubstring(updatedValue))
 

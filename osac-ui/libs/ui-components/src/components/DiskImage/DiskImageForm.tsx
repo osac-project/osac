@@ -37,6 +37,7 @@ export const DISK_IMAGES_LIST_ROUTE = '/admin/infrastructure/disk-images';
 const FIELD_ERROR_MATCHERS: { pattern: RegExp; field: string }[] = [
   { pattern: /source_ref/, field: 'spec.sourceRef' },
   { pattern: /architecture/, field: 'spec.architecture' },
+  { pattern: /minimum_boot_volume_size_gib/, field: 'spec.minimumBootVolumeSizeGib' },
 ];
 
 const mapInvalidArgumentToField = (message: string): string | undefined =>
@@ -88,6 +89,7 @@ const DiskImageForm = () => {
     values: DiskImageFormValues,
     { setFieldError }: FormikHelpers<DiskImageFormValues>,
   ) => {
+    const { minimumBootVolumeSizeGib } = values.spec;
     setResponseError(undefined);
     try {
       const resp = await createAsync({
@@ -101,6 +103,9 @@ const DiskImageForm = () => {
             sourceRef: values.spec.sourceRef,
             guestOsFamily: values.spec.guestOsFamily,
             architecture: values.spec.architecture,
+            ...(minimumBootVolumeSizeGib === ''
+              ? {}
+              : { minimumBootVolumeSizeGib: Number(minimumBootVolumeSizeGib) }),
           },
         },
       });
@@ -160,6 +165,13 @@ const DiskImageForm = () => {
                   fieldId={diskImageFieldIds.architecture}
                   isRequired
                   options={architectureOptions}
+                />
+                <TextField
+                  name="spec.minimumBootVolumeSizeGib"
+                  label={t('Minimum boot volume size (GiB)')}
+                  fieldId={diskImageFieldIds.minimumBootVolumeSizeGib}
+                  inputMode="numeric"
+                  helperText={t('The minimum is fixed after creation.')}
                 />
                 {isAdmin && (
                   <SelectField

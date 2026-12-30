@@ -1,10 +1,12 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { act, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   Architecture,
+  type DiskImagesCreateRequest,
+  DiskImagesCreateRequestSchema,
   DiskImagesCreateResponseSchema,
   GuestOSFamily,
   SourceType,
@@ -17,6 +19,7 @@ import type { MockTransportOverrides } from '../../test-utils/createMockConnectT
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const makeTenant = (id: string, name: string): Tenant => ({ id, metadata: { name } }) as Tenant;
+const minimumSizeLabel = 'Minimum boot volume size (GiB)';
 
 // Flush pending async validation and the React updates it schedules before
 // asserting (OSAC-7737 was a race between two such validations).
@@ -67,6 +70,9 @@ describe('DiskImageForm', () => {
     expect(screen.getByRole('textbox', { name: 'Source reference' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guest OS family' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Architecture' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: minimumSizeLabel })).toHaveAccessibleDescription(
+      'The minimum is fixed after creation.',
+    );
     expect(screen.getByText('REGISTRY')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
@@ -118,15 +124,10 @@ describe('DiskImageForm', () => {
     const CREATED_ID = 'disk-image-created-1';
 
     it('creates the disk image with the expected payload and navigates to its detail page', async () => {
-      let captured: Record<string, unknown> | undefined;
-      const { user } = renderForm({
-        onDiskImageCreate: (req) => {
-          captured = req as unknown as Record<string, unknown>;
-          return create(DiskImagesCreateResponseSchema, {
-            object: { ...req.object, id: CREATED_ID },
-          });
-        },
-      });
+      const onDiskImageCreate = vi.fn((req: DiskImagesCreateRequest) =>
+        create(DiskImagesCreateResponseSchema, { object: { ...req.object, id: CREATED_ID } }),
+      );
+      const { user } = renderForm({ onDiskImageCreate }, [], 'admin');
 
       await fillValidForm(user);
       await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -134,15 +135,83 @@ describe('DiskImageForm', () => {
       await waitFor(() => {
         expect(mockNavigate).toHaveBeenCalledWith(`${DISK_IMAGES_LIST_ROUTE}/${CREATED_ID}`);
       });
-      const object = captured?.object as {
-        metadata?: { name?: string; tenant?: string };
-        spec?: { sourceType?: SourceType; sourceRef?: string; architecture?: Architecture[] };
-      };
+      const request = onDiskImageCreate.mock.calls[0][0];
+      const object = request.object;
       expect(object?.metadata?.name).toBe('rhel-9');
       expect(object?.metadata?.tenant).toBe('');
       expect(object?.spec?.sourceType).toBe(SourceType.REGISTRY);
       expect(object?.spec?.sourceRef).toBe('quay.io/example/rhel:9');
       expect(object?.spec?.architecture).toEqual([Architecture.AMD64]);
+      expect(toJson(DiskImagesCreateRequestSchema, request)).not.toHaveProperty(
+        'object.spec.minimumBootVolumeSizeGib',
+      );
+    });
+
+    it.each([30, 2147483647])(
+      'includes a minimum of %i GiB in the Create payload',
+      async (size) => {
+        const onDiskImageCreate = vi.fn((req: DiskImagesCreateRequest) =>
+          create(DiskImagesCreateResponseSchema, { object: { ...req.object, id: CREATED_ID } }),
+        );
+        const { user } = renderForm({ onDiskImageCreate }, [], 'admin');
+
+        await fillValidForm(user);
+        await user.type(screen.getByRole('textbox', { name: minimumSizeLabel }), String(size));
+        await user.click(screen.getByRole('button', { name: 'Create' }));
+
+        await waitFor(() => {
+          expect(mockNavigate).toHaveBeenCalledWith(`${DISK_IMAGES_LIST_ROUTE}/${CREATED_ID}`);
+        });
+        expect(onDiskImageCreate.mock.calls[0][0].object?.spec?.minimumBootVolumeSizeGib).toBe(
+          size,
+        );
+      },
+    );
+
+    it.each(['0', '-1', '30.5', '2147483648'])(
+      'shows a field error and blocks Create for a minimum of %s GiB',
+      async (size) => {
+        const onDiskImageCreate = vi.fn();
+        const { user } = renderForm({ onDiskImageCreate }, [], 'admin');
+
+        await fillValidForm(user);
+        const minimum = screen.getByRole('textbox', { name: minimumSizeLabel });
+        await user.type(minimum, size);
+        await user.click(screen.getByRole('button', { name: 'Create' }));
+
+        await waitFor(() => {
+          expect(minimum).toHaveAccessibleDescription(
+            /^Enter a whole number from 1 to 2147483647 GiB\./,
+          );
+        });
+        expect(minimum).toBeInvalid();
+        expect(onDiskImageCreate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('shows a server rejection that identifies the minimum beside the field', async () => {
+      const message = 'spec.minimum_boot_volume_size_gib: minimum size must be greater than zero';
+      const { user } = renderForm(
+        {
+          onDiskImageCreate: () => {
+            throw new ConnectError(message, Code.InvalidArgument);
+          },
+        },
+        [],
+        'admin',
+      );
+
+      await fillValidForm(user);
+      const minimum = screen.getByRole('textbox', { name: minimumSizeLabel });
+      await user.type(minimum, '30');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(minimum).toHaveAccessibleDescription(/minimum_boot_volume_size_gib/);
+      expect(minimum).toBeInvalid();
+      expect(minimum).toHaveValue('30');
+      expect(screen.queryByText('Failed to save disk image')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
 
     it('defaults guest OS family to Linux', async () => {

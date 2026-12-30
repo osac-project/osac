@@ -558,7 +558,16 @@ test.describe('VM-10 missing required fields — required field errors', () => {
           await page.getByRole(...VmCreatePage.next).click();
         });
 
-        await testStep(flow, 'Skip instance type and try to proceed', async () => {
+        await testStep(flow, 'Clear the auto-selected instance type and try to proceed', async () => {
+          // The fixture tenant sees exactly one instance type and the
+          // typeahead auto-selects it, so the empty state is only reachable
+          // by clearing the selection.
+          const clear = page
+            .locator(...VmCreatePage.instanceType)
+            .getByRole('button', { name: 'Clear input value' });
+          await expect(clear).toBeVisible();
+          await clear.click();
+
           const next = page.getByRole(...VmCreatePage.next);
           await next.click().catch(() => {});
           const helperError = page.locator(...VmCreatePage.vmInstanceTypeHelperError);

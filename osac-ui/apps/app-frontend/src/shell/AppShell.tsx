@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
 import { isRoute, useExtensions } from '@osac/extensions';
-import { Notifications, ServiceTier } from '@osac/types';
+import { ServiceTier } from '@osac/types';
 import AddOnOperatorDetailsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorDetailsPage';
 import AddOnOperatorsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorsPage';
 import BareMetalCatalogLaunchPage from '@osac/ui-components/components/BareMetalInstance/CreateWizard/BareMetalCatalogLaunchPage';

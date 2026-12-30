@@ -213,6 +213,77 @@ var _ = Describe("Storage tier resolver", func() {
 		Expect(err.Error()).To(ContainSubstring("the volume backend selection is immutable"))
 	})
 
+	DescribeTable("protects the server selection during private Volume updates",
+		func(metadata *privatev1.Metadata, path string, wantAnnotations map[string]string, code grpccodes.Code, bound bool) {
+			if !bound {
+				_, err := pool.Exec(testCtx, `update storage_tiers set data['spec']['protocol'] = '"STORAGE_PROTOCOL_NFS"'`)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			originalAnnotations := map[string]string{"example.com/old": "original"}
+			requestCtx, tx := begin()
+			created, err := volumeServer.Create(requestCtx, privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "metadata-volume", Tenant: "volume-tenant", Annotations: originalAnnotations,
+					}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier: "tier", SizeGib: 5,
+						AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+			selection, hasSelection := created.GetObject().GetMetadata().GetAnnotations()[volumecontext.BackendSelection]
+			Expect(hasSelection).To(Equal(bound))
+			Expect(tx.End(requestCtx)).To(Succeed())
+
+			requestCtx, tx = begin()
+			_, err = volumeServer.Update(requestCtx, privatev1.VolumesUpdateRequest_builder{
+				Object:     privatev1.Volume_builder{Id: id, Metadata: metadata}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+			}.Build())
+			if code == grpccodes.OK {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(grpcstatus.Code(err)).To(Equal(code))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal("the volume backend selection is immutable"))
+			}
+			Expect(tx.End(requestCtx)).To(Succeed())
+
+			requestCtx, _ = begin()
+			stored, err := volumeServer.Get(requestCtx, privatev1.VolumesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			storedMetadata := stored.GetObject().GetMetadata()
+			Expect(storedMetadata.GetTenant()).To(Equal("volume-tenant"))
+			if bound {
+				wantAnnotations[volumecontext.BackendSelection] = selection
+			}
+			Expect(storedMetadata.GetAnnotations()).To(Equal(wantAnnotations))
+			if path == "metadata.labels" {
+				Expect(storedMetadata.GetLabels()).To(Equal(metadata.GetLabels()))
+			}
+		},
+		Entry("replaces client annotations when routing is omitted",
+			privatev1.Metadata_builder{Annotations: map[string]string{"example.com/new": "replacement"}}.Build(),
+			"metadata.annotations", map[string]string{"example.com/new": "replacement"}, grpccodes.OK, true),
+		Entry("clears client annotations when the replacement map is explicitly empty",
+			privatev1.Metadata_builder{Annotations: map[string]string{}}.Build(),
+			"metadata.annotations", map[string]string{}, grpccodes.OK, true),
+		Entry("leaves annotations alone on an unrelated label update",
+			privatev1.Metadata_builder{Labels: map[string]string{"example.com/label": "new"}}.Build(),
+			"metadata.labels", map[string]string{"example.com/old": "original"}, grpccodes.OK, true),
+		Entry("rejects explicitly clearing the selection",
+			privatev1.Metadata_builder{Annotations: map[string]string{volumecontext.BackendSelection: ""}}.Build(),
+			"metadata.annotations", map[string]string{"example.com/old": "original"}, grpccodes.InvalidArgument, true),
+		Entry("rejects a tenant change on a selected Volume",
+			privatev1.Metadata_builder{Tenant: "volume-tenant-2"}.Build(),
+			"metadata.tenant", map[string]string{"example.com/old": "original"}, grpccodes.InvalidArgument, true),
+		Entry("rejects adding an explicit empty selection to an unbound Volume",
+			privatev1.Metadata_builder{Annotations: map[string]string{volumecontext.BackendSelection: ""}}.Build(),
+			"metadata.annotations", map[string]string{"example.com/old": "original"}, grpccodes.InvalidArgument, false),
+	)
+
 	DescribeTable("preserves resolution errors and rejects deleting tiers", func(sql string, code grpccodes.Code, message string) {
 		_, err := pool.Exec(testCtx, sql)
 		Expect(err).NotTo(HaveOccurred())

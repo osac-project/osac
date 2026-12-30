@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -484,6 +485,12 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			Expect(deleteErr).NotTo(HaveOccurred())
 		})
 
+		initial, err := privateVolumesClient.Get(ctx, privatev1.VolumesGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		selection := initial.GetObject().GetMetadata().GetAnnotations()[volumecontext.BackendSelection]
+		Expect(selection).To(HavePrefix(backendId + "/"))
+		Expect(created.GetObject().GetMetadata().GetAnnotations()).NotTo(HaveKey(volumecontext.BackendSelection))
+
 		_, err = privateVolumesClient.Update(ctx, privatev1.VolumesUpdateRequest_builder{
 			Object: privatev1.Volume_builder{
 				Id: id,
@@ -510,6 +517,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 		Expect(maps.Equal(before.GetObject().GetMetadata().GetAnnotations(), map[string]string{
 			"operator.admin.osac.openshift.io/metadata-test": "stored-annotation",
 			"example.com/metadata-test":                      "visible-before",
+			volumecontext.BackendSelection:                   selection,
 		})).To(BeTrue())
 
 		By("allowing private reserved-key queries while denying public existence probes")
@@ -546,6 +554,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			Expect(object.GetMetadata().GetAnnotations()).To(HaveKeyWithValue("example.com/metadata-test", "visible-before"))
 			Expect(object.GetMetadata().GetLabels()).NotTo(HaveKey("admin.osac.openshift.io/metadata-test"))
 			Expect(object.GetMetadata().GetAnnotations()).NotTo(HaveKey("operator.admin.osac.openshift.io/metadata-test"))
+			Expect(object.GetMetadata().GetAnnotations()).NotTo(HaveKey(volumecontext.BackendSelection))
 		}
 
 		By("rejecting a mixed public replacement without changing private metadata")
@@ -576,6 +585,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 		Expect(maps.Equal(afterRejected.GetObject().GetMetadata().GetAnnotations(), map[string]string{
 			"operator.admin.osac.openshift.io/metadata-test": "stored-annotation",
 			"example.com/metadata-test":                      "visible-before",
+			volumecontext.BackendSelection:                   selection,
 		})).To(BeTrue())
 
 		By("applying ordinary replacement while retaining the latest private maps")
@@ -601,9 +611,10 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 		Expect(maps.Equal(afterReplacement.GetObject().GetMetadata().GetAnnotations(), map[string]string{
 			"operator.admin.osac.openshift.io/metadata-test": "stored-annotation",
 			"example.com/metadata-test":                      "visible-after",
+			volumecontext.BackendSelection:                   selection,
 		})).To(BeTrue())
 
-		By("clearing both private metadata maps with explicit empty maps")
+		By("clearing client-managed metadata in both private maps")
 		_, err = privateVolumesClient.Update(ctx, privatev1.VolumesUpdateRequest_builder{
 			Object: privatev1.Volume_builder{
 				Id: id,
@@ -618,7 +629,9 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 		cleared, err := privateVolumesClient.Get(ctx, privatev1.VolumesGetRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cleared.GetObject().GetMetadata().GetLabels()).To(BeEmpty())
-		Expect(cleared.GetObject().GetMetadata().GetAnnotations()).To(BeEmpty())
+		Expect(cleared.GetObject().GetMetadata().GetAnnotations()).To(Equal(map[string]string{
+			volumecontext.BackendSelection: selection,
+		}))
 	})
 
 	// TC-IT6: Positive field allowlist — verify the public Volume response contains exactly

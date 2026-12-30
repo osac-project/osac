@@ -331,13 +331,24 @@ func (s *PrivateVolumesServer) Update(ctx context.Context,
 	// Set the merged spec back into the request for the generic update:
 	request.GetObject().SetSpec(merged.GetSpec())
 
-	// Check the routing annotation against the stored row under the generic
-	// update lock, without changing the existing spec and mask validation.
+	// Preserve the routing annotation from the locked row when a metadata
+	// replacement omits this server-owned entry.
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, current, candidate *privatev1.Volume) error {
-		selection := current.GetMetadata().GetAnnotations()[volumecontext.BackendSelection]
-		if candidate.GetMetadata().GetAnnotations()[volumecontext.BackendSelection] != selection ||
-			(selection != "" && candidate.GetMetadata().GetTenant() != current.GetMetadata().GetTenant()) {
+		storedMetadata := current.GetMetadata()
+		selection, hasSelection := storedMetadata.GetAnnotations()[volumecontext.BackendSelection]
+		metadata := candidate.GetMetadata()
+		annotations := metadata.GetAnnotations()
+		proposed, supplied := annotations[volumecontext.BackendSelection]
+		if (supplied && (!hasSelection || proposed != selection)) ||
+			(hasSelection && metadata.GetTenant() != storedMetadata.GetTenant()) {
 			return grpcstatus.Error(grpccodes.InvalidArgument, "the volume backend selection is immutable")
+		}
+		if hasSelection && !supplied {
+			if annotations == nil {
+				annotations = make(map[string]string)
+			}
+			annotations[volumecontext.BackendSelection] = selection
+			metadata.SetAnnotations(annotations)
 		}
 		return nil
 	})

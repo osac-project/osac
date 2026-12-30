@@ -902,7 +902,7 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 			return "", nil, fmt.Errorf("invalid --node-set assignment %q: expected key=value", strings.TrimSpace(pair))
 		}
 		switch key {
-		case "name", "size", "baremetal-instance-type":
+		case "name", "size", "baremetal-instance-type", "vm-instance-type":
 			values[key] = value
 		default:
 			return "", nil, fmt.Errorf("unknown --node-set key %q", key)
@@ -914,6 +914,12 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 		return "", nil, fmt.Errorf("--node-set name is required")
 	}
 
+	bareMetalType := values["baremetal-instance-type"]
+	vmType := values["vm-instance-type"]
+	if bareMetalType != "" && vmType != "" {
+		return "", nil, fmt.Errorf("--node-set cannot combine baremetal-instance-type and vm-instance-type")
+	}
+
 	builder := publicv1.ClusterNodeSet_builder{}
 	if sizeValue, ok := values["size"]; ok {
 		size, err := strconv.ParseInt(sizeValue, 10, 32)
@@ -923,9 +929,15 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 		builder.Size = new(int32(size))
 	}
 
-	if bmitName := values["baremetal-instance-type"]; bmitName != "" {
+	if bareMetalType != "" {
 		builder.BareMetal = publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-			Name: bmitName, Tenant: auth.SharedTenant,
+			Name: bareMetalType, Tenant: auth.SharedTenant,
+		}.Build()}.Build()
+	}
+
+	if vmType != "" {
+		builder.VirtualMachine = publicv1.ClusterVirtualMachineWorkers_builder{InstanceType: publicv1.InstanceTypeReference_builder{
+			Name: vmType, Tenant: auth.SharedTenant,
 		}.Build()}.Build()
 	}
 
@@ -933,12 +945,10 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 }
 
 const nodeSetFlagHelp = `
-_NODE_SET_ - Node set configuration for worker pools as comma-separated key=value pairs.
-Supported keys are {{ bt }}name{{ bt }}, {{ bt }}size{{ bt }}, and {{ bt }}baremetal-instance-type{{ bt }}.
-The {{ bt }}name{{ bt }} key is required.
-Can be specified multiple times for multiple worker pools.
-Example:
-  {{ bt }}--node-set name=workers,size=2,baremetal-instance-type=ci-worker-bm{{ bt }}
+_NODE_SET_ - Worker pool configuration as comma-separated key=value pairs.
+Specify {{ bt }}name{{ bt }}, {{ bt }}size{{ bt }}, and either
+{{ bt }}baremetal-instance-type{{ bt }} or {{ bt }}vm-instance-type{{ bt }}.
+Repeat for additional worker pools.
 `
 
 const addOnOperatorFlagHelp = `

@@ -93,9 +93,14 @@ var _ = Describe("Match tenant scoping", func() {
 		matcher := New(nil, subs, deliveries)
 		accepted := &cevent.Accepted{
 			Tenant:    "acme",
+			Source:    "osac-fulfillment",
+			Kind:      "event",
+			Type:      "osac.notification.event.compute_instance",
+			Severity:  "warning",
+			Topic:     "osac.notifications.acme",
 			MatchSubs: true,
 			Event:     cloudevents.NewEvent(),
-			Data:      cevent.Data{},
+			Data:      cevent.Data{Title: "test"},
 		}
 		Expect(matcher.Match(context.Background(), accepted)).To(Succeed())
 		Expect(subs.got).To(Equal([]string{`this.metadata.tenant == "acme"`}))

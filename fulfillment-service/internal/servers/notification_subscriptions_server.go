@@ -144,7 +144,6 @@ func (b *NotificationSubscriptionsServerBuilder) Build() (
 	return
 }
 
-
 // redactSubscriptionSigningSecret clears the signing-secret reference from the
 // public view of a subscription. The plaintext is returned once on Create and
 // never on List, Get, or Update; the reference must not be readable either.

@@ -130,6 +130,7 @@ func parseListOrder(value string, columns map[string]OrderColumn) (listOrder, er
 	}
 	return listOrder{column: column, direction: direction}, nil
 }
+
 // Do executes the list operation and returns the response.
 func (r *ListRequest[O]) Do(ctx context.Context) (response *ListResponse[O], err error) {
 	r.tx, err = database.TxFromContext(ctx)

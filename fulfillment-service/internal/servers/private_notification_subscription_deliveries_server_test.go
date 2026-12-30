@@ -123,7 +123,7 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 						Metadata: privatev1.Metadata_builder{Name: "deliveries-suite-subscription"}.Build(),
 						Spec: privatev1.NotificationSubscriptionSpec_builder{
 							Channel: privatev1.NotificationSubscriptionChannel_builder{
-								Type: privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+								Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 								Target: "https://8.8.8.8/osac-hooks/suite",
 							}.Build(),
 							Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,

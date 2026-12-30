@@ -167,6 +167,11 @@ func createEstimateInstanceType(tenant, id, name string) {
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 }
 
+// createEstimateStorageTier commits the tier in its own transaction because the estimate
+// resolves it from the request context, which carries no suite transaction. The name must stay
+// outside providerQuotaDefaultDimensions: the suite-wide quota trigger on storage_tiers seeds
+// the tier's dimension, and its on-conflict insert would block on the suite transaction's
+// uncommitted seed row until the suite times out.
 func createEstimateStorageTier(tenant, id, name string) {
 	err := tm.Run(context.Background(), func(tx database.Tx) error {
 		seedCtx := database.TxIntoContext(context.Background(), tx)
@@ -201,13 +206,16 @@ func estimateInstanceTypeScenario() billingfake.Scenario {
 }
 
 // estimateScenarioWithBootSize adds the boot-size dimension: 40 GiB at 0.00002, with no instance-type
-// condition, so the row prices the boot line whatever instance type the scenario resolves.
+// condition, so the row prices the boot line whatever instance type the scenario resolves. The boot
+// row joins the card's existing currency, so wrapping a mismatched-card scenario keeps the mismatch.
 func estimateScenarioWithBootSize(base billingfake.Scenario) billingfake.Scenario {
 	service := base.Services[0]
 	service.Attributes = append(service.Attributes, billing.PriceableAttribute{ID: "boot-size", Name: dimensionBootDiskSize})
-	service.Rates["USD"] = billingfake.RateCardSpec{Rows: append(service.Rates["USD"].Rows,
+	card := service.Rates["USD"]
+	card.Rows = append(card.Rows,
 		billing.RateRow{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0.00002",
-			AttributeValues: []billing.AttributeValue{{Name: dimensionBootDiskSize, Value: "40"}}})}
+			AttributeValues: []billing.AttributeValue{{Name: dimensionBootDiskSize, Value: "40"}}})
+	service.Rates["USD"] = card
 	base.Services[0] = service
 	return base
 }
@@ -922,7 +930,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 	})
 
 	It("resolves an ID-only additional-disk storage tier in the shared tenant", func() {
-		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "fast")
+		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "estimate-fast")
 		item := createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
 			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
@@ -949,7 +957,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 				{DimensionID: "disk-size", PriceMethod: "QUANTITY", UnitRate: "0.00003", AttributeValues: append(
 					append([]billing.AttributeValue{}, match...),
 					billing.AttributeValue{Name: dimensionAdditionalDiskSize, Value: "100"},
-					billing.AttributeValue{Name: dimensionAdditionalStorageTier, Value: "fast"},
+					billing.AttributeValue{Name: dimensionAdditionalStorageTier, Value: "estimate-fast"},
 				)},
 			}}},
 		}}})
@@ -973,7 +981,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 
 	It("resolves an ID-only boot storage tier inherited from the template", func() {
 		createEstimateInstanceType(estimateTenant, "type-small-id", "small")
-		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "fast")
+		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "estimate-fast")
 		templateID := createEstimateComputeTemplate(estimateTenant,
 			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "type-small-id"}.Build(),
@@ -991,7 +999,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 		match := []billing.AttributeValue{
 			{Name: dimensionInstanceType, Value: "small"},
 			{Name: dimensionBootDiskSize, Value: "40"},
-			{Name: dimensionBootDiskStorageTier, Value: "fast"},
+			{Name: dimensionBootDiskStorageTier, Value: "estimate-fast"},
 		}
 		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
 			ID: "compute-service", Name: serviceComputeInstance,
@@ -1042,7 +1050,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 
 	DescribeTable("returns a failed precondition without a partial estimate for incomplete pricing outcomes",
 		func(scenario billingfake.Scenario, reason string) {
-			fake = billingfake.New(scenario)
+			fake = billingfake.New(estimateScenarioWithBootSize(scenario))
 			server = priceEstimateService(fake.Provider())
 			var account string
 			Expect(tm.Run(context.Background(), func(tx database.Tx) error {
@@ -1052,6 +1060,14 @@ var _ = Describe("Private PriceEstimates server", func() {
 				return nil
 			})).To(Succeed())
 
+			item = createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+					Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+				}.Build(),
+				BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+					SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+				}.Build(),
+			}.Build())
 			response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 				privatePriceEstimateRequest(estimateTenant, "", item))
 			Expect(response).To(BeNil())

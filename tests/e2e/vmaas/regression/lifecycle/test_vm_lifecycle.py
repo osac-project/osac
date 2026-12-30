@@ -372,8 +372,15 @@ def test_catalog_vm_stop_start_restart_and_delete(
         resource_id=ci_id,
         kind=Kind.STUCK_STATE,
     )
-    network_config = json.loads(run(*k8s_virt_client.base_args(), "get", "network.config/cluster", "-o", "json"))
-    networks = [ipaddress.ip_network(item["cidr"]) for item in network_config["status"]["clusterNetwork"]]
+    kubectl = k8s_virt_client.base_args()
+    network_resources = run(*kubectl, "api-resources", "--api-group=config.openshift.io", "-o", "name")
+    if "networks.config.openshift.io" in network_resources.splitlines():
+        network_config = json.loads(run(*kubectl, "get", "network.config/cluster", "-o", "json"))
+        pod_cidrs = [item["cidr"] for item in network_config["status"]["clusterNetwork"]]
+    else:
+        nodes = json.loads(run(*kubectl, "get", "nodes", "-o", "json"))
+        pod_cidrs = [cidr for node in nodes["items"] for cidr in node["spec"].get("podCIDRs", [])]
+    networks = [ipaddress.ip_network(cidr) for cidr in pod_cidrs]
     assert any(ipaddress.ip_address(guest_ip) in network for network in networks)
 
     def default_interface_ip() -> str:

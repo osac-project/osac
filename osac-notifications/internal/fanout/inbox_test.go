@@ -53,13 +53,19 @@ func (f *fakeClient) Create(_ context.Context, request *privatev1.NotificationsC
 	return &privatev1.NotificationsCreateResponse{}, nil
 }
 
-// fakeUsersClient lists a fixed user set for the recipient resolver.
+// fakeUsersClient lists a fixed user set for the recipient resolver, and
+// fails every List call once err is set, to exercise the resolver's
+// failure path.
 type fakeUsersClient struct {
 	users []*privatev1.User
+	err   error
 }
 
 func (f *fakeUsersClient) List(_ context.Context, _ *privatev1.UsersListRequest,
 	_ ...grpc.CallOption) (*privatev1.UsersListResponse, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	response := &privatev1.UsersListResponse{}
 	response.SetSize(int32(len(f.users)))
 	response.SetTotal(int32(len(f.users)))
@@ -421,7 +427,7 @@ var _ = Describe("Announcement fan-out", func() {
 
 	It("retries a resolver failure as transient", func() {
 		client := &fakeClient{}
-		inbox := newAnnouncementInbox(client, &failingUsersClient{})
+		inbox := newAnnouncementInbox(client, &fakeUsersClient{err: errors.New("users unavailable")})
 
 		err := inbox.FanOut(context.Background(), announcementAccepted())
 		Expect(err).To(HaveOccurred())
@@ -429,11 +435,3 @@ var _ = Describe("Announcement fan-out", func() {
 		Expect(err).To(MatchError(ContainSubstring("resolve announcement recipients")))
 	})
 })
-
-// failingUsersClient fails every List call.
-type failingUsersClient struct{}
-
-func (f *failingUsersClient) List(context.Context, *privatev1.UsersListRequest,
-	...grpc.CallOption) (*privatev1.UsersListResponse, error) {
-	return nil, errors.New("users unavailable")
-}

@@ -314,6 +314,7 @@ var _ = Describe("Private notifications server", func() {
 					Title:    "x",
 				}.Build(),
 			}.Build()),
+			// Transitional: the copy branch's state rule denies this while the fan-out is still API-side.
 			Entry("announcement with recipient", privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{Name: "bad-ann-recipient"}.Build(),
 				Spec: privatev1.NotificationSpec_builder{

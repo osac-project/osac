@@ -40,7 +40,7 @@ begin
   where id = new.master_id
     and deletion_timestamp = 'epoch'
     and data #>> '{spec,kind}' = 'NOTIFICATION_KIND_ANNOUNCEMENT'
-    and coalesce(data #> '{spec,recipient_id}', '') = ''
+    and coalesce(data #>> '{spec,recipient_id}', '') = ''
   for share;
 
   if not found then
@@ -53,7 +53,7 @@ begin
   where id = new.copy_id
     and deletion_timestamp = 'epoch'
     and data #>> '{spec,kind}' = 'NOTIFICATION_KIND_ANNOUNCEMENT'
-    and coalesce(data #> '{spec,recipient_id}', '') <> ''
+    and coalesce(data #>> '{spec,recipient_id}', '') <> ''
     and tenant = new.tenant
   for share;
 

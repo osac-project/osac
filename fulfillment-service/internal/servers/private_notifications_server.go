@@ -514,69 +514,19 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 	return
 }
 
-// Delete deletes a notification by id. A master announcement takes every copy
-// of it with it, in the same transaction, so no reader is left a dangling row.
+// Delete deletes a notification by id. A master announcement takes every
+// copy of it with it: the archive_announcement_copies trigger archives the
+// live linked copies under the master's row lock, in the same statement that
+// archives the master, so a copy the pipeline is linking either commits
+// before the archive and is archived with it, or is rejected by the linkage
+// trigger with Z0002. Archiving a copy removes its link rows the same way.
 func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
 	if request.GetId() == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
 	}
-	getRequest := &privatev1.NotificationsGetRequest{}
-	getRequest.SetId(request.GetId())
-	var getResponse *privatev1.NotificationsGetResponse
-	if err = s.generic.Get(ctx, getRequest, &getResponse); err != nil {
-		return nil, err
-	}
-	existing := getResponse.GetObject()
-	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
-		existing.GetSpec().GetRecipientId() == "" {
-		if err = s.deleteAnnouncementCopies(ctx, existing.GetId()); err != nil {
-			return nil, err
-		}
-	}
 	err = s.generic.Delete(ctx, request, &response)
 	return
-}
-
-// deleteAnnouncementCopies removes every copy linked to the master in the
-// notification_announcement_copies helper table, archiving each the way a
-// direct delete would. Archiving a copy deletes its link row through the
-// table's foreign-key cascade.
-func (s *PrivateNotificationsServer) deleteAnnouncementCopies(ctx context.Context, masterID string) error {
-	tx, err := database.TxFromContext(ctx)
-	if err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, `
-		select n.id
-		from notification_announcement_copies l
-		join notifications n on n.id = l.copy_id
-		where l.master_id = $1
-		  and n.deletion_timestamp = 'epoch'
-		for update of n`, masterID)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, id := range ids {
-		if _, err = s.generic.dao.Delete().SetId(id).Do(ctx); err != nil {
-			return ConvertDAOErrorToGRPC(err, "delete", id)
-		}
-	}
-	return nil
 }
 
 // Signal indicates that reconciliation may be required.

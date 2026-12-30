@@ -16,9 +16,16 @@
 -- else stops an orphan link or a copy naming a missing master. The fan-out
 -- writes the copy and its link row in one transaction, so the insert trigger
 -- checks that the link names a live master announcement and a live
--- announcement copy in the linked tenant; the FOR SHARE locks serialize the
--- link with a concurrent master or copy delete. Archiving either side deletes
--- the link row through the foreign-key cascade.
+-- announcement copy in the linked tenant. Deleting is a soft delete — an
+-- UPDATE of deletion_timestamp — so the ON DELETE cascades of the foreign
+-- keys below fire only on the physical removal of the archive step, never at
+-- the archive transition itself; the archive_announcement_copies trigger owns
+-- that transition instead: archiving a master archives every live linked copy
+-- under the master's row lock and removes the link rows, and archiving a copy
+-- removes its own link rows. The FOR SHARE locks of the linkage check
+-- serialize against that row lock: a pipeline link insert either commits
+-- before the archive — and its copy is archived with the master — or waits
+-- and finds the master no longer live, rejected with Z0002.
 
 -- +goose Up
 create table notification_announcement_copies (
@@ -71,3 +78,42 @@ $$ language plpgsql;
 create trigger check_announcement_copy_linkage
   before insert on notification_announcement_copies
   for each row execute function check_announcement_copy_linkage();
+
+-- Archiving is an UPDATE of deletion_timestamp, so the master-archive
+-- cascade lives here, on the archive transition, not in the foreign keys.
+-- +goose StatementBegin
+create function archive_announcement_copies() returns trigger as $$
+begin
+  if old.data #>> '{spec,kind}' != 'NOTIFICATION_KIND_ANNOUNCEMENT' then
+    return new;
+  end if;
+
+  if coalesce(old.data #>> '{spec,recipient_id}', '') = '' then
+    -- The row is a master: archive every live linked copy with the master's
+    -- own timestamp, then drop the link rows. The copy updates re-enter this
+    -- trigger on the copy branch and remove their own links; the delete
+    -- below catches the rows left over after the update.
+    update notifications
+    set deletion_timestamp = new.deletion_timestamp
+    where id in (
+      select copy_id from notification_announcement_copies where master_id = old.id
+    )
+      and deletion_timestamp = 'epoch';
+    delete from notification_announcement_copies where master_id = old.id;
+  else
+    -- The row is a copy: no link row may outlive the copy it names.
+    delete from notification_announcement_copies where copy_id = old.id;
+  end if;
+
+  return new;
+end;
+$$ language plpgsql;
+-- +goose StatementEnd
+
+-- The WHEN clause fires only on the archive transition, so every other
+-- update — inbox read/unread changes, finalizer CAS writes — is untouched.
+create trigger archive_announcement_copies
+  before update on notifications
+  for each row
+  when (old.deletion_timestamp = 'epoch' and new.deletion_timestamp != 'epoch')
+  execute function archive_announcement_copies();

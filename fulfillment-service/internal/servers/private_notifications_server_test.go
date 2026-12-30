@@ -704,6 +704,12 @@ var _ = Describe("Private notifications server", func() {
 					Expect(err).ToNot(HaveOccurred())
 
 					Expect(copyIDs(master.GetId())).To(BeEmpty())
+					// The cascade removes the link rows too, not only the copies.
+					var links int
+					Expect(suiteTx.QueryRow(ctx, `
+						select count(*) from notification_announcement_copies
+						where master_id = $1`, master.GetId()).Scan(&links)).To(Succeed())
+					Expect(links).To(BeZero())
 					_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
 						Id: master.GetId(),
 					}.Build())

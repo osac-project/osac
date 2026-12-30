@@ -161,4 +161,76 @@ var _ = DescribeMigration("Create notification announcement copies", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(countLinks(ctx, "master-1")).To(BeZero())
 	})
+
+	It("archives every live linked copy and removes the link rows when the master archives", func(ctx context.Context) {
+		insertNotification(ctx, "copy-2", "copy-row-2", "copies-tenant", announcementData("bob"))
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, insertLink, "master-1", "copy-2", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = conn.Exec(ctx,
+			`update notifications set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'master-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		// Every live copy is archived with the master's own timestamp.
+		for _, copyID := range []string{"copy-1", "copy-2"} {
+			var archivedWithMaster bool
+			Expect(conn.QueryRow(ctx, `select deletion_timestamp = '2026-12-01T00:00:00Z'
+				from notifications where id = $1`, copyID).Scan(&archivedWithMaster)).To(Succeed())
+			Expect(archivedWithMaster).To(BeTrue())
+		}
+		Expect(countLinks(ctx, "master-1")).To(BeZero())
+	})
+
+	It("removes the link rows when the copy archives", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = conn.Exec(ctx,
+			`update notifications set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'copy-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(countLinks(ctx, "master-1")).To(BeZero())
+		var masterLive bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+			from notifications where id = 'master-1'`).Scan(&masterLive)).To(Succeed())
+		Expect(masterLive).To(BeTrue())
+	})
+
+	It("rejects a copy linked after the master archived and leaves the copy live", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx,
+			`update notifications set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'master-1'`)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(countLinks(ctx, "master-1")).To(BeZero())
+
+		// The pipeline's in-flight insert lands after the archive: the
+		// linkage check sees the archived master and rejects the link.
+		insertNotification(ctx, "copy-2", "copy-row-2", "copies-tenant", announcementData("bob"))
+		_, err = conn.Exec(ctx, insertLink, "master-1", "copy-2", "copies-tenant")
+		expectMasterRejection(err, "master-1")
+		Expect(countLinks(ctx, "master-1")).To(BeZero())
+		var copyLive bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+			from notifications where id = 'copy-2'`).Scan(&copyLive)).To(Succeed())
+		Expect(copyLive).To(BeTrue())
+	})
+
+	It("keeps the link rows of a copy that only changes state", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = conn.Exec(ctx, `update notifications
+			set data = jsonb_set(data, '{spec,state}', '"NOTIFICATION_STATE_READ"')
+			where id = 'copy-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(countLinks(ctx, "master-1")).To(Equal(1))
+		var copyLive bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+			from notifications where id = 'copy-1'`).Scan(&copyLive)).To(Succeed())
+		Expect(copyLive).To(BeTrue())
+	})
 })

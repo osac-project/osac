@@ -17,7 +17,6 @@ interface BulkConfirmDialogProps {
   count: number;
   isPending: boolean;
   error?: string;
-  /** Stable DOM id base for the title label, e.g. 'mark-all-as-read-dialog'. */
   idPrefix: string;
   title: string;
   body: ReactNode;

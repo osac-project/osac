@@ -36,9 +36,7 @@ const NotificationSubscriptionWizard = () => {
   const [currentStep, setCurrentStep] = useState<string>('general');
   const [signingSecret, setSigningSecret] = useState<string>();
 
-  // The wizard's gate is the same SSAR check its CreateButton wires, so a
-  // user the button allows can never bounce off the route: the check renders
-  // its own states instead of unmounting the route while it resolves.
+  // Same gate as its CreateButton, so a permitted user never bounces off the route.
   const { allowed: canCreate, isLoading: permissionLoading } = usePermissions(
     NotificationSubscriptions,
     'create',
@@ -53,8 +51,6 @@ const NotificationSubscriptionWizard = () => {
   const validationSchema = useMemo(() => getSubscriptionWizardSchema(t), [t]);
 
   const onSubmit = async (values: SubscriptionWizardValues) => {
-    // The schema guarantees the mode's own fields; the narrowing throws on a
-    // wizard bug instead of submitting a half-built filter.
     const match = subscriptionMatchFromValues(values);
     try {
       const created = await createSubscription({
@@ -70,13 +66,9 @@ const NotificationSubscriptionWizard = () => {
           },
         },
       });
-      // The create response carries signing_secret by contract; the results
-      // screen shows it once and then it is gone.
+      // The response carries signing_secret once; it is never shown again.
       setSigningSecret(created.signingSecret);
-    } catch {
-      // useCreateResource exposes the failure through createError, which the
-      // wizard footer announces; Formik must not reject on top of that.
-    }
+    } catch {}
   };
 
   if (permissionLoading) {

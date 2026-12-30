@@ -42,12 +42,10 @@ const resolveActiveTab = (
 const NotificationsPage = () => {
   const { t } = useTranslation();
   const { role } = useSession();
-  // Tabs are role-scoped: the tenant roles manage webhook subscriptions, and
-  // the announcement roles send announcements. Destructive actions inside
-  // still go through SSAR.
+  // Tabs are role-scoped; destructive actions still go through SSAR.
   const canManageSubscriptions = role === 'tenant-admin' || role === 'tenant-user';
   const canManageAnnouncements = role === 'tenant-admin' || role === 'admin';
-  // Tenant announcements reach one tenant; platform announcements reach all.
+  // Tenant announcements go to one tenant; platform reach all.
   const announcementsScope =
     role === 'admin' ? NotificationScope.PLATFORM : NotificationScope.TENANT;
   const [searchParams, setSearchParams] = useSearchParams();

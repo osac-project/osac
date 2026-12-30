@@ -20,9 +20,6 @@ const ReviewStep = () => {
   const { t } = useTranslation();
   const { values, errors } = useFormikContext<SubscriptionWizardValues>();
 
-  // The schema owns validity: the match step's errors say whether the summary
-  // can render. Formik re-validates on every change and the footer on every
-  // Next, so a step reached from the nav never shows stale errors.
   const matchHasErrors = subscriptionStepHasErrors('match', errors);
   const match = matchHasErrors ? undefined : subscriptionMatchFromValues(values);
 

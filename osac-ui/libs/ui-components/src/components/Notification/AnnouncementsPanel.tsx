@@ -31,11 +31,7 @@ interface AnnouncementsPanelProps {
   scope: NotificationScope;
 }
 
-/**
- * The Announcements tab: the master announcements an admin manages.
- * Deleting a master removes every per-user copy with it; per-user copies
- * never list here, so Delete always removes the audience-wide record.
- */
+/** The Announcements tab: master announcements an admin manages. Deleting one removes its copies. */
 const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -43,12 +39,10 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
   const [sendOpen, setSendOpen] = useState(false);
   const [deleting, setDeleting] = useState<Notification>();
 
-  // SSAR gates the delete action; the send button wires its own check.
+  // SSAR gates Delete.
   const { allowed: canDelete } = usePermissions(Notifications, 'delete');
 
-  // Master announcements only: recipient empty, pinned to this panel's scope
-  // so the CSP page lists platform-wide announcements and never tenant-internal
-  // ones. Masters are few, so the panel lists them all and does not paginate.
+  // Masters only (empty recipient), pinned to this panel's scope; the list does not paginate.
   const filter = masterAnnouncementsFilter(scope);
   const { data, isLoading, error } = useListAllResources(Notifications, filter);
   const deleteNotification = useDeleteResource(Notifications);
@@ -91,9 +85,7 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
                   const actions: Action[] = [];
                   if (canDelete) {
                     actions.push({
-                      // The master's action names its blast radius — it
-                      // retracts the announcement from every console — unlike
-                      // a per-row Delete, which removes one row for one user.
+                      // Names the blast radius: retracts the announcement everywhere.
                       label: t('Delete announcement'),
                       isDisabled: deleteNotification.isPending,
                       onClick: () => setDeleting(announcement),

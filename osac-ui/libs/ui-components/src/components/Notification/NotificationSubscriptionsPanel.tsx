@@ -30,7 +30,6 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import EditSubscriptionDialog from './EditSubscriptionDialog';
 import NotificationDeliveriesModal from './NotificationDeliveriesModal';
 
-/** Route of the subscriptions wizard; the CreateButton links to it. */
 const SUBSCRIPTIONS_CREATE_PATH = '/notifications/subscriptions/create';
 
 const SubscriptionStatusLabel = ({ subscription }: { subscription: NotificationSubscription }) => {
@@ -62,7 +61,7 @@ const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
 const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  // SSAR gates the mutating row actions; the create button wires its own check.
+  // SSAR gates the row actions.
   const { allowed: canUpdate } = usePermissions(NotificationSubscriptions, 'update');
   const { allowed: canDelete } = usePermissions(NotificationSubscriptions, 'delete');
   const [editing, setEditing] = useState<NotificationSubscription>();

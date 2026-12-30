@@ -18,7 +18,7 @@ interface SigningSecretDialogProps {
   onDone: () => void;
 }
 
-/** Shown exactly once after creating a subscription; the secret is never retrievable again. */
+/** Shown once after create; the secret is never retrievable again. */
 const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
   const { t } = useTranslation();
 

@@ -29,7 +29,6 @@ import type { SubscriptionMode } from './types';
 import { subscriptionCategoryOptions, subscriptionResourceTypeOptions } from './types';
 import { CEL_EXAMPLE_TEMPLATES, celFieldReference } from './utils';
 
-/** One expandable with the CEL examples and the field reference. */
 const CelCheatSheet = () => {
   const { t } = useTranslation();
   const [, , helpers] = useField<string>('advancedFilter');
@@ -72,7 +71,6 @@ const CelCheatSheet = () => {
   );
 };
 
-/** Help popover for the custom CEL expression; the expandables carry the examples. */
 const CelHelp = () => {
   const { t } = useTranslation();
 
@@ -118,7 +116,6 @@ const MatchStep = () => {
 
   return (
     <OsacForm>
-      {/* No intro copy: the three modes below are the whole question. */}
       <RadioButtonField
         name="mode"
         label={t('Applies to')}

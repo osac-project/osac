@@ -1,9 +1,4 @@
-/**
- * Client-side gate mirroring the server's webhook URL rules. The fulfillment
- * service is the authority and re-validates on create/update (userinfo and
- * control characters are rejected there); this exists so the form can catch
- * those before submitting instead of surfacing a raw gRPC error.
- */
+/** Client-side copy of the server's webhook URL rules; the server re-validates on save. */
 export const isValidWebhookUrl = (value: string): boolean => {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -23,5 +18,5 @@ export const isValidWebhookUrl = (value: string): boolean => {
   }
 };
 
-/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
+/** Server-side cap on the subscription filter. */
 export const MAX_FILTER_LENGTH = 2048;

@@ -13,7 +13,6 @@ export interface CheckboxGroupFieldProps<T> {
   options: { value: T; label: ReactNode }[];
   isRequired?: boolean;
   helperText?: string;
-  /** Keeps the stored array deterministic; callers sort when order matters. */
   sort?: (a: T, b: T) => number;
 }
 

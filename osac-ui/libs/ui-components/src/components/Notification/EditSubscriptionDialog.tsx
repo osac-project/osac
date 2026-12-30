@@ -34,8 +34,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
   const { addToast } = useToast();
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
 
-  // The server compiles the CEL filter at save; invalid expressions come
-  // back with the submit and render verbatim.
+  // The server compiles the CEL at save; errors come back with the submit.
   const validationSchema = useMemo(
     () =>
       Yup.object({
@@ -47,7 +46,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
           .required(t('Filter is required'))
           .max(MAX_FILTER_LENGTH, ({ max }) =>
             t('Filter must be at most {{max}} characters.', { max }),
-          )
+          ),
       }),
     [t],
   );
@@ -68,8 +67,6 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
         initialValues={initialValues}
         validationSchema={validationSchema}
         onSubmit={async (values) => {
-          // The dialog edits the destination and the filter only; channel.type
-          // never travels with the update.
           try {
             await updateSubscription.mutateAsync({
               object: {
@@ -82,9 +79,7 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
             });
             addToast({ title: t('Subscription updated'), variant: 'success' });
             onClose();
-          } catch {
-            // The mutation error is rendered between the form and the footer.
-          }
+          } catch {}
         }}
       >
         {({ isSubmitting, isValid, dirty, submitForm }) => (

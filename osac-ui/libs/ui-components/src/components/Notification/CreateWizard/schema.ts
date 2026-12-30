@@ -43,11 +43,7 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
     }),
   });
 
-/**
- * The step errors Yup produces against the flat runtime shape: the schema
- * keys every arm's fields together, so this is a flat record rather than the
- * values' union on `mode`.
- */
+/** Step errors keyed by field; the schema is flat, so this is not the values' union. */
 type SubscriptionWizardErrors = Partial<
   Record<'name' | 'target' | 'category' | 'resourceType' | 'resourceId' | 'advancedFilter', string>
 >;

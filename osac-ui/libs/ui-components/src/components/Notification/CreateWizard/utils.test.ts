@@ -15,7 +15,6 @@ import {
   subscriptionSummary,
 } from './utils';
 
-/** Interpolates like i18next so the assertions cover the values, not just the key. */
 const t = ((key: string, options?: Record<string, unknown>) =>
   options
     ? key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name]))
@@ -110,8 +109,6 @@ describe('SubscriptionWizardValues union', () => {
       category: 'cluster',
       severities: [],
     };
-    // Reading another mode's field fails the build: each arm carries exactly
-    // the mode's own fields.
     // @ts-expect-error -- a category subscription has no resource id
     expect(category.resourceId).toBeUndefined();
     // @ts-expect-error -- a category subscription has no custom expression

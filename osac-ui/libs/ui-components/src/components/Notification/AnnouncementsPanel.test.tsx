@@ -37,7 +37,6 @@ const makeAnnouncement = (
       severity: NotificationSeverity.WARNING,
       type: 'osac.notification.announcement.broadcast',
       scope,
-      // Masters carry an empty recipient; per-user copies must not list here.
       recipientId,
       title,
       description: `${title} description`,
@@ -115,12 +114,8 @@ describe('AnnouncementsPanel', () => {
     });
 
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
-    // Long titles and messages wrap and clamp through the shared TruncatedText
-    // instead of stretching the table sideways.
-    // Tenant-internal announcements never reach the CSP list.
     expect(screen.queryByText('Tenant maintenance')).not.toBeInTheDocument();
     expect(screen.queryByText('tenant-1')).not.toBeInTheDocument();
-    // Every row is platform-wide, so the tenant column is gone entirely.
     expect(screen.queryByRole('columnheader', { name: 'Tenant' })).not.toBeInTheDocument();
   });
 
@@ -140,8 +135,6 @@ describe('AnnouncementsPanel', () => {
     });
 
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
-    // The admin's own copy of the announcement is a personal row; only the
-    // master belongs on the management list.
     expect(screen.queryByText('Platform maintenance copy')).not.toBeInTheDocument();
   });
 
@@ -169,10 +162,7 @@ describe('AnnouncementsPanel', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Actions for Platform maintenance' }),
     );
-    // The master's action names its blast radius: it retracts the announcement
-    // from every console, unlike a per-row Delete which removes one row.
     const deleteAction = await screen.findByRole('menuitem', { name: 'Delete announcement' });
-    // The master's action is a normal menu item, not a red destructive one.
     expect(deleteAction.closest('li')).not.toHaveClass('pf-m-danger');
     expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
 
@@ -219,8 +209,6 @@ describe('AnnouncementsPanel', () => {
       allowDelete: false,
     });
 
-    // The row renders once the delete-permission query resolves; without the
-    // permission there is no action menu to open at all.
     expect(await screen.findByText('Platform maintenance')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Actions for Platform maintenance' })).toBeNull();
   });

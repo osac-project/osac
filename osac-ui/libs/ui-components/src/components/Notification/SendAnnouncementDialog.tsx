@@ -103,9 +103,7 @@ const SendAnnouncementDialog = ({ scope, onClose }: SendAnnouncementDialogProps)
             });
             addToast({ title: t('Announcement sent'), variant: 'success' });
             onClose();
-          } catch {
-            // The mutation error is rendered between the form and the footer.
-          }
+          } catch {}
         }}
       >
         {({ isSubmitting, isValid, submitForm }) => (

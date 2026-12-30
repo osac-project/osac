@@ -10,13 +10,10 @@ import {
 
 import { type CelFilter, type CelObjectRefArm, cel } from '../../api/cel';
 
-/** Type of the master announcements the Announcements tab sends. */
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 
-/** Newest first: the shared order for every notifications list query. */
 export const NEWEST_FIRST_ORDER = 'metadata.creation_timestamp desc';
 
-/** Newest first, by protobuf creation timestamp seconds; nanos are ignored. */
 export const byCreationTimestampDesc = (
   a: { metadata?: { creationTimestamp?: { seconds: bigint } } },
   b: { metadata?: { creationTimestamp?: { seconds: bigint } } },
@@ -32,10 +29,7 @@ type NotificationsListFilterCriteria = {
   search?: string;
 };
 
-/**
- * Builds one CEL filter string for the public Notifications List RPC, or
- * undefined when no criteria are given (the server default filter applies).
- */
+/** Builds the List filter; undefined means no criteria. */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
 ): CelFilter<Notification> | undefined => {
@@ -73,13 +67,11 @@ export const notificationsListFilter = (
   });
 };
 
-/** Own rows only. List also shows master announcements to managing admins;
- * the inbox and the badge both apply this guard so they agree. */
+/** Own rows only; masters are included for the admin roles. */
 export const myRowsListFilter = (username: string): CelFilter<Notification> | undefined =>
   cel<Notification>((filter) => filter.field('spec.recipientId').equals(username));
 
-/** Pins mark-all-as-read to the caller's own unread rows; sharing this one filter with the
- * count query keeps the dialog count and the bulk update in agreement. */
+/** One filter shared by the mark-all update and its count query. */
 export const markAllAsReadFilter = (
   username: string,
   criteria: Pick<NotificationsListFilterCriteria, 'severity' | 'search'>,
@@ -91,15 +83,13 @@ export const markAllAsReadFilter = (
       notificationsListFilter(criteria),
     ),
   );
-  // The recipient and state clauses are always present, so the expression is
-  // never empty; cel() returns undefined only for an empty expression.
   if (filter === undefined) {
     throw new Error(`markAllAsReadFilter: the predicate for ${username} is unexpectedly empty`);
   }
   return filter;
 };
 
-/** Matches deliveries for one subscription. `spec.subscription.id` is a message chain, and cel() types it. */
+/** Deliveries for one subscription. */
 export const subscriptionDeliveriesFilter = (
   subscriptionId: string,
 ): CelFilter<NotificationSubscriptionDelivery> | undefined =>
@@ -107,37 +97,27 @@ export const subscriptionDeliveriesFilter = (
     filter.field('spec.subscription.id').equals(subscriptionId),
   );
 
-/** Matches notifications whose severity is one of the given values (used by the subscription wizard). */
+/** Notifications whose severity is one of the given values. */
 export const severityInFilter = (
   severities: readonly NotificationSeverity[],
 ): CelFilter<Notification> | undefined =>
   cel<Notification>((filter) => filter.field('spec.severity').isIn(severities));
 
-/**
- * The object flows a subscription filter can address, by the case name of the
- * `spec.object` oneof arm that carries them. Derived from the generated
- * Notification type, so an arm the oneof does not carry is a compile error.
- */
+/** The flows a subscription filter can match, keyed by the spec.object oneof arm. */
 export type SubscriptionResourceType = Extract<
   CelObjectRefArm<Notification, 'spec.object'>,
   'computeInstance' | 'bareMetalInstance' | 'cluster'
 >;
 
-/**
- * The structured match form of a subscription: the source of truth the wizard
- * edits, the compose helper serializes, and the summary derives from. The
- * union on `mode` makes a missing mode field a compile error.
- */
+/** The structured match form the wizard edits; compose and the summary derive from it. */
 export type SubscriptionMatch =
   | {
       mode: 'category';
-      /** The flow whose every object matches. */
       category: SubscriptionResourceType;
       severities: readonly NotificationSeverity[];
     }
   | {
       mode: 'resource';
-      /** The type of the one object that matches. */
       resourceType: SubscriptionResourceType;
       resourceId: string;
       severities: readonly NotificationSeverity[];
@@ -147,11 +127,7 @@ export type SubscriptionMatch =
       expression: string;
     };
 
-/**
- * Unwraps a composed filter whose first clause is static: the builder always
- * yields a predicate, so an empty result is a programmer error that fails
- * loudly here instead of growing the shared cel module.
- */
+/** Unwraps a composed filter; throws when the result is empty. */
 const requiredFilter = (filter: CelFilter<Notification> | undefined): CelFilter<Notification> => {
   if (filter === undefined) {
     throw new Error('the composed filter is empty but its first clause is static');
@@ -159,13 +135,7 @@ const requiredFilter = (filter: CelFilter<Notification> | undefined): CelFilter<
   return filter;
 };
 
-/**
- * Composes the CEL filter the server stores on a subscription from the
- * structured match form. Category mode matches every object of the flow,
- * resource mode one object id, and custom mode the expression verbatim; the
- * typed builders guarantee the grammar, and an empty severity list means every
- * severity (the clause is dropped).
- */
+/** Composes the server-stored filter from the match form; an empty severity list means every severity. */
 export const composeSubscriptionFilter = (match: SubscriptionMatch): string => {
   switch (match.mode) {
     case 'category':
@@ -191,10 +161,7 @@ export const composeSubscriptionFilter = (match: SubscriptionMatch): string => {
   }
 };
 
-/**
- * List filter for the Announcements tab: master announcement rows only (empty
- * recipient id). An optional scope pins platform or tenant masters.
- */
+/** Master announcements only; scope pins platform or tenant. */
 export const masterAnnouncementsFilter = (scope?: NotificationScope): CelFilter<Notification> =>
   requiredFilter(
     cel<Notification>((filter) =>
@@ -222,7 +189,7 @@ export const notificationResourcePath = (
       return `/networking/subnets/${encodeURIComponent(object.value.id)}`;
     case 'virtualNetwork':
       return `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`;
-    // No external-IP details route exists yet; the list page is the only navigable destination, so the id is unused.
+    // No external-IP details route; the id is unused.
     case 'externalIp':
       return '/networking/external-ips';
     default:

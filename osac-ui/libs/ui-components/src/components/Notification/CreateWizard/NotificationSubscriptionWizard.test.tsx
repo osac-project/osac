@@ -26,7 +26,6 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 const SIGNING_SECRET = 'test-signing-secret';
 
-/** A query client with the create SSAR pre-resolved, so the wizard renders synchronously. */
 const seedPermissions = () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(['permissions', NotificationSubscriptions.typeName, 'Create'], {
@@ -101,7 +100,6 @@ describe('NotificationSubscriptionWizard', () => {
     expect(
       screen.getByText('An https endpoint that receives the webhook POST.'),
     ).toBeInTheDocument();
-    // The card above the form used to restate the same fact.
     expect(screen.queryByText('POST JSON to your endpoint.')).not.toBeInTheDocument();
   });
 
@@ -316,8 +314,6 @@ describe('NotificationSubscriptionWizard', () => {
     const user = userEvent.setup();
     let resolveCreate: (response: { signingSecret: string }) => void = () => {};
     const createRequests: NotificationSubscriptionsCreateRequest[] = [];
-    // A real link drives a real navigation through the data router, which is
-    // what the save-in-flight block intercepts.
     render(
       <TestProviders
         session={{ role: 'tenant-admin', tenantId: 'tenant-1' }}
@@ -343,13 +339,9 @@ describe('NotificationSubscriptionWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(createRequests).toHaveLength(1));
 
-    // The one-time secret arrives with the response, so a route exit is
-    // blocked exactly while the save is in flight.
     await user.click(screen.getByRole('link', { name: 'Leave the wizard' }));
     expect(await screen.findByText('Saving in progress')).toBeInTheDocument();
 
-    // Once the save settles, the held exit is released and the secret screen
-    // takes over on the same page: nothing navigated away from it.
     act(() => {
       resolveCreate({ signingSecret: SIGNING_SECRET });
     });
@@ -364,9 +356,6 @@ describe('NotificationSubscriptionWizard', () => {
 
     await goToReviewStep(user);
 
-    // Jump back via the nav, break the match step, jump forward again: the
-    // schema's errors gate the summary, so the review step prompts instead
-    // of composing a filter from stale invalid values.
     await user.click(screen.getByRole('button', { name: 'Applies to' }));
     await user.click(screen.getByRole('radio', { name: 'Custom expression (CEL)' }));
     await user.click(screen.getByRole('button', { name: 'Review' }));

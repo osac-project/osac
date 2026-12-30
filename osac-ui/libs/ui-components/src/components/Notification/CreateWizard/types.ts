@@ -5,44 +5,31 @@ import type { SubscriptionResourceType } from '@osac/ui-components/components/No
 
 export type SubscriptionMode = 'category' | 'resource' | 'custom';
 
-/** Form values; the schema guarantees the mode's own fields before submit. */
 export interface CategorySubscriptionWizardValues {
   name: string;
   target: string;
   mode: 'category';
-  /** The matched flow; undefined until the user picks one. */
   category: SubscriptionResourceType | undefined;
-  /** Selected severities; empty means every severity. */
   severities: NotificationSeverity[];
 }
 
-/** Form values; the schema guarantees the mode's own fields before submit. */
 export interface ResourceSubscriptionWizardValues {
   name: string;
   target: string;
   mode: 'resource';
-  /** The object type; undefined until the user picks one. */
   resourceType: SubscriptionResourceType | undefined;
-  /** The object id; empty until entered. */
   resourceId: string;
-  /** Selected severities; empty means every severity. */
   severities: NotificationSeverity[];
 }
 
-/** Form values; the schema guarantees the mode's own fields before submit. */
 export interface CustomSubscriptionWizardValues {
   name: string;
   target: string;
   mode: 'custom';
-  /** The CEL expression; empty until entered. */
   advancedFilter: string;
 }
 
-/**
- * The wizard's form values: a discriminated union on `mode`, so each match
- * mode carries exactly its own fields and reading another mode's field fails
- * the build.
- */
+/** The wizard's form values: a discriminated union on `mode`. */
 export type SubscriptionWizardValues =
   | CategorySubscriptionWizardValues
   | ResourceSubscriptionWizardValues
@@ -57,17 +44,11 @@ export const INITIAL_VALUES: SubscriptionWizardValues = {
 };
 
 interface SubscriptionResourceTypeMeta {
-  /** Category-mode label: the whole flow, plural. */
   categoryLabel: (t: TFunction) => string;
-  /** Resource-mode label: one object, singular. */
   typeLabel: (t: TFunction) => string;
 }
 
-/**
- * One map of the flows a subscription can match, keyed by the `spec.object`
- * oneof arm that carries them. Every category or resource label in the wizard
- * derives from this map; nothing restates it.
- */
+/** The flows a subscription can match, keyed by the spec.object oneof arm. */
 export const SUBSCRIPTION_RESOURCE_TYPES: Record<
   SubscriptionResourceType,
   SubscriptionResourceTypeMeta
@@ -86,7 +67,6 @@ export const SUBSCRIPTION_RESOURCE_TYPES: Record<
   },
 };
 
-/** Select options for the category mode, derived from the one map. */
 export const subscriptionCategoryOptions = (
   t: TFunction,
 ): { value: SubscriptionResourceType; label: string }[] =>
@@ -95,7 +75,6 @@ export const subscriptionCategoryOptions = (
     label: SUBSCRIPTION_RESOURCE_TYPES[type].categoryLabel(t),
   }));
 
-/** Select options for the resource mode, derived from the one map. */
 export const subscriptionResourceTypeOptions = (
   t: TFunction,
 ): { value: SubscriptionResourceType; label: string }[] =>

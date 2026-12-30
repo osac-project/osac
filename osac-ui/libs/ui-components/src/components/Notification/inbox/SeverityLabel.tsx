@@ -5,10 +5,8 @@ import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/Res
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-/** The four status kinds whose palette carries the matching severity color. */
 type SeverityStatus = Extract<StatusKind, 'danger' | 'warning' | 'info' | 'custom'>;
 
-/** Every severity maps to its status kind; the palette owns the colors. */
 export const severityStatus: Record<NotificationSeverity, SeverityStatus> = {
   [NotificationSeverity.UNSPECIFIED]: 'custom',
   [NotificationSeverity.INFO]: 'info',
@@ -37,7 +35,6 @@ interface SeverityLabelProps {
   severity?: NotificationSeverity;
 }
 
-/** Severity cell shared by every notification surface; the platform palette owns the color. */
 const SeverityLabel = ({ severity }: SeverityLabelProps) => {
   const { t } = useTranslation();
   const s = severity ?? NotificationSeverity.UNSPECIFIED;

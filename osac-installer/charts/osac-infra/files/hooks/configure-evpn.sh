@@ -6,6 +6,8 @@ CONFIG_DIR="${CONFIG_DIR:-/config}"
 # shellcheck disable=SC1091
 source "${CONFIG_DIR}/settings.env"
 WAIT_FOR_BFD="${WAIT_FOR_BFD:-false}"
+PATH_TIMEOUT_SECONDS="${PATH_TIMEOUT_SECONDS:-0}"
+VERBOSE_DIAGNOSTICS="${VERBOSE_DIAGNOSTICS:-false}"
 
 wait_until() {
     local timeout_seconds="$1"
@@ -13,13 +15,20 @@ wait_until() {
     shift 2
 
     local started_at="$SECONDS"
+    local next_report=60
+    local elapsed
     while true; do
         if "$@" >/dev/null 2>&1; then
             return 0
         fi
-        if (( SECONDS - started_at >= timeout_seconds )); then
-            echo "Timed out waiting for ${description}" >&2
+        elapsed=$(( SECONDS - started_at ))
+        if (( elapsed >= timeout_seconds )); then
+            echo "Timed out waiting for ${description} after ${elapsed}s" >&2
             return 1
+        fi
+        if (( elapsed >= next_report )); then
+            echo "Still waiting for ${description} (${elapsed}s of ${timeout_seconds}s)" >&2
+            next_report=$(( next_report + 60 ))
         fi
         sleep 10
     done
@@ -110,6 +119,85 @@ bgp_session_established() {
     return 1
 }
 
+frr_pod_for_node() {
+    local node="$1"
+
+    oc get pods -n openshift-frr-k8s --no-headers -o wide 2>/dev/null \
+        | awk -v node="${node}" '$1 ~ /^frr-k8s-[a-z0-9]+$/ && $7 == node { print $1; exit }'
+}
+
+# The underlay path the BGP session needs: a route to the peer and a neighbour
+# entry for it, seen from the node's network namespace (the FRR-K8s pod is a
+# host-network pod). Unnumbered peers are named by their interface, so for them
+# the check is that the interface is up. Nothing here is printed: the failure
+# names the peers.txt entry, not the node or the address.
+bgp_path_ready() {
+    local node="$1"
+    local peer="$2"
+    local pod neighbor
+    local probe
+
+    pod="$(frr_pod_for_node "${node}")"
+    if [[ -z "${pod}" ]]; then
+        return 1
+    fi
+    probe=(oc exec -n openshift-frr-k8s "${pod}" --)
+    # A stalled exec must not outlive the path budget.
+    if command -v timeout >/dev/null 2>&1; then
+        probe=(timeout 15s "${probe[@]}")
+    fi
+    if [[ "${peer}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "${peer}" == *:* ]]; then
+        if ! "${probe[@]}" ip route get "${peer}" >/dev/null 2>&1; then
+            return 1
+        fi
+        neighbor="$("${probe[@]}" ip neigh show "${peer}" 2>/dev/null || true)"
+        [[ "${neighbor}" =~ (REACHABLE|STALE|DELAY|PROBE) ]]
+    else
+        "${probe[@]}" ip link show "${peer}" 2>/dev/null \
+            | grep -q "state UP"
+    fi
+}
+
+# On failure: what the hook knows, without node names or addresses. The verbose
+# form adds the full resources and logs, and is opt-in because this output is
+# published with the installation artifacts.
+dump_evpn_diagnostics() {
+    local verbose="${VERBOSE_DIAGNOSTICS:-false}"
+
+    echo "=== EVPN hook diagnostics ===" >&2
+    echo "--- bgpsessionstates (status only) ---" >&2
+    { oc get bgpsessionstates.frrk8s.metallb.io -n openshift-frr-k8s \
+        -o jsonpath='{range .items[*]}BGP={.status.bgpStatus} BFD={.status.bfdStatus}{"\n"}{end}' \
+        || true; } >&2 2>/dev/null
+    # Named resources: the hook's ClusterRole grants get, not list, on these.
+    echo "--- routeadvertisements osac-evpn (conditions) ---" >&2
+    { oc get routeadvertisements.k8s.ovn.org/osac-evpn \
+        -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}' \
+        || true; } >&2 2>/dev/null
+    echo "--- vteps tenant-vtep (conditions) ---" >&2
+    { oc get vteps.k8s.ovn.org/tenant-vtep \
+        -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}' \
+        || true; } >&2 2>/dev/null
+    if [[ "${verbose}" == "true" ]]; then
+        echo "--- verbose: node names, addresses and full dumps follow ---" >&2
+        { oc get frrconfigurations.frrk8s.metallb.io -n openshift-frr-k8s -o yaml || true; } >&2 2>/dev/null
+        { oc get bgpsessionstates.frrk8s.metallb.io -n openshift-frr-k8s -o yaml || true; } >&2 2>/dev/null
+        { oc get nodenetworkconfigurationpolicies.nmstate.io -o yaml || true; } >&2 2>/dev/null
+        { oc get events -n openshift-frr-k8s --sort-by=.lastTimestamp || true; } >&2 2>/dev/null
+    fi
+}
+
+require_wait() {
+    local timeout_seconds="$1"
+    local description="$2"
+    shift 2
+
+    if ! wait_until "${timeout_seconds}" "${description}" "$@"; then
+        dump_evpn_diagnostics
+        exit 1
+    fi
+}
+
 prune_evpn_resources() {
     local resource_type="$1"
     local namespace="$2"
@@ -177,9 +265,9 @@ if [[ "${CONFIGURE_CLUSTER_NETWORK}" == "true" ]]; then
     echo "Patching cluster network operator for FRR and route advertisements"
     oc patch network.operator.openshift.io cluster \
         --type=merge --patch-file "${CONFIG_DIR}/cluster-network-patch.json"
-    wait_until 300 "cluster network operator EVPN settings" network_configuration_ready
+    require_wait 300 "cluster network operator EVPN settings" network_configuration_ready
     sleep 30
-    wait_until 1800 "network cluster operator to finish its rollout" network_operator_ready
+    require_wait 1800 "network cluster operator to finish its rollout" network_operator_ready
 fi
 
 for crd in \
@@ -187,16 +275,16 @@ for crd in \
     bgpsessionstates.frrk8s.metallb.io \
     vteps.k8s.ovn.org \
     routeadvertisements.k8s.ovn.org; do
-    wait_until 900 "CRD ${crd} to be created" oc get crd "${crd}"
+    require_wait 900 "CRD ${crd} to be created" oc get crd "${crd}"
     oc wait --for=condition=Established "crd/${crd}" --timeout=300s
 done
-wait_until 900 "an FRR-K8s pod to become Ready" frr_pod_ready
+require_wait 900 "an FRR-K8s pod to become Ready" frr_pod_ready
 
 echo "Waiting for NMState operator"
-wait_until 900 "NMState operator CSV to succeed" nmstate_csv_ready
+require_wait 900 "NMState operator CSV to succeed" nmstate_csv_ready
 oc apply -f "${CONFIG_DIR}/nmstate.yaml"
 oc wait nmstate/nmstate --for=condition=Available --timeout=900s
-wait_until 900 "NodeNetworkConfigurationPolicy CRD to be created" \
+require_wait 900 "NodeNetworkConfigurationPolicy CRD to be created" \
     oc get crd nodenetworkconfigurationpolicies.nmstate.io
 oc wait --for=condition=Established \
     crd/nodenetworkconfigurationpolicies.nmstate.io --timeout=300s
@@ -213,13 +301,14 @@ while IFS= read -r node_name || [[ -n "${node_name:-}" ]]; do
         oc get "nncp/osac-evpn-${node_name}" \
             -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}' \
             2>/dev/null || true
+        dump_evpn_diagnostics
         exit 1
     fi
 done < "${CONFIG_DIR}/nodes.txt"
 
 echo "Applying tenant VTEP"
 oc apply -f "${CONFIG_DIR}/vtep.yaml"
-wait_until 900 "VTEP tenant-vtep to be accepted and allocated" vtep_allocated
+require_wait 900 "VTEP tenant-vtep to be accepted and allocated" vtep_allocated
 
 echo "Applying underlay FRR configuration and route advertisements"
 oc apply -f "${CONFIG_DIR}/frr.yaml"
@@ -243,15 +332,19 @@ if [[ "${WAIT_FOR_ESTABLISHED}" == "true" ]]; then
         || [[ -n "${node_name:-}${peer_address:-}" ]]; do
         [[ -z "${node_name:-}" || -z "${peer_address:-}" ]] && continue
         peer_entry=$((peer_entry + 1))
+        if (( PATH_TIMEOUT_SECONDS > 0 )) && ! wait_until "${PATH_TIMEOUT_SECONDS}" \
+            "an underlay path for peers.txt entry ${peer_entry}" \
+            bgp_path_ready "${node_name}" "${peer_address}"; then
+            # Advisory: the session wait below still decides the install, so a
+            # node where the check cannot run never fails the hook by itself.
+            echo "peers.txt entry ${peer_entry}: warning: no underlay path (route or neighbour entry) to the BGP peer yet; the session wait follows." >&2
+            dump_evpn_diagnostics
+        fi
         if ! wait_until "${BGP_TIMEOUT_SECONDS}" \
             "BGP session for peers.txt entry ${peer_entry}" \
             bgp_session_established "${node_name}" "${peer_address}" "${WAIT_FOR_BFD}"; then
             echo "peers.txt entry ${peer_entry}: BGP/BFD session did not converge; statuses:" >&2
-            oc get bgpsessionstates.frrk8s.metallb.io \
-                -n openshift-frr-k8s \
-                -l "frrk8s.metallb.io/peer=${peer_address},frrk8s.metallb.io/node=${node_name}" \
-                -o jsonpath='{range .items[*]}BGP={.status.bgpStatus} BFD={.status.bfdStatus}{"\n"}{end}' \
-                || true
+            dump_evpn_diagnostics
             echo "Check the fabric side and the evpn values." >&2
             exit 1
         fi

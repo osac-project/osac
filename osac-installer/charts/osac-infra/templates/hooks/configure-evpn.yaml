@@ -1,12 +1,14 @@
 {{- if .Values.evpn.enabled }}
 {{- $evpn := .Values.evpn -}}
 {{- $bgpWaitSeconds := 0 -}}
+{{- $pathWaitSeconds := 0 -}}
 {{- if $evpn.bgp.waitForEstablished -}}
   {{- range $evpn.nodes -}}
     {{- $bgpWaitSeconds = add $bgpWaitSeconds (mul (int $evpn.bgp.timeoutSeconds) (len .uplinks)) -}}
+    {{- $pathWaitSeconds = add $pathWaitSeconds (mul (int $evpn.bgp.pathTimeoutSeconds) (len .uplinks)) -}}
   {{- end -}}
 {{- end -}}
-{{- $activeDeadlineSeconds := add 3600 $bgpWaitSeconds -}}
+{{- $activeDeadlineSeconds := add (add 3600 $bgpWaitSeconds) $pathWaitSeconds -}}
 {{- if not (lookup "v1" "Namespace" "" "openshift-frr-k8s") }}
 ---
 apiVersion: v1
@@ -120,6 +122,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
   - apiGroups: ["frrk8s.metallb.io"]
     resources: ["frrconfigurations"]
     verbs: ["get", "list", "create", "patch", "delete"]
@@ -154,12 +159,14 @@ metadata:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-delete-policy": before-hook-creation
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
     "helm.sh/hook-weight": "30"
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: {{ int64 $activeDeadlineSeconds }}
-  ttlSecondsAfterFinished: 3600
+  # A failed hook is kept so its log can be read after the install stops;
+  # a successful one is deleted by the hook policy above.
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:

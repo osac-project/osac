@@ -17,7 +17,9 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 
+	"github.com/google/cel-go/cel"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
@@ -54,7 +56,12 @@ var _ = Describe("Grant map", func() {
 })
 
 // fakeUsersClient lists a fixed user set, recording the filters it served.
-// pageSize caps how many items one List call returns, to exercise paging.
+// It serves the CEL filter the way the real Users server does: the filter is
+// compiled and evaluated against every user — the visibility predicate the
+// real server ANDs in is unrestricted for the pipeline's listing identity,
+// so the filter alone decides — and a disabled user or a user of a foreign
+// tenant never leaves the listing. pageSize caps how many items one List
+// call returns, to exercise paging.
 type fakeUsersClient struct {
 	users    []*privatev1.User
 	filters  []string
@@ -64,7 +71,27 @@ type fakeUsersClient struct {
 func (f *fakeUsersClient) List(_ context.Context, request *privatev1.UsersListRequest,
 	_ ...grpc.CallOption) (*privatev1.UsersListResponse, error) {
 	f.filters = append(f.filters, request.GetFilter())
-	items := f.users
+	program, err := compileUserFilter(request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+	matched := make([]*privatev1.User, 0, len(f.users))
+	for _, user := range f.users {
+		out, _, err := program.Eval(map[string]any{"this": user})
+		if err != nil {
+			return nil, fmt.Errorf("evaluate filter %q against user %s: %w",
+				request.GetFilter(), user.GetId(), err)
+		}
+		passes, ok := out.Value().(bool)
+		if !ok {
+			return nil, fmt.Errorf("filter %q did not evaluate to bool", request.GetFilter())
+		}
+		if passes {
+			matched = append(matched, user)
+		}
+	}
+
+	items := matched
 	if request.GetOffset() > 0 {
 		items = items[min(int(request.GetOffset()), len(items)):]
 	}
@@ -77,9 +104,45 @@ func (f *fakeUsersClient) List(_ context.Context, request *privatev1.UsersListRe
 	}
 	response := &privatev1.UsersListResponse{}
 	response.SetSize(int32(len(items)))
-	response.SetTotal(int32(len(f.users)))
+	response.SetTotal(int32(len(matched)))
 	response.SetItems(items)
 	return response, nil
+}
+
+// userFilterEnv compiles the filters the resolver sends against the User
+// type, the way the FilterTranslator of the real Users server does.
+var (
+	userEnvOnce sync.Once
+	userEnv     *cel.Env
+	userEnvErr  error
+)
+
+func getUserEnv() (*cel.Env, error) {
+	userEnvOnce.Do(func() {
+		var model *privatev1.User
+		userEnv, userEnvErr = cel.NewEnv(
+			cel.Types(model),
+			cel.Variable("this", cel.ObjectType(string(model.ProtoReflect().Descriptor().FullName()))),
+		)
+	})
+	return userEnv, userEnvErr
+}
+
+// compileUserFilter compiles one listing filter, failing loudly on anything
+// the resolver must not send.
+func compileUserFilter(filter string) (cel.Program, error) {
+	env, err := getUserEnv()
+	if err != nil {
+		return nil, fmt.Errorf("user filter environment: %w", err)
+	}
+	ast, issues := env.Compile(filter)
+	if issues != nil && issues.Err() != nil {
+		return nil, fmt.Errorf("invalid filter %q: %w", filter, issues.Err())
+	}
+	if ast.OutputType() != cel.BoolType {
+		return nil, fmt.Errorf("filter %q must evaluate to bool", filter)
+	}
+	return env.Program(ast)
 }
 
 func userOf(id, username, tenant string) *privatev1.User {

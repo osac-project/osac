@@ -126,15 +126,23 @@ def open_serial_console(cli: OsacCLI, instance_id: str) -> Iterator[SerialConsol
             os.close(slave)
         try:
             yield SerialConsole(master)
-        finally:
+            if process.poll() is not None:
+                raise E2EFailure(Kind.API_REFUSED, "The OSAC serial console exited before Ctrl+].")
             try:
-                if process.poll() is None:
-                    os.write(master, b"\x1d")
-                    process.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            finally:
+                os.write(master, b"\x1d")
+                status = process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                raise E2EFailure(
+                    Kind.STUCK_STATE, "The OSAC serial console did not exit within 5s of Ctrl+]."
+                ) from None
+            except OSError:
+                raise E2EFailure(Kind.API_REFUSED, "Could not send Ctrl+] to the OSAC serial console.") from None
+            if status:
+                raise E2EFailure(Kind.API_REFUSED, f"The OSAC serial console exited with status {status} after Ctrl+].")
+        except BaseException:
+            with suppress(OSError, subprocess.TimeoutExpired):
                 _stop_process(process)
+            raise
     finally:
         os.close(master)
 

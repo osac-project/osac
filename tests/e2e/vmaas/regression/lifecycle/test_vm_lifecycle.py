@@ -374,7 +374,7 @@ def test_catalog_vm_stop_start_restart_and_delete(
     )
     kubectl = k8s_virt_client.base_args()
     network_resources = run(*kubectl, "api-resources", "--api-group=config.openshift.io", "-o", "name")
-    if "networks.config.openshift.io" in network_resources.splitlines():
+    if any(resource == "networks.config.openshift.io" for resource in network_resources.splitlines()):
         network_config = json.loads(run(*kubectl, "get", "network.config/cluster", "-o", "json"))
         pod_cidrs = [item["cidr"] for item in network_config["status"]["clusterNetwork"]]
     else:

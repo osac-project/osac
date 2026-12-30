@@ -2,7 +2,7 @@ import { type BrowserContext, expect, test } from '@playwright/test';
 
 import { verifyIsolation } from './storage_isolation';
 import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
-import { provisionTenant, takeTenants } from './storage_session';
+import { finishOwnedTenants, provisionTenant } from './storage_session';
 import {
   cancelVmDeletion,
   closeStorageHelp,
@@ -48,15 +48,15 @@ import {
  * and the isolation test's second browser context), the run's state lives
  * in the VM registry (storage_vm_ownership.ts) and the tenant registry
  * (storage_session.ts). afterEach is the only drainer of both registries:
- * it unwinds every run-owned VM newest-first, then the tenants, retaining
- * them whenever anything failed, since deleting a tenant with uncertain
- * state destroys evidence.
+ * it unwinds every run-owned VM newest-first, then drains the tenants
+ * through finishOwnedTenants, retaining them whenever anything failed,
+ * since deleting a tenant with uncertain state destroys evidence.
  *
  * Module map (one line per helper module):
  * - storage_env → the environment contract
  * - storage_journal → atomic run-scoped journals
  * - storage_api → Connect-body rules + verified absence
- * - storage_session → tenant registry + provisioning
+ * - storage_session → tenant registry + provisioning + tenant teardown
  * - storage_tenant_fixture → tenant/user/SSH-key lifecycle
  * - storage_identity → Keycloak provisioning
  * - storage_prerequisites → catalog/image/type + the blocked gate
@@ -86,9 +86,9 @@ test.beforeEach(async () => {
  * recovery — an uncertain deletion must never be guessed at by name.
  */
 test.afterEach(async () => {
+  const errors: unknown[] = [];
   // VMs first: a tenant cannot be deleted while its VMs exist.
   const records = takeVmOwnerships();
-  const errors: unknown[] = [];
   for (const record of records) {
     try {
       await deleteOwnedVm(record);
@@ -98,21 +98,7 @@ test.afterEach(async () => {
   }
   // Tenants only when every VM cleanup succeeded; otherwise keep them for a
   // human, since deleting a tenant with uncertain state destroys evidence.
-  const ownedTenants = takeTenants();
-  const retainTenants = errors.length > 0;
-  for (const tenant of ownedTenants) {
-    try {
-      if (retainTenants) {
-        process.stderr.write(`Tenant retained for recovery: ${tenant.journal}\n`);
-        await tenant.dispose();
-      } else {
-        await tenant.cleanup();
-      }
-    } catch (error) {
-      process.stderr.write(`Tenant recovery record: ${tenant.journal}\n`);
-      errors.push(error);
-    }
-  }
+  await finishOwnedTenants(flow, errors);
   // The isolation test's second session goes away with its context.
   try {
     await secondContext?.close();

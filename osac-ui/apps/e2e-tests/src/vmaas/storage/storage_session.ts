@@ -2,11 +2,13 @@
  * Run-owned tenant sessions for the VM storage suite (OSAC-9684).
  *
  * Owns the one provisioning path every storage test starts from: a fresh
- * tenant with its own user and SSH key (StorageTenantFixture), the session
- * config the test then acts as, and the registry afterEach drains so every
- * tenant is unwound exactly once, newest-first. Keeping the path here means
- * the spec never repeats the provisioning step and the fixture-owned
- * tenants have exactly one owner.
+ * tenant with its own user and SSH key (StorageTenantFixture) and the
+ * session config the test then acts as. Keeping the path here means the
+ * spec never repeats the provisioning step and the fixture-owned tenants
+ * have exactly one owner. finishOwnedTenants is the single owner of the
+ * tenant teardown and its retain-on-uncertainty rule: afterEach drains the
+ * registry through it, newest-first, and when anything failed it keeps the
+ * tenants (disposing only their browser sessions) for manual recovery.
  *
  * Consumed by storage.vm.spec.ts; provisioning talks to a live cluster and
  * identity provider, so it has no hermetic helper spec.
@@ -69,6 +71,39 @@ export const prepareConfig = async (
     tenant: tenant.name,
     sessionReady: true,
   };
+};
+
+/**
+ * Drain the tenant registry for afterEach: delete each run-owned tenant as
+ * a reported step when nothing before it failed; otherwise retain it for
+ * recovery and dispose only its browser sessions. This is the single owner
+ * of the retain-on-uncertainty rule — a tenant whose cleanup is not
+ * known-safe keeps its journals and its resources, because deleting a
+ * tenant with uncertain state destroys evidence. Failures are collected
+ * into `errors` for the caller to report; this never throws.
+ */
+export const finishOwnedTenants = async (flow: string, errors: unknown[]): Promise<void> => {
+  // Tenants only when every prior cleanup succeeded; otherwise keep them
+  // for a human, since deleting a tenant with uncertain state destroys
+  // evidence.
+  const retain = errors.length > 0;
+  for (const tenant of takeTenants()) {
+    try {
+      if (retain) {
+        process.stderr.write(`Tenant retained for recovery: ${tenant.journal}\n`);
+        await testStep(flow, `Retain the run-owned tenant "${tenant.name}" for recovery`, () =>
+          tenant.dispose(),
+        );
+      } else {
+        await testStep(flow, `Delete the run-owned tenant "${tenant.name}"`, () =>
+          tenant.cleanup(),
+        );
+      }
+    } catch (error) {
+      process.stderr.write(`Tenant recovery record: ${tenant.journal}\n`);
+      errors.push(error);
+    }
+  }
 };
 
 /**

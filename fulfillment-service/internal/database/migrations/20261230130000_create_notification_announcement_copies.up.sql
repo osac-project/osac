@@ -30,6 +30,17 @@
 -- link insert either commits before the archive — and its copy is archived
 -- with the master — or waits and finds the master no longer live, rejected
 -- with Z0002.
+--
+-- A master can also leave the table through a physical DELETE that never ran
+-- the archive transition — the bulk delete removes rows with a plain DELETE,
+-- stamping the archived row in its own insert — so the
+-- archive_announcement_copies_on_delete trigger owns that path with the same
+-- cascade under the same row lock: it fires only for a master still live,
+-- whose removal is its deletion, so the copies archive with now(), the
+-- transaction time — the same now() the bulk delete's archive insert stamps
+-- the master's row with, one timestamp for master and copies. A master
+-- already soft-deleted archived its copies at its transition, so its
+-- physical removal fires no cascade.
 
 -- +goose Up
 create table notification_announcement_copies (
@@ -145,3 +156,72 @@ create trigger archive_announcement_copies
   for each row
   when (old.deletion_timestamp = 'epoch' and new.deletion_timestamp != 'epoch')
   execute function archive_announcement_copies();
+
+-- A physical DELETE of a master bypasses the archive transition above and
+-- with it the cascade: the bulk delete removes rows with a plain DELETE.
+-- This trigger owns the physical removal the way the update trigger owns
+-- the transition — same cascade, same row lock — and runs before the row
+-- itself goes, so the foreign keys below only mop up the leftover links.
+-- +goose StatementBegin
+create function archive_announcement_copies_on_delete() returns trigger as $$
+declare
+  copy_ids text[];
+begin
+  -- A master with no linked copies has nothing to cascade. Link rows only
+  -- name live pairs — the linkage check rejects dead rows and each side's
+  -- archive transition removes its links — so this is the live-copies
+  -- test, and the copy deletes the cascade below performs re-enter the
+  -- WHEN clause as copies, never the cascade.
+  perform 1 from notification_announcement_copies where master_id = old.id;
+  if not found then
+    return old;
+  end if;
+
+  -- Archive every live linked copy the way the update trigger above does:
+  -- first the archive transition — the copy updates re-enter that trigger
+  -- on the copy branch and remove their own links — then the move to the
+  -- archive table and the physical removal. The WHEN clause guarantees a
+  -- master still live, so its removal is its deletion and now(), the
+  -- transaction time, is the deletion timestamp — the same now() the bulk
+  -- delete's archive insert stamps the master's row with.
+  with updated as (
+    update notifications
+    set deletion_timestamp = now()
+    where id in (
+      select copy_id from notification_announcement_copies where master_id = old.id
+    )
+      and deletion_timestamp = 'epoch'
+    returning id
+  )
+  select array_agg(id) into copy_ids from updated;
+  with moved as (
+    delete from notifications
+    where id = any(coalesce(copy_ids, '{}'::text[]))
+    returning id, name, creation_timestamp, deletion_timestamp, creator,
+      tenant, project, description, labels, annotations, version, data
+  )
+  insert into archived_notifications (
+    id, name, creation_timestamp, deletion_timestamp, creator, tenant,
+    project, description, labels, annotations, version, data
+  )
+  select id, name, creation_timestamp, deletion_timestamp, creator, tenant,
+    project, description, labels, annotations, version, data
+  from moved;
+
+  return old;
+end;
+$$ language plpgsql;
+-- +goose StatementEnd
+
+-- The WHEN clause fires only for a live master announcement: a copy carries
+-- a recipient and never links other copies, and a master already
+-- soft-deleted archived its copies at its transition — so the cascade above
+-- only ever meets a master with live linked copies, and every other delete,
+-- including the ones the cascade itself performs, is an immediate no-op.
+create trigger archive_announcement_copies_on_delete
+  before delete on notifications
+  for each row
+  when (old.deletion_timestamp = 'epoch'
+    and old.data #>> '{spec,kind}' = 'NOTIFICATION_KIND_ANNOUNCEMENT'
+    and coalesce(old.data #>> '{spec,recipient_id}', '') = '')
+  execute function archive_announcement_copies_on_delete();

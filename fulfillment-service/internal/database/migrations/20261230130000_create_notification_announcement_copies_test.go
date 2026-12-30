@@ -162,6 +162,80 @@ var _ = DescribeMigration("Create notification announcement copies", func() {
 		Expect(countLinks(ctx, "master-1")).To(BeZero())
 	})
 
+	It("archives every live linked copy and removes the link rows when a live master row is deleted", func(ctx context.Context) {
+		insertNotification(ctx, "copy-2", "copy-row-2", "copies-tenant", announcementData("bob"))
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, insertLink, "master-1", "copy-2", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = conn.Exec(ctx, `delete from notifications where id = 'master-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		var masterGone bool
+		Expect(conn.QueryRow(ctx,
+			`select not exists (select 1 from notifications where id = 'master-1')`).
+			Scan(&masterGone)).To(Succeed())
+		Expect(masterGone).To(BeTrue())
+
+		// Every live copy leaves the table with the master, the way the
+		// archive transition takes them. A physical delete never ran that
+		// transition, so the delete-side trigger stamps the deletion
+		// itself: now() of the deleting transaction, the same time the
+		// archive insert records in archival_timestamp.
+		for _, copyID := range []string{"copy-1", "copy-2"} {
+			var gone bool
+			Expect(conn.QueryRow(ctx,
+				`select not exists (select 1 from notifications where id = $1)`, copyID).
+				Scan(&gone)).To(Succeed())
+			Expect(gone).To(BeTrue())
+			var archivedWithDelete bool
+			Expect(conn.QueryRow(ctx, `select deletion_timestamp = archival_timestamp
+				from archived_notifications where id = $1`, copyID).
+				Scan(&archivedWithDelete)).To(Succeed())
+			Expect(archivedWithDelete).To(BeTrue())
+		}
+		Expect(countLinks(ctx, "master-1")).To(BeZero())
+	})
+
+	It("archives nothing when a master without linked copies is deleted", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, `delete from notifications where id = 'master-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		var gone bool
+		Expect(conn.QueryRow(ctx,
+			`select not exists (select 1 from notifications where id = 'master-1')`).
+			Scan(&gone)).To(Succeed())
+		Expect(gone).To(BeTrue())
+		for _, id := range []string{"copy-1", "event-1"} {
+			var live bool
+			Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+				from notifications where id = $1`, id).Scan(&live)).To(Succeed())
+			Expect(live).To(BeTrue())
+		}
+		var archived int
+		Expect(conn.QueryRow(ctx, `select count(*) from archived_notifications`).
+			Scan(&archived)).To(Succeed())
+		Expect(archived).To(BeZero())
+	})
+
+	It("keeps the linked pair live when a row without linked copies is deleted", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = conn.Exec(ctx, `delete from notifications where id = 'event-1'`)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(countLinks(ctx, "master-1")).To(Equal(1))
+		var masterLive, copyLive bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+			from notifications where id = 'master-1'`).Scan(&masterLive)).To(Succeed())
+		Expect(masterLive).To(BeTrue())
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp = 'epoch'
+			from notifications where id = 'copy-1'`).Scan(&copyLive)).To(Succeed())
+		Expect(copyLive).To(BeTrue())
+	})
+
 	It("archives every live linked copy and removes the link rows when the master archives", func(ctx context.Context) {
 		insertNotification(ctx, "copy-2", "copy-row-2", "copies-tenant", announcementData("bob"))
 		_, err := conn.Exec(ctx, insertLink, "master-1", "copy-1", "copies-tenant")

@@ -139,6 +139,24 @@ export const getVmNameValidationMessage = async (page: Page): Promise<string | u
   return text?.trim() || undefined;
 };
 
+/**
+ * Close the VM create wizard through its footer Cancel button.
+ *
+ * The wizard runs at /catalog/vms/<id>/launch, a route the sidebar cannot
+ * navigate away from (the nav click lands but the URL never changes), so
+ * every journey that verifies the tenant VM list after a rejected create
+ * must dismiss the wizard first. No-op when the wizard is not open.
+ */
+export const closeCreateWizard = async (page: Page): Promise<void> => {
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  if (await cancel.isVisible().catch(() => false)) {
+    await cancel.click();
+    await page.waitForURL((url) => !url.pathname.endsWith('/launch'), {
+      timeout: 10_000,
+    });
+  }
+};
+
 // ---------------------------------------------------------------------------
 // CLI helpers — parse gRPC/CLI error payloads for field-level assertions
 // ---------------------------------------------------------------------------

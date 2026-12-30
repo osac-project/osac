@@ -33,6 +33,7 @@ import {
 
 import {
   buildParityRow,
+  closeCreateWizard,
   expectVmNameValidationError,
   generateValidationVmName,
   getVmNameValidationMessage,
@@ -301,6 +302,8 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
         uiMessage = await getVmNameValidationMessage(page);
         logProgress(flow, `UI validation for "${invalidName}": ${uiMessage ?? '(disabled Next)'}`);
       });
+
+      await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 
       await testStep(flow, 'Verify no VM exists with invalid name', async () => {
         await openVmsPage(page);
@@ -594,6 +597,8 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         });
       }
 
+      await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
+
       await testStep(flow, 'Verify no VM created for missing field case', async () => {
         await openVmsPage(page);
         const vmNames = await listVmNames(page).catch(() => [] as string[]);
@@ -756,6 +761,8 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       expect(apiResult.message).toMatch(/quota/i);
       logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message}`);
     });
+
+    await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 
     await testStep(flow, 'Verify no partial VM leaked', async () => {
       await openVmsPage(page);

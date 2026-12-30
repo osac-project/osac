@@ -441,6 +441,94 @@ var _ = Describe("Private events server", Ordered, func() {
 		}.Build()),
 	)
 
+	It("redacts retained Tenant events before filtering and serving", func() {
+		client := newClient()
+		eventsClient := startServer()
+		producer, err := sarama.NewSyncProducerFromClient(client)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(producer.Close)
+		topic := servers.DefaultEventTopicPrefix + "private-watch-tenant-redaction-" + uuid.New()
+		createTopic(client, topic)
+
+		watchCtx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		filter := "event.tenant.status.onboarded == false"
+		stream, err := eventsClient.Watch(watchCtx, &privatev1.EventsWatchRequest{Filter: &filter})
+		Expect(err).ToNot(HaveOccurred())
+		responses := make(chan *privatev1.EventsWatchResponse, 2)
+		receiveErrors := make(chan error, 1)
+		go func() {
+			for {
+				response, receiveErr := stream.Recv()
+				if receiveErr != nil {
+					receiveErrors <- receiveErr
+					return
+				}
+				responses <- response
+			}
+		}()
+
+		warmup := privatev1.Event_builder{
+			Id: "tenant-redaction-warmup",
+			Tenant: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Status:   privatev1.TenantStatus_builder{Onboarded: false}.Build(),
+			}.Build(),
+		}.Build()
+		var response *privatev1.EventsWatchResponse
+		Eventually(func() bool {
+			sendEvent(producer, topic, warmup)
+			select {
+			case response = <-responses:
+				return response.GetEvent().GetId() == warmup.GetId()
+			case receiveErr := <-receiveErrors:
+				Expect(receiveErr).ToNot(HaveOccurred())
+				return false
+			case <-time.After(100 * time.Millisecond):
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+		privateMessage := "private failure detail"
+		conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
+		retained := privatev1.Event_builder{
+			Id: "tenant-redaction-retained",
+			Tenant: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Status: privatev1.TenantStatus_builder{
+					Onboarded:        true,
+					State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+					Message:          &privateMessage,
+					IdpTenantName:    "idp-tenant",
+					BreakGlassUserId: "breakglass-user",
+					Conditions: []*privatev1.TenantCondition{
+						privatev1.TenantCondition_builder{
+							Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+							Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+							Reason:  new("UnrecognizedReason"),
+							Message: &conditionMessage,
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}.Build()
+		sendEvent(producer, topic, retained)
+
+		Eventually(func() bool {
+			select {
+			case response = <-responses:
+				return response.GetEvent().GetId() == retained.GetId()
+			case receiveErr := <-receiveErrors:
+				Expect(receiveErr).ToNot(HaveOccurred())
+				return false
+			default:
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+		want := privatev1.TenantStatus_builder{Onboarded: false}.Build()
+		Expect(proto.Equal(response.GetEvent().GetTenant().GetStatus(), want)).To(BeTrue())
+	})
+
 	It("streams actorless events when Watch has no filter", func() {
 		client := newClient()
 		eventsClient := startServer()

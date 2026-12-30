@@ -271,13 +271,13 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		observe(clientWith(objectWithReason(
 			metav1.ConditionTrue,
 			"UnrecognizedReason",
-			"https://backend.example.test/response?token=secret-token",
+			"https://backend.example.test/response?token=fixtureUnsafeMessage",
 		)))
 		c := check(complete)
 		Expect(c.GetReason()).To(Equal("OnboardingFailed"))
 		Expect(c.GetMessage()).To(Equal("Onboarding failed for an unrecognized reason"))
 		Expect(c.GetMessage()).NotTo(ContainSubstring("backend.example.test"))
-		Expect(c.GetMessage()).NotTo(ContainSubstring("secret-token"))
+		Expect(c.GetMessage()).NotTo(ContainSubstring("fixtureUnsafeMessage"))
 	})
 
 	It("uses the only reported storage condition across hubs", func() {

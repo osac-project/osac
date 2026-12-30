@@ -120,7 +120,7 @@ var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 
 	assertNoUnsafeOnboardingText := func(encoded string, privateValues ...string) {
 		forbidden := append([]string{
-			"backend.example.test", "secret-token", "UnrecognizedReason",
+			"backend.example.test", "fixtureUnsafeMessage", "UnrecognizedReason",
 		}, privateValues...)
 		for _, value := range forbidden {
 			Expect(strings.Contains(encoded, value)).To(BeFalse(),
@@ -238,7 +238,7 @@ var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 			idpTenantName, breakGlassUserID)
 
 		By("reporting failed onboarding without private detail")
-		unsafeMessage := "https://backend.example.test/response?token=secret-token"
+		unsafeMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 		setHubStorageOnboarding(ctx, privateClient, tenantName,
 			metav1.ConditionFalse, "UnrecognizedReason", unsafeMessage, time.Now().UTC())
 		waitForStorageOnboarding(ctx, adminIdentity.TenantID,
@@ -278,7 +278,7 @@ var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 
 	It("gives Cloud Provider Admin sanitized onboarding detail", func(ctx context.Context) {
 		adminIdentity := createCatalogItemTenantAdminIdentityFixture(ctx)
-		unsafeMessage := "https://backend.example.test/response?token=secret-token"
+		unsafeMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 		setHubStorageOnboarding(ctx, privateClient, adminIdentity.TenantID,
 			metav1.ConditionFalse, "UnrecognizedReason", unsafeMessage, time.Now().UTC())
 		waitForStorageOnboarding(ctx, adminIdentity.TenantID,

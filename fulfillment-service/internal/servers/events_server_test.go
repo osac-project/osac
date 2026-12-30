@@ -330,6 +330,52 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		return
 	}
 
+	It("redacts retained Tenant events before public filtering and serving", func() {
+		server, client := startServer(makeTenancy("tenant-a"))
+		watchCtx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		filter := "event.tenant.status.onboarded == false"
+		watchStream, err := client.Watch(watchCtx, publicv1.EventsWatchRequest_builder{
+			Filter: &filter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		collector := &eventsCollector{}
+		collector.Collect(watchStream)
+		Eventually(server.Subscriptions, 10*time.Second).Should(BeNumerically(">=", 1))
+
+		privateMessage := "private failure detail"
+		conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
+		eventID := uuid.New()
+		sendEvent(privatev1.Event_builder{
+			Id:   eventID,
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
+			Tenant: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Status: privatev1.TenantStatus_builder{
+					Onboarded:        true,
+					State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+					Message:          &privateMessage,
+					IdpTenantName:    "idp-tenant",
+					BreakGlassUserId: "breakglass-user",
+					Conditions: []*privatev1.TenantCondition{
+						privatev1.TenantCondition_builder{
+							Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+							Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+							Reason:  new("UnrecognizedReason"),
+							Message: &conditionMessage,
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}.Build())
+
+		Eventually(collector.Events, 10*time.Second).Should(HaveLen(1))
+		event := collector.Events()[0]
+		Expect(event.GetId()).To(Equal(eventID))
+		want := publicv1.TenantStatus_builder{Onboarded: false}.Build()
+		Expect(proto.Equal(event.GetTenant().GetStatus(), want)).To(BeTrue())
+	})
+
 	It("Delivers events when tenant is visible", func() {
 		// Send an event for a visible tenant:
 		server, client := startServer(makeTenancy("tenant-a"))

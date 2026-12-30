@@ -483,6 +483,7 @@ func (s *eventsServerSubscription) processMessage(message *sarama.ConsumerMessag
 			message.Topic, message.Partition, message.Offset, err,
 		)
 	}
+	redactTenantEvent(private)
 
 	// Signal events and objects without a public representation are private-only.
 	if private.GetType() == privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED ||

@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -103,7 +104,7 @@ var _ = Describe("Public tenants server", func() {
 			}), "jwt")
 		}
 		onboardingEvidenceConditions := func() []*privatev1.TenantCondition {
-			unsafeMessage := "https://backend.example.test/response?token=secret-token"
+			unsafeMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 			return []*privatev1.TenantCondition{
 				privatev1.TenantCondition_builder{
 					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
@@ -284,7 +285,7 @@ var _ = Describe("Public tenants server", func() {
 			Expect(adminStatus.GetConditions()[3].GetReason()).To(Equal("CredentialsReady"))
 			for _, condition := range adminStatus.GetConditions() {
 				Expect(condition.GetMessage()).NotTo(ContainSubstring("backend.example.test"))
-				Expect(condition.GetMessage()).NotTo(ContainSubstring("secret-token"))
+				Expect(condition.GetMessage()).NotTo(ContainSubstring("fixtureUnsafeMessage"))
 			}
 
 			userGet, err := privateServer.Get(tenantUserContext(ctx), privatev1.TenantsGetRequest_builder{Id: id}.Build())
@@ -338,6 +339,63 @@ var _ = Describe("Public tenants server", func() {
 			Expect(userStatus.GetMessage()).To(BeEmpty())
 			Expect(userStatus.GetIdpTenantName()).To(BeEmpty())
 			Expect(userStatus.GetBreakGlassUserId()).To(BeEmpty())
+		})
+
+		It("Projects private Tenant mutation responses by caller role", func() {
+			privateMessage := "private detail"
+			createResponse, err := privateServer.Create(providerAdminContext(ctx), privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:       "mutation-projection-tenant",
+						Finalizers: []string{finalizers.TenantLifecycle},
+					}.Build(),
+					Status: privatev1.TenantStatus_builder{
+						Onboarded:        true,
+						State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+						Message:          &privateMessage,
+						IdpTenantName:    "idp-tenant",
+						BreakGlassUserId: "breakglass-user",
+						Conditions:       onboardingEvidenceConditions(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			createdStatus := createResponse.GetObject().GetStatus()
+			Expect(createdStatus.GetOnboarded()).To(BeTrue())
+			Expect(createdStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+			Expect(createdStatus.GetIdpTenantName()).To(Equal("idp-tenant"))
+			Expect(createdStatus.GetBreakGlassUserId()).To(Equal("breakglass-user"))
+			Expect(createdStatus.GetConditions()).To(HaveLen(4))
+			Expect(createdStatus.GetMessage()).To(BeEmpty())
+			id := createResponse.GetObject().GetId()
+
+			updateResponse, err := privateServer.Update(tenantUserContext(ctx), privatev1.TenantsUpdateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Id:       id,
+					Metadata: &privatev1.Metadata{Labels: map[string]string{"projected": "true"}},
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			updatedStatus := updateResponse.GetObject().GetStatus()
+			Expect(updatedStatus.GetOnboarded()).To(BeTrue())
+			Expect(updatedStatus.GetConditions()).To(BeEmpty())
+			Expect(updatedStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+			Expect(updatedStatus.GetMessage()).To(BeEmpty())
+			Expect(updatedStatus.GetIdpTenantName()).To(BeEmpty())
+			Expect(updatedStatus.GetBreakGlassUserId()).To(BeEmpty())
+
+			deleteResponse, err := privateServer.Delete(controllerContext(ctx), privatev1.TenantsDeleteRequest_builder{
+				Id: id,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			deletedStatus := deleteResponse.GetObject().GetStatus()
+			Expect(deletedStatus.GetOnboarded()).To(BeTrue())
+			Expect(deletedStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+			Expect(deletedStatus.GetMessage()).To(Equal("private detail"))
+			Expect(deletedStatus.GetIdpTenantName()).To(Equal("idp-tenant"))
+			Expect(deletedStatus.GetBreakGlassUserId()).To(Equal("breakglass-user"))
+			Expect(deletedStatus.GetConditions()).To(HaveLen(5))
 		})
 
 		It("Persists controller-owned onboarding status through private update", func() {

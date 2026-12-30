@@ -53,7 +53,7 @@ func (a *retentionAdmin) DescribeConfig(resource sarama.ConfigResource) ([]saram
 
 func TestRedactEventKeepsTenantEventsNotificationOnly(t *testing.T) {
 	privateMessage := "private failure detail"
-	conditionMessage := "https://backend.example.test/response?token=secret-token"
+	conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 	publisher := &EventPublisher{logger: slog.Default()}
 	event := privatev1.Event_builder{
 		Tenant: privatev1.Tenant_builder{

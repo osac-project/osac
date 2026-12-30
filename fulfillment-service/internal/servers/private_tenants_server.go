@@ -275,6 +275,7 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 		return
 	}
 
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 
@@ -303,6 +304,7 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 	if err = s.clearStaleBreakGlassCredentialsSecretRef(ctx, response.GetObject()); err != nil {
 		return
 	}
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 
@@ -475,6 +477,7 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 	if err != nil {
 		return
 	}
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 

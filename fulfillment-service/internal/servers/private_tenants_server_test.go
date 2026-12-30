@@ -470,7 +470,25 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		}.Build()
 		updateResp, err := tenantsServer.Update(ctx, updateReq)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(updateResp.Object.Status.State).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		Expect(updateResp.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+
+		ordinaryGet, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
+			Id: createResp.Object.Id,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ordinaryGet.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+
+		controllerCtx := auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
+			User: "service-account-osac-controller",
+		}), "serviceaccount")
+		controllerGet, err := tenantsServer.Get(controllerCtx, privatev1.TenantsGetRequest_builder{
+			Id: createResp.Object.Id,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(controllerGet.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
 	It("Rejects creation of a tenant with an empty name", func() {

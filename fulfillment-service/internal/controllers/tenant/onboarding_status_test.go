@@ -467,7 +467,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 			"UnrecognizedReason",
-			"https://vault.example.test/path?token=secret-token",
+			"https://vault.example.test/path?token=fixtureUnsafeMessage",
 			nil,
 		)
 
@@ -478,7 +478,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(got.Reason).To(Equal("OnboardingFailed"))
 		Expect(got.Message).To(Equal("Onboarding failed for an unrecognized reason"))
 		Expect(got.Message).NotTo(ContainSubstring("vault.example.test"))
-		Expect(got.Message).NotTo(ContainSubstring("secret-token"))
+		Expect(got.Message).NotTo(ContainSubstring("fixtureUnsafeMessage"))
 	})
 
 	It("projects exactly four sanitized conditions and preserves evidence timestamps", func() {

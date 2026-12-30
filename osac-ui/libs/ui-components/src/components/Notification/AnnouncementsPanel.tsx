@@ -80,17 +80,9 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
               <Thead>
                 <Tr>
                   <Th width={TITLE_COLUMN_WIDTH}>{t('Title')}</Th>
-                  <Th width={SEVERITY_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
-                    {t('Severity')}
-                  </Th>
-                  <Th width={CREATED_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
-                    {t('Created')}
-                  </Th>
-                  <Th
-                    aria-label={t('Actions')}
-                    width={ACTIONS_COLUMN_WIDTH}
-                    className="pf-v6-u-text-align-end"
-                  />
+                  <Th width={SEVERITY_COLUMN_WIDTH}>{t('Severity')}</Th>
+                  <Th width={CREATED_COLUMN_WIDTH}>{t('Created')}</Th>
+                  <Th aria-label={t('Actions')} width={ACTIONS_COLUMN_WIDTH} />
                 </Tr>
               </Thead>
               <Tbody>
@@ -118,26 +110,13 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
                           <TruncatedText content={title} maxCharsDisplayed={80} />
                         </Button>
                       </Td>
-                      <Td
-                        dataLabel={t('Severity')}
-                        width={SEVERITY_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Severity')} width={SEVERITY_COLUMN_WIDTH}>
                         <SeverityLabel severity={announcement.spec?.severity} />
                       </Td>
-                      <Td
-                        dataLabel={t('Created')}
-                        width={CREATED_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Created')} width={CREATED_COLUMN_WIDTH}>
                         <Timestamp value={announcement.metadata?.creationTimestamp} />
                       </Td>
-                      <Td
-                        dataLabel={t('Actions')}
-                        isActionCell
-                        width={ACTIONS_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Actions')} isActionCell width={ACTIONS_COLUMN_WIDTH}>
                         <ActionsMenu
                           ariaLabel={t('Actions for {{name}}', { name: title })}
                           actions={actions}

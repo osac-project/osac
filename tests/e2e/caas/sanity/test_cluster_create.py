@@ -790,7 +790,10 @@ def test_cluster_create(
                 "node_sets": {
                     "locked": {
                         "items": {
-                            "workers": {"size": 1, "bare_metal": {"instance_type": {"id": worker_instance_type_id}}}
+                            "workers": {
+                                "size": 1,
+                                "bare_metal": {"instance_type": {"id": worker_instance_type_id, "tenant": "shared"}},
+                            }
                         }
                     }
                 },

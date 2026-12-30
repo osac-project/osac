@@ -583,12 +583,15 @@ helm upgrade --install osac-infra ./charts/osac-infra \
 
 When bundled Keycloak is enabled, `osac-infra` reconciles the `osac-api`
 client scope, its audience mapper, and the scope's first-party client
-assignments during install and upgrade. This repairs an existing realm without
+assignments during install and upgrade, and a second hook reconciles the
+`osac-notifications` client. This repairs an existing realm without
 re-importing it; Keycloak skips the startup import whenever the `osac` realm
 already exists. When `keycloak.enabled` is `false`,
 configure the same scope, mapper, and default-scope assignment in the external
-realm. If MCP token exchange fails, inspect the Keycloak hook job logs; the
-exchanged token must contain the `osac-api` audience.
+realm, and create the `osac-notifications` client and its credentials Secret
+yourself — see the external-realm steps below. If MCP token exchange fails,
+inspect the Keycloak hook job logs; the exchanged token must contain the
+`osac-api` audience.
 
 For a configured bundled MCP installation, after the credential-copy hook
 completes, synchronize the exchange credential into the OSAC namespace. Set
@@ -676,6 +679,46 @@ if oc get deployment fulfillment-mcp-server -n "$NS" \
     oc rollout status deployment/fulfillment-mcp-server -n "$NS" --timeout=5m
 else
     echo "fulfillment-mcp-server is not installed yet; Phase 2 will start it"
+fi
+```
+
+For an external realm, the always-deployed notifications service also needs a
+Keycloak client. Create a confidential `osac-notifications` client with client
+authentication and service accounts enabled — standard flow, implicit flow,
+direct access grants, and redirect URIs disabled — plus a client-level
+audience mapper that adds `osac-api` to access tokens; the bundled definition
+in `osac-installer/charts/osac-infra/files/realm.json` is the reference shape.
+No realm role is involved: fulfillment binds the client by its verified token
+identity — the deployment issuer, the `osac-api` audience, the client ID, and
+the `service-account-osac-notifications` username. Point
+`notifications.fulfillment.issuerUrl` in `my-values.yaml` at the external
+issuer (the chart default targets the bundled Keycloak hostname) and create
+the `osac-notifications-credentials` Secret — the name and the
+`client-id`/`client-secret` keys the chart's
+`notifications.fulfillment.credentials` values read — before Phase 2; with
+`keycloak.enabled: false` no `osac-infra` hook creates it. For example, from a
+shell where `oc` is logged in, `NS` contains the target namespace, and
+`NOTIFICATIONS_CLIENT_SECRET` contains the Keycloak client secret:
+
+```bash
+: "${NOTIFICATIONS_CLIENT_SECRET:?Set it to the osac-notifications client secret}"
+oc create secret generic osac-notifications-credentials \
+    --from-literal=client-id=osac-notifications \
+    --from-literal=client-secret="$NOTIFICATIONS_CLIENT_SECRET" \
+    -n "$NS" --dry-run=client -o yaml | oc apply -f -
+```
+
+The notifications service reads this credential only at startup. If it is
+already installed, restart it after changing the Secret and wait for the
+rollout:
+
+```bash
+if oc get deployment osac-osac-notifications -n "$NS" \
+    --ignore-not-found -o name | grep -q .; then
+    oc rollout restart deployment/osac-osac-notifications -n "$NS"
+    oc rollout status deployment/osac-osac-notifications -n "$NS" --timeout=5m
+else
+    echo "osac-notifications is not installed yet; Phase 2 will start it"
 fi
 ```
 

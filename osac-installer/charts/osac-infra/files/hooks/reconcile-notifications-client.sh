@@ -5,8 +5,10 @@ set -euo pipefail
 # exist. Keycloak's --import-realm skips existing realms, so a realm created
 # before this client was added to the bundled realm.json never imports it
 # (the import-strategy env vars do not change this on Keycloak 26). Fresh
-# installs import the client with the realm; this hook covers upgrades, and
-# mirrors reconcile-aap-reader-client.sh:
+# installs import the client with the realm; this hook covers upgrades,
+# sharing the reconcile machinery (keycloak_curl, the admin-token fetch,
+# reconcile_client) with reconcile-aap-reader-client.sh through
+# ensure-keycloak-client-secret.sh:
 #   1. upsert the client definition from realm.json with the stored secret.
 # The client's authorization is bound to its verified token identity
 # (issuer, client and audience claims) by the fulfillment-service evaluator,
@@ -25,15 +27,6 @@ REALM_RAW_PATH="${REALM_RAW_PATH:-/realm-raw/realm.json}"
 CLIENT_ID=osac-notifications
 JSON_HELPER="$(dirname "${BASH_SOURCE[0]}")/keycloak-json.py"
 
-keycloak_json() {
-    python3 "${JSON_HELPER}" "$@"
-}
-
-keycloak_curl() {
-    curl --fail --silent --show-error --cacert "${KEYCLOAK_CA_FILE}" \
-        --connect-timeout 10 --max-time 30 "$@"
-}
-
 echo "Waiting for Keycloak to be ready..."
 for i in $(seq 1 60); do
     if keycloak_curl "${KEYCLOAK_URL}/realms/osac" >/dev/null; then
@@ -47,58 +40,7 @@ done
 NOTIFICATIONS_SECRET=$(ensure_notifications_secret keycloak)
 [[ -n "${NOTIFICATIONS_SECRET}" ]] || { echo "ERROR: keycloak-client-secrets is missing the ${CLIENT_ID} key" >&2; exit 1; }
 
-admin_token=$(
-    keycloak_curl "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
-        --data 'grant_type=password' --data 'client_id=admin-cli' \
-        --data-urlencode "username@${KEYCLOAK_ADMIN_DIR}/admin-username" \
-        --data-urlencode "password@${KEYCLOAK_ADMIN_DIR}/admin-password" \
-        | keycloak_json access-token
-)
-keycloak_admin() {
-    keycloak_curl --header @<(printf 'Authorization: Bearer %s\n' "${admin_token}") "$@"
-}
-
-reconcile_client() {
-    local client_id="$1"
-    local client_secret="$2"
-    local client_definition client_uuid method url
-
-    client_definition=$(keycloak_json client-definition "${REALM_RAW_PATH}" "${client_id}")
-
-    client_uuid=$(
-        keycloak_admin --get "${CLIENTS_URL}" \
-            --data-urlencode "clientId=${client_id}" --data 'exact=true' \
-            | keycloak_json client-id "${client_id}"
-    )
-    method=POST
-    url="${CLIENTS_URL}"
-    if [[ -n "${client_uuid}" ]]; then
-        method=PUT
-        url="${CLIENTS_URL}/${client_uuid}"
-    fi
-
-    echo "Reconciling Keycloak client ${client_id}..."
-    printf '%s' "${client_secret}" \
-        | keycloak_json set-secret "${client_definition}" \
-        | keycloak_admin --request "${method}" "${url}" \
-            --header 'Content-Type: application/json' --data-binary @- >/dev/null
-
-    # Creation applies the scope lists from the representation. Keycloak's
-    # client update API ignores those lists, so reconcile existing associations separately.
-    if [[ -n "${client_uuid}" ]]; then
-        local realm_scopes default_scopes optional_scopes scope_changes
-        realm_scopes=$(keycloak_admin "${REALM_ADMIN_URL}/client-scopes")
-        default_scopes=$(keycloak_admin "${url}/default-client-scopes")
-        optional_scopes=$(keycloak_admin "${url}/optional-client-scopes")
-        scope_changes=$(keycloak_json scope-changes \
-            "${client_definition}" "${realm_scopes}" "${default_scopes}" "${optional_scopes}")
-        if [[ -n "${scope_changes}" ]]; then
-            while read -r change_method kind scope_id; do
-                keycloak_admin --request "${change_method}" "${url}/${kind}-client-scopes/${scope_id}"
-            done <<<"${scope_changes}"
-        fi
-    fi
-}
+admin_token=$(fetch_keycloak_admin_token)
 
 reconcile_client "${CLIENT_ID}" "${NOTIFICATIONS_SECRET}"
 

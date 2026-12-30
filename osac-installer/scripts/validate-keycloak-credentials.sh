@@ -515,6 +515,39 @@ if [[ -n "${STATIC_RESOLVE_SCRIPT}" ]]; then
     [[ "$(patches)" == 0 ]] || fail "static upgrade: a failed csi-driver read patched the Secret anyway"
 fi
 
+echo "=== Test 6c: osac-notifications client block parity across both realm.json copies ==="
+# The chart's realm.json and the static prerequisites copy are hand-maintained
+# duplicates, and the fork has already drifted: the osac-aap-secret-reader
+# client exists only in the chart copy. A notifications client edit landing in
+# only one copy silently splits installs -- chart installs import the client
+# with the realm, installs from the static reference manifest never get it.
+# Follow the admin-placeholder dual-copy pattern above (the same needles in
+# both copies), then require the two client blocks to be identical.
+CHART_REALM_JSON=$(cat "${CHART_DIR}/files/realm.json")
+assert_contains "${CHART_REALM_JSON}" '"clientId": "osac-notifications"' "Chart realm.json osac-notifications client entry"
+assert_contains "${CHART_REALM_JSON}" '"secret": "__OSAC_NOTIFICATIONS_CLIENT_SECRET__"' "Chart realm.json osac-notifications client secret placeholder"
+assert_contains "${CHART_REALM_JSON}" '"id": "osac-notifications-api-audience"' "Chart realm.json osac-notifications audience protocol mapper"
+assert_contains "${STATIC_REALM_JSON}" '"clientId": "osac-notifications"' "Static realm.json osac-notifications client entry"
+assert_contains "${STATIC_REALM_JSON}" '"secret": "__OSAC_NOTIFICATIONS_CLIENT_SECRET__"' "Static realm.json osac-notifications client secret placeholder"
+assert_contains "${STATIC_REALM_JSON}" '"id": "osac-notifications-api-audience"' "Static realm.json osac-notifications audience protocol mapper"
+python3 -c "
+import json, sys
+
+def notifications_client(path):
+    with open(path, encoding='utf-8') as source:
+        matches = [c for c in json.load(source)['clients'] if c['clientId'] == 'osac-notifications']
+    if len(matches) != 1:
+        sys.exit(f'expected exactly one osac-notifications client block in {path}, found {len(matches)}')
+    return matches[0]
+
+chart = notifications_client('${CHART_DIR}/files/realm.json')
+static = notifications_client('${SCRIPT_DIR}/../prerequisites/keycloak/service/files/realm.json')
+if chart != static:
+    differing = sorted(key for key in set(chart) | set(static) if chart.get(key) != static.get(key))
+    print(f'osac-notifications client block keys that differ between the copies: {differing}', file=sys.stderr)
+    sys.exit(1)
+" || fail "The osac-notifications client block must stay identical in charts/osac-infra/files/realm.json and prerequisites/keycloak/service/files/realm.json (edit both copies together)"
+
 echo "=== Test 7: static deployment.yaml sources credentials via secretKeyRef, not literals ==="
 # Structural checks per env var (assert_secret_key_ref), not a substring
 # search: "name: keycloak-admin-credentials" appearing *somewhere* in the

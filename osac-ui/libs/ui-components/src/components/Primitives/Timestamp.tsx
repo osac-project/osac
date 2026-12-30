@@ -1,8 +1,15 @@
-import type { Timestamp as ProtobufTimestamp } from '@bufbuild/protobuf/wkt';
-
-export type ProtoTimestamp = ProtobufTimestamp;
-
 export type TimestampFormat = 'Full' | 'Date' | 'Time';
+
+export interface TimestampProps {
+  value?: ProtoTimestamp | string | Date | null;
+  fallback?: string;
+  format?: TimestampFormat;
+}
+
+type ProtoTimestamp = {
+  seconds?: bigint;
+  nanos?: number;
+};
 
 const DISPLAY_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'numeric',
@@ -26,10 +33,14 @@ const TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 });
 
-export const toDate = (value: ProtoTimestamp | string | Date | undefined): Date | undefined => {
-  if (value === undefined) {
-    return undefined;
+const isProtoTimestamp = (value: unknown): value is ProtoTimestamp => {
+  if (!value || typeof value !== 'object') {
+    return false;
   }
+  return 'seconds' in value && 'nanos' in value;
+};
+
+const toDate = (value: ProtoTimestamp | string | Date): Date | undefined => {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? undefined : value;
   }
@@ -41,13 +52,18 @@ export const toDate = (value: ProtoTimestamp | string | Date | undefined): Date 
     const parsed = Date.parse(trimmed);
     return Number.isNaN(parsed) ? undefined : new Date(parsed);
   }
-  const ms = Number(value.seconds) * 1000 + Math.floor(value.nanos / 1_000_000);
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  if (isProtoTimestamp(value)) {
+    if (value.seconds === undefined) {
+      return undefined;
+    }
+    const ms = Number(value.seconds) * 1000 + Math.floor((value.nanos ?? 0) / 1_000_000);
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  }
+  return undefined;
 };
 
-/** Formats a date with the same formats used by the Timestamp component. */
-export const formatTimestamp = (date: Date, format: TimestampFormat = 'Full'): string => {
+const getTimestampValue = (date: Date, format?: TimestampFormat) => {
   switch (format) {
     case 'Date':
       return DATE_FORMAT.format(date);
@@ -57,12 +73,6 @@ export const formatTimestamp = (date: Date, format: TimestampFormat = 'Full'): s
       return DISPLAY_FORMAT.format(date);
   }
 };
-
-export interface TimestampProps {
-  value?: ProtoTimestamp | string | Date | null;
-  fallback?: string;
-  format?: TimestampFormat;
-}
 
 export const Timestamp = ({ value, format, fallback = '—' }: TimestampProps) => {
   if (!value) {
@@ -74,5 +84,5 @@ export const Timestamp = ({ value, format, fallback = '—' }: TimestampProps) =
     return <>{fallback}</>;
   }
 
-  return <time dateTime={date.toISOString()}>{formatTimestamp(date, format)}</time>;
+  return <time dateTime={date.toISOString()}>{getTimestampValue(date, format)}</time>;
 };

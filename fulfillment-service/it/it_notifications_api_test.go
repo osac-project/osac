@@ -15,6 +15,8 @@ package it
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,6 +29,20 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+// expectedAnnouncementCopyName replicates the deterministic name the
+// notification pipeline gives one announcement copy:
+// fanout.inboxName(CloudEvent source, master id, recipient username) in
+// osac-notifications, always "n-" plus 32 hex characters. The notification
+// ITs create their copies under this exact name — the two modules cannot
+// share the helper, because Go's internal-package rule keeps
+// osac-notifications/internal importable only inside its own module — so a
+// pipeline that later consumes the same announcement event finds the copy
+// already present: AlreadyExists counts as success and no duplicate appears.
+func expectedAnnouncementCopyName(source, masterID, username string) string {
+	sum := sha256.Sum256([]byte(source + "\x00" + masterID + "\x00" + username))
+	return "n-" + hex.EncodeToString(sum[:16])
+}
 
 var _ = Describe("Notifications API", Label("notifications", "area:metering"), func() {
 	It("creates, lists, and deletes tenant announcements", func(ctx context.Context) {
@@ -179,13 +195,15 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 
 		// The notification pipeline consumes the announcement event
 		// asynchronously and creates one linked copy per resolved recipient.
-		// The copy create below is the exact call it makes for this user; a
-		// full end-to-end pipeline run needs the deployed osac-notifications
-		// service, which this suite does not start.
+		// This suite does not start the deployed osac-notifications service,
+		// so the copy create below stands in for it — the exact call it makes,
+		// under the pipeline's own deterministic name, so a converged pipeline
+		// finds the copy already present (AlreadyExists counts as success)
+		// and creates no duplicate.
 		copy, err := privateClient.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 			Object: privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{
-					Name:   fmt.Sprintf("platform-ann-copy-%s", uuid.New()[:8]),
+					Name:   expectedAnnouncementCopyName("osac-fulfillment", id, userUsername),
 					Tenant: usersGroup,
 				}.Build(),
 				Spec: privatev1.NotificationSpec_builder{

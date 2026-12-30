@@ -108,15 +108,17 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 
 		// Break-glass is not a tenant admin, so the master stays out of their
 		// list. The notification pipeline consumes the announcement event
-		// asynchronously and creates one linked copy per resolved recipient;
-		// the create below is the exact call it makes for tenant A's user. A
-		// full end-to-end pipeline run needs the deployed osac-notifications
-		// service, which this suite does not start.
+		// asynchronously and creates one linked copy per resolved recipient.
+		// This suite does not start the deployed osac-notifications service,
+		// so the copy create below stands in for it — the exact call it makes,
+		// under the pipeline's own deterministic name, so a converged pipeline
+		// finds the copy already present (AlreadyExists counts as success)
+		// and creates no duplicate.
 		breakGlassA := fmt.Sprintf("%s-osac-break-glass", nameA)
 		copyA, err := privateClient.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 			Object: privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{
-					Name:   fmt.Sprintf("ann-copy-%s", uuid.New()[:8]),
+					Name:   expectedAnnouncementCopyName("osac-fulfillment", annID, breakGlassA),
 					Tenant: nameA,
 				}.Build(),
 				Spec: privatev1.NotificationSpec_builder{

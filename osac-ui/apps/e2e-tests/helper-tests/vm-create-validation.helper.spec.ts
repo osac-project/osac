@@ -138,8 +138,11 @@ test('isQuotaTestConfigured respects env vars', () => {
     process.env.OSAC_QUOTA_TENANT = 'test-tenant';
     expect(isQuotaTestConfigured()).toBe(true);
   } finally {
-    if (originalTenant === undefined) delete process.env.OSAC_QUOTA_TENANT;
-    else process.env.OSAC_QUOTA_TENANT = originalTenant;
+    if (originalTenant === undefined) {
+      delete process.env.OSAC_QUOTA_TENANT;
+    } else {
+      process.env.OSAC_QUOTA_TENANT = originalTenant;
+    }
   }
 });
 
@@ -149,9 +152,9 @@ test('isQuotaTestConfigured respects env vars', () => {
 
 test('pollForAbsentVm resolves when VM disappears', async () => {
   let calls = 0;
-  const findVm = async (): Promise<string | undefined> => {
+  const findVm = (): Promise<string | undefined> => {
     calls++;
-    return calls < 2 ? 'still-there' : undefined;
+    return Promise.resolve(calls < 2 ? 'still-there' : undefined);
   };
   await pollForAbsentVm(findVm, 'test-vm', 5_000);
   expect(calls).toBeGreaterThanOrEqual(2);
@@ -159,9 +162,9 @@ test('pollForAbsentVm resolves when VM disappears', async () => {
 
 test('pollForPresentVm resolves when VM appears', async () => {
   let calls = 0;
-  const findVm = async (): Promise<string | undefined> => {
+  const findVm = (): Promise<string | undefined> => {
     calls++;
-    return calls < 2 ? undefined : 'found-id';
+    return Promise.resolve(calls < 2 ? undefined : 'found-id');
   };
   const id = await pollForPresentVm(findVm, 'test-vm', 5_000);
   expect(id).toBe('found-id');

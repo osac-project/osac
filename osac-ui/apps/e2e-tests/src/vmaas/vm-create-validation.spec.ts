@@ -1,12 +1,21 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
+import {
+  closeCreateWizard,
+  expectVmNameValidationError,
+  generateValidationVmName,
+  getVmNameValidationMessage,
+  invalidVmNameCases,
+  isQuotaTestConfigured,
+} from './vm-create-validation.helpers';
+import { submitRunVm } from './vm_run';
 import { VmCreatePage } from '../../../../libs/locators/vms';
+import { runOsacCommand } from '../../../../libs/osac-cli/src/cli';
 import {
   expectComputeInstanceAbsentByName,
   findComputeInstanceIdByName,
 } from '../../../../libs/osac-cli/src/compute_instance';
-import { runOsacCommand } from '../../../../libs/osac-cli/src/cli';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -17,16 +26,15 @@ import { logProgress, testStep } from '../../../../libs/test-utils/src/general/t
 import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
 import { getOwnedSshKey } from '../../../../libs/test-utils/src/secrets.page';
 import {
+  readTenantCredentials,
+  tenantCredentialsFilePath,
+} from '../../../../libs/test-utils/src/tenants.page';
+import {
   deleteVmIfPresent,
   listVmNames,
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
-import {
-  readTenantCredentials,
-  tenantCredentialsFilePath,
-} from '../../../../libs/test-utils/src/tenants.page';
-
 import { readSshKeyRunState } from '../shared/run_state';
 import {
   catalogTestData,
@@ -36,16 +44,6 @@ import {
   tenantName,
   tenantNameOrSkip,
 } from '../shared/test_data';
-
-import {
-  closeCreateWizard,
-  expectVmNameValidationError,
-  generateValidationVmName,
-  getVmNameValidationMessage,
-  invalidVmNameCases,
-  isQuotaTestConfigured,
-} from './vm-create-validation.helpers';
-import { submitRunVm } from './vm_run';
 
 /**
  * VM-10 — the negative-validation matrix for VM creation (OSAC-8911).
@@ -154,9 +152,13 @@ const attemptCreateViaApi = async (
     /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk|boot_disk\.storage_tier)\b/i.exec(
       message,
     );
+  const codeLabel =
+    typeof rawCode === 'string' || typeof rawCode === 'number'
+      ? String(rawCode)
+      : `http_${response.status()}`;
   return {
     code,
-    message: `${rawCode ?? `http_${response.status()}`}: ${message}`,
+    message: `${codeLabel}: ${message}`,
     field: fieldMatch?.[1]?.toLowerCase(),
   };
 };
@@ -228,7 +230,9 @@ const fillWizardForValidVm = async (
 
   await testStep(flow, 'Select SSH key for baseline VM', async () => {
     const sshKey = await readSshKeyRunState(catalogTestRunId);
-    if (!sshKey) throw new Error('SSH key missing for baseline');
+    if (!sshKey) {
+      throw new Error('SSH key missing for baseline');
+    }
     await selectOption(page, VmCreatePage.sshPublicKey, sshKey.name, 0, true);
     await page.getByRole(...VmCreatePage.next).click();
   });
@@ -377,6 +381,41 @@ test.afterEach(async ({ page }) => {
   }
 });
 
+/**
+ * Resolve the run's tenant and open an authenticated tenant_admin session.
+ *
+ * Every scenario needs the same preamble — skip when the tenant is not
+ * configured, skip when its break-glass credentials are missing, then read
+ * the credentials and log in as reported steps. This is the single owner of
+ * that guard chain, so the skip reasons stay identical across scenarios.
+ * Returns the tenant name; the session lives on the caller's page.
+ */
+const startTenantSession = async (
+  page: import('@playwright/test').Page,
+): Promise<string | undefined> => {
+  const tenantName = tenantNameOrSkip();
+  if (!tenantName) {
+    test.skip(true, 'tenant_name not configured — Not run');
+    return tenantName;
+  }
+
+  const credentialsFile = tenantCredentialsFilePath(tenantName);
+  try {
+    await access(credentialsFile);
+  } catch {
+    test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
+    return tenantName;
+  }
+
+  const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
+    readTenantCredentials(credentialsFile),
+  );
+  await testStep(flow, 'Log in as tenant_admin', () =>
+    openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
+  );
+  return tenantName;
+};
+
 // ---------------------------------------------------------------------------
 // Scenario 1 — Invalid names (5 cases)
 // ---------------------------------------------------------------------------
@@ -402,33 +441,12 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
       page,
     }) => {
       test.setTimeout(300_000);
-      const tenantName = tenantNameOrSkip();
+      const tenantName = await startTenantSession(page);
       if (!tenantName) {
-        test.skip(true, 'tenant_name not configured — Not run');
-        return;
-      }
-
-      const credentialsFile = tenantCredentialsFilePath(tenantName);
-      try {
-        await access(credentialsFile);
-      } catch {
-        test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
         return;
       }
 
       const invalidName = testCase.value;
-      const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
-        readTenantCredentials(credentialsFile),
-      );
-      await testStep(flow, 'Log in as tenant_admin', () =>
-        openAndLogin(
-          page,
-          '/',
-          tenantCredentials.username,
-          tenantCredentials.password,
-          'tenant_admin',
-        ),
-      );
 
       const { catalogItemId } = await openWizardToGeneral(page, tenantName);
 
@@ -534,17 +552,8 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
    */
   test('duplicate VM name — UI and CLI reject AlreadyExists for same name', async ({ page }) => {
     test.setTimeout(600_000);
-    const tenantName = tenantNameOrSkip();
+    const tenantName = await startTenantSession(page);
     if (!tenantName) {
-      test.skip(true, 'tenant_name not configured — Not run');
-      return;
-    }
-
-    const credentialsFile = tenantCredentialsFilePath(tenantName);
-    try {
-      await access(credentialsFile);
-    } catch {
-      test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
       return;
     }
 
@@ -552,19 +561,6 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
     // Registered before provisioning: a journey that fails midway must
     // still have its baseline cleaned up by afterEach.
     ownedVmNames.push(dupName);
-
-    const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
-      readTenantCredentials(credentialsFile),
-    );
-    await testStep(flow, 'Log in as tenant_admin', () =>
-      openAndLogin(
-        page,
-        '/',
-        tenantCredentials.username,
-        tenantCredentials.password,
-        'tenant_admin',
-      ),
-    );
 
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
     await fillWizardUpToReview(page, dupName);
@@ -574,7 +570,9 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
       `Provision the baseline VM "${dupName}" and record its run state`,
       async () => {
         const sshKey = await readSshKeyRunState(catalogTestRunId);
-        if (!sshKey) throw new Error('SSH key missing');
+        if (!sshKey) {
+          throw new Error('SSH key missing');
+        }
         await submitRunVm(page, catalogTestRunId, dupName, sshKey);
       },
     );
@@ -591,13 +589,11 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
       await openCatalogPage(page);
       await openCatalogItemDetails(page, catalogTestData.name);
       await launchCatalogItem(page, catalogTestData.name);
-      await selectOption(
-        page,
-        VmCreatePage.project,
-        (await readSshKeyRunState(catalogTestRunId))!.projectName,
-        0,
-        true,
-      );
+      const sshKeyRunState = await readSshKeyRunState(catalogTestRunId);
+      if (!sshKeyRunState) {
+        throw new Error('The SSH key run state is required to reselect the project.');
+      }
+      await selectOption(page, VmCreatePage.project, sshKeyRunState.projectName, 0, true);
       await fillWizardUpToReview(page, dupName);
     });
 
@@ -624,7 +620,7 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
         if (response) {
           const status = response.status();
           expect(status, 'Duplicate create should not succeed').not.toBe(200);
-          const body = await response.json().catch(() => ({}));
+          const body: unknown = await response.json().catch(() => ({}));
           const message = JSON.stringify(body);
           expect(message, 'Duplicate error should mention already exists or duplicate').toMatch(
             /already exists|duplicate|already in use/i,
@@ -728,33 +724,12 @@ test.describe('VM-10 missing required fields — required field errors', () => {
       page,
     }) => {
       test.setTimeout(300_000);
-      const tenantName = tenantNameOrSkip();
+      const tenantName = await startTenantSession(page);
       if (!tenantName) {
-        test.skip(true, 'tenant_name not configured — Not run');
-        return;
-      }
-
-      const credentialsFile = tenantCredentialsFilePath(tenantName);
-      try {
-        await access(credentialsFile);
-      } catch {
-        test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
         return;
       }
 
       const vmName = generateValidationVmName('vm-miss');
-      const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
-        readTenantCredentials(credentialsFile),
-      );
-      await testStep(flow, 'Log in as tenant_admin', () =>
-        openAndLogin(
-          page,
-          '/',
-          tenantCredentials.username,
-          tenantCredentials.password,
-          'tenant_admin',
-        ),
-      );
 
       await openWizardToGeneral(page, tenantName);
 
@@ -805,32 +780,10 @@ test.describe('VM-10 missing required fields — required field errors', () => {
    */
   test('missing boot disk storage tier — server rejects the minimal payload', async ({ page }) => {
     test.setTimeout(300_000);
-    const tenantName = tenantNameOrSkip();
+    const tenantName = await startTenantSession(page);
     if (!tenantName) {
-      test.skip(true, 'tenant_name not configured — Not run');
       return;
     }
-
-    const credentialsFile = tenantCredentialsFilePath(tenantName);
-    try {
-      await access(credentialsFile);
-    } catch {
-      test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
-      return;
-    }
-
-    const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
-      readTenantCredentials(credentialsFile),
-    );
-    await testStep(flow, 'Log in as tenant_admin', () =>
-      openAndLogin(
-        page,
-        '/',
-        tenantCredentials.username,
-        tenantCredentials.password,
-        'tenant_admin',
-      ),
-    );
 
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
     await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
@@ -886,17 +839,8 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       return;
     }
 
-    const tenantName = tenantNameOrSkip();
+    const tenantName = await startTenantSession(page);
     if (!tenantName) {
-      test.skip(true, 'tenant_name not configured — Not run');
-      return;
-    }
-
-    const credentialsFile = tenantCredentialsFilePath(tenantName);
-    try {
-      await access(credentialsFile);
-    } catch {
-      test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
       return;
     }
 
@@ -904,19 +848,6 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     // Registered before provisioning: a journey that fails midway must
     // still have its (possibly partial) VM cleaned up by afterEach.
     ownedVmNames.push(vmName);
-
-    const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
-      readTenantCredentials(credentialsFile),
-    );
-    await testStep(flow, 'Log in as tenant_admin', () =>
-      openAndLogin(
-        page,
-        '/',
-        tenantCredentials.username,
-        tenantCredentials.password,
-        'tenant_admin',
-      ),
-    );
 
     let catalogItemIdForQuota = '';
     let quotaLimitId: string | undefined;
@@ -950,7 +881,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           };
           quotaLimitId = created.object?.id ?? (created as unknown as { id?: string }).id;
           if (!quotaLimitId) {
-            const alt = await createRes.json().catch(() => ({}));
+            const alt: unknown = await createRes.json().catch(() => ({}));
             logProgress(
               flow,
               `Quota create ok but no id in response: ${JSON.stringify(alt).slice(0, 500)}`,
@@ -1004,7 +935,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           quotaLimitId = existing.id;
           const val = existing.spec?.value;
           quotaOriginalValue = typeof val === 'string' ? Number(val) : val;
-          if (Number.isNaN(quotaOriginalValue)) quotaOriginalValue = undefined;
+          if (Number.isNaN(quotaOriginalValue)) {
+            quotaOriginalValue = undefined;
+          }
           pendingQuotaRestore = {
             limitId: quotaLimitId,
             created: false,
@@ -1063,7 +996,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         ]);
         if (response) {
           expect(response.status(), 'Quota create should fail').not.toBe(200);
-          const body = await response.json().catch(() => ({}));
+          const body: unknown = await response.json().catch(() => ({}));
           expect(JSON.stringify(body), 'Quota error should mention quota').toMatch(/quota/i);
           logProgress(flow, `UI quota error: ${JSON.stringify(body).slice(0, 500)}`);
         } else {

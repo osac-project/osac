@@ -38,6 +38,7 @@ import (
 	"gopkg.in/yaml.v3"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
@@ -53,6 +54,10 @@ import (
 // services. Removing child registrations selects generic dispatch only;
 // unrelated child commands remain registered in production.
 func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
+	return executeGenericGetWithPrivateAndProject(true, "p2-project", invoke, args...)
+}
+
+func executeGenericGetWithPrivateAndProject(private bool, project string, invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
 	server := testing.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		defer GinkgoRecover()
 		path, ok := grpc.MethodFromServerStream(stream)
@@ -79,10 +84,13 @@ func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, 
 	Expect(err).NotTo(HaveOccurred())
 	settings.SetAddress(server.Address())
 	settings.SetPlaintext(true)
-	settings.SetPrivate(true)
+	settings.SetPrivate(private)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ctx = config.ProjectIntoContext(config.TenantIntoContext(ctx, "p2-tenant"), "p2-project")
+	ctx = config.TenantIntoContext(ctx, "p2-tenant")
+	if project != "" {
+		ctx = config.ProjectIntoContext(ctx, project)
+	}
 	ctx = logging.LoggerIntoContext(terminal.ConsoleIntoContext(config.SettingsIntoContext(ctx, settings), console), logger)
 	command := Cmd()
 	root := &cobra.Command{Use: "osac", SilenceErrors: true, SilenceUsage: true}
@@ -158,7 +166,7 @@ var _ = Describe("Get command", func() {
 			if kind == "tenantbillingassignment" {
 				service, objectName = "TenantBillingAssignments", "TenantBillingAssignment"
 			}
-			for _, format := range []string{outputFormatJson, outputFormatYaml} {
+			for _, format := range []string{output.JSON, output.YAML} {
 				DescribeTable(pkg+" "+kind+" "+format+" uses List-only Any item cardinality and descriptor visibility",
 					func(count int) {
 						var calls atomic.Int32
@@ -172,7 +180,7 @@ var _ = Describe("Get command", func() {
 						Expect(err).NotTo(HaveOccurred())
 						Expect(calls.Load()).To(Equal(int32(1)))
 						var value any
-						if format == outputFormatJson {
+						if format == output.JSON {
 							Expect(json.Unmarshal([]byte(stdout), &value)).To(Succeed())
 						} else {
 							Expect(yaml.Unmarshal([]byte(stdout), &value)).To(Succeed())
@@ -266,7 +274,7 @@ var _ = Describe("Get command", func() {
 				Entry("current", false), Entry("history", true),
 			)
 
-			for _, format := range []string{outputFormatTable, outputFormatJson, outputFormatYaml} {
+			for _, format := range []string{output.Table, output.JSON, output.YAML} {
 				It(pkg+" "+kind+" "+format+" buffers actual command stdout when the first List request fails", func() {
 					var calls atomic.Int32
 					stdout, err := executeGenericGet(func(method string, _, _ proto.Message) error {
@@ -306,7 +314,7 @@ var _ = Describe("Get command", func() {
 		for _, child := range Cmd().Commands() {
 			names = append(names, child.Name())
 		}
-		Expect(names).To(ConsistOf("billingproviderstatus", "externalippool", "storagetier", "token"))
+		Expect(names).To(ConsistOf("billingproviderstatus", "capabilities", "externalippool", "storagetier", "token"))
 	})
 
 	Describe("get command completion", func() {
@@ -326,7 +334,7 @@ var _ = Describe("Get command", func() {
 
 	Describe("billing status subcommand uses one empty Get", func() {
 		pkg := packages.PrivateV1
-		for _, format := range []string{outputFormatTable, outputFormatJson, outputFormatYaml} {
+		for _, format := range []string{output.Table, output.JSON, output.YAML} {
 			DescribeTable(pkg+" "+format+" preserves singleton payload presence without identity/metadata",
 				func(shape string) {
 					var calls atomic.Int32
@@ -357,7 +365,7 @@ var _ = Describe("Get command", func() {
 					}
 					Expect(err).NotTo(HaveOccurred())
 					Expect(stdout).NotTo(BeEmpty())
-					if format == outputFormatTable {
+					if format == output.Table {
 						Expect(stdout).NotTo(MatchRegexp(`\b(ID|NAME|TENANT|DELETING)\b`))
 						Expect(strings.Fields(strings.Split(strings.TrimSpace(stdout), "\n")[0])).To(Equal([]string{
 							"STATE", "PROVIDER", "MESSAGE", "CAPABILITIES", "LAST-SUCCESSFUL-CHECK", "USAGE-DELIVERY",
@@ -367,7 +375,7 @@ var _ = Describe("Get command", func() {
 						}
 					} else {
 						var value map[string]any
-						if format == outputFormatJson {
+						if format == output.JSON {
 							Expect(json.Unmarshal([]byte(stdout), &value)).To(Succeed())
 						} else {
 							Expect(yaml.Unmarshal([]byte(stdout), &value)).To(Succeed())
@@ -402,18 +410,163 @@ var _ = Describe("Get command", func() {
 		)
 	})
 
+	It("uses backend Get when a tenant List hides a protected Secret ID", func() {
+		var listCalls, getCalls atomic.Int32
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "", func(method string, request, _ proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				listCalls.Add(1)
+				return nil
+			case "/osac.public.v1.Secrets/Get":
+				getCalls.Add(1)
+				idField := request.ProtoReflect().Descriptor().Fields().ByName("id")
+				Expect(request.ProtoReflect().Get(idField).String()).To(Equal("protected-secret-id"))
+				return grpcstatus.Error(codes.NotFound, "secret not found")
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--output=json")
+
+		Expect(err).To(HaveOccurred())
+		Expect(grpcstatus.Code(err)).To(Equal(codes.NotFound))
+		Expect(listCalls.Load()).To(Equal(int32(1)))
+		Expect(getCalls.Load()).To(Equal(int32(1)))
+		Expect(stdout).To(BeEmpty())
+	})
+
+	It("returns an in-scope Secret from Get when the public List hides it", func() {
+		var listCalls, getCalls atomic.Int32
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "p2-project", func(method string, _, response proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				listCalls.Add(1)
+				return nil
+			case "/osac.public.v1.Secrets/Get":
+				getCalls.Add(1)
+				return protojson.Unmarshal([]byte(`{"object":{"id":"protected-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project"},"data":{"payload":"eA=="}}}`), response)
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listCalls.Load()).To(Equal(int32(1)))
+		Expect(getCalls.Load()).To(Equal(int32(1)))
+		Expect(stdout).To(ContainSubstring("eA=="))
+	})
+
+	It("uses backend Get for protected Secret keys omitted from a partial List", func() {
+		var listCalls atomic.Int32
+		var getIDs []string
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "p2-project", func(method string, request, response proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				listCalls.Add(1)
+				return protojson.Unmarshal([]byte(`{"items":[{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"}}]}`), response)
+			case "/osac.public.v1.Secrets/Get":
+				idField := request.ProtoReflect().Descriptor().Fields().ByName("id")
+				id := request.ProtoReflect().Get(idField).String()
+				getIDs = append(getIDs, id)
+				switch id {
+				case "visible-secret-id":
+					return protojson.Unmarshal([]byte(`{"object":{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"}}}`), response)
+				case "protected-secret-id":
+					return protojson.Unmarshal([]byte(`{"object":{"id":"protected-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"protected-secret"}}}`), response)
+				default:
+					return fmt.Errorf("unexpected Secret Get for %q", id)
+				}
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "visible-secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listCalls.Load()).To(Equal(int32(1)))
+		Expect(getIDs).To(Equal([]string{"visible-secret-id", "protected-secret-id"}))
+		Expect(stdout).To(ContainSubstring("visible-secret-id"))
+		Expect(stdout).To(ContainSubstring("protected-secret-id"))
+	})
+
+	DescribeTable("does not render a direct Secret Get outside the selected scope",
+		func(responseTenant, responseProject string) {
+			var getCalls atomic.Int32
+			stdout, err := executeGenericGetWithPrivateAndProject(false, "p2-project", func(method string, _, response proto.Message) error {
+				switch method {
+				case "/osac.public.v1.Secrets/List":
+					return nil
+				case "/osac.public.v1.Secrets/Get":
+					getCalls.Add(1)
+					payload := fmt.Sprintf(`{"object":{"id":"protected-secret-id","metadata":{"tenant":%q,"project":%q}}}`, responseTenant, responseProject)
+					return protojson.Unmarshal([]byte(payload), response)
+				default:
+					return fmt.Errorf("unexpected RPC %s", method)
+				}
+			}, "secret", "protected-secret-id", "--output=json")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(getCalls.Load()).To(Equal(int32(1)))
+			Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
+			Expect(stdout).NotTo(ContainSubstring("cHJvdGVjdGVkLXNlY3JldC12YWx1ZQ=="))
+		},
+		Entry("tenant mismatch", "other-tenant", "p2-project"),
+		Entry("project mismatch", "p2-tenant", "other-project"),
+	)
+
+	It("does not fall back to backend Get when the user supplied a CEL filter", func() {
+		var getCalls atomic.Int32
+		var listFilter string
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "", func(method string, request, _ proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				filterField := request.ProtoReflect().Descriptor().Fields().ByName("filter")
+				listFilter = request.ProtoReflect().Get(filterField).String()
+				return nil
+			case "/osac.public.v1.Secrets/Get":
+				getCalls.Add(1)
+				return grpcstatus.Error(codes.NotFound, "unexpected Secret Get")
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--filter=this.metadata.name == \"named\"", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listFilter).To(ContainSubstring(`this.id in ["protected-secret-id"]`))
+		Expect(listFilter).To(ContainSubstring(`this.metadata.name == "named"`))
+		Expect(getCalls.Load()).To(BeZero())
+		Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
+	})
+
+	It("keeps private Secret Get scoped to List results", func() {
+		var getCalls atomic.Int32
+		stdout, err := executeGenericGetWithPrivateAndProject(true, "p2-project", func(method string, _, _ proto.Message) error {
+			switch method {
+			case "/osac.private.v1.Secrets/List":
+				return nil
+			case "/osac.private.v1.Secrets/Get":
+				getCalls.Add(1)
+				return grpcstatus.Error(codes.NotFound, "unexpected private Secret Get")
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(getCalls.Load()).To(BeZero())
+		Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
+	})
+
 	DescribeTable("singleton structured output has truthful shape",
 		func(format string, count int) {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&bytes.Buffer{}).Build()
 			Expect(err).NotTo(HaveOccurred())
-			runner := &runnerContext{console: console, marshalOptions: protojson.MarshalOptions{UseProtoNames: true}}
+			runner := &runnerContext{console: console}
 			objects := make([]proto.Message, count)
 			for i := range objects {
 				objects[i] = &privatev1.BillingProviderStatus{State: privatev1.BillingProviderState_BILLING_PROVIDER_STATE_NOT_CONFIGURED}
 			}
 			var value any
-			if format == outputFormatJson {
+			if format == output.JSON {
 				Expect(runner.renderJson(ctx, objects)).To(Succeed())
 				Expect(json.Unmarshal(stdout.Bytes(), &value)).To(Succeed())
 			} else {
@@ -436,8 +589,8 @@ var _ = Describe("Get command", func() {
 				}))
 			}
 		},
-		Entry("JSON zero", outputFormatJson, 0), Entry("JSON one", outputFormatJson, 1), Entry("JSON many", outputFormatJson, 2),
-		Entry("YAML zero", outputFormatYaml, 0), Entry("YAML one", outputFormatYaml, 1), Entry("YAML many", outputFormatYaml, 2),
+		Entry("JSON zero", output.JSON, 0), Entry("JSON one", output.JSON, 1), Entry("JSON many", output.JSON, 2),
+		Entry("YAML zero", output.YAML, 0), Entry("YAML one", output.YAML, 1), Entry("YAML many", output.YAML, 2),
 	)
 
 	It("offers all networking resources for get completion", func() {
@@ -453,7 +606,7 @@ var _ = Describe("Get command", func() {
 		))
 	})
 
-	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+	for _, format := range []string{output.JSON, output.YAML} {
 		It("renders public ComputeInstance disk progress in "+format, func() {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).
@@ -475,10 +628,9 @@ var _ = Describe("Get command", func() {
 				}.Build(),
 			}.Build()
 			runner := &runnerContext{
-				console:        console,
-				marshalOptions: protojson.MarshalOptions{UseProtoNames: true},
+				console: console,
 			}
-			if format == outputFormatJson {
+			if format == output.JSON {
 				Expect(runner.renderJson(ctx, []proto.Message{instance})).To(Succeed())
 			} else {
 				Expect(runner.renderYaml(ctx, []proto.Message{instance})).To(Succeed())
@@ -490,7 +642,7 @@ var _ = Describe("Get command", func() {
 		})
 	}
 
-	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+	for _, format := range []string{output.JSON, output.YAML} {
 		It("preserves catalog item pricing verbatim in "+format, func() {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).
@@ -513,20 +665,20 @@ var _ = Describe("Get command", func() {
 				}.Build(),
 			}.Build()
 			original := proto.Clone(item)
-			runner := &runnerContext{console: console, marshalOptions: protojson.MarshalOptions{UseProtoNames: true}}
-			if format == outputFormatJson {
+			runner := &runnerContext{console: console}
+			if format == output.JSON {
 				Expect(runner.renderJson(ctx, []proto.Message{item})).To(Succeed())
 			} else {
 				Expect(runner.renderYaml(ctx, []proto.Message{item})).To(Succeed())
 			}
 			data := stdout.Bytes()
-			if format == outputFormatYaml {
+			if format == output.YAML {
 				data, err = sigsyaml.YAMLToJSON(data)
 				Expect(err).NotTo(HaveOccurred())
 			}
 			var actual map[string]any
 			Expect(json.Unmarshal(data, &actual)).To(Succeed())
-			expectedData, err := runner.marshalOptions.Marshal(item)
+			expectedData, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(item)
 			Expect(err).NotTo(HaveOccurred())
 			var expected map[string]any
 			Expect(json.Unmarshal(expectedData, &expected)).To(Succeed())
@@ -543,7 +695,7 @@ var _ = Describe("Get command", func() {
 })
 
 var _ = Describe("Compute instance status formats", func() {
-	for _, format := range []string{outputFormatJson, outputFormatYaml} {
+	for _, format := range []string{output.JSON, output.YAML} {
 		It("preserves the provisioning contract in "+format, func() {
 			var stdout bytes.Buffer
 			console, err := terminal.NewConsole().SetLogger(logger).
@@ -566,20 +718,20 @@ var _ = Describe("Compute instance status formats", func() {
 				}.Build(),
 			}.Build()
 			original := proto.Clone(instance)
-			runner := &runnerContext{console: console, marshalOptions: protojson.MarshalOptions{UseProtoNames: true}}
-			if format == outputFormatJson {
+			runner := &runnerContext{console: console}
+			if format == output.JSON {
 				Expect(runner.renderJson(context.Background(), []proto.Message{instance})).To(Succeed())
 			} else {
 				Expect(runner.renderYaml(context.Background(), []proto.Message{instance})).To(Succeed())
 			}
 			data := stdout.Bytes()
-			if format == outputFormatYaml {
+			if format == output.YAML {
 				data, err = sigsyaml.YAMLToJSON(data)
 				Expect(err).NotTo(HaveOccurred())
 			}
 			var actual map[string]any
 			Expect(json.Unmarshal(data, &actual)).To(Succeed())
-			expectedData, err := runner.marshalOptions.Marshal(instance)
+			expectedData, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(instance)
 			Expect(err).NotTo(HaveOccurred())
 			var expected map[string]any
 			Expect(json.Unmarshal(expectedData, &expected)).To(Succeed())

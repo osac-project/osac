@@ -30,7 +30,9 @@ bodies.
 - **Ready** means that the network has `NetworkCreated`, that the policy is
   `Available` with an enactment of its current generation on every VM-capable
   node, and that no such node lists the VNI in the `failedResources` of its
-  `RouterNodeConfigurationStatus`. A `Degraded` policy is retryable, but NMState
+  `RouterNodeConfigurationStatus`, reports an underlay failure, or is not `Ready`
+  as a whole (`Ready` False with no failed resource, for example when the
+  underlay's device is missing). A `Degraded` policy is retryable, but NMState
   does not try again until an administrator deletes the policy. A VNI with
   `ValidationFailed` is final. OpenPERouter reports only failures, so a node that
   has not seen a VNI yet looks ready.
@@ -76,7 +78,7 @@ the task as retryable with its message.
 | `IPAMClaim` (`k8s.cni.cncf.io/v1alpha1`) is served and a MutatingWebhookConfiguration has the webhook `ipam-claims.k8s.cni.cncf.io` of the KubeVirt IPAM extensions | `KubeVirt IPAM extensions are not installed on cluster <id>` |
 | A MutatingWebhookConfiguration has the webhook `mutatevirtualmachines.kubemacpool.io`, and its namespace selector does not require `allocate` | `KubeMacPool does not assign VM MAC addresses on cluster <id>` |
 | `L3VNI`, `L2VNI`, `Underlay` and `RouterNodeConfigurationStatus` (`network.openperouter.io/v1alpha1`) are served | `OpenPERouter is not installed on cluster <id>` |
-| An `Underlay` in `openperouter-system` selects every node labelled `kubevirt.io/schedulable: "true"`, and the node's `RouterNodeConfigurationStatus` exists and reports no underlay failure | `OpenPERouter underlay is not ready on cluster <id>: node <node>` |
+| An `Underlay` in `openperouter-system` selects every node labelled `kubevirt.io/schedulable: "true"`, and the node's `RouterNodeConfigurationStatus` exists and reports no underlay failure and no failure of the whole node | `OpenPERouter underlay is not ready on cluster <id>: node <node>` |
 | `NodeNetworkConfigurationPolicy` (`nmstate.io/v1`) is served | `NMState is not installed on cluster <id>` |
 | `MultiNetworkPolicy` (`k8s.cni.cncf.io/v1beta1`) is served and `network.operator.openshift.io/cluster` has `useMultiNetworkPolicy: true` | `MultiNetworkPolicy is not enabled on cluster <id>` |
 

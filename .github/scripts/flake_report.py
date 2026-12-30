@@ -187,14 +187,32 @@ def aggregate(
         for test_job in suite["test_jobs"]
     }
     run = run | {"test_sha": plan["test_sha"] if plan else None}
-    jobs = collect_jobs(api_records(pages, "jobs", issues), run, expected, issues)
+    job_records = api_records(pages, "jobs", issues)
+    jobs = collect_jobs(job_records, run, expected, issues)
     suites = [
         summarize_suite(group, parent, test_job, observations, expected.get((group, parent, test_job)))
         for (group, parent, test_job), observations in jobs.items()
     ]
     artifacts = collect_artifacts(api_records(artifact_pages, "artifacts", issues), run)
 
-    if run["conclusion"] not in ("success", "failure"):
+    timeout_job_ids = {
+        job["job_id"]
+        for suite in suites
+        for job in suite["failures"]
+        if job["timeout"] and job["original_conclusion"] == "cancelled"
+    }
+    timeout_only_cancellation = (
+        bool(expected)
+        and not issues
+        and bool(timeout_job_ids)
+        and all(
+            suite["missing"] == 0 and suite["other"] == 0 and not suite["outcomes"].get("cancelled") for suite in suites
+        )
+        and all(job["id"] in timeout_job_ids for job in job_records if job.get("conclusion") == "cancelled")
+    )
+    if run["conclusion"] not in ("success", "failure") and not (
+        run["conclusion"] == "cancelled" and timeout_only_cancellation
+    ):
         issues.append(f"Campaign concluded: {run['conclusion']}.")
     elif (
         expected

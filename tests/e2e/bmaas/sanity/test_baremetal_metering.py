@@ -31,9 +31,9 @@ from tests.e2e.core.metering import (
     assert_exact_contiguous_life,
     delete_recording_timestamp,
     parse_time,
+    select_typed_heartbeats,
 )
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = [pytest.mark.sanity, pytest.mark.metering]
@@ -43,14 +43,15 @@ HEARTBEAT_TIMEOUT: int = 600
 
 def _wait_for_meter(metering: MeteringCollector, bmi_id: str, meter: str, instance_type: str) -> dict[str, Any]:
     """Return the first heartbeat of the meter carrying the instance type."""
-    return poll_until(
-        fn=lambda: metering.typed_heartbeats(bmi_id, meter=meter, dimension="instance_type"),
-        until=lambda events: len(events) > 0,
+    return metering.poll_events(
+        HEARTBEAT_TYPE,
+        bmi_id,
+        select=lambda events: select_typed_heartbeats(events, meter=meter, dimension="instance_type"),
+        until=lambda typed: len(typed) > 0,
         retries=HEARTBEAT_TIMEOUT // 10,
         delay=10,
         description=f"first {meter} heartbeat of {bmi_id} with instance_type",
         resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
-        resource_id=bmi_id,
     )[0]
 
 
@@ -64,6 +65,7 @@ def test_baremetal_instance_bills_allocation_and_consumption(
     bmi_disk_image: str,
     ssh_key_secret: str,
     test_run_id: str,
+    inventory_hosts: None,
 ) -> None:
     """Both meters bill a running instance and stop after its deletion, each
     ending at the recorded deletion with its final partial interval billed."""
@@ -96,18 +98,19 @@ def test_baremetal_instance_bills_allocation_and_consumption(
 
         # Wait for a second heartbeat of each meter, then pin the arithmetic.
         for meter in ("allocation", "consumption"):
-            poll_until(
-                fn=lambda meter=meter: len(metering.typed_heartbeats(bmi_id, meter=meter, dimension="instance_type")),
-                until=lambda count: count >= 2,
+            typed = metering.poll_events(
+                HEARTBEAT_TYPE,
+                bmi_id,
+                select=lambda events, meter=meter: select_typed_heartbeats(
+                    events, meter=meter, dimension="instance_type"
+                ),
+                until=lambda typed: len(typed) >= 2,
                 retries=HEARTBEAT_TIMEOUT // 10,
                 delay=10,
                 description=f"two typed {meter} heartbeats of {bmi_id}",
                 resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
-                resource_id=bmi_id,
             )
-            assert_contiguous_exact_seconds(
-                metering.typed_heartbeats(bmi_id, meter=meter, dimension="instance_type"), meter
-            )
+            assert_contiguous_exact_seconds(typed, meter)
 
         # Allocation bills from the moment the host was confirmed, which is at or
         # before the moment the instance started running: the allocation meter's

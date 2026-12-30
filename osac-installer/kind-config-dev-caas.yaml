@@ -1,6 +1,10 @@
 # Disposable local CaaS integration environment.
 apiVersion: kind.x-k8s.io/v1alpha4
 kind: Cluster
+# Do not inherit the host's search domain: in-cluster names would then also be looked up outside the
+# cluster, and hang when the host's DNS server does not answer.
+networking:
+  dnsSearch: []
 nodes:
   - role: control-plane
     # CUDN's containsCIDR validation requires the Kubernetes 1.32.4 fix.

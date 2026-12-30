@@ -22,6 +22,7 @@ from tests.e2e.core.helpers import (
     wait_for_tenant_condition,
     wait_for_tenant_default_networking_ready,
 )
+from tests.e2e.core.in_process import collected_in_process_unit, in_process_unit_args
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.keycloak import get_jwt
 from tests.e2e.core.keycloak_admin import (
@@ -60,21 +61,29 @@ def default_storage_block_tier() -> str:
     return env("OSAC_STORAGE_BLOCK_TIER", "")
 
 
-def _requires_serial_xdist(args: list[str]) -> bool:
+def _requires_serial_xdist(args: list[str], markexpr: str) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
     CaaS, BMaaS regression/full, enablement and VM storage suites require ``-n 0``.
+    BMaaS does not when the inventory exhaustion test has hosts of its own and ``-m`` leaves out ``runs_alone``.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
     if not normalized:
         return False
+    has_exhaustion_hosts = bool(os.environ.get("OSAC_BMI_EXHAUSTION_HOST_LABEL", "").strip())
+    bmaas_is_serial = not (has_exhaustion_hosts and "not runs_alone" in markexpr)
     return any(
-        a.endswith("e2e/bmaas/regression")
-        or "/e2e/bmaas/regression/" in (a + "/")
-        or a.endswith("tests/e2e/bmaas")
-        or a.endswith("/e2e/bmaas")
-        or a == "e2e/bmaas"
+        (
+            bmaas_is_serial
+            and (
+                a.endswith("e2e/bmaas/regression")
+                or "/e2e/bmaas/regression/" in (a + "/")
+                or a.endswith("tests/e2e/bmaas")
+                or a.endswith("/e2e/bmaas")
+                or a == "e2e/bmaas"
+            )
+        )
         or a.endswith("e2e/caas")
         or "/e2e/caas/" in (a + "/")
         or a.endswith("e2e/networking")
@@ -86,6 +95,21 @@ def _requires_serial_xdist(args: list[str]) -> bool:
     )
 
 
+def _in_process_unit_session(config: pytest.Config) -> bool:
+    """True when this invocation is only the cluster-free unit trees.
+
+    Session hooks run before collection, so this sees arguments, not items.
+    """
+    return in_process_unit_args(
+        Path(config.rootpath), Path(config.invocation_params.dir), [str(arg) for arg in (config.args or [])]
+    )
+
+
+def _collected_in_process_unit(config: pytest.Config, items: list[pytest.Item]) -> bool:
+    """True when every collected test file is a cluster-free unit test."""
+    return collected_in_process_unit(Path(config.rootpath), [Path(item.path) for item in items])
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_cmdline_main(config: pytest.Config) -> None:
     """Force serial xdist before xdist's cmdline hook creates worker specs.
@@ -95,7 +119,7 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
     has already populated ``config.option.tx``. Must return None (cmdline_main
     is firstresult).
     """
-    if not _requires_serial_xdist(list(config.args or [])):
+    if not _requires_serial_xdist(list(config.args or []), config.option.markexpr or ""):
         return None
     config.option.numprocesses = 0
     if hasattr(config.option, "dist"):
@@ -106,7 +130,14 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py)."""
+    """Run the quarantined tests of the osac-test-infra list as expected failures (see tests/e2e/core/quarantine.py).
+
+    The in-process unit session does not fetch that list. Its tests are not the
+    deployed specs the list names, and the fetch is a network call the unit job
+    does not need.
+    """
+    if _collected_in_process_unit(config, items):
+        return
     quarantine.apply(items)
 
 
@@ -126,6 +157,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")
     config.addinivalue_line("markers", "regression: broader/slower coverage, run on a schedule or on demand")
+    config.addinivalue_line("markers", "runs_alone: BMaaS test that needs that no other test uses the inventory")
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)
@@ -384,12 +416,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     last test, while other workers may still be running. This hook runs before
     xdist starts the workers, so the snapshot is the state the run found.
     Conformance never seeds the defaults, so it also skips the snapshot.
+    The in-process unit invocation skips it too: the snapshot mints an admin
+    token, and the finish hook writes quota defaults back when they differ.
     """
     global _quota_defaults_before
     if (
         _conformance_target()
         or hasattr(session.config, "workerinput")
         or session.config.getoption("collectonly", False)
+        or _in_process_unit_session(session.config)
     ):
         return
     try:
@@ -400,11 +435,16 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Restore the seeded quota defaults after the last worker exits."""
+    """Restore the seeded quota defaults after the last worker exits.
+
+    The same sessions that skip the snapshot skip the restore, so a unit run
+    cannot write the lab's defaults back.
+    """
     if (
         _conformance_target()
         or hasattr(session.config, "workerinput")
         or session.config.getoption("collectonly", False)
+        or _in_process_unit_session(session.config)
     ):
         return
     if _quota_defaults_before is None:
@@ -1075,7 +1115,9 @@ def _expose_metering_adapter_route(namespace: str) -> str:
 
 def pytest_collection_finish(session: pytest.Session) -> None:
     # Collect-only does not execute metering fixtures or contact the adapter.
-    if session.config.getoption("collectonly"):
+    # The in-process unit session has no adapter either. A metering marker on
+    # one of its tests must not fail the session for lack of a route.
+    if session.config.getoption("collectonly") or _collected_in_process_unit(session.config, session.items):
         return
     metering_tests = [item for item in session.items if item.get_closest_marker("metering")]
     if metering_tests and not os.environ.get("METERING_ADAPTER_URL"):

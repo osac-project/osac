@@ -85,6 +85,9 @@ export const buildComputeInstanceCreatePayload = (
   const userDataSource = getUserDataSourcePayload(values.spec.userData);
   if (userDataSource) {
     spec.userDataSource = userDataSource;
+  } else if (!values.spec.userData.locked && values.spec.userData.skipCatalogDefault) {
+    // Omission would reapply the previous OS family's catalog default.
+    spec.userDataSource = {};
   }
 
   const bootDisk: { sizeGib?: number; storageTier?: { id?: string; name?: string } } = {};

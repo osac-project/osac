@@ -114,6 +114,7 @@ def test_compatible_direct_template_provisions(
             inventory_backend.wait_for_released(host=host)
 
 
+@pytest.mark.runs_alone  # it compares the whole inventory before and after
 @pytest.mark.parametrize("request_path", ["cli", "public", "private"])
 def test_architecture_mismatch_has_no_side_effects(
     request_path: str,

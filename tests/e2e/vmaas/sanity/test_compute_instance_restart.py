@@ -3,16 +3,14 @@ from __future__ import annotations
 import itertools
 from datetime import UTC, datetime
 from decimal import Decimal
-from http.client import RemoteDisconnected
 
 import pytest
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
-    wait_for_deletion,
-    wait_for_grpc_removal,
     wait_for_new_vmi,
     wait_for_restart,
     wait_for_running,
@@ -20,7 +18,6 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, parse_time
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import StuckState, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
@@ -40,9 +37,10 @@ def test_compute_instance_restart(
     uuid: str = cli.create_compute_instance(
         name=name, template=vm_template, network_attachments=[default_network_attachment]
     )
-    ci_name: str = wait_for_cr(k8s=k8s_hub_client, uuid=uuid)
+    ci_name: str | None = None
 
     try:
+        ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=uuid)
         wait_for_running(k8s=k8s_hub_client, name=ci_name)
 
         # The VM was created without a project, so its heartbeats must carry no
@@ -70,18 +68,17 @@ def test_compute_instance_restart(
         # The restart puts the VM back in a billable state, so billing resumes after it:
         # a heartbeat must arrive whose usage interval starts at or after the VM was
         # RUNNING again, which heartbeats from before the restart cannot satisfy.
-        poll_until(
-            fn=lambda: [
-                event
-                for event in metering.get_all_events(HEARTBEAT_TYPE, uuid)
-                if parse_time(event["data"]["usage"]["from"]) >= running_again_at
+        metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=lambda events: [
+                event for event in events if parse_time(event["data"]["usage"]["from"]) >= running_again_at
             ],
             until=lambda events: len(events) > 0,
             retries=30,
             delay=10,
             description=f"heartbeat of {uuid} billed after the restart",
             resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-            resource_id=uuid,
         )
 
         # The restart is the same meter's pause and resume: the heartbeats collapse
@@ -102,17 +99,7 @@ def test_compute_instance_restart(
             micros = (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
             return Decimal(micros) / Decimal(1_000_000)
 
-        last_disconnect: RemoteDisconnected | None = None
-
-        def net_intervals() -> list[tuple[datetime, datetime, Decimal]] | None:
-            nonlocal last_disconnect
-            last_disconnect = None
-            try:
-                events = metering.get_all_events(HEARTBEAT_TYPE, uuid)
-            except RemoteDisconnected as exc:
-                # OSAC-8932: a missed read after the HTTP retries needs another poll.
-                last_disconnect = exc
-                return None
+        def net_intervals(events: list[dict[str, object]]) -> list[tuple[datetime, datetime, Decimal]]:
             # Collapse signed heartbeats: a round that ran before the restart was
             # folded bills past it and its correction cancels the tail.
             rates = [
@@ -133,26 +120,18 @@ def test_compute_instance_restart(
                     intervals.append((start, end, quantity))
             return intervals
 
-        try:
-            intervals = poll_until(
-                fn=net_intervals,
-                until=lambda found: (
-                    found is not None
-                    and sum(1 for previous, following in itertools.pairwise(found) if following[0] > previous[1]) >= 1
-                ),
-                retries=45,
-                delay=10,
-                description=f"the billed span of {uuid} to cross the restart",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=uuid,
-            )
-        except StuckState as exc:
-            if last_disconnect is not None:
-                raise StuckState(
-                    exc.description, exc.last_value, exc.elapsed_s, "RemoteDisconnected while reading metering events"
-                ) from last_disconnect
-            raise
-        assert intervals is not None
+        intervals = metering.poll_events(
+            HEARTBEAT_TYPE,
+            uuid,
+            select=net_intervals,
+            until=lambda found: (
+                sum(1 for previous, following in itertools.pairwise(found) if following[0] > previous[1]) >= 1
+            ),
+            retries=45,
+            delay=10,
+            description=f"the billed span of {uuid} to cross the restart",
+            resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        )
         for start, end, quantity in intervals:
             assert quantity == interval_seconds(start, end), (
                 f"net interval {start}..{end} bills {quantity}, not its exact length"
@@ -186,5 +165,4 @@ def test_compute_instance_restart(
         assert restart_failed in ("", "False")
     finally:
         cli.delete_compute_instance(uuid=uuid)
-        wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
-        wait_for_grpc_removal(grpc=grpc, uuid=uuid)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)

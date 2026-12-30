@@ -1,21 +1,14 @@
 import { test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
+import { deleteRunVm } from './vm_run';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
-import {
-  deleteVm,
-  listVmNames,
-  openVmDetailsPage,
-  openVmsPage,
-  selectVmListView,
-  waitForVmToBeDeleted,
-} from '../../../../libs/test-utils/src/vms.page';
-import { tenantNameOrSkip, vmTestName } from '../shared/test_data';
+import { catalogTestRunId, tenantNameOrSkip, vmTestName } from '../shared/test_data';
 
 test(`deletes VM ${vmTestName}`, async ({ page }) => {
   test.setTimeout(300_000);
@@ -45,27 +38,7 @@ test(`deletes VM ${vmTestName}`, async ({ page }) => {
     openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
   );
 
-  await testStep('vm-delete', 'Open the tenant Virtual Machines page', () => openVmsPage(page));
-  await testStep('vm-delete', 'Select the VM list view', () => selectVmListView(page));
-  const vmNames = await testStep('vm-delete', 'Check the tenant VM list', () => listVmNames(page));
-  if (!vmNames.includes(vmTestName)) {
-    if (vmNames.length === 0) {
-      logProgress('vm-delete', `VM "${vmTestName}" is already absent; continuing cleanup.`);
-      return;
-    }
-
-    throw new Error(
-      `VM "${vmTestName}" was not found. The tenant VM list contains: ${vmNames.join(', ')}. ` +
-        'Use the run state from the creation flow that produced the VM.',
-    );
-  }
-
-  await testStep('vm-delete', `Open VM "${vmTestName}" details`, () =>
-    openVmDetailsPage(page, vmTestName),
-  );
-
-  await testStep('vm-delete', `Delete VM "${vmTestName}"`, () => deleteVm(page, vmTestName));
-  await testStep('vm-delete', `Verify VM "${vmTestName}" is deleted`, () =>
-    waitForVmToBeDeleted(page, vmTestName),
+  await testStep('vm-delete', `Delete the recorded VM "${vmTestName}" and verify absence`, () =>
+    deleteRunVm(page, catalogTestRunId, vmTestName, tenantName),
   );
 });

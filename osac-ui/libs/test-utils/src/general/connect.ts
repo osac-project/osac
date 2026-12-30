@@ -6,7 +6,7 @@ interface ConnectResponse {
 }
 
 /** POST a Connect JSON request through the browser session, bounded by a budget. */
-const connectRequest = async (
+export const connectRequest = async (
   page: Page,
   path: string,
   body: unknown,

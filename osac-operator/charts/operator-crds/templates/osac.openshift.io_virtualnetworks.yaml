@@ -53,6 +53,17 @@ spec:
           spec:
             description: spec defines the desired state of VirtualNetwork
             properties:
+              interfaceRole:
+                default: primary
+                description: InterfaceRole selects the Kubernetes Manager that builds
+                  this virtual network.
+                enum:
+                - primary
+                - secondary
+                type: string
+                x-kubernetes-validations:
+                - message: interfaceRole is immutable
+                  rule: self == oldSelf
               ipv4Cidr:
                 description: IPv4CIDR is the required canonical IPv4 CIDR block for
                   this virtual network.
@@ -232,8 +243,9 @@ spec:
                 minimum: 1
                 type: integer
               networkManagers:
-                description: NetworkManagers records the managers taken from the NetworkClass
-                  at create.
+                description: |-
+                  NetworkManagers records the managers taken from the NetworkClass at create;
+                  kubernetes is the Kubernetes Manager of spec.interfaceRole.
                 properties:
                   fabric:
                     description: Fabric is the Fabric Manager.

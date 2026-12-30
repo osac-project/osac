@@ -102,6 +102,12 @@ func Cmd() *cobra.Command {
 		true,
 		syncFlagHelp,
 	)
+	flags.StringVar(
+		&runner.args.testVolumeRegistrationHold,
+		"test-volume-registration-hold",
+		"",
+		"DISPOSABLE TEST DEPLOYMENTS ONLY: hold initial Volume registration using namespace/name@uid of a bounded fixture ConfigMap.",
+	)
 	flags.StringArrayVar(
 		&runner.args.caFiles,
 		"ca-file",
@@ -208,22 +214,23 @@ type runnerContext struct {
 	logger *slog.Logger
 	flags  *pflag.FlagSet
 	args   struct {
-		sync                 bool
-		caFiles              []string
-		authIssuerUrl        string
-		authIssuerUrlFile    string
-		authClientId         string
-		authClientIdFile     string
-		authClientSecret     string
-		authClientSecretFile string
-		idpProvider          string
-		idpURL               string
-		idpClientId          string
-		idpClientIdFile      string
-		idpClientSecret      string
-		idpClientSecretFile  string
-		vaultBase            vault.BaseConfig
-		vaultLifecycle       vault.LifecycleConfig
+		testVolumeRegistrationHold string
+		sync                       bool
+		caFiles                    []string
+		authIssuerUrl              string
+		authIssuerUrlFile          string
+		authClientId               string
+		authClientIdFile           string
+		authClientSecret           string
+		authClientSecretFile       string
+		idpProvider                string
+		idpURL                     string
+		idpClientId                string
+		idpClientIdFile            string
+		idpClientSecret            string
+		idpClientSecretFile        string
+		vaultBase                  vault.BaseConfig
+		vaultLifecycle             vault.LifecycleConfig
 
 		networkingProvisioningEnabled bool
 		networkingExcludedIPv4CIDRs   []string
@@ -274,6 +281,13 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("flag '--auth-client-secret' or '--auth-client-secret-file' is required")
 	}
 	if err := modelcatalog.ValidateSubscriptionNamespace(r.args.subscriptionNamespace); err != nil {
+		return err
+	}
+
+	// Load the optional test gate only after the flags are known good, so a
+	// bad invocation fails fast without touching the lease ConfigMap.
+	registrationHold, err := loadTestRegistrationHold(ctx, r.args.testVolumeRegistrationHold, newTestRegistrationHoldClient)
+	if err != nil {
 		return err
 	}
 
@@ -518,6 +532,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetLogger(r.logger).
 		SetConnection(r.client).
 		SetHubCache(hubCache).
+		SetRegistrationHold(registrationHold).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create compute instance reconciler function: %w", err)

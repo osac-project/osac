@@ -163,7 +163,7 @@ func computeStageHarness() (*Reconciler, *computeStageClient, *v1alpha1.ClusterO
 			"vm-workers": privatev1.ClusterNodeSet_builder{
 				VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
 					InstanceType: privatev1.InstanceTypeReference_builder{
-						Id: "vm-type", Name: "vm-worker", Tenant: sharedTenant, Shared: true,
+						Id: "vm-type", Name: "vm-worker", Tenant: sharedTenant,
 					}.Build(),
 				}.Build(),
 			}.Build(),
@@ -195,7 +195,7 @@ var _ = Describe("shared ComputeInstance creation and recovery", func() {
 		Expect(got).NotTo(BeIdenticalTo(ref))
 	},
 		Entry("shared type", privatev1.InstanceTypeReference_builder{
-			Id: "shared-vm-type", Name: "vm-worker", Tenant: sharedTenant, Shared: true,
+			Id: "shared-vm-type", Name: "vm-worker", Tenant: sharedTenant,
 		}.Build()),
 		Entry("same-named tenant/project type", privatev1.InstanceTypeReference_builder{
 			Id: "tenant-vm-type", Name: "vm-worker", Tenant: "tenant", Project: "project",

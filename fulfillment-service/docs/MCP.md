@@ -125,9 +125,10 @@ Given the caller-facing request ID and resource ID, an authorized operator can
 inspect the matching MCP diagnostic and then follow the resource through
 existing Fulfillment status, reconciler, Kubernetes CR, and provider
 diagnostics. The immediate gRPC result records API acceptance or rejection,
-not provisioning readiness. MCP adds no durable write-history record, core
-Fulfillment audit API, or tenant-admin history view; `metadata.creator`
-remains create-only.
+not provisioning readiness. MCP diagnostics are not durable write-history
+records. Calls to Fulfillment follow the core
+[audit logging](../../docs/features/audit-logging.md) behavior and delivery
+limits; `metadata.creator` remains create-only.
 
 ## Supported network writes
 

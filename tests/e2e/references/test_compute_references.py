@@ -81,8 +81,8 @@ def _ci_create_data(
         "object": {
             "metadata": {"name": name},
             "spec": {
-                "catalog_item": {"name": cat_item_name, "shared": True},
-                "instance_type": {"name": instance_type, "shared": True},
+                "catalog_item": {"name": cat_item_name, "tenant": "shared"},
+                "instance_type": {"name": instance_type, "tenant": "shared"},
                 "disk_image": {"name": disk_image},
                 "boot_disk": {"storage_tier": {"name": storage_tier}},
                 "network_attachments": [{"subnet": {"name": subnet_name}, "security_groups": [{"name": sg_name}]}],
@@ -236,8 +236,8 @@ class TestComputeReferences:
                     "object": {
                         "metadata": {"name": f"ref-ci-bad-sg-{tag}"},
                         "spec": {
-                            "catalog_item": {"name": cat_item_name, "shared": True},
-                            "instance_type": {"name": ref_instance_type, "shared": True},
+                            "catalog_item": {"name": cat_item_name, "tenant": "shared"},
+                            "instance_type": {"name": ref_instance_type, "tenant": "shared"},
                             "disk_image": {"name": ref_disk_image},
                             "boot_disk": {"storage_tier": {"name": default_storage_tier}},
                             "network_attachments": [

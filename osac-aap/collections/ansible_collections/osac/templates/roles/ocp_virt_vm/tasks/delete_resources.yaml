@@ -425,23 +425,29 @@
     - "'not found' not in (delete_sysprep_secret.msg | default(''))"
   when: guest_os_family == 'windows'
 
-- name: Find the DataVolumes and Secrets of the ComputeInstance by its API ID label
+# CDI can leave an importer pod behind: its controller restarts between marking
+# the import complete and deleting the pod, or it re-creates the pod from a stale
+# cache. CDI never returns to that pod, and the operator waits until no pod
+# carries the API ID label. The virt-launcher pod is left to KubeVirt.
+- name: Find the DataVolumes, Secrets and importer pods of the ComputeInstance by its API ID label
   when: (vm_network_labels | default({})).get('osac.openshift.io/compute-instance-id', '') | length > 0
   kubernetes.core.k8s_info:
     kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: "{{ item.api_version }}"
     kind: "{{ item.kind }}"
     namespace: "{{ compute_instance_target_namespace }}"
-    label_selectors:
-      - "osac.openshift.io/compute-instance-id={{ vm_network_labels['osac.openshift.io/compute-instance-id'] }}"
+    label_selectors: >-
+      {{ ['osac.openshift.io/compute-instance-id=' ~ vm_network_labels['osac.openshift.io/compute-instance-id']]
+         + item.selectors | default([]) }}
   loop:
     - {api_version: cdi.kubevirt.io/v1beta1, kind: DataVolume}
     - {api_version: v1, kind: Secret}
+    - {api_version: v1, kind: Pod, selectors: [cdi.kubevirt.io=importer]}
   loop_control:
     label: "{{ item.kind }}"
   register: vm_labeled_resources
 
-- name: Delete the DataVolumes and Secrets that carry the API ID label
+- name: Delete the DataVolumes, Secrets and importer pods that carry the API ID label
   when: vm_labeled_resources.results is defined
   kubernetes.core.k8s:
     kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"

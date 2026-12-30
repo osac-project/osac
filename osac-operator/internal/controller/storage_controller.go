@@ -641,7 +641,30 @@ func (r *StorageReconciler) pollOrRetryVMaaSStorage(
 			latestClassJob, r.StatusPollInterval, nil)
 	}
 
-	if hasMissingTiers {
+	// Dispatch when classes are missing (class management), or when the
+	// VMaaS install gate is enabled and no provision job has succeeded for
+	// the current config version: the first dispatch is then guaranteed to
+	// reach the installer regardless of tier resolution, and a failed job
+	// retries through the lifecycle's backoff while its backend is ready.
+	// The job itself decides what work remains — the CSI install converges
+	// an already-installed release and class management creates only
+	// missing classes, so a dispatch with nothing to do is a cheap no-op.
+	// A succeeded job with the current version satisfies the check, so
+	// reconciles stop dispatching once the work is done. Without the gate
+	// there is nothing to install, and fully-resolved tenants stay
+	// dispatch-free as before.
+	if hasMissingTiers || r.VMaaSCSIDriverInstallEnabled {
+		if !hasMissingTiers {
+			desiredVersion, err := provisioning.ComputeDesiredConfigVersion(
+				provisioning.StorageTierDefinitionsFromContext(vmaasCtx))
+			if err != nil {
+				// An unreadable version cannot prove the work is done, so
+				// dispatch: the idempotent job is the safe fallback.
+				ctrllog.FromContext(ctx).Error(err, "failed to compute the storage config version; dispatching without the skip check")
+			} else if provisioning.IsConfigApplied(&tenant.Status.ClusterStorageJobs, desiredVersion) {
+				return ctrl.Result{}, nil
+			}
+		}
 		return r.handleClusterStorageProvisioning(vmaasCtx, tenant, hubSecretReady)
 	}
 
@@ -1437,11 +1460,16 @@ func (r *StorageReconciler) handleBackendProvisioning(ctx context.Context, tenan
 // --- Stage 2: Cluster storage provisioning ---
 
 // handleClusterStorageProvisioning triggers or polls the AAP job that creates
-// StorageClasses on the target cluster. hubSecretReady indicates whether the
-// storage backend hub Secret already exists for this tenant; when true, a failed
-// job is retried with backoff because the backend is provisioned and the failure
-// is likely transient. When false (no backend registered), the controller waits
-// for an external trigger before retrying.
+// StorageClasses on the target cluster and installs the OSAC CSI driver when
+// the VMaaS install gate is enabled. The job is idempotent: class management
+// creates only missing classes, and the CSI install converges an already
+// installed release, so a dispatch with nothing to do is a cheap no-op.
+// hubSecretReady indicates whether the storage backend hub Secret already
+// exists for this tenant; when true, a failed job is retried with backoff
+// because the backend is provisioned and the failure is likely transient.
+// When false (no backend registered), the controller waits for an external
+// trigger before retrying — the failure is likely the missing backend, and
+// retrying cannot succeed until it appears.
 func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context, tenant *v1alpha1.Tenant, hubSecretReady bool) (ctrl.Result, error) {
 	if !r.canProvisionOSACStorage(ctx) {
 		return ctrl.Result{}, nil
@@ -1449,15 +1477,7 @@ func (r *StorageReconciler) handleClusterStorageProvisioning(ctx context.Context
 	desiredVersion, _ := provisioning.ComputeDesiredConfigVersion(provisioning.StorageTierDefinitionsFromContext(ctx))
 	latestJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
 	if latestJob != nil && latestJob.State == v1alpha1.JobStateFailed && !provisioning.IsRetryableHubLookupJob(latestJob) &&
-		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) {
-		if hubSecretReady {
-			// Hub Secret exists: the storage backend is provisioned. Requeue
-			// periodically so the controller picks up when the failed job is
-			// externally cleared or the AAP template becomes available.
-			ctrllog.FromContext(ctx).Info("latest cluster storage provision job failed, requeueing",
-				"message", latestJob.Message)
-			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
-		}
+		(latestJob.ConfigVersion == "" || latestJob.ConfigVersion == desiredVersion) && !hubSecretReady {
 		ctrllog.FromContext(ctx).Info("latest cluster storage provision job failed, waiting for external trigger to retry",
 			"message", latestJob.Message)
 		return ctrl.Result{}, nil

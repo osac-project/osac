@@ -10,6 +10,7 @@ from tests.e2e.core.helpers import (
     _GRPCURL_NOT_FOUND_EXIT_CODE,
     assert_grpc_rejected,
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
     wait_for_deletion,
     wait_for_grpc_removal,
@@ -105,8 +106,7 @@ def test_compute_instance_explicit_boot_disk_tier(
         )
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
 
 def test_compute_instance_multiple_disks_different_tiers(
@@ -195,10 +195,8 @@ def test_compute_instance_multiple_disks_different_tiers(
             assert dv_annotations["osac.openshift.io/compute-instance-id"] == uuid
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
-    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
     for volume_id in volume_ids.values():
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             private_grpc.call(service=f"{PRIVATE_API}.Volumes/Get", data={"id": volume_id})
@@ -223,8 +221,8 @@ def test_compute_instance_nonexistent_tier_rejected(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-bad-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": nonexistent_tier}},
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -293,8 +291,7 @@ def test_compute_instance_tier_immutability(
         assert "immutable" in error_output or "invalid" in error_output, f"Expected immutability error, got: {output}"
     finally:
         grpc.delete_compute_instance(ci_id=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
 
 @pytest.mark.parametrize("storage_tier", [None, {"name": ""}])
@@ -319,8 +316,8 @@ def test_compute_instance_boot_disk_tier_required(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-no-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": boot_disk,
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -364,8 +361,8 @@ def test_compute_instance_additional_disk_tier_required(
                 "object": {
                     "metadata": {"name": unique_name("e2e-ci-add-disk-no-tier")},
                     "spec": {
-                        "template": {"name": vm_template, "shared": True},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "template": {"name": vm_template, "tenant": "shared"},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {"items": [additional_disk]},
                         "network_attachments": [
@@ -422,7 +419,7 @@ def test_compute_instance_boot_disk_tier_from_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-cat-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20},  # No storage_tier
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -450,7 +447,7 @@ def test_compute_instance_boot_disk_tier_from_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -516,7 +513,7 @@ def test_compute_instance_user_tier_overrides_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-override")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": fast_tier}},  # Override
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}
@@ -544,7 +541,7 @@ def test_compute_instance_user_tier_overrides_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -590,7 +587,7 @@ def test_compute_instance_explicit_additional_disks_without_catalog_item_default
                     "metadata": {"name": unique_name("e2e-ci-explicit-add")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20},  # Uses CatalogItem default tier
                         "additional_disks": {
                             "items": [
@@ -628,7 +625,7 @@ def test_compute_instance_explicit_additional_disks_without_catalog_item_default
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -671,7 +668,7 @@ def test_compute_instance_additional_disks_from_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         # No additional_disks specified
                         "network_attachments": [
@@ -701,7 +698,7 @@ def test_compute_instance_additional_disks_from_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -745,7 +742,7 @@ def test_compute_instance_additional_disks_from_catalog_item_typed_name_default(
                     "metadata": {"name": unique_name("e2e-ci-legacy-def")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         # No additional_disks specified
                         "network_attachments": [
@@ -774,7 +771,7 @@ def test_compute_instance_additional_disks_from_catalog_item_typed_name_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -818,7 +815,7 @@ def test_compute_instance_user_additional_disks_override_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-override")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {  # Override
                             "items": [{"size_gib": 10, "storage_tier": {"name": archive_tier}}]
@@ -850,7 +847,7 @@ def test_compute_instance_user_additional_disks_override_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 
@@ -892,7 +889,7 @@ def test_compute_instance_empty_additional_disks_disables_catalog_item_default(
                     "metadata": {"name": unique_name("e2e-ci-add-empty")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": default_instance_type, "shared": True},
+                        "instance_type": {"name": default_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "additional_disks": {"items": []},  # Explicit empty list
                         "network_attachments": [
@@ -920,7 +917,7 @@ def test_compute_instance_empty_additional_disks_disables_catalog_item_default(
             )
         finally:
             grpc.delete_compute_instance(ci_id=uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
 

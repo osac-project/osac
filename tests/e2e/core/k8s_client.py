@@ -938,14 +938,17 @@ class K8sClient:
         )
         return output if rc == 0 else ""
 
-    def count_bmhs_by_provisioning_state(self, *, bmh_namespace: str, states: set[str]) -> int:
-        """Return how many BareMetalHosts in ``bmh_namespace`` are in any of ``states``."""
+    def count_bmhs_by_provisioning_state(
+        self, *, bmh_namespace: str, states: set[str], labels: dict[str, str] | None = None
+    ) -> int:
+        """Return how many BareMetalHosts in ``bmh_namespace`` are in any of ``states`` and carry all ``labels``."""
         raw: str = run(*self._base(), "get", "baremetalhost", "-n", bmh_namespace, "-o", "json")
         items: list[dict[str, Any]] = json.loads(raw).get("items", [])
         count = 0
         for item in items:
             state: str = item.get("status", {}).get("provisioning", {}).get("state", "")
-            if state in states:
+            host_labels: dict[str, str] = item.get("metadata", {}).get("labels") or {}
+            if state in states and (labels or {}).items() <= host_labels.items():
                 count += 1
         return count
 

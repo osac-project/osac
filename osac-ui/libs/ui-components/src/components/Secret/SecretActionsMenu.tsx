@@ -5,12 +5,15 @@ import {
   DropdownList,
   MenuToggle,
   MenuToggleElement,
+  Tooltip,
 } from '@patternfly/react-core';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
 import { Secret } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+
+import { getSecretEditDisabledReason } from './utils';
 
 interface SecretActionsMenuProps {
   secret: Secret;
@@ -21,6 +24,12 @@ interface SecretActionsMenuProps {
 const SecretActionsMenu: FC<SecretActionsMenuProps> = ({ secret, onEdit, onDelete }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
+  const disabledReason = getSecretEditDisabledReason(t, secret.type);
+  const editItem = (
+    <DropdownItem isAriaDisabled={!!disabledReason} onClick={disabledReason ? undefined : onEdit}>
+      {t('Edit')}
+    </DropdownItem>
+  );
 
   const onSelect = () => {
     setIsOpen(!isOpen);
@@ -44,7 +53,7 @@ const SecretActionsMenu: FC<SecretActionsMenuProps> = ({ secret, onEdit, onDelet
       onOpenChange={(isOpen: boolean) => setIsOpen(isOpen)}
     >
       <DropdownList>
-        <DropdownItem onClick={() => onEdit()}>{t('Edit')}</DropdownItem>
+        {disabledReason ? <Tooltip content={disabledReason}>{editItem}</Tooltip> : editItem}
         <DeleteResourceButton
           isDropdown
           onClick={() => {

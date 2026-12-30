@@ -32,8 +32,9 @@ import { type SecretValues, getSecretValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { FieldValidationProvider } from '../../Form/FieldValidationContext';
 import LeaveFormConfirmation from '../../Form/LeaveFormConfirmation';
+import QueryErrorPage from '../../Resource/QueryErrorPage';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
-import { isTypeFilterValue } from '../utils';
+import { getSecretEditDisabledReason, isTypeFilterValue } from '../utils';
 
 type SecretCreateWizardSteps = 'general' | 'data' | 'review';
 
@@ -162,6 +163,7 @@ const SecretCreateWizard = ({ secret }: SecretCreateWizardProps) => {
 
 const SecretCreatePage = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
 
   const { data, isLoading, error } = useGetResource(
@@ -183,6 +185,22 @@ const SecretCreatePage = () => {
       <Alert variant="danger" isInline title={t('Failed to fetch secret')}>
         {getErrorMessage(error)}
       </Alert>
+    );
+  }
+
+  const disabledReason = data?.object && getSecretEditDisabledReason(t, data.object.type);
+  if (id && disabledReason) {
+    return (
+      <QueryErrorPage
+        error={error}
+        status="warning"
+        title={t('User data secrets cannot be edited')}
+        body={disabledReason}
+        secondaryAction={{
+          label: t('View secret details'),
+          onClick: () => navigate(`/secrets/${id}`, { replace: true }),
+        }}
+      />
     );
   }
 

@@ -19,10 +19,13 @@ package it
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -257,3 +260,172 @@ func protectedSSHKeyWithComment(comment string) string {
 	key := strings.Fields(catalogItemFixtureSSHPublicKey)
 	return fmt.Sprintf("%s %s %s", key[0], key[1], comment)
 }
+
+var _ = Describe("Protected Secret CLI management", Label("cli", "secrets", "area:core"), func() {
+	It("creates, lists, describes, gets, edits, isolates, and deletes a protected Secret", func(ctx context.Context) {
+		adminHome, err := tool.NewCLIHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			Expect(os.RemoveAll(adminHome)).To(Succeed())
+		})
+
+		tenantHome, err := tool.NewCLIHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			Expect(os.RemoveAll(tenantHome)).To(Succeed())
+		})
+
+		_, stderr, code := tool.RunCLI(ctx, adminHome,
+			"login", "https://"+internalServiceAddr,
+			"--private", "--insecure", "--flow=password",
+			"--user="+adminUsername, "--password="+adminsPassword,
+		)
+		Expect(code).To(Equal(0), "private admin login failed: %s", stderr)
+
+		_, stderr, code = tool.LoginCLI(ctx, tenantHome, userUsername, usersPassword)
+		Expect(code).To(Equal(0), "tenant user login failed: %s", stderr)
+		runAdminCLI := func(args ...string) (string, string, int) {
+			return tool.RunCLI(ctx, adminHome,
+				append([]string{"--tenant=" + usersGroup, "--project=" + auth.SystemProjectName}, args...)...,
+			)
+		}
+
+		name := "protected-cli-" + uuid.New()[24:32]
+		secretValue := "protected-secret-cli-value"
+		updatedValue := "updated-protected-secret-cli-value"
+		dataPath := filepath.Join(adminHome, "secret-data.txt")
+		Expect(os.WriteFile(dataPath, []byte(secretValue), 0600)).To(Succeed())
+
+		secretID := ""
+		secretMayExist := true
+		adminSecrets := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			if !secretMayExist {
+				return
+			}
+			if secretID == "" {
+				filter := fmt.Sprintf(
+					"this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
+					usersGroup, auth.SystemProjectName, name,
+				)
+				listed, listErr := adminSecrets.List(cleanupCtx, privatev1.SecretsListRequest_builder{
+					Filter: &filter,
+				}.Build())
+				Expect(listErr).NotTo(HaveOccurred())
+				if len(listed.GetItems()) == 0 {
+					return
+				}
+				secretID = listed.GetItems()[0].GetId()
+			}
+			_, cleanupErr := adminSecrets.Delete(cleanupCtx, privatev1.SecretsDeleteRequest_builder{
+				Id: secretID,
+			}.Build())
+			if status.Code(cleanupErr) != codes.NotFound {
+				Expect(cleanupErr).NotTo(HaveOccurred())
+			}
+		})
+
+		createOutput, createStderr, code := runAdminCLI(
+			"create", "secret", "--name", name, "--from-file", "password="+dataPath,
+		)
+		Expect(code).To(Equal(0), "Secret create failed: %s%s", createOutput, createStderr)
+		_, idOutput, found := strings.Cut(createOutput, "(ID: ")
+		Expect(found).To(BeTrue(), "create output did not include the Secret ID: %s", createOutput)
+		secretID = strings.TrimRight(strings.TrimSpace(idOutput), ").")
+		Expect(secretID).NotTo(BeEmpty())
+
+		filter := fmt.Sprintf(
+			"this.metadata.tenant == %q && this.metadata.project == %q && this.metadata.name == %q",
+			usersGroup, auth.SystemProjectName, name,
+		)
+		listOutput, listStderr, code := runAdminCLI(
+			"get", "secrets", "--filter", filter,
+		)
+		Expect(code).To(Equal(0), "Secret List failed: %s%s", listOutput, listStderr)
+		Expect(listOutput).To(ContainSubstring("TENANT"))
+		Expect(listOutput).To(ContainSubstring(usersGroup))
+		Expect(listOutput).To(ContainSubstring("PROJECT"))
+		Expect(listOutput).To(ContainSubstring(auth.SystemProjectName))
+		Expect(listOutput).To(ContainSubstring(name))
+		Expect(listOutput).NotTo(ContainSubstring(secretValue))
+
+		describeOutput, describeStderr, code := runAdminCLI(
+			"describe", "secret", secretID,
+		)
+		Expect(code).To(Equal(0), "Secret Describe failed: %s%s", describeOutput, describeStderr)
+		Expect(describeOutput).To(ContainSubstring(usersGroup))
+		Expect(describeOutput).To(ContainSubstring(auth.SystemProjectName))
+		Expect(describeOutput).To(ContainSubstring(fmt.Sprintf("password  (%d bytes)", len(secretValue))))
+		Expect(describeOutput).NotTo(ContainSubstring(secretValue))
+
+		decodeSecretValue := func(output string) string {
+			GinkgoHelper()
+			var object struct {
+				Data map[string][]byte `json:"data"`
+			}
+			Expect(json.Unmarshal([]byte(output), &object)).To(Succeed())
+			value, ok := object.Data["password"]
+			Expect(ok).To(BeTrue(), "structured Secret output did not include the password key")
+			return string(value)
+		}
+
+		getOutput, getStderr, code := runAdminCLI(
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).To(Equal(0), "authorized Secret Get failed: %s", getStderr)
+		Expect(decodeSecretValue(getOutput)).To(Equal(secretValue))
+
+		editorPath := filepath.Join(adminHome, "secret-editor.sh")
+		editorScript := "#!/bin/sh\n" +
+			"python3 - \"$1\" <<'PY'\n" +
+			"import base64, json, sys\n" +
+			"path = sys.argv[1]\n" +
+			"with open(path, encoding='utf-8') as file:\n" +
+			"    secret = json.load(file)\n" +
+			fmt.Sprintf("secret['data']['password'] = base64.b64encode(%q.encode()).decode('ascii')\n", updatedValue) +
+			"with open(path, 'w', encoding='utf-8') as file:\n" +
+			"    json.dump(secret, file)\n" +
+			"PY\n"
+		Expect(os.WriteFile(editorPath, []byte(editorScript), 0700)).To(Succeed())
+		_, editStderr, code := tool.RunCLIWithEnv(ctx, adminHome, []string{"EDITOR=" + editorPath},
+			"--tenant="+usersGroup, "--project="+auth.SystemProjectName,
+			"edit", "secret", secretID, "-o", "json",
+		)
+		Expect(code).To(Equal(0), "Secret Edit failed: %s", editStderr)
+
+		getOutput, getStderr, code = runAdminCLI(
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).To(Equal(0), "updated Secret Get failed: %s", getStderr)
+		Expect(decodeSecretValue(getOutput)).To(Equal(updatedValue))
+
+		tenantOutput, tenantStderr, code := tool.RunCLI(ctx, tenantHome,
+			"--tenant="+usersGroup,
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).NotTo(Equal(0), "tenant Get unexpectedly returned the protected Secret: %s", tenantOutput)
+		Expect(tenantOutput + tenantStderr).To(ContainSubstring("NotFound"))
+		Expect(tenantOutput + tenantStderr).NotTo(ContainSubstring(name))
+		Expect(tenantOutput + tenantStderr).NotTo(ContainSubstring(updatedValue))
+
+		getOutput, getStderr, code = runAdminCLI(
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).To(Equal(0), "admin could not Get the Secret after tenant isolation check: %s", getStderr)
+		Expect(decodeSecretValue(getOutput)).To(Equal(updatedValue))
+
+		_, deleteStderr, code := runAdminCLI(
+			"delete", "secret", secretID,
+		)
+		Expect(code).To(Equal(0), "Secret Delete failed: %s", deleteStderr)
+
+		postDeleteOutput, postDeleteStderr, code := runAdminCLI(
+			"get", "secrets", secretID, "-o", "json",
+		)
+		Expect(code).To(Equal(0), "admin Get failed after Secret Delete: %s", postDeleteStderr)
+		Expect(postDeleteOutput).To(MatchJSON("[]"), "admin Get should return an empty JSON list after Secret Delete")
+		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(name))
+		Expect(postDeleteOutput + postDeleteStderr).NotTo(ContainSubstring(updatedValue))
+		secretMayExist = false
+	})
+})

@@ -128,6 +128,8 @@
         repo: "{{ lookup('env', 'AAP_PROJECT_GIT_URI') }}"
         version: "{{ lookup('env', 'AAP_PROJECT_GIT_BRANCH') }}"
         dest: "{{ project_directory }}"
+      # Git waits forever on a stalled connection. Fail instead, so that the Job starts a new pod.
+      timeout: 120
 
     - name: Load configuration from the selected revision
       ansible.builtin.include_vars: "{{ project_directory }}/osac-aap/collections/ansible_collections/osac/config_as_code/playbooks/vars/config.yml"

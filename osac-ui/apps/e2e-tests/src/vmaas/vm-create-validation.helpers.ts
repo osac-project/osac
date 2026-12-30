@@ -1,0 +1,298 @@
+import { type Page, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+import { VmCreatePage } from '../../../../libs/locators/vms';
+
+// ---------------------------------------------------------------------------
+// DNS label validation — mirrors proto/metadata_type.proto and
+// libs/ui-components/src/validation/resource-name.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * RFC 1123 DNS label: lowercase alphanumerics and hyphens, 1-63 chars,
+ * must start and end with an alphanumeric.
+ */
+export const DNS_LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const DNS_LABEL_CHARSET = /^[a-z0-9-]+$/;
+
+export const isValidDnsLabel = (value: string): boolean => {
+  if (value.length === 0 || value.length > 63) {
+    return false;
+  }
+  if (!DNS_LABEL_CHARSET.test(value)) {
+    return false;
+  }
+  if (value.startsWith('-') || value.endsWith('-')) {
+    return false;
+  }
+  return DNS_LABEL_PATTERN.test(value);
+};
+
+// ---------------------------------------------------------------------------
+// Invalid name cases — one per Yup test in resourceNameSchema
+// ---------------------------------------------------------------------------
+
+export interface InvalidVmNameCase {
+  /** Human-readable reason, used as test title suffix. */
+  readonly reason: string;
+  /** Value to type into the Name field. */
+  readonly value: string;
+  /** UI error substring expected from FormFieldHelper. */
+  readonly expectedUiError: RegExp;
+  /** CLI field that should be reported. */
+  readonly expectedCliField: string;
+}
+
+export const invalidVmNameCases: readonly InvalidVmNameCase[] = [
+  {
+    reason: 'uppercase letters',
+    value: 'MyVM-01',
+    expectedUiError: /lowercase|a-z.*0-9.*hyphen/i,
+    expectedCliField: 'metadata.name',
+  },
+  {
+    reason: 'leading hyphen',
+    value: '-bad',
+    expectedUiError: /cannot start with a hyphen|leading hyphen/i,
+    expectedCliField: 'metadata.name',
+  },
+  {
+    reason: 'trailing hyphen',
+    value: 'bad-',
+    expectedUiError: /cannot end with a hyphen|trailing hyphen/i,
+    expectedCliField: 'metadata.name',
+  },
+  {
+    reason: 'too long (64 chars)',
+    value: `a${'b'.repeat(63)}`,
+    expectedUiError: /at most 63/i,
+    expectedCliField: 'metadata.name',
+  },
+  {
+    reason: 'illegal underscore',
+    value: 'bad_name',
+    expectedUiError: /lowercase|a-z.*0-9.*hyphen/i,
+    expectedCliField: 'metadata.name',
+  },
+] as const;
+
+// ---------------------------------------------------------------------------
+// Run-owned VM naming — isolated per Playwright worker via OSAC_E2E_INSTANCE
+// ---------------------------------------------------------------------------
+
+const INSTANCE_SUFFIX = process.env.OSAC_E2E_INSTANCE ?? '1';
+
+export const generateValidationVmName = (prefix = 'vm-val'): string =>
+  `${prefix}-${INSTANCE_SUFFIX}-${randomUUID().slice(0, 8).toLowerCase()}`;
+
+// ---------------------------------------------------------------------------
+// UI helpers — locate and assert the inline validation message
+// ---------------------------------------------------------------------------
+
+/** Locator for the Name field's inline error (helper text). */
+export const getVmNameHelperErrorLocator = (page: Page) =>
+  page.locator(...VmCreatePage.vmNameHelperError);
+
+/**
+ * Assert the VM wizard shows a validation error for the Name field that
+ * matches the expected pattern, or that the Next/Create button is disabled
+ * (both are valid UX signals for an invalid name).
+ *
+ * The helper tolerates either rendering path because the UI may disable
+ * navigation before showing the helper text, depending on focus/blur timing.
+ */
+export const expectVmNameValidationError = async (
+  page: Page,
+  expectedError: RegExp,
+): Promise<void> => {
+  const helperError = getVmNameHelperErrorLocator(page);
+  const nextButton = page.getByRole(...VmCreatePage.next);
+  const createButton = page.getByRole(...VmCreatePage.create);
+
+  // Give Formik validation a moment to render; poll rather than sleep.
+  await expect
+    .poll(
+      async () => {
+        const helperVisible = await helperError.isVisible().catch(() => false);
+        if (helperVisible) {
+          const text = (await helperError.textContent()) ?? '';
+          return expectedError.test(text) ? 'helper' : '';
+        }
+        const nextDisabled = await nextButton.isDisabled().catch(() => false);
+        const createDisabled = await createButton.isDisabled().catch(() => false);
+        if (nextDisabled || createDisabled) {
+          return 'disabled';
+        }
+        return '';
+      },
+      { timeout: 5_000, intervals: [250, 500] },
+    )
+    .toMatch(/^(helper|disabled)$/);
+
+  // If helper is visible, double-check its content for diagnosability.
+  if (await helperError.isVisible().catch(() => false)) {
+    await expect(helperError).toHaveText(expectedError);
+  }
+};
+
+/**
+ * Return the current validation message for the Name field, or undefined
+ * when none is shown. Useful for table assertions of UI vs CLI parity.
+ */
+export const getVmNameValidationMessage = async (page: Page): Promise<string | undefined> => {
+  const helperError = getVmNameHelperErrorLocator(page);
+  if (!(await helperError.isVisible().catch(() => false))) {
+    return undefined;
+  }
+  const text = await helperError.textContent();
+  return text?.trim() || undefined;
+};
+
+// ---------------------------------------------------------------------------
+// CLI helpers — parse gRPC/CLI error payloads for field-level assertions
+// ---------------------------------------------------------------------------
+
+export interface ParsedCliError {
+  readonly code: number;
+  readonly codeName: string;
+  readonly message: string;
+  readonly field?: string;
+}
+
+const GRPC_CODE_NAMES: Record<number, string> = {
+  3: 'InvalidArgument',
+  5: 'NotFound',
+  6: 'AlreadyExists',
+  8: 'ResourceExhausted',
+  9: 'FailedPrecondition',
+};
+
+/**
+ * Parse the stderr/stdout JSON payload the `osac` CLI prints for a failed
+ * `create computeinstance` call. Tolerates both top-level and nested
+ * `error`/`details` shapes seen across CLI versions.
+ */
+export const parseCliError = (raw: string): ParsedCliError => {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { code: 0, codeName: 'Unknown', message: '' };
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === 'object' && parsed !== null) {
+      const record = parsed as Record<string, unknown>;
+      // Direct gRPC status JSON: { code: 3, message: "...", details: [...] }
+      if (typeof record.code === 'number' && typeof record.message === 'string') {
+        const details = Array.isArray(record.details) ? record.details : [];
+        const field = extractFieldFromDetails(details) ?? extractFieldFromMessage(record.message);
+        return {
+          code: record.code,
+          codeName: GRPC_CODE_NAMES[record.code] ?? `Code_${record.code}`,
+          message: record.message,
+          field,
+        };
+      }
+      // Wrapped CLI error: { error: { code: ..., message: ... } }
+      const nested = record.error as Record<string, unknown> | undefined;
+      if (nested && typeof nested.code === 'number' && typeof nested.message === 'string') {
+        const details = Array.isArray(nested.details) ? nested.details : [];
+        return {
+          code: nested.code,
+          codeName: GRPC_CODE_NAMES[nested.code] ?? `Code_${nested.code}`,
+          message: nested.message,
+          field: extractFieldFromDetails(details) ?? extractFieldFromMessage(nested.message),
+        };
+      }
+      // Plain message string in JSON
+      if (typeof record.message === 'string') {
+        return {
+          code: typeof record.code === 'number' ? record.code : 0,
+          codeName: typeof record.code === 'number' ? (GRPC_CODE_NAMES[record.code] ?? `Code_${record.code}`) : 'Unknown',
+          message: record.message,
+        };
+      }
+    }
+  } catch {
+    // Not JSON — treat as plain text CLI error.
+  }
+
+  return { code: 0, codeName: 'Unknown', message: trimmed, field: extractFieldFromMessage(trimmed) };
+};
+
+const extractFieldFromDetails = (details: unknown[]): string | undefined => {
+  for (const entry of details) {
+    if (typeof entry === 'object' && entry !== null) {
+      const record = entry as Record<string, unknown>;
+      if (typeof record.field === 'string' && record.field.length > 0) {
+        return record.field;
+      }
+      // BadRequest FieldViolation shape: { fieldViolations: [{ field, description }] }
+      const violations = record.fieldViolations as unknown[] | undefined;
+      if (Array.isArray(violations)) {
+        for (const v of violations) {
+          if (typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).field === 'string') {
+            return (v as Record<string, string>).field;
+          }
+        }
+      }
+    }
+  }
+  return undefined;
+};
+
+const extractFieldFromMessage = (message: string): string | undefined => {
+  // Common server message shapes: "field 'metadata.name': ..." or "metadata.name: ..."
+  const fieldMatch = /field\s+'([^']+)'/i.exec(message) ?? /^(metadata\.name|spec\.instance_type|metadata\.project)\b/.exec(message);
+  return fieldMatch?.[1];
+};
+
+// ---------------------------------------------------------------------------
+// Duplicate helpers — poll CLI list for eventual consistency after create
+// ---------------------------------------------------------------------------
+
+export const pollForAbsentVm = async (
+  findVm: (name: string) => Promise<string | undefined>,
+  name: string,
+  timeout = 15_000,
+): Promise<void> => {
+  await expect
+    .poll(() => findVm(name), {
+      message: `Wait for VM '${name}' to be absent`,
+      timeout,
+      intervals: [500, 1_000, 2_000],
+    })
+    .toBeUndefined();
+};
+
+export const pollForPresentVm = async (
+  findVm: (name: string) => Promise<string | undefined>,
+  name: string,
+  timeout = 30_000,
+): Promise<string> => {
+  let found: string | undefined;
+  await expect
+    .poll(
+      async () => {
+        found = await findVm(name);
+        return found ? 'present' : '';
+      },
+      { message: `Wait for VM '${name}' to appear`, timeout, intervals: [1_000, 2_000] },
+    )
+    .toBe('present');
+  return found as string;
+};
+
+// ---------------------------------------------------------------------------
+// Quota helpers — opt-in via env; no private API mutation when not configured
+// ---------------------------------------------------------------------------
+
+export const isQuotaTestConfigured = (): boolean =>
+  Boolean(process.env.OSAC_QUOTA_TENANT && process.env.KUBECONFIG);
+
+/**
+ * Build a human-readable parity row for the test report: UI cause vs CLI cause.
+ * Both should point to the same field/reason; exact wording need not match.
+ */
+export const buildParityRow = (uiMessage: string | undefined, cliError: ParsedCliError): string =>
+  `UI: ${uiMessage ?? '(no helper text)'} | CLI: [${cliError.codeName} ${cliError.code}] ${cliError.message} (field=${cliError.field ?? '?'})`;

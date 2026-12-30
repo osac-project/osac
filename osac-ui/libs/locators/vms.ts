@@ -59,6 +59,8 @@ export const VmCreatePage = {
   catalogItemSelection: ['input[id^="selectedCatalogItem-"]'],
   project: id('metadata.project'),
   vmName: id('metadata-name'),
+  vmNameHelperError: id('metadata-name-helper-error'),
+  vmNameHelperDescription: id('metadata-name-helper-description'),
   diskImage: id('disk-image'),
   instanceType: id('vm-instance-type'),
   bootDisk: id('vm-boot-disk-size'),

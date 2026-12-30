@@ -88,3 +88,17 @@ argument_specs:
         type: dict
         required: true
         description: Network manager contract task input
+  attach_external_ip:
+    short_description: Kubernetes Manager task attach_external_ip
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: Network manager contract task input
+  detach_external_ip:
+    short_description: Kubernetes Manager task detach_external_ip
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: Network manager contract task input

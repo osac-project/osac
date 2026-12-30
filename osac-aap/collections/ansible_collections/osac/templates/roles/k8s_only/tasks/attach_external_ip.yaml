@@ -1,8 +1,66 @@
 ---
-# k8s_only delegates ExternalIPAttachment creation to metallb_l2 (MetalLB
-# LoadBalancer Service binding). See README.md for the rationale.
+# Kubernetes attach_external_ip: one MetalLB LoadBalancer Service per
+# configured protocol, all sharing the ExternalIP's claimed address.
+- name: Run k8s_only attach_external_ip
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate ExternalIP attach to metallb_l2 role
-  ansible.builtin.include_role:
-    name: osac.templates.metallb_l2
-    tasks_from: attach_external_ip
+    - name: Read the Services
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ k8s_only.namespace }}"
+        name: "{{ item }}"
+      loop: "{{ k8s_only.service_names }}"
+      register: _k8s_only_services
+
+    - name: Stop when a Service belongs to something else
+      when:
+        - _k8s_only_service.resources | length > 0
+        - not (_k8s_only_service.resources[0] | osac.templates.k8s_only_owned(
+            'externalipattachment', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager))
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only attach_external_ip: Service {{ _k8s_only_service.resources[0].metadata.name }}
+            exists without ExternalIPAttachment {{ k8s_only.resource_id }}'s owner labels.
+            A cluster administrator must remove it.
+          retryable: false
+      loop: "{{ _k8s_only_services.results }}"
+      loop_control:
+        loop_var: _k8s_only_service
+        label: "{{ _k8s_only_service.item }}"
+
+    - name: Create or update the Services
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ item }}"
+      loop: "{{ k8s_only.service_manifests }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      register: _k8s_only_service_apply
+      retries: 60
+      delay: 10
+      until: _k8s_only_service_apply is successful
+
+    - name: Wait for MetalLB to assign the claimed address
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ k8s_only.namespace }}"
+        name: "{{ item }}"
+      loop: "{{ k8s_only.service_names }}"
+      register: _k8s_only_vip
+      until: >-
+        _k8s_only_vip.resources | length > 0 and
+        k8s_only.external_ip_address in (
+          _k8s_only_vip.resources[0].status.loadBalancer.ingress | default([])
+          | selectattr('ip', 'defined') | map(attribute='ip') | list)
+      retries: 60
+      delay: 10
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

@@ -126,7 +126,11 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 	}
 	destination := target.destination
 	input, store, err := inputOf(eipa, func() (map[string]any, error) {
-		resource, err := networktask.Snapshot(eipa, kindExternalIPAttachment, eipa.Spec)
+		var resourceFields []string
+		if externalIPManager(eipa) == v1alpha1.NetworkJobManagerKubernetes {
+			resourceFields = []string{"externalIP", "computeInstance", "cluster", "baremetalInstance", "targetEndpoint"}
+		}
+		resource, err := networktask.Snapshot(eipa, kindExternalIPAttachment, eipa.Spec, resourceFields...)
 		if err != nil {
 			return nil, err
 		}

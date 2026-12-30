@@ -33,6 +33,7 @@ SG = "7b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"
 SG2 = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2e"
 POOL = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 EIP = "2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d"
+EIPA = "4d5e6f70-8a9b-4c5d-8e6f-7a8b9c0d1e2f"
 VM = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 VM2 = "0f1e2d3c-4b5a-4968-8776-655443322110"
 MANAGER = {"name": "k8s_only", "type": "kubernetes", "ansible_role": "osac.templates.k8s_only"}
@@ -77,6 +78,26 @@ def job(task: str, **overrides) -> dict:
             external_ip_pool=snapshot(
                 "ExternalIPPool", POOL,
                 {"cidrs": ["198.51.100.0/24"], "ipFamily": "IPv4"}, "pool-a"),
+        )
+    elif task in ("attach_external_ip", "detach_external_ip"):
+        base.update(
+            resource=snapshot(
+                "ExternalIPAttachment", EIPA,
+                {"externalIP": EIP, "computeInstance": VM}, "eipa-a"),
+            external_ip={"id": EIP, "address": "198.51.100.10"},
+            destination={
+                "address": "10.0.1.5",
+                "routing_domain": {
+                    "type": "tenant_virtual_network",
+                    "virtual_network_id": VN,
+                    "subnet_id": SUBNET,
+                },
+            },
+            external_ip_protocol_ports=[
+                {"protocol": "TCP", "port": 22},
+                {"protocol": "TCP", "port": 443},
+                {"protocol": "UDP", "port": 53},
+            ],
         )
     elif task.endswith("virtual_network"):
         base["resource"] = VN_SNAP
@@ -257,6 +278,109 @@ def test_claim_candidate_reports_an_exhausted_pool() -> None:
     p = plan("create_external_ip")
     claims = [_claim(f"198.51.100.{i}") for i in range(1, 255)]
     assert ce.k8s_only_claim_candidate(p, claims) == {}
+
+
+# ---------------------------------------------------------------------------
+# ExternalIPAttachment Services
+# ---------------------------------------------------------------------------
+
+
+def test_external_ip_attachment_plans_one_service_per_protocol() -> None:
+    p = plan("attach_external_ip")
+    assert p["service_names"] == [f"osac-eip-{EIP}-tcp", f"osac-eip-{EIP}-udp"]
+    tcp, udp = p["service_manifests"]
+    assert tcp["metadata"] == {
+        "name": f"osac-eip-{EIP}-tcp",
+        "namespace": f"osac-vn-{VN}",
+        "labels": {
+            ce.LABEL_TENANT: TENANT,
+            ce.LABEL_OWNER_KIND: "externalipattachment",
+            ce.LABEL_OWNER_ID: EIPA,
+            ce.LABEL_MANAGER: "k8s_only",
+            "osac.openshift.io/externalip": EIP,
+            "osac.openshift.io/managed-by": "osac-fulfillment",
+        },
+        "annotations": {
+            ce.ANNOTATION_TENANT: TENANT,
+            ce.ANNOTATION_OWNER_REFERENCE: "ExternalIPAttachment/eipa-a",
+            "metallb.io/allow-shared-ip": f"osac-eip-{EIP}",
+        },
+    }
+    assert tcp["spec"] == {
+        "type": "LoadBalancer",
+        "loadBalancerIP": "198.51.100.10",
+        "externalTrafficPolicy": "Local",
+        "selector": {"osac.openshift.io/compute-instance-id": VM},
+        "ports": [
+            {"name": "tcp-22", "protocol": "TCP", "port": 22, "targetPort": 22},
+            {"name": "tcp-443", "protocol": "TCP", "port": 443, "targetPort": 443},
+        ],
+    }
+    assert udp["metadata"]["name"] == f"osac-eip-{EIP}-udp"
+    assert udp["spec"]["ports"] == [
+        {"name": "udp-53", "protocol": "UDP", "port": 53, "targetPort": 53},
+    ]
+    assert udp["spec"]["loadBalancerIP"] == tcp["spec"]["loadBalancerIP"]
+    assert udp["metadata"]["annotations"] == tcp["metadata"]["annotations"]
+
+
+def test_external_ip_attachment_delete_plans_service_names_only() -> None:
+    p = plan("detach_external_ip")
+    assert p["service_names"] == [f"osac-eip-{EIP}-tcp", f"osac-eip-{EIP}-udp"]
+    assert p["namespace"] == f"osac-vn-{VN}"
+    assert "service_manifests" not in p
+
+
+@pytest.mark.parametrize("destination", [
+    None,
+    {},
+    {"address": "10.0.1.5", "routing_domain": {"type": "provider_management"}},
+    {"address": "10.0.1.5", "routing_domain": {"type": "tenant_virtual_network"}},
+    {"address": "10.0.1.5", "routing_domain": {
+        "type": "tenant_virtual_network", "virtual_network_id": "not-a-uuid", "subnet_id": SUBNET}},
+])
+def test_external_ip_attachment_requires_its_vm_virtual_network(destination) -> None:
+    err = error("attach_external_ip", destination=destination)
+    assert err["retryable"] is False
+    assert "destination" in err["message"]
+
+
+@pytest.mark.parametrize("ports", [
+    None,
+    [],
+    "TCP/22",
+    [{"protocol": "SCTP", "port": 22}],
+    [{"protocol": "TCP", "port": 0}],
+    [{"protocol": "TCP", "port": 65536}],
+    [{"protocol": "TCP", "port": "22"}],
+    [{"protocol": "TCP"}],
+    [{"protocol": "TCP", "port": 22}, {"protocol": "TCP", "port": 22}],
+])
+def test_external_ip_attachment_rejects_bad_port_lists(ports) -> None:
+    err = error("attach_external_ip", external_ip_protocol_ports=ports)
+    assert err["retryable"] is False
+    assert err["message"].startswith("k8s_only received an invalid task input:")
+
+
+def test_external_ip_attachment_requires_a_compute_instance() -> None:
+    resource = snapshot(
+        "ExternalIPAttachment", EIPA, {"externalIP": EIP, "cluster": VM}, "eipa-a")
+    err = error("attach_external_ip", resource=resource)
+    assert err["retryable"] is False
+    assert "ComputeInstance" in err["message"]
+
+
+@pytest.mark.parametrize("external_ip", [
+    None,
+    {},
+    {"id": EIP},
+    {"id": EIP, "address": "2001:db8::1"},
+    {"id": EIP, "address": "not-an-address"},
+])
+def test_external_ip_attachment_requires_the_allocated_ipv4(external_ip) -> None:
+    err = error("attach_external_ip", external_ip=external_ip)
+    assert err["retryable"] is False
+    assert "external_ip" in err["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -559,9 +683,6 @@ def _tasks_of(tasks: list) -> list:
 def test_role_has_the_generic_task_files() -> None:
     files = {p.stem for p in (ROLE / "tasks").glob("*.yaml") if not p.stem.startswith("_")}
     assert set(ce.K8S_ONLY_TASKS) <= files
-    # The remaining legacy ExternalIP entry points stay until OSAC-7850.
-    assert {"create_external_ip", "delete_external_ip", "attach_external_ip",
-            "detach_external_ip"} <= files
 
 
 def test_every_entry_point_takes_only_osac_job_vars() -> None:

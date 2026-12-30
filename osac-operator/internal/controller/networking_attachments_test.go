@@ -1064,6 +1064,8 @@ var _ = Describe("Standalone ExternalIP controllers (OSAC-7850)", func() {
 		Expect(path(launch.vars, "cluster", "id")).To(Equal(standaloneHub))
 		ports := []any{map[string]any{"protocol": "TCP", "port": float64(22)}}
 		Expect(launch.vars["external_ip_protocol_ports"]).To(Equal(ports))
+		Expect(path(launch.vars, "resource", "spec", "externalIP")).To(Equal("eip-1"))
+		Expect(path(launch.vars, "resource", "spec", "computeInstance")).To(Equal(ciID))
 		Expect(taskInput(eipa)["external_ip_protocol_ports"]).To(Equal(ports))
 
 		h.aap.succeed(networktask.AttachExternalIP, netK8s)

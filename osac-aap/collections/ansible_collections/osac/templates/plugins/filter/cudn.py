@@ -89,6 +89,8 @@ K8S_ONLY_TASKS = TASKS + (
     "delete_external_ip_pool",
     "create_external_ip",
     "delete_external_ip",
+    "attach_external_ip",
+    "detach_external_ip",
 )
 _TASKS_BY_MANAGER = {
     CUDN_EVPN_MANAGER: TASKS,
@@ -107,6 +109,8 @@ _KIND_OF_TASK = {
     "delete_external_ip_pool": "ExternalIPPool",
     "create_external_ip": "ExternalIP",
     "delete_external_ip": "ExternalIP",
+    "attach_external_ip": "ExternalIPAttachment",
+    "detach_external_ip": "ExternalIPAttachment",
 }
 
 
@@ -628,6 +632,77 @@ def k8s_only_claim_candidate(plan: dict, claims: Any, attempted: Any = None) -> 
     return {}
 
 
+def _protocol_ports(value: Any) -> list[dict]:
+    """Validate the NetworkClass protocol/port list of an attachment."""
+    if not isinstance(value, list) or not value:
+        raise _InputError("external_ip_protocol_ports must be a non-empty list")
+    ports = []
+    seen = set()
+    for i, item in enumerate(value):
+        entry = _mapping(item, f"external_ip_protocol_ports[{i}]")
+        protocol = entry.get("protocol")
+        if protocol not in ("TCP", "UDP"):
+            raise _InputError(f"external_ip_protocol_ports[{i}].protocol must be TCP or UDP")
+        port = entry.get("port")
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise _InputError(f"external_ip_protocol_ports[{i}].port must be an integer in 1..65535")
+        if (protocol, port) in seen:
+            raise _InputError("external_ip_protocol_ports must not repeat a protocol and port")
+        seen.add((protocol, port))
+        ports.append({"protocol": protocol, "port": port})
+    return ports
+
+
+def _protocol_names(ports: list[dict]) -> list[str]:
+    names = []
+    for entry in ports:
+        if entry["protocol"] not in names:
+            names.append(entry["protocol"])
+    return names
+
+
+def _service_manifests(plan: dict, ports: list[dict]) -> list[dict]:
+    """One MetalLB LoadBalancer Service per protocol, sharing the claimed VIP."""
+    manifests = []
+    for protocol in _protocol_names(ports):
+        name = f"osac-eip-{plan['external_ip_id']}-{protocol.lower()}"
+        labels = {
+            LABEL_TENANT: plan["tenant"],
+            LABEL_OWNER_KIND: "externalipattachment",
+            LABEL_OWNER_ID: plan["resource_id"],
+            LABEL_MANAGER: plan["manager"],
+            "osac.openshift.io/externalip": plan["external_ip_id"],
+            "osac.openshift.io/managed-by": "osac-fulfillment",
+        }
+        annotations = {
+            ANNOTATION_TENANT: plan["tenant"],
+            ANNOTATION_OWNER_REFERENCE: plan["owner_reference"],
+            "metallb.io/allow-shared-ip": f"osac-eip-{plan['external_ip_id']}",
+        }
+        service_ports = [
+            {
+                "name": f"{protocol.lower()}-{entry['port']}",
+                "protocol": protocol,
+                "port": entry["port"],
+                "targetPort": entry["port"],
+            }
+            for entry in ports if entry["protocol"] == protocol
+        ]
+        manifests.append({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": _meta(name, labels, annotations, plan["namespace"]),
+            "spec": {
+                "type": "LoadBalancer",
+                "loadBalancerIP": plan["external_ip_address"],
+                "externalTrafficPolicy": "Local",
+                "selector": {LABEL_VM: plan["compute_instance_id"]},
+                "ports": service_ports,
+            },
+        })
+    return manifests
+
+
 def _plan_for(job: dict, manager_name: str) -> dict:
     job = _mapping(job, "osac_job_vars")
     task = job.get("task")
@@ -641,7 +716,7 @@ def _plan_for(job: dict, manager_name: str) -> dict:
         raise _InputError(f"{manager_name} is a Kubernetes Manager; manager.type must be kubernetes")
     kind = _KIND_OF_TASK[task]
     resource = _snapshot(job, "resource", kind)
-    creates = task.startswith(("create_", "apply_"))
+    creates = task.startswith(("create_", "apply_", "attach_"))
     tenant_value = job.get("tenant")
     if kind == "ExternalIPPool":
         # ExternalIPPool is provider-scoped, so the operator sends no tenant.
@@ -732,6 +807,46 @@ def _plan_for(job: dict, manager_name: str) -> dict:
             if len(set(cidrs)) != len(cidrs):
                 raise _InputError("external_ip_pool.spec.cidrs must not repeat a CIDR")
             plan["pool_cidrs"] = list(cidrs)
+
+    elif kind == "ExternalIPAttachment":
+        spec = _mapping(resource.get("spec"), "resource.spec")
+        if spec.get("cluster") is not None or spec.get("baremetalInstance") is not None:
+            raise _InputError("k8s_only attaches an ExternalIP only to a ComputeInstance")
+        compute_instance_id = _api_id(spec.get("computeInstance"), "resource.spec.computeInstance")
+        external_ip = _mapping(job.get("external_ip"), "external_ip")
+        external_ip_id = _api_id(external_ip.get("id"), "external_ip.id")
+        if spec.get("externalIP") != external_ip_id:
+            raise _InputError("resource.spec.externalIP must equal external_ip.id")
+        address = external_ip.get("address")
+        try:
+            is_ipv4 = isinstance(address, str) and ipaddress.ip_address(address).version == 4
+        except ValueError:
+            is_ipv4 = False
+        if not is_ipv4:
+            raise _InputError("external_ip.address must be an allocated IPv4 address")
+        destination = _mapping(job.get("destination"), "destination")
+        routing_domain = _mapping(destination.get("routing_domain"), "destination.routing_domain")
+        if routing_domain.get("type") != "tenant_virtual_network":
+            raise _InputError("destination.routing_domain.type must be tenant_virtual_network")
+        virtual_network_id = _api_id(
+            routing_domain.get("virtual_network_id"), "destination.routing_domain.virtual_network_id")
+        _api_id(routing_domain.get("subnet_id"), "destination.routing_domain.subnet_id")
+        ports = _protocol_ports(job.get("external_ip_protocol_ports"))
+        plan.update(
+            external_ip_id=external_ip_id,
+            external_ip_address=address,
+            compute_instance_id=compute_instance_id,
+            # k8s_only creates each VM in its VirtualNetwork namespace; a
+            # Service can select pods only in its own namespace.
+            namespace=NAMESPACE_PREFIX + virtual_network_id,
+            owner_reference=_owner_reference(resource, "ExternalIPAttachment"),
+            service_names=[
+                f"osac-eip-{external_ip_id}-{protocol.lower()}"
+                for protocol in _protocol_names(ports)
+            ],
+        )
+        if creates:
+            plan["service_manifests"] = _service_manifests(plan, ports)
 
     else:
         vn = _snapshot(job, "virtual_network", "VirtualNetwork")

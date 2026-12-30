@@ -1,8 +1,34 @@
 ---
-# k8s_only delegates ExternalIPAttachment deletion to metallb_l2 (MetalLB
-# LoadBalancer Service binding). See README.md for the rationale.
+# Kubernetes detach_external_ip: remove only the Services this
+# ExternalIPAttachment owns. The address claim is released separately.
+- name: Run k8s_only detach_external_ip
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate ExternalIP detach to metallb_l2 role
-  ansible.builtin.include_role:
-    name: osac.templates.metallb_l2
-    tasks_from: detach_external_ip
+    - name: Read the Services
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        namespace: "{{ k8s_only.namespace }}"
+        name: "{{ item }}"
+      loop: "{{ k8s_only.service_names }}"
+      register: _k8s_only_services
+
+    - name: Delete each owned Service
+      when: >-
+        _k8s_only_service.resources | length > 0 and
+        (_k8s_only_service.resources[0] | osac.templates.k8s_only_owned(
+          'externalipattachment', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager))
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: >-
+          {{ _k8s_only_service.resources[0] | combine({'apiVersion': 'v1', 'kind': 'Service'}) }}
+      loop: "{{ _k8s_only_services.results }}"
+      loop_control:
+        loop_var: _k8s_only_service
+        label: "{{ _k8s_only_service.item }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

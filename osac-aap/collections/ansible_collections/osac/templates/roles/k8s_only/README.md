@@ -23,9 +23,9 @@ route targets or fabric readiness step.
 
 `create_external_ip_pool` / `delete_external_ip_pool` own the MetalLB
 `IPAddressPool` and `L2Advertisement`. `create_external_ip` /
-`delete_external_ip` own one address-claim ConfigMap per ExternalIP. The
-ExternalIPAttachment entry points remain legacy delegations to `metallb_l2`
-until OSAC-7850 implements their generic contract.
+`delete_external_ip` own one address-claim ConfigMap per ExternalIP.
+`attach_external_ip` / `detach_external_ip` own one MetalLB `LoadBalancer`
+Service per configured protocol, sharing the claimed address.
 
 ## Dispatcher contract
 
@@ -50,7 +50,7 @@ IPAM, DNAT/SNAT, or bare-metal networking semantics.
 | `apply_network_attachment.yaml` / `delete_network_attachment.yaml` | VM binding to SecurityGroup policies |
 | `create_external_ip_pool.yaml` / `delete_external_ip_pool.yaml` | MetalLB `IPAddressPool` + `L2Advertisement` |
 | `create_external_ip.yaml` / `delete_external_ip.yaml` | address-claim ConfigMaps |
-| `attach_external_ip.yaml` / `detach_external_ip.yaml` | legacy delegation to `metallb_l2` (OSAC-7850) |
+| `attach_external_ip.yaml` / `detach_external_ip.yaml` | one MetalLB `LoadBalancer` Service per protocol |
 
 ## Not yet implemented
 

@@ -164,6 +164,36 @@ const attemptCreateViaApi = async (
 };
 
 /**
+ * Look up a compute instance by name through the browser-authenticated
+ * public API and return its id, or undefined when it is absent. This is
+ * the CLI-free existence check for assertions that must not depend on
+ * the optional osac CLI; any lookup failure is raised so it can never be
+ * mistaken for a confirmed absence.
+ */
+const findVmIdViaApi = async (
+  page: import('@playwright/test').Page,
+  vmName: string,
+): Promise<string | undefined> => {
+  const response = await page.request.post(
+    new URL('/api/fulfillment/osac.public.v1.ComputeInstances/List', page.url()).href,
+    {
+      data: { filter: `this.metadata.name == "${vmName}"` },
+      headers: { 'Connect-Protocol-Version': '1' },
+    },
+  );
+  if (!response.ok()) {
+    const status = response.status();
+    await response.dispose().catch(() => {});
+    throw new Error(`Compute instance list request failed (HTTP ${status}).`);
+  }
+  const body = (await response.json().catch(() => ({}))) as {
+    items?: Array<{ id?: string; metadata?: { name?: string } }>;
+  };
+  await response.dispose().catch(() => {});
+  return body.items?.find((item) => item.metadata?.name === vmName)?.id;
+};
+
+/**
  * Open the VM create wizard to the General step (project + name).
  * Returns the catalog item ID for API/CLI parity calls and the selected project.
  */
@@ -294,12 +324,21 @@ const ownedVmNames: string[] = [];
 // a failed journey can never leave the tenant's real quota at zero.
 let pendingQuotaRestore: { limitId: string; created: boolean; originalValue?: number } | undefined;
 
+// The session the page is currently on: the quota journey and the
+// afterEach quota restore log in as the provider admin, and the VM
+// cleanup must run on the tenant session — deleteVmIfPresent drives the
+// tenant VM list, which the admin shell does not register.
+let pageOnAdminSession = false;
+
 /**
  * Drain the file's run state: first any quota restore the journey did not
  * finish (Connect-protocol calls through the browser session, same as the
  * journey used), then every owned VM — deleted and confirmed absent so
- * the UI list and the CLI agree it is gone. Cleanup failures are logged,
- * never thrown: they must not mask the original failure.
+ * the UI list and the CLI agree it is gone. The quota restore is a
+ * best-effort safety net and only logs failures; VM cleanup failures fail
+ * the afterEach instead, so a VM that could not be deleted can never hide
+ * behind a green test. Playwright reports the afterEach error next to the
+ * original test failure, so nothing is masked.
  */
 test.afterEach(async ({ page }) => {
   const tName = tenantName;
@@ -315,6 +354,7 @@ test.afterEach(async ({ page }) => {
         if (adminUsername && adminPassword) {
           await logout(page).catch(() => {});
           await openAndLogin(page, '/', adminUsername, adminPassword, 'admin').catch(() => {});
+          pageOnAdminSession = true;
         }
         if (created) {
           const del = await page.request.post(
@@ -367,22 +407,51 @@ test.afterEach(async ({ page }) => {
     if (!tName || ownedVmNames.length === 0) {
       return;
     }
+
+    // The quota restore above — or the journey's own restore step —
+    // leaves the page on the admin session. deleteVmIfPresent drives the
+    // tenant VM list, which the admin shell does not register, so
+    // re-establish the tenant session before the cleanup loop.
+    if (pageOnAdminSession) {
+      const credentialsFile = tenantCredentialsFilePath(tName);
+      const tenantCredentials = await readTenantCredentials(credentialsFile);
+      await logout(page).catch(() => {});
+      await openAndLogin(
+        page,
+        '/',
+        tenantCredentials.username,
+        tenantCredentials.password,
+        'tenant_admin',
+      );
+      pageOnAdminSession = false;
+    }
+
+    // The CLI absence confirmation is optional parity: without a
+    // configured CLI the browser delete plus the tenant-list check inside
+    // deleteVmIfPresent carry the cleanup.
+    const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
+    const cleanupFailures: string[] = [];
     for (const vmName of [...ownedVmNames]) {
       try {
-        const vmId = await findComputeInstanceIdByName(tName, vmName).catch(() => undefined);
-        if (!vmId) {
-          await deleteVmIfPresent(page, vmName).catch(() => {});
-        } else {
-          await deleteVmIfPresent(page, vmName).catch(() => {});
-          await expectComputeInstanceAbsentByName(tName, vmName).catch(() => {});
+        const vmId = cliConfigured
+          ? await findComputeInstanceIdByName(tName, vmName).catch(() => undefined)
+          : undefined;
+        await deleteVmIfPresent(page, vmName);
+        if (vmId) {
+          await expectComputeInstanceAbsentByName(tName, vmName);
         }
         logProgress(flow, `Cleanup: removed owned VM "${vmName}"`);
       } catch (error) {
-        logProgress(
-          flow,
-          `Cleanup failed for "${vmName}": ${error instanceof Error ? error.message : String(error)}`,
-        );
+        const detail = error instanceof Error ? error.message : String(error);
+        logProgress(flow, `Cleanup failed for "${vmName}": ${detail}`);
+        cleanupFailures.push(`"${vmName}": ${detail}`);
       }
+    }
+    if (cleanupFailures.length > 0) {
+      throw new Error(
+        `VM cleanup failed for ${cleanupFailures.length} owned VM(s) — a VM may still be ` +
+          `running: ${cleanupFailures.join('; ')}`,
+      );
     }
   } finally {
     ownedVmNames.length = 0;
@@ -421,6 +490,7 @@ const startTenantSession = async (
   await testStep(flow, 'Log in as tenant_admin', () =>
     openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
   );
+  pageOnAdminSession = false;
   return tenantName;
 };
 
@@ -492,7 +562,7 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
 
       await testStep(flow, 'Verify no VM was created with the invalid name', async () => {
         await openVmsPage(page);
-        const vmNames = await listVmNames(page).catch(() => [] as string[]);
+        const vmNames = await listVmNames(page);
         expect(vmNames, `VM list should not contain invalid name "${invalidName}"`).not.toContain(
           invalidName,
         );
@@ -606,9 +676,9 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
     });
 
     // UI surface: capture the wizard's own Create request so the verdict
-    // is judged on the same submission the API/CLI parity steps replay.
-    // If no response is observable, fall back to the on-screen
-    // alert/helper/toast text.
+    // is judged on the same submission the API/CLI parity steps replay,
+    // then assert the rendered error itself — the wizard must display the
+    // rejection (alert, helper text or toast), not just return it.
     await testStep(
       flow,
       'Submit the duplicate create and verify the UI reports already-exists',
@@ -634,26 +704,27 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
             /already exists|duplicate|already in use/i,
           );
           logProgress(flow, `UI duplicate error: ${message.slice(0, 300)}`);
-        } else {
-          const alert = page.getByRole('alert');
-          const helperError = page.locator(...VmCreatePage.vmNameHelperError);
-          const toast = page.getByRole('status');
-          await expect(alert.or(helperError).or(toast).first()).toBeVisible({ timeout: 10_000 });
-          const combinedText = await alert
-            .or(helperError)
-            .or(toast)
-            .first()
-            .textContent()
-            .catch(() => '');
-          expect(combinedText ?? '', 'Duplicate error should mention already exists').toMatch(
-            /already exists|duplicate/i,
-          );
         }
+
+        // UI parity is a separate requirement from API rejection:
+        // whichever surface the wizard uses, it must render the server's
+        // duplicate error.
+        const wizardError = page
+          .getByRole('alert')
+          .or(page.locator(...VmCreatePage.vmNameHelperError))
+          .or(page.getByRole('status'))
+          .first();
+        await expect(wizardError, 'The wizard should display the duplicate error').toContainText(
+          /already exists|duplicate/i,
+          { timeout: 10_000 },
+        );
 
         // The baseline must survive the rejection: the duplicate create
         // failed, so the tenant still holds exactly the original VM.
-        const cliId = await findComputeInstanceIdByName(tenantName, dupName).catch(() => undefined);
-        expect(cliId, 'Baseline VM should still exist after duplicate rejection').toBeTruthy();
+        // Checked through the browser-authenticated public API so the
+        // assertion does not depend on the optional CLI.
+        const baselineId = await findVmIdViaApi(page, dupName);
+        expect(baselineId, 'Baseline VM should still exist after duplicate rejection').toBeTruthy();
       },
     );
 
@@ -771,7 +842,7 @@ test.describe('VM-10 missing required fields — required field errors', () => {
 
       await testStep(flow, 'Verify no VM was created for the missing-field case', async () => {
         await openVmsPage(page);
-        const vmNames = await listVmNames(page).catch(() => [] as string[]);
+        const vmNames = await listVmNames(page);
         expect(vmNames, `VM list should not contain "${vmName}"`).not.toContain(vmName);
       });
     });
@@ -802,8 +873,12 @@ test.describe('VM-10 missing required fields — required field errors', () => {
       flow,
       'Verify the API rejects the storage-tier-less payload with InvalidArgument (3)',
       async () => {
+        const probeName = generateValidationVmName('vm-tier');
+        // Registered before the request: a wrongly accepted probe must
+        // still be cleaned up by afterEach.
+        ownedVmNames.push(probeName);
         const apiResult = await attemptCreateViaApi(page, {
-          metadata: { name: generateValidationVmName('vm-tier') },
+          metadata: { name: probeName },
           spec: { catalogItem: { id: catalogItemId, tenant: 'shared' } },
         });
         expect(apiResult.code, 'API should reject the incomplete payload').not.toBe(0);
@@ -880,11 +955,16 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     let quotaLimitId: string | undefined;
     let quotaWasCreated = false;
     let quotaOriginalValue: number | undefined;
+    // Every extra name this journey submits a create for — the API probe
+    // and, when configured, the CLI probe. Each is registered in
+    // ownedVmNames before its request and re-checked in the leak step.
+    const quotaProbeNames: string[] = [];
 
     // Admin phase: create the quota override through the private API.
     await testStep(flow, 'Log in as provider admin for the quota override', () =>
       openAndLogin(page, '/', adminUsername, adminPassword, 'admin'),
     );
+    pageOnAdminSession = true;
 
     // Save/restore: record what this journey changed in pendingQuotaRestore
     // the moment the private API accepts it, so afterEach can undo the
@@ -935,14 +1015,20 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         const status = createRes.status();
         await createRes.dispose().catch(() => {});
         if (status === 409 || /already exists/i.test(createText)) {
-          // Dimension already has an override — list and patch existing
+          // Dimension already has an override — list and patch existing.
+          // Only the tenant-scoped limit matches: without the project
+          // condition the filter also admits project-scoped limits, and
+          // the first item could be a project override instead of the
+          // tenant's.
           logProgress(flow, `Quota create conflict (${status}), listing existing limits`);
+          const tenantScopedFilter =
+            `this.spec.dimension == "compute.vcpus" && ` +
+            `this.metadata.tenant == "${tenantName}" && ` +
+            `this.metadata.project == ""`;
           const listRes = await page.request.post(
             new URL('/api/fulfillment/osac.private.v1.QuotaLimits/List', page.url()).href,
             {
-              data: {
-                filter: `this.spec.dimension == "compute.vcpus" && this.metadata.tenant == "${tenantName}"`,
-              },
+              data: { filter: tenantScopedFilter },
               headers: { 'Connect-Protocol-Version': '1' },
             },
           );
@@ -1017,6 +1103,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         tenantCredentials.password,
         'tenant_admin',
       );
+      pageOnAdminSession = false;
     });
 
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
@@ -1024,8 +1111,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     await fillWizardUpToReview(page, vmName);
 
     // UI surface: the wizard's own Create must be refused with a quota
-    // error (captured response or on-screen alert) — proving the wizard
-    // surfaces the server's quota rejection rather than a generic failure.
+    // error (captured response and the rendered message) — proving the
+    // wizard surfaces the server's quota rejection rather than a generic
+    // failure.
     await testStep(
       flow,
       'Submit the VM under the zero quota and verify the UI reports the quota error',
@@ -1046,10 +1134,20 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           const body: unknown = await response.json().catch(() => ({}));
           expect(JSON.stringify(body), 'Quota error should mention quota').toMatch(/quota/i);
           logProgress(flow, `UI quota error: ${JSON.stringify(body).slice(0, 500)}`);
-        } else {
-          const alert = page.getByRole('alert');
-          await expect(alert).toContainText(/quota/i, { timeout: 10_000 });
         }
+
+        // UI parity is a separate requirement from API rejection:
+        // whichever surface the wizard uses, it must render the server's
+        // quota error.
+        const wizardError = page
+          .getByRole('alert')
+          .or(page.locator(...VmCreatePage.vmNameHelperError))
+          .or(page.getByRole('status'))
+          .first();
+        await expect(wizardError, 'The wizard should display the quota error').toContainText(
+          /quota/i,
+          { timeout: 10_000 },
+        );
       },
     );
 
@@ -1061,9 +1159,14 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       async () => {
         // Full valid payload: the quota check only runs after validation, so the
         // storage tier must be present for the rejection to be about quota.
+        const apiProbeName = generateValidationVmName('vm-quota-cli');
+        // Registered before the request: a wrongly accepted probe must
+        // still be cleaned up by afterEach and proved absent below.
+        ownedVmNames.push(apiProbeName);
+        quotaProbeNames.push(apiProbeName);
         const apiResult = await attemptCreateViaApi(
           page,
-          buildApiCreatePayload(generateValidationVmName('vm-quota-cli'), catalogItemIdForQuota),
+          buildApiCreatePayload(apiProbeName, catalogItemIdForQuota),
         );
         expect(apiResult.code, 'API quota create should fail').not.toBe(0);
         expect(apiResult.code, 'API should return ResourceExhausted (8)').toBe(8);
@@ -1080,12 +1183,15 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         logProgress(flow, 'CLI not configured — API parity above covers the same cause');
         return;
       }
-      const cliResult = await attemptCliCreate(
-        tenantName,
-        generateValidationVmName('vm-quota-cli2'),
-        catalogItemIdForQuota,
-        ['--boot-disk-storage-tier', storageTierTestData.name],
-      );
+      const cliProbeName = generateValidationVmName('vm-quota-cli2');
+      // Registered before the request: a wrongly accepted probe must
+      // still be cleaned up by afterEach and proved absent below.
+      ownedVmNames.push(cliProbeName);
+      quotaProbeNames.push(cliProbeName);
+      const cliResult = await attemptCliCreate(tenantName, cliProbeName, catalogItemIdForQuota, [
+        '--boot-disk-storage-tier',
+        storageTierTestData.name,
+      ]);
       expect(cliResult.exitCode, 'CLI quota create should fail').not.toBe(0);
       expect(cliResult.output, 'CLI quota error should mention quota').toMatch(/quota/i);
       logProgress(flow, `CLI quota: ${cliResult.output.slice(0, 200)}`);
@@ -1095,8 +1201,13 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
 
     await testStep(flow, 'Verify no partial VM leaked', async () => {
       await openVmsPage(page);
-      const vmNames = await listVmNames(page).catch(() => [] as string[]);
+      const vmNames = await listVmNames(page);
       expect(vmNames, 'Quota rejection should not leak a VM').not.toContain(vmName);
+      for (const probeName of quotaProbeNames) {
+        expect(vmNames, `Quota rejection should not leak probe VM "${probeName}"`).not.toContain(
+          probeName,
+        );
+      }
     });
 
     // Switch back to the admin session to restore the quota through the
@@ -1104,11 +1215,15 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     await testStep(flow, 'Switch to admin for the quota restore', async () => {
       await logout(page);
       await openAndLogin(page, '/', adminUsername, adminPassword, 'admin');
+      pageOnAdminSession = true;
     });
 
     // Happy-path half of the save/restore contract: undo the override here
     // and clear pendingQuotaRestore, so afterEach (the safety net for a
-    // failed journey) finds nothing left to restore.
+    // failed journey) finds nothing left to restore. A non-OK response
+    // fails the step and leaves pendingQuotaRestore set — afterEach then
+    // retries the restore, so the tenant cannot silently keep quota 0
+    // behind a green test.
     await testStep(flow, 'Restore original quota', async () => {
       if (!quotaLimitId) {
         logProgress(flow, 'No quota limit to restore — skipping');
@@ -1119,12 +1234,16 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
           { data: { id: quotaLimitId }, headers: { 'Connect-Protocol-Version': '1' } },
         );
-        if (!del.ok()) {
-          logProgress(flow, `Quota delete failed (${del.status()}) — manual cleanup may be needed`);
-        } else {
-          logProgress(flow, 'Quota limit deleted after test');
-        }
+        const delOk = del.ok();
+        const delStatus = del.status();
         await del.dispose().catch(() => {});
+        if (!delOk) {
+          throw new Error(
+            `Quota delete failed (${delStatus}) — restore not confirmed; ` +
+              'afterEach will retry it',
+          );
+        }
+        logProgress(flow, 'Quota limit deleted after test');
         pendingQuotaRestore = undefined;
       } else if (quotaOriginalValue !== undefined) {
         const patchBack = await page.request.post(
@@ -1137,15 +1256,16 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
             headers: { 'Connect-Protocol-Version': '1' },
           },
         );
-        if (!patchBack.ok()) {
-          logProgress(
-            flow,
-            `Quota restore patch failed (${patchBack.status()}) — manual cleanup may be needed`,
-          );
-        } else {
-          logProgress(flow, `Quota restored to ${quotaOriginalValue}`);
-        }
+        const patchOk = patchBack.ok();
+        const patchStatus = patchBack.status();
         await patchBack.dispose().catch(() => {});
+        if (!patchOk) {
+          throw new Error(
+            `Quota restore patch failed (${patchStatus}) — restore not confirmed; ` +
+              'afterEach will retry it',
+          );
+        }
+        logProgress(flow, `Quota restored to ${quotaOriginalValue}`);
         pendingQuotaRestore = undefined;
       }
     });

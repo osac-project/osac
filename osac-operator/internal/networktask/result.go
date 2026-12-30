@@ -355,9 +355,9 @@ func ParseDHCPLease(result Result, inputMAC, subnetCIDR string, ipam *v1alpha1.S
 }
 
 // ParseExternalIP reads the external_ip of create_external_ip: a canonical
-// eligible address of the pool CIDR (all but the network and broadcast
+// eligible address of any pool CIDR (all but the network and broadcast
 // addresses; every address of a /31 or /32).
-func ParseExternalIP(result Result, poolCIDR string) (string, error) {
+func ParseExternalIP(result Result, poolCIDRs ...string) (string, error) {
 	if err := result.checkKeys([]string{"external_ip"}, "external_ip"); err != nil {
 		return "", err
 	}
@@ -373,18 +373,32 @@ func ParseExternalIP(result Result, poolCIDR string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pool, err := netip.ParsePrefix(poolCIDR)
-	if err != nil {
-		return "", fmt.Errorf("pool CIDR %q: %w", poolCIDR, err)
+	if len(poolCIDRs) == 0 {
+		return "", fmt.Errorf("no pool CIDR")
 	}
-	if !pool.Contains(addr) {
-		return "", Reject("external_ip.address is not in the pool")
-	}
-	if pool.Bits() < 31 {
-		network, broadcast, _ := networkAndBroadcast(poolCIDR)
-		if addr == network || addr == broadcast {
-			return "", Reject("external_ip.address is the pool's network or broadcast address")
+	pools := make([]netip.Prefix, 0, len(poolCIDRs))
+	for _, cidr := range poolCIDRs {
+		pool, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return "", fmt.Errorf("pool CIDR %q: %w", cidr, err)
 		}
+		pools = append(pools, pool)
+	}
+	contained := false
+	for _, pool := range pools {
+		if !pool.Contains(addr) {
+			continue
+		}
+		if pool.Bits() < 31 {
+			network, broadcast, _ := networkAndBroadcast(pool.String())
+			if addr == network || addr == broadcast {
+				return "", Reject("external_ip.address is the pool's network or broadcast address")
+			}
+		}
+		contained = true
+	}
+	if !contained {
+		return "", Reject("external_ip.address is not in the pool")
 	}
 	return address, nil
 }

@@ -261,6 +261,21 @@ func TestParseExternalIP(t *testing.T) {
 	expectReject(t, err, `external_ip.address "198.51.100.19/32" is not a canonical IPv4 address`)
 }
 
+func TestParseExternalIPMultiplePoolCIDRs(t *testing.T) {
+	r := result(t, `{"external_ip":{"address":"203.0.113.19"}}`)
+	if a, err := ParseExternalIP(r, "198.51.100.0/24", "203.0.113.0/24"); err != nil || a != "203.0.113.19" {
+		t.Fatal(a, err)
+	}
+	for _, address := range []string{"203.0.113.0", "203.0.113.255"} {
+		r := result(t, `{"external_ip":{"address":"`+address+`"}}`)
+		_, err := ParseExternalIP(r, "198.51.100.0/24", "203.0.113.0/24")
+		expectReject(t, err, "external_ip.address is the pool's network or broadcast address")
+	}
+	r = result(t, `{"external_ip":{"address":"192.0.2.1"}}`)
+	_, err := ParseExternalIP(r, "198.51.100.0/24", "203.0.113.0/24")
+	expectReject(t, err, "external_ip.address is not in the pool")
+}
+
 func TestParseVMAttachment(t *testing.T) {
 	scheme := testScheme(t)
 	_ = corev1.AddToScheme(scheme)

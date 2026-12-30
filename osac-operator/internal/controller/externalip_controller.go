@@ -70,7 +70,7 @@ func (r *ExternalIPReconciler) create(ctx context.Context, eip *v1alpha1.Externa
 			networktask.SetProgressing(eip, msgWaitingForParent(kindExternalIPPool, eip.Spec.Pool))
 			return waitResult(), nil
 		}
-		copyManagers(eip, pool.Status.NetworkManagers, true)
+		copyExternalIPManagers(eip, pool.Status.NetworkManagers)
 	}
 	input, store, err := inputOf(eip, func() (map[string]any, error) {
 		resource, err := networktask.Snapshot(eip, kindExternalIP, eip.Spec, "pool")
@@ -88,10 +88,10 @@ func (r *ExternalIPReconciler) create(ctx context.Context, eip *v1alpha1.Externa
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	req := taskRequest(eip, kindExternalIP, networktask.CreateExternalIP, v1alpha1.NetworkJobManagerFabric, input)
+	req := externalIPTaskRequest(eip, kindExternalIP, networktask.CreateExternalIP, input)
 	req.BeforeLaunch = store
 	req.Accept = func(_ context.Context, result networktask.Result) error {
-		address, err := networktask.ParseExternalIP(result, poolCIDR(input))
+		address, err := networktask.ParseExternalIP(result, poolCIDRs(input)...)
 		if err != nil {
 			return err
 		}
@@ -110,16 +110,18 @@ func (r *ExternalIPReconciler) create(ctx context.Context, eip *v1alpha1.Externa
 	return outcomeResult(out), nil
 }
 
-// poolCIDR is the pool CIDR of the stored input (external_ip_pool.spec.cidrs[0]).
-func poolCIDR(input map[string]any) string {
+// poolCIDRs are the pool CIDRs of the stored input (external_ip_pool.spec.cidrs).
+func poolCIDRs(input map[string]any) []string {
 	pool, _ := input["external_ip_pool"].(map[string]any)
 	spec, _ := pool["spec"].(map[string]any)
 	cidrs, _ := spec["cidrs"].([]any)
-	if len(cidrs) == 0 {
-		return ""
+	out := make([]string, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		if s, ok := cidr.(string); ok {
+			out = append(out, s)
+		}
 	}
-	cidr, _ := cidrs[0].(string)
-	return cidr
+	return out
 }
 
 func (r *ExternalIPReconciler) remove(ctx context.Context, eip *v1alpha1.ExternalIP) (bool, ctrl.Result, error) {
@@ -141,10 +143,11 @@ func (r *ExternalIPReconciler) remove(ctx context.Context, eip *v1alpha1.Externa
 		return false, waitResult(), nil
 	}
 	input := cleanupInput(eip)
+	manager := externalIPManager(eip)
 	return runCleanup(ctx, r.Engine, eip, kindExternalIP,
-		cleanupTask{create: networktask.CreateExternalIP, manager: v1alpha1.NetworkJobManagerFabric,
+		cleanupTask{create: networktask.CreateExternalIP, manager: manager,
 			request: func() networktask.Request {
-				return taskRequest(eip, kindExternalIP, networktask.DeleteExternalIP, v1alpha1.NetworkJobManagerFabric, input)
+				return externalIPTaskRequest(eip, kindExternalIP, networktask.DeleteExternalIP, input)
 			}},
 	)
 }

@@ -1011,3 +1011,72 @@ var _ = Describe("NetworkAttachment controller", func() {
 		Expect(h.aap.tasks(bmiID)[2]).To(Equal("delete_network_attachment/fabric"))
 	})
 })
+
+var _ = Describe("Standalone ExternalIP controllers (OSAC-7850)", func() {
+	var (
+		h     *netHarness
+		pools *ExternalIPPoolReconciler
+		eips  *ExternalIPReconciler
+		eipas *ExternalIPAttachmentReconciler
+	)
+	BeforeEach(func() {
+		h = newNetHarness(true)
+		h.standaloneNetworkClass()
+		pools = &ExternalIPPoolReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		eips = &ExternalIPReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		eipas = &ExternalIPAttachmentReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+	})
+
+	It("allocates a pool address and attaches it through the Kubernetes Manager", func() {
+		pool := &v1alpha1.ExternalIPPool{ObjectMeta: h.meta(kindExternalIPPool, "pool-1"),
+			Spec: v1alpha1.ExternalIPPoolSpec{CIDRs: []string{"198.51.100.0/24"}, IPFamily: "IPv4"}}
+		Expect(k8sClient.Create(ctx, pool)).To(Succeed())
+		reconcileNet(pools, pool)
+		Expect(pool.Status.NetworkManagers).To(Equal(standaloneManagers()))
+		Expect(h.aap.tasks("pool-1")).To(Equal([]string{"create_external_ip_pool/kubernetes"}))
+		Expect(path(h.aap.latest(networktask.CreateExternalIPPool, netK8s).vars, "cluster", "id")).To(Equal(standaloneHub))
+		h.aap.succeed(networktask.CreateExternalIPPool, netK8s)
+		reconcileNet(pools, pool)
+		expectReady(pool, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		eip := &v1alpha1.ExternalIP{ObjectMeta: h.meta(kindExternalIP, "eip-1"),
+			Spec: v1alpha1.ExternalIPSpec{Pool: "pool-1"}}
+		Expect(k8sClient.Create(ctx, eip)).To(Succeed())
+		reconcileNet(eips, eip)
+		Expect(h.aap.tasks("eip-1")).To(Equal([]string{"create_external_ip/kubernetes"}))
+		Expect(path(h.aap.latest(networktask.CreateExternalIP, netK8s).vars, "cluster", "id")).To(Equal(standaloneHub))
+		h.aap.finish(networktask.CreateExternalIP, netK8s, "successful",
+			`{"osac_result":{"external_ip":{"address":"198.51.100.19"}}}`)
+		reconcileNet(eips, eip)
+		expectReady(eip, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+		Expect(eip.Status.Address).To(Equal("198.51.100.19"))
+
+		h.standaloneVirtualNetwork("vn-1")
+		h.standaloneSubnet("sn-1", "vn-1")
+		ciID := h.ns + "-ci"
+		h.computeInstance(ciID, "sn-1", "10.0.1.17")
+		eipa := &v1alpha1.ExternalIPAttachment{ObjectMeta: h.meta(kindExternalIPAttachment, "eipa-1"),
+			Spec: v1alpha1.ExternalIPAttachmentSpec{ExternalIP: "eip-1", ComputeInstance: ptr.To(ciID)}}
+		Expect(k8sClient.Create(ctx, eipa)).To(Succeed())
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.tasks("eipa-1")).To(Equal([]string{"attach_external_ip/kubernetes"}))
+		launch := h.aap.latest(networktask.AttachExternalIP, netK8s)
+		Expect(path(launch.vars, "cluster", "id")).To(Equal(standaloneHub))
+		ports := []any{map[string]any{"protocol": "TCP", "port": float64(22)}}
+		Expect(launch.vars["external_ip_protocol_ports"]).To(Equal(ports))
+		Expect(taskInput(eipa)["external_ip_protocol_ports"]).To(Equal(ports))
+
+		h.aap.succeed(networktask.AttachExternalIP, netK8s)
+		reconcileNet(eipas, eipa)
+		expectReady(eipa, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+
+		deleteNet(eipa)
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.latest(networktask.DetachExternalIP, netK8s).vars["external_ip_protocol_ports"]).To(Equal(ports))
+		h.aap.succeed(networktask.DetachExternalIP, netK8s)
+		_, exists := reconcileNet(eipas, eipa)
+		Expect(exists).To(BeFalse())
+		Expect(h.aap.tasks("eipa-1")).To(Equal([]string{
+			"attach_external_ip/kubernetes", "detach_external_ip/kubernetes"}))
+	})
+})

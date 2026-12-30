@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -89,6 +90,7 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 		return ctrl.Result{}, err
 	}
 	var eip *v1alpha1.ExternalIP
+	var protocolPorts []any
 	if eipa.Status.TaskInput == nil {
 		eip, err = findExternalIP(ctx, r.Client, eipa.Namespace, eipa.Spec.ExternalIP)
 		if err != nil {
@@ -106,7 +108,21 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 			networktask.SetProgressing(eipa, message)
 			return waitResult(), nil
 		}
-		copyManagers(eipa, eip.Status.NetworkManagers, true)
+		copyExternalIPManagers(eipa, eip.Status.NetworkManagers)
+		if externalIPManager(eipa) == v1alpha1.NetworkJobManagerKubernetes {
+			nc, err := readyNetworkClass(ctx, r.Client, eipa.Namespace, r.Engine.ProvisioningEnabled())
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if nc == nil {
+				networktask.SetProgressing(eipa, msgWaitingForNetworkClass)
+				return waitResult(), nil
+			}
+			protocolPorts, err = externalIPProtocolPortsVars(nc.Spec.ExternalIPProtocolPorts)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 	}
 	destination := target.destination
 	input, store, err := inputOf(eipa, func() (map[string]any, error) {
@@ -117,12 +133,15 @@ func (r *ExternalIPAttachmentReconciler) create(ctx context.Context, eipa *v1alp
 		input := networktask.NewInput(eipa, kindExternalIPAttachment, resource)
 		input["external_ip"] = map[string]any{"id": eipa.Spec.ExternalIP, fieldAddress: eip.Status.Address}
 		input["destination"] = destinationVars(destination)
+		if protocolPorts != nil {
+			input["external_ip_protocol_ports"] = protocolPorts
+		}
 		return input, nil
 	}, func() { eipa.Status.Destination = destination.DeepCopy() })
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	req := taskRequest(eipa, kindExternalIPAttachment, networktask.AttachExternalIP, v1alpha1.NetworkJobManagerFabric, input)
+	req := externalIPTaskRequest(eipa, kindExternalIPAttachment, networktask.AttachExternalIP, input)
 	req.BeforeLaunch = store
 	req.TargetDeleting = !target.found || target.deleting
 	out, err := r.Engine.Run(ctx, eipa, req)
@@ -384,11 +403,12 @@ func (r *ExternalIPAttachmentReconciler) tenantDestination(ctx context.Context, 
 
 func (r *ExternalIPAttachmentReconciler) remove(ctx context.Context, eipa *v1alpha1.ExternalIPAttachment) (bool, ctrl.Result, error) {
 	input := cleanupInput(eipa)
-	attachStarted := networktask.Started(eipa, networktask.AttachExternalIP, v1alpha1.NetworkJobManagerFabric)
+	manager := externalIPManager(eipa)
+	attachStarted := networktask.Started(eipa, networktask.AttachExternalIP, manager)
 	removed, result, err := runCleanup(ctx, r.Engine, eipa, kindExternalIPAttachment,
-		cleanupTask{create: networktask.AttachExternalIP, manager: v1alpha1.NetworkJobManagerFabric,
+		cleanupTask{create: networktask.AttachExternalIP, manager: manager,
 			request: func() networktask.Request {
-				return taskRequest(eipa, kindExternalIPAttachment, networktask.DetachExternalIP, v1alpha1.NetworkJobManagerFabric, input)
+				return externalIPTaskRequest(eipa, kindExternalIPAttachment, networktask.DetachExternalIP, input)
 			}},
 	)
 	if err != nil || !removed || !attachStarted || eipa.Spec.ComputeInstance == nil {
@@ -402,6 +422,21 @@ func (r *ExternalIPAttachmentReconciler) remove(ctx context.Context, eipa *v1alp
 		return false, ctrl.Result{}, fmt.Errorf("failed to clear ComputeInstance external IP address: %w", err)
 	}
 	return true, result, nil
+}
+
+// externalIPProtocolPortsVars is the NetworkClass port list in the stored
+// task-input shape. The JSON round trip keeps the in-memory and stored forms
+// identical.
+func externalIPProtocolPortsVars(ports []v1alpha1.NetworkClassExternalIPProtocolPort) ([]any, error) {
+	data, err := json.Marshal(ports)
+	if err != nil {
+		return nil, fmt.Errorf("external IP protocol ports: %w", err)
+	}
+	var out []any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("external IP protocol ports: %w", err)
+	}
+	return out, nil
 }
 
 func externalIPAddressFromTaskInput(input map[string]any) (string, error) {

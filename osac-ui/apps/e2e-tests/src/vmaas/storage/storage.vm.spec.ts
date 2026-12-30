@@ -106,9 +106,9 @@ test.afterEach(async () => {
 });
 
 /**
- * Journey: a one-disk VM's Storage table matches its public API records
- * (TC-UI-01), survives a reload, and is read-only with an explanatory help
- * dialog (TC-UI-02).
+ * Journey: a VM with its boot disk plus one additional disk has a Storage
+ * table that matches its public API records (TC-UI-01), survives a reload,
+ * and is read-only with an explanatory help dialog (TC-UI-02).
  */
 test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', async ({
   page,
@@ -116,7 +116,8 @@ test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', a
 }) => {
   // 2 × lifecycleTimeout = 1200s: provisioning + VM start 300s + volume registration 180s.
   test.setTimeout(lifecycleTimeout * 2);
-  // One VM with only its boot disk: the simplest table that must be right.
+  // Boot disk plus one additional disk: the smallest table where a boot
+  // row and a non-boot row must both be right.
   const config = await provisionTenant(browser, page, flow);
   const registered = await createRegisteredStorageVm(page, 1, config, flow);
   await testStep(flow, 'Verify the Storage section matches the API records', async () => {

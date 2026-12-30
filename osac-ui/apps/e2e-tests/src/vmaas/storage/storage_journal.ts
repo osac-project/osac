@@ -9,6 +9,13 @@ import path from 'node:path';
  * so runs cannot see each other's records. Writes go to a unique pending file
  * and are renamed into place, so an interrupted write can never truncate a
  * journal; the `wx` flag keeps two writers from ever sharing a file.
+ *
+ * This deliberately does not reuse the shared `createJsonRunStateStore`:
+ * journals must honor the run-dir override so they survive container removal
+ * (the base defaults to the mounted credentials directory), the first write
+ * must refuse an existing file so a reused run dir surfaces instead of being
+ * silently overwritten, and writes stay asynchronous so they never block
+ * Playwright's event loop mid-action.
  */
 export const journalPath = (fileName: string): string =>
   path.join(process.env.OSAC_STORAGE_E2E_RUN_DIR ?? tmpdir(), fileName);

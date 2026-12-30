@@ -22,6 +22,7 @@ import CreateButton from '@osac/ui-components/components/Primitives/CreateButton
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -61,6 +62,9 @@ const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
 const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
   const { addToast } = useToast();
+  // SSAR gates the mutating row actions; the create button wires its own check.
+  const { allowed: canUpdate } = usePermissions(NotificationSubscriptions, 'update');
+  const { allowed: canDelete } = usePermissions(NotificationSubscriptions, 'delete');
   const [editing, setEditing] = useState<NotificationSubscription>();
   const [deliveriesFor, setDeliveriesFor] = useState<NotificationSubscription>();
   const [deleting, setDeleting] = useState<NotificationSubscription>();
@@ -144,25 +148,29 @@ const NotificationSubscriptionsPanel = () => {
                       label: t('View deliveries'),
                       onClick: () => setDeliveriesFor(subscription),
                     },
-                    {
+                  ];
+                  if (canUpdate) {
+                    actions.push({
                       label: t('Edit'),
                       onClick: () => setEditing(subscription),
-                    },
-                    {
+                    });
+                    actions.push({
                       label:
                         subscription.spec?.paused || subscription.status?.autoPaused
                           ? t('Resume')
                           : t('Pause'),
                       isDisabled: updateSubscription.isPending,
                       onClick: () => togglePaused(subscription),
-                    },
-                    {
+                    });
+                  }
+                  if (canDelete) {
+                    actions.push({
                       label: t('Delete'),
                       isDanger: true,
                       isDisabled: deleteSubscription.isPending,
                       onClick: () => setDeleting(subscription),
-                    },
-                  ];
+                    });
+                  }
                   return (
                     <Tr key={subscription.id}>
                       <Td dataLabel={t('Name')}>{subscription.metadata?.name}</Td>
@@ -216,7 +224,6 @@ const NotificationSubscriptionsPanel = () => {
           resourceName={deleting.metadata?.name}
           label={t('Webhook deliveries stop immediately. This cannot be undone.')}
           errorLabel={t('Failed to delete the subscription')}
-          confirmLabel={t('Delete')}
           mutation={deleteSubscription}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}

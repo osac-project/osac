@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
+import { MAX_FILTER_LENGTH, isValidWebhookUrl } from './webhookUrl';
 
 describe('isValidWebhookUrl', () => {
   it('accepts an https URL without userinfo', () => {
@@ -30,32 +30,7 @@ describe('isValidWebhookUrl', () => {
   });
 });
 
-describe('filterSyntaxError', () => {
-  it.each([
-    'this.spec.severity in [2, 3]',
-    'this.spec.title.contains("quota")',
-    '(this.spec.severity == 2 || this.spec.severity == 3) && this.spec.title.contains("a(b")',
-    "this.spec.title.contains('it''s')",
-    'this.spec.severity == 2 // severity only',
-    '/* lead comment */ this.spec.severity == 2',
-    'this.spec.title.contains("/* not a comment */")',
-  ])('accepts the balanced expression %j', (filter) => {
-    expect(filterSyntaxError(filter)).toBe(false);
-  });
-
-  it.each([
-    'this.spec.severity in [garbage((',
-    '((this.spec.severity == 2',
-    'this.spec.severity == 2))',
-    '[this.spec.severity == 2',
-    '{this.spec.severity == 2',
-    'this.spec.title.contains("unterminated',
-    "this.spec.title.contains('unterminated",
-    'unterminated /* comment',
-  ])('rejects the broken expression %j', (filter) => {
-    expect(filterSyntaxError(filter)).toBe(true);
-  });
-
+describe('MAX_FILTER_LENGTH', () => {
   it('caps the filter length at the server limit', () => {
     expect(MAX_FILTER_LENGTH).toBe(2048);
   });

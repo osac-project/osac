@@ -62,22 +62,6 @@ describe('EditSubscriptionDialog', () => {
     expect(save).toBeDisabled();
   });
 
-  it('rejects a structurally broken filter before submitting', async () => {
-    const user = userEvent.setup();
-    const updates: NotificationSubscriptionsUpdateRequest[] = [];
-    renderDialog(updates);
-
-    const filter = screen.getByRole('textbox', { name: 'Filter (CEL)' });
-    await user.clear(filter);
-    await user.type(filter, '((this.spec.severity == 2');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(
-      await screen.findByText('Check the filter syntax. It must be a valid CEL expression.'),
-    ).toBeInTheDocument();
-    expect(updates).toHaveLength(0);
-  });
-
   it('saves through the wire with only the target and filter masked', async () => {
     const user = userEvent.setup();
     const updates: NotificationSubscriptionsUpdateRequest[] = [];

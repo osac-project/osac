@@ -56,7 +56,7 @@ export const INITIAL_VALUES: SubscriptionWizardValues = {
   severities: [],
 };
 
-export interface SubscriptionResourceTypeMeta {
+interface SubscriptionResourceTypeMeta {
   /** Category-mode label: the whole flow, plural. */
   categoryLabel: (t: TFunction) => string;
   /** Resource-mode label: one object, singular. */

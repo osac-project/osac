@@ -1,9 +1,8 @@
-import { type ReactNode, useContext, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   Bullseye,
   Page,
-  PageContext,
   PageSection,
   SkipToContent,
   Spinner,
@@ -74,30 +73,6 @@ const ShellRoute = ({ children }: { children: ReactNode }) => {
   return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
 };
 
-/**
- * PatternFly keeps an expanded mobile sidebar open across route changes, so
- * the page you navigate to renders underneath the overlay: its breadcrumb,
- * heading, and form fields are covered, and the clicks meant for them land on
- * nav items instead — PF only closes the overlay when a mousedown reaches
- * main, and nothing under the sidebar ever does. Close the overlay on every
- * navigation so each destination arrives full-width.
- */
-const CollapseMobileSidebarOnNavigate = () => {
-  const { pathname } = useLocation();
-  const { isMobile, isSidebarOpen, onSidebarToggle } = useContext(PageContext);
-
-  useEffect(() => {
-    if (isMobile && isSidebarOpen) {
-      onSidebarToggle();
-    }
-    // Keyed on the route only, deliberately: re-running when the sidebar state
-    // changes would immediately close the sidebar the user just opened.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
-
-  return null;
-};
-
 export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const { role } = useSession();
   const { t } = useTranslation();
@@ -134,7 +109,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
         <SkipToContent href={`#${MAIN_CONTENT_ID}`}>{t('Skip to content')}</SkipToContent>
       }
     >
-      <CollapseMobileSidebarOnNavigate />
       <Routes>
         <Route
           path="/catalog"

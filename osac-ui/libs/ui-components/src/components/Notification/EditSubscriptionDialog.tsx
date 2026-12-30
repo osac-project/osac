@@ -22,7 +22,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from './webhookUrl';
+import { MAX_FILTER_LENGTH, isValidWebhookUrl } from './webhookUrl';
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;
@@ -34,9 +34,8 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
   const { addToast } = useToast();
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
 
-  // The server compiles the CEL filter at save; the structural check below
-  // only catches truncated or garbled input before the round-trip, and
-  // semantic errors still come back with the submit and render verbatim.
+  // The server compiles the CEL filter at save; invalid expressions come
+  // back with the submit and render verbatim.
   const validationSchema = useMemo(
     () =>
       Yup.object({
@@ -49,11 +48,6 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
           .max(MAX_FILTER_LENGTH, ({ max }) =>
             t('Filter must be at most {{max}} characters.', { max }),
           )
-          .test(
-            'cel-syntax',
-            t('Check the filter syntax. It must be a valid CEL expression.'),
-            (value) => !value || !filterSyntaxError(value),
-          ),
       }),
     [t],
   );

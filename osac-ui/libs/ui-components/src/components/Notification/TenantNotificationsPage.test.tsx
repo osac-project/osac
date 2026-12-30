@@ -138,15 +138,6 @@ describe('TenantNotificationsPage', () => {
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
   });
 
-  it('still deep-links through the legacy announcements tab param', async () => {
-    renderPage('tenant-admin', { routerEntries: ['/notifications?tab=announcements'] });
-
-    expect(await screen.findByTestId('announcements-panel')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Announcements' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
 
   it('redirects the platform admin to the provider console', async () => {
     render(

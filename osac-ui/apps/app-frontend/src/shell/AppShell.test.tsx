@@ -504,26 +504,4 @@ describe('AppShell', () => {
       expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     },
   );
-
-  it('collapses the mobile sidebar on navigation so the destination is not occluded', async () => {
-    const { user } = renderAppShell('/catalog', 'tenant-admin');
-
-    // jsdom lays out a 0px page, so PF's Page treats the shell as mobile and
-    // the hamburger toggles the overlay sidebar.
-    await user.click(screen.getByRole('button', { name: 'Global navigation' }));
-
-    const sidebar = document.getElementById('page-sidebar');
-    expect(sidebar).toHaveAttribute('aria-hidden', 'false');
-    expect(sidebar).toHaveClass('pf-m-expanded');
-
-    // Navigating with the overlay open must deliver a full-width page: the
-    // wizard and its form fields sit under the sidebar otherwise, and clicks
-    // meant for them land on nav items instead.
-    await user.click(screen.getByRole('link', { name: 'Notifications' }));
-
-    expect(
-      await screen.findByRole('heading', { name: 'Notifications', level: 1 }),
-    ).toBeInTheDocument();
-    expect(document.getElementById('page-sidebar')).toHaveAttribute('aria-hidden', 'true');
-  });
 });

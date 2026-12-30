@@ -1,13 +1,11 @@
 import {
   Button,
-  Checkbox,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
   Divider,
   ExpandableSection,
-  FormGroup,
   FormGroupLabelHelp,
   Popover,
   Stack,
@@ -15,7 +13,7 @@ import {
 } from '@patternfly/react-core';
 import { useField } from 'formik';
 
-import { NotificationSeverity } from '@osac/types';
+import CheckboxGroupField from '@osac/ui-components/components/Form/base/CheckboxGroupField';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
@@ -114,38 +112,6 @@ const CelHelp = () => {
   );
 };
 
-/** Severity checkboxes over the shared severity vocabulary; empty means all. */
-const SeverityCheckboxes = () => {
-  const { t } = useTranslation();
-  const [{ value: severities }, , helpers] = useField<NotificationSeverity[]>('severities');
-
-  const toggleSeverity = (severity: NotificationSeverity, checked: boolean) => {
-    const next = checked
-      ? [...severities, severity]
-      : severities.filter((value) => value !== severity);
-    // Canonical order keeps the composed filter deterministic.
-    next.sort((left, right) => left - right);
-    void helpers.setValue(next);
-  };
-
-  return (
-    <FormGroup label={t('Severity')} fieldId="subscription-severities" role="group">
-      <Stack hasGutter>
-        {selectableSeverities.map((severity) => (
-          <Checkbox
-            key={severity}
-            id={`subscription-severity-${severity}`}
-            name="severities"
-            label={severityText(severity, t)}
-            isChecked={severities.includes(severity)}
-            onChange={(_event, checked) => toggleSeverity(severity, checked)}
-          />
-        ))}
-      </Stack>
-    </FormGroup>
-  );
-};
-
 const MatchStep = () => {
   const { t } = useTranslation();
   const [{ value: mode }] = useField<SubscriptionMode>('mode');
@@ -203,7 +169,18 @@ const MatchStep = () => {
           <CelCheatSheet />
         </>
       ) : null}
-      {mode !== 'custom' ? <SeverityCheckboxes /> : null}
+      {mode !== 'custom' ? (
+        <CheckboxGroupField
+          name="severities"
+          label={t('Severity')}
+          fieldId="subscription-severities"
+          options={selectableSeverities.map((severity) => ({
+            value: severity,
+            label: severityText(severity, t),
+          }))}
+          sort={(left, right) => left - right}
+        />
+      ) : null}
     </OsacForm>
   );
 };

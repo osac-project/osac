@@ -4,7 +4,7 @@ import * as Yup from 'yup';
 import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
-import { MAX_FILTER_LENGTH, filterSyntaxError, isValidWebhookUrl } from '../webhookUrl';
+import { MAX_FILTER_LENGTH, isValidWebhookUrl } from '../webhookUrl';
 import type { SubscriptionMode } from './types';
 
 export const getSubscriptionWizardSchema = (t: TFunction) =>
@@ -13,7 +13,7 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
     target: Yup.string()
       .required(t('Webhook URL is required'))
       .test('https-url', t('Enter a valid https URL.'), isValidWebhookUrl),
-    mode: Yup.mixed<SubscriptionMode>().oneOf(['category', 'resource', 'custom']).required(),
+    mode: Yup.mixed<SubscriptionMode>().required(),
     category: Yup.mixed<SubscriptionResourceType>().when('mode', {
       is: 'category',
       then: (schema) => schema.required(t('Pick a category.')),
@@ -38,11 +38,6 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
           .required(t('Enter a CEL expression.'))
           .max(MAX_FILTER_LENGTH, ({ max }) =>
             t('Filter must be at most {{max}} characters.', { max }),
-          )
-          .test(
-            'cel-syntax',
-            t('Check the filter syntax. It must be a valid CEL expression.'),
-            (value) => !value || !filterSyntaxError(value),
           ),
       otherwise: (schema) => schema.notRequired(),
     }),
@@ -53,7 +48,7 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
  * keys every arm's fields together, so this is a flat record rather than the
  * values' union on `mode`.
  */
-export type SubscriptionWizardErrors = Partial<
+type SubscriptionWizardErrors = Partial<
   Record<'name' | 'target' | 'category' | 'resourceType' | 'resourceId' | 'advancedFilter', string>
 >;
 

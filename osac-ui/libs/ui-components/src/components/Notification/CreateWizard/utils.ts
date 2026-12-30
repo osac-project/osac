@@ -92,7 +92,7 @@ export const CEL_EXAMPLE_TEMPLATES: readonly string[] = [
 ] as const;
 
 /** One row of the custom expression cheat sheet. */
-export interface CelFieldDoc {
+interface CelFieldDoc {
   field: string;
   description: string;
 }

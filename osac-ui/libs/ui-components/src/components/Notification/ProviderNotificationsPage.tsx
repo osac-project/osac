@@ -22,12 +22,9 @@ const ANNOUNCEMENTS_TAB: ProviderNotificationsTabId = 'announcements';
 
 /** The tab param as the URL writes it; 'announcements' is the label's spelling. */
 const ANNOUNCEMENTS_TAB_PARAM = 'announcements';
-const LEGACY_BROADCASTS_TAB_PARAM = 'broadcasts';
 
 const isAnnouncementsTabParam = (tabParam: string | null): boolean =>
-  // Both spellings deep-link to the Announcements tab: the label's, and the
-  // legacy one the tab's DOM id and the URL used to write.
-  tabParam === ANNOUNCEMENTS_TAB_PARAM || tabParam === LEGACY_BROADCASTS_TAB_PARAM;
+  tabParam === ANNOUNCEMENTS_TAB_PARAM;
 
 const ProviderNotificationsPage = () => {
   const { t } = useTranslation();

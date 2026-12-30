@@ -25,19 +25,13 @@ const ANNOUNCEMENTS_TAB: TenantNotificationsTabId = 'announcements';
 
 /** The tab param as the URL writes it; 'announcements' is the label's spelling. */
 const ANNOUNCEMENTS_TAB_PARAM = 'announcements';
-const LEGACY_BROADCASTS_TAB_PARAM = 'broadcasts';
 const SUBSCRIPTIONS_TAB_PARAM = 'subscriptions';
-const LEGACY_PREFERENCES_TAB_PARAM = 'preferences';
 
 const isAnnouncementsTabParam = (tabParam: string | null): boolean =>
-  // Both spellings deep-link to the Announcements tab: the label's, and the
-  // legacy one the tab's DOM id and the URL used to write.
-  tabParam === ANNOUNCEMENTS_TAB_PARAM || tabParam === LEGACY_BROADCASTS_TAB_PARAM;
+  tabParam === ANNOUNCEMENTS_TAB_PARAM;
 
 const isSubscriptionsTabParam = (tabParam: string | null): boolean =>
-  // Both spellings deep-link to the Subscriptions tab: the label's, and the
-  // legacy one the URL used to write before the rename.
-  tabParam === SUBSCRIPTIONS_TAB_PARAM || tabParam === LEGACY_PREFERENCES_TAB_PARAM;
+  tabParam === SUBSCRIPTIONS_TAB_PARAM;
 
 const resolveActiveTab = (
   canManageSubscriptions: boolean,

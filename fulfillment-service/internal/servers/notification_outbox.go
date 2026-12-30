@@ -16,7 +16,6 @@ package servers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -82,7 +81,7 @@ func enqueueNotificationOutbox(ctx context.Context, tenant string, payload notif
 // NotificationOutboxPublisher drains notification_outbox to Kafka.
 type NotificationOutboxPublisher struct {
 	logger    *slog.Logger
-	pool      *pgxpool.Pool
+	txManager database.TxManager
 	publisher *NotificationPublisher
 	batchSize int
 	interval  time.Duration
@@ -154,9 +153,16 @@ func (b *NotificationOutboxPublisherBuilder) Build() (*NotificationOutboxPublish
 	if b.interval <= 0 {
 		return nil, fmt.Errorf("interval must be positive")
 	}
+	txManager, err := database.NewTxManager().
+		SetLogger(b.logger).
+		SetPool(b.pool).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create notification outbox transaction manager: %w", err)
+	}
 	result := &NotificationOutboxPublisher{
 		logger:    b.logger,
-		pool:      b.pool,
+		txManager: txManager,
 		publisher: b.publisher,
 		batchSize: b.batchSize,
 		interval:  b.interval,
@@ -198,36 +204,34 @@ func notificationOutboxKind(data []byte) string {
 	return header.Kind
 }
 
-// Drain publishes up to batchSize outbox rows. Publish failures leave the row
-// for retry and continue so other tenants in the batch still commit.
-func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
-	tx, err := p.pool.Begin(ctx)
+// Drain publishes up to batchSize outbox rows. The batch runs in a single
+// transaction: a failure that makes its outcome unreliable aborts it, so the
+// whole batch is retried with the next drain, while publish failures leave
+// their row for retry and continue so other tenants in the batch still
+// commit.
+func (p *NotificationOutboxPublisher) Drain(ctx context.Context) error {
+	var publishErr error
+	err := p.txManager.Run(ctx, func(txCtx context.Context) error {
+		var drainErr error
+		drainErr, publishErr = p.drainBatch(txCtx)
+		return drainErr
+	})
 	if err != nil {
-		return fmt.Errorf("begin notification outbox drain: %w", err)
+		return err
 	}
-	committed := false
-	defer func() {
-		panicValue := recover()
-		if panicValue != nil {
-			if !committed {
-				rollbackErr := tx.Rollback(ctx)
-				if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-					p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain after panic",
-						slog.Any("error", rollbackErr),
-					)
-				}
-			}
-			panic(panicValue)
-		}
-		if !committed {
-			rollbackErr := tx.Rollback(ctx)
-			if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-				p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain",
-					slog.Any("error", rollbackErr),
-				)
-			}
-		}
-	}()
+	return publishErr
+}
+
+// drainBatch processes one batch inside the transaction in the context. A
+// hard failure is returned as drainErr and rolls the transaction back, so
+// every row in the batch is retried with the next drain. A publish failure
+// keeps its row and is returned in publishErr instead, so the batch still
+// commits.
+func (p *NotificationOutboxPublisher) drainBatch(ctx context.Context) (drainErr, publishErr error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err, nil
+	}
 
 	rows, err := tx.Query(ctx, `
 		select id, tenant, data, created_at
@@ -237,7 +241,7 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 		limit $1
 	`, p.batchSize)
 	if err != nil {
-		return fmt.Errorf("fetch notification outbox: %w", err)
+		return fmt.Errorf("fetch notification outbox: %w", err), nil
 	}
 	batch, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (notificationOutboxRow, error) {
 		var out notificationOutboxRow
@@ -245,13 +249,12 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 		return out, scanErr
 	})
 	if err != nil {
-		return fmt.Errorf("scan notification outbox: %w", err)
+		return fmt.Errorf("scan notification outbox: %w", err), nil
 	}
 
-	var publishErr error
 	for _, row := range batch {
 		if err = ctx.Err(); err != nil {
-			return fmt.Errorf("notification outbox drain aborted: %w", err)
+			return fmt.Errorf("notification outbox drain aborted: %w", err), nil
 		}
 		event, legacyRecipients, convErr := notificationEventFromOutbox(row)
 		if convErr != nil {
@@ -265,7 +268,7 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 				slog.Any("error", convErr),
 			)
 			if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {
-				return err
+				return err, nil
 			}
 			continue
 		}
@@ -276,9 +279,10 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 			// resolution failure is transient, not poison: abort the drain so
 			// the row is retried with the next batch.
 			for _, creator := range legacyRecipients {
-				username, resolveErr := auth.ResolveUsernameWithTx(ctx, tx, creator)
+				username, resolveErr := auth.ResolveUsername(ctx, creator)
 				if resolveErr != nil {
-					return fmt.Errorf("resolve recipient of notification outbox row %s: %w", row.id, resolveErr)
+					return fmt.Errorf("resolve recipient of notification outbox row %s: %w",
+						row.id, resolveErr), nil
 				}
 				event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: username})
 			}
@@ -295,18 +299,13 @@ func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 			continue
 		}
 		if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {
-			return err
+			return err, nil
 		}
 	}
-
-	if err = tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit notification outbox drain: %w", err)
-	}
-	committed = true
-	return publishErr
+	return nil, publishErr
 }
 
-func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx database.Tx, id uuid.UUID) error {
 	_, err := tx.Exec(ctx, `delete from notification_outbox where id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("delete notification outbox %s: %w", id, err)

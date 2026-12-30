@@ -306,7 +306,7 @@ def test_rejects_invalid_secret_api_urls_before_network_requests(monkeypatch, se
         ),
         (
             [404],
-            {"error": "The Fulfillment Secret is unavailable.", "error_code": "USER_DATA_SECRET_NOT_FOUND"},
+            {"error": "The Fulfillment Secret is unavailable.", "not_found": True},
             ["access-token-1"],
         ),
         ([502], {"error": "Fulfillment Secret read request failed with HTTP 502."}, ["access-token-1"]),

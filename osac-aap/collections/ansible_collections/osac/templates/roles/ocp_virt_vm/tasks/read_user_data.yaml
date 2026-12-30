@@ -43,8 +43,7 @@
           osac_error:
             message: "{{ fulfillment_user_data_result.error }}"
             retryable: false
-          osac_computeinstance_error_code: "{{ fulfillment_user_data_result.error_code }}"
-      when: fulfillment_user_data_result.error_code | default('') == 'USER_DATA_SECRET_NOT_FOUND'
+      when: fulfillment_user_data_result.not_found | default(false)
 
     - name: Report Fulfillment read failure
       ansible.builtin.fail:

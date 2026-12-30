@@ -45,14 +45,13 @@ const VirtualNetworkIDLabel = "osac.openshift.io/virtual-network-id"
 type failureSource string
 
 const (
-	failureProviderReported       failureSource = "ProviderReported"
-	failureResultRejected         failureSource = "ResultRejected"
-	failureTimedOut               failureSource = "TimedOut"
-	failureJobLost                failureSource = "JobLost"
-	failureJobNotStarted          failureSource = "JobNotStarted"
-	failureInvalidResult          failureSource = "InvalidResult"
-	failureProviderError          failureSource = "ProviderError"
-	failureUserDataSecretNotFound failureSource = "UserDataSecretNotFound"
+	failureProviderReported failureSource = "ProviderReported"
+	failureResultRejected   failureSource = "ResultRejected"
+	failureTimedOut         failureSource = "TimedOut"
+	failureJobLost          failureSource = "JobLost"
+	failureJobNotStarted    failureSource = "JobNotStarted"
+	failureInvalidResult    failureSource = "InvalidResult"
+	failureProviderError    failureSource = "ProviderError"
 )
 
 func (s failureSource) message() string {
@@ -61,8 +60,6 @@ func (s failureSource) message() string {
 		return "Provisioning failed."
 	case failureTimedOut:
 		return "The provisioning attempt timed out."
-	case failureUserDataSecretNotFound:
-		return "The referenced user-data Secret was not found. To recover, create a new ComputeInstance with a valid user-data Secret."
 	default:
 		return "Internal error"
 	}
@@ -713,12 +710,7 @@ func (e *Engine) pollJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, re
 			return e.fail(ctx, obj, req, entry, true, MessageTimedOut, failureTimedOut)
 		}
 		if artifacts.osacError != nil {
-			source := failureProviderReported
-			if isProvisionFailureTarget(obj, req) && !artifacts.osacError.Retryable &&
-				artifacts.computeInstanceErrorCode == "USER_DATA_SECRET_NOT_FOUND" {
-				source = failureUserDataSecretNotFound
-			}
-			return e.fail(ctx, obj, req, entry, artifacts.osacError.Retryable, artifacts.osacError.Message, source)
+			return e.fail(ctx, obj, req, entry, artifacts.osacError.Retryable, artifacts.osacError.Message, failureProviderReported)
 		}
 		message := fmt.Sprintf("AAP job %s failed", entry.JobID)
 		if job.JobExplanation != "" {
@@ -976,11 +968,7 @@ func (e *Engine) succeed(ctx context.Context, obj v1alpha1.NetworkTaskObject, re
 func (e *Engine) fail(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, retryable bool, message string, source failureSource) (Outcome, error) {
 	if isProvisionFailureTarget(obj, req) {
 		now := e.clock.Now().UTC().Truncate(time.Second)
-		reason := source
-		if source == failureUserDataSecretNotFound {
-			reason = failureProviderReported
-		}
-		entry.LastFailure = &v1alpha1.NetworkJobFailure{Reason: string(reason), Message: source.message(), Attempt: entry.Attempt, ObservedAt: metav1.NewTime(now)}
+		entry.LastFailure = &v1alpha1.NetworkJobFailure{Reason: string(source), Message: source.message(), Attempt: entry.Attempt, ObservedAt: metav1.NewTime(now)}
 	}
 	if !retryable && !IsCleanupTask(req.Task) {
 		entry.State = v1alpha1.NetworkJobStateFailed

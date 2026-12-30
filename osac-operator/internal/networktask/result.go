@@ -44,12 +44,11 @@ type OSACError struct {
 
 // jobArtifacts holds what OSAC reads from a job's set_stats artifacts.
 type jobArtifacts struct {
-	preWriteRejection        json.RawMessage
-	computeInstanceErrorCode string
-	result                   Result
-	osacError                *OSACError
-	malformedError           bool
-	malformedResult          bool
+	preWriteRejection json.RawMessage
+	result            Result
+	osacError         *OSACError
+	malformedError    bool
+	malformedResult   bool
 }
 
 // readArtifacts reads the supported structured outputs from AAP job artifacts.
@@ -72,12 +71,6 @@ func readArtifacts(raw json.RawMessage) jobArtifacts {
 		out.osacError, out.malformedError = parseOSACError(value)
 	}
 	out.preWriteRejection = artifacts["osac_dns_rejection"]
-	if rawCode, ok := artifacts["osac_computeinstance_error_code"]; ok {
-		var code string
-		if json.Unmarshal(rawCode, &code) == nil {
-			out.computeInstanceErrorCode = code
-		}
-	}
 	return out
 }
 

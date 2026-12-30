@@ -170,10 +170,9 @@ The field is absent when no failure is retained. Clearing removes the object
 rather than replacing it with empty values. Provisioning success clears the
 failure independently of infrastructure readiness; it does not by itself set
 `Provisioned=True` or change the metered VM power state. The reason identifies
-the observed source, not a new retry policy. Provider-reported failures generally
-use `Provisioning failed.`; a missing user-data Secret has a specific recovery
-message. Timeouts use `The provisioning attempt timed out.`, and other sources
-use `Internal error`.
+the observed source, not a new retry policy. Provider-reported failures use
+`Provisioning failed.`, timeouts use `The provisioning attempt timed out.`, and
+other sources use `Internal error`.
 
 Public Update rejects explicit `status` masks and all descendants, including
 `status.last_provisioning_failure` and its fields, with `InvalidArgument`.

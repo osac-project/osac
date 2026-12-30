@@ -538,6 +538,9 @@ var _ = Describe("Production request transaction boundary", func() {
 						InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 							Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
 						}.Build(),
+						BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+							SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+						}.Build(),
 					}.Build()
 				}
 				_, err = computeItems.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{

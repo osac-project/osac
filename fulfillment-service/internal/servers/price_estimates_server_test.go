@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
@@ -60,6 +61,19 @@ func seedEstimateBillingAssignment(tenant string) {
 	})).To(Succeed())
 }
 
+// estimatePricedCatalogFields locks an instance type and boot size so an estimate reaches
+// pricing and the billing-assignment checks.
+func estimatePricedCatalogFields() *privatev1.ComputeInstanceCatalogItemFields {
+	return privatev1.ComputeInstanceCatalogItemFields_builder{
+		InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+			Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+		}.Build(),
+		BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+			SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+		}.Build(),
+	}.Build()
+}
+
 var _ = Describe("Public PriceEstimates server", func() {
 	var (
 		fake   *billingfake.Fake
@@ -69,10 +83,10 @@ var _ = Describe("Public PriceEstimates server", func() {
 
 	BeforeEach(func() {
 		Expect(ensurePriceEstimateTenant(estimateTenant)).To(Succeed())
-		fake = billingfake.New(estimateComputeProvider(
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateComputeProvider(
 			[]billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.000123"}},
 			[]billing.PriceableAttribute{{ID: "dim-1", Name: dimensionInstanceType}},
-		))
+		)))
 		var err error
 		server, err = NewPriceEstimatesServer().
 			SetLogger(logger).
@@ -80,7 +94,7 @@ var _ = Describe("Public PriceEstimates server", func() {
 			SetTenancyLogic(tenancy).
 			Build()
 		Expect(err).NotTo(HaveOccurred())
-		item = createEstimateCatalogItem(estimateTenant, true)
+		item = createEstimateCatalogItem(estimateTenant, true, estimatePricedCatalogFields())
 	})
 
 	It("scopes a tenant request to its authenticated tenant and returns an estimate", func() {
@@ -120,10 +134,18 @@ var _ = Describe("Public PriceEstimates server", func() {
 	})
 
 	It("prices an explicitly zero provider rate as a current component", func() {
-		fake = billingfake.New(estimateComputeProvider(
-			[]billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0"}},
-			[]billing.PriceableAttribute{{ID: "dim-1", Name: dimensionInstanceType}},
-		))
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "compute-service", Name: serviceComputeInstance,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "dim-1", Name: dimensionInstanceType},
+				{ID: "boot-size", Name: dimensionBootDiskSize},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0"},
+				{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0",
+					AttributeValues: []billing.AttributeValue{{Name: dimensionBootDiskSize, Value: "40"}}},
+			}}},
+		}}})
 		var err error
 		server, err = NewPriceEstimatesServer().
 			SetLogger(logger).
@@ -137,10 +159,13 @@ var _ = Describe("Public PriceEstimates server", func() {
 		Expect(err).NotTo(HaveOccurred())
 		estimate := response.GetObject()
 		Expect(estimate.GetStatus()).To(Equal(publicv1.PriceEstimateStatus_PRICE_ESTIMATE_STATUS_CURRENT))
-		Expect(estimate.GetComponents()).To(HaveLen(1))
+		Expect(estimate.GetComponents()).To(HaveLen(2))
 		Expect(estimate.GetComponents()[0].GetRateAmount()).To(Equal("0"))
 		Expect(estimate.GetComponents()[0].GetHourlyAmount()).To(Equal("0"))
 		Expect(estimate.GetComponents()[0].GetMonthlyAmount()).To(Equal("0"))
+		Expect(estimate.GetComponents()[1].GetRateAmount()).To(Equal("0"))
+		Expect(estimate.GetComponents()[1].GetHourlyAmount()).To(Equal("0"))
+		Expect(estimate.GetComponents()[1].GetMonthlyAmount()).To(Equal("0"))
 		Expect(estimate.GetHourlyAmount()).To(Equal("0"))
 		Expect(estimate.GetMonthlyAmount()).To(Equal("0"))
 	})
@@ -148,7 +173,7 @@ var _ = Describe("Public PriceEstimates server", func() {
 	It("rejects a tenant without a connected billing assignment before contacting the provider", func() {
 		unassigned := "unassigned-price-estimate-tenant"
 		Expect(ensurePriceEstimateTenant(unassigned)).To(Succeed())
-		unassignedItem := createEstimateCatalogItem(unassigned, true)
+		unassignedItem := createEstimateCatalogItem(unassigned, true, estimatePricedCatalogFields())
 		response, err := billingRPC(publicPriceEstimateRequestContext(unassigned, false), server.Create,
 			publicPriceEstimateRequest("", unassignedItem))
 		Expect(response).To(BeNil())
@@ -160,7 +185,7 @@ var _ = Describe("Public PriceEstimates server", func() {
 	It("rejects a tenant whose assigned billing account is inactive before contacting the provider", func() {
 		inactive := "inactive-price-estimate-tenant"
 		Expect(ensurePriceEstimateTenant(inactive)).To(Succeed())
-		inactiveItem := createEstimateCatalogItem(inactive, true)
+		inactiveItem := createEstimateCatalogItem(inactive, true, estimatePricedCatalogFields())
 		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
 			seedCtx := database.TxIntoContext(context.Background(), tx)
 			account := seedTenantBillingAccount(seedCtx)

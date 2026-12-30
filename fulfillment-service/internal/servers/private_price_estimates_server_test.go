@@ -167,6 +167,25 @@ func createEstimateInstanceType(tenant, id, name string) {
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 }
 
+func createEstimateStorageTier(tenant, id, name string) {
+	err := tm.Run(context.Background(), func(tx database.Tx) error {
+		seedCtx := database.TxIntoContext(context.Background(), tx)
+		tiers, err := dao.NewGenericDAO[*privatev1.StorageTier]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		if err != nil {
+			return err
+		}
+		_, err = tiers.Create().SetObject(privatev1.StorageTier_builder{
+			Id:       id,
+			Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+		}.Build()).Do(seedCtx)
+		return err
+	})
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+}
+
 // estimateInstanceTypeScenario prices the instance-type dimension: "small" at 0.000123 and "worker" at 0.000002.
 func estimateInstanceTypeScenario() billingfake.Scenario {
 	return billingfake.Scenario{Services: []billingfake.ServiceSpec{{
@@ -179,6 +198,18 @@ func estimateInstanceTypeScenario() billingfake.Scenario {
 				AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "worker"}}},
 		}}},
 	}}}
+}
+
+// estimateScenarioWithBootSize adds the boot-size dimension: 40 GiB at 0.00002, with no instance-type
+// condition, so the row prices the boot line whatever instance type the scenario resolves.
+func estimateScenarioWithBootSize(base billingfake.Scenario) billingfake.Scenario {
+	service := base.Services[0]
+	service.Attributes = append(service.Attributes, billing.PriceableAttribute{ID: "boot-size", Name: dimensionBootDiskSize})
+	service.Rates["USD"] = billingfake.RateCardSpec{Rows: append(service.Rates["USD"].Rows,
+		billing.RateRow{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0.00002",
+			AttributeValues: []billing.AttributeValue{{Name: dimensionBootDiskSize, Value: "40"}}})}
+	base.Services[0] = service
+	return base
 }
 
 func seedEstimateBillingInterval(tenant, label string) {
@@ -281,6 +312,19 @@ var _ = Describe("Private PriceEstimates server", func() {
 	})
 
 	It("returns a complete estimate using the assigned account and the provider's single current currency", func() {
+		item = createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
+		}.Build())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateComputeProvider(
+			[]billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.000123"}},
+			[]billing.PriceableAttribute{{ID: "dim-1", Name: dimensionInstanceType}},
+		)))
+		server = priceEstimateService(fake.Provider())
 		var account string
 		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
 			seedCtx := database.TxIntoContext(context.Background(), tx)
@@ -294,15 +338,19 @@ var _ = Describe("Private PriceEstimates server", func() {
 		estimate := response.GetObject()
 		Expect(estimate.GetCurrencyCode()).To(Equal("USD"))
 		Expect(estimate.GetStatus()).To(Equal(privatev1.PriceEstimateStatus_PRICE_ESTIMATE_STATUS_CURRENT))
-		Expect(estimate.GetComponents()).To(HaveLen(1))
+		Expect(estimate.GetComponents()).To(HaveLen(2))
 		Expect(estimate.GetComponents()[0].GetService()).To(Equal(serviceComputeInstance))
 		Expect(estimate.GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(estimate.GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
 		Expect(estimate.GetComponents()[0].GetRateUnit()).To(Equal("second"))
 		Expect(estimate.GetComponents()[0].GetHourlyAmount()).To(Equal("0.4428"))
 		Expect(estimate.GetComponents()[0].GetMonthlyAmount()).To(Equal("323.244"))
-		Expect(estimate.GetHourlyAmount()).To(Equal("0.4428"))
-		Expect(estimate.GetMonthlyAmount()).To(Equal("323.244"))
+		Expect(estimate.GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
+		Expect(estimate.GetComponents()[1].GetRateAmount()).To(Equal("0.00002"))
+		Expect(estimate.GetComponents()[1].GetHourlyAmount()).To(Equal("0.072"))
+		Expect(estimate.GetComponents()[1].GetMonthlyAmount()).To(Equal("52.56"))
+		Expect(estimate.GetHourlyAmount()).To(Equal("0.5148"))
+		Expect(estimate.GetMonthlyAmount()).To(Equal("375.804"))
 		Expect(fake.Count("ListServiceRateCardCurrencies")).To(Equal(1))
 	})
 
@@ -507,6 +555,9 @@ var _ = Describe("Private PriceEstimates server", func() {
 			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
 			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
 			AdditionalDisks: privatev1.ComputeInstanceDiskListFieldPolicy_builder{
 				Editable: privatev1.EditableComputeInstanceDiskList_builder{
 					DefaultValue: privatev1.ComputeInstanceDiskList_builder{
@@ -516,7 +567,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 			}.Build(),
 		}.Build()
 		item = createEstimateCatalogItem(tenant, true, fields)
-		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+		fake = billingfake.New(estimateScenarioWithBootSize(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
 			ID: "compute-service", Name: serviceComputeInstance,
 			Attributes: []billing.PriceableAttribute{
 				{ID: "instance-type", Name: dimensionInstanceType},
@@ -528,7 +579,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 				{DimensionID: "disk-size", PriceMethod: "QUANTITY", UnitRate: "0.000234",
 					AttributeValues: []billing.AttributeValue{{Name: dimensionAdditionalDiskSize, Value: "50"}}},
 			}}},
-		}}})
+		}}}))
 		server = priceEstimateService(fake.Provider())
 		var account string
 		Expect(tm.Run(context.Background(), func(tx database.Tx) error {
@@ -541,15 +592,17 @@ var _ = Describe("Private PriceEstimates server", func() {
 		request := privatePriceEstimateRequest(tenant, "", item)
 		response, err := billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
-		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("additional disk 50 GiB"))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(3))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
+		Expect(response.GetObject().GetComponents()[2].GetDescription()).To(Equal("additional disk 50 GiB"))
 
 		request.GetConfiguration().GetComputeInstance().SetAdditionalDisks(
 			privatev1.ComputeInstanceDiskList_builder{Items: []*privatev1.ComputeInstanceDisk{}}.Build())
 		response, err = billingRPC(priceEstimateRequestContext(tenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("uses the editable catalog default instance type when the VM omits it", func() {
@@ -560,17 +613,21 @@ var _ = Describe("Private PriceEstimates server", func() {
 					DefaultValue: privatev1.InstanceTypeReference_builder{Id: "type-small-id", Name: "small"}.Build(),
 				}.Build(),
 			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
 		}.Build())
-		fake = billingfake.New(estimateInstanceTypeScenario())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
 		server = priceEstimateService(fake.Provider())
 		seedEstimateBillingInterval(estimateTenant, "editable-default-estimate")
 
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 			privatePriceEstimateRequest(estimateTenant, "", item))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("prefers an explicit instance type over the editable catalog default", func() {
@@ -582,8 +639,11 @@ var _ = Describe("Private PriceEstimates server", func() {
 					DefaultValue: privatev1.InstanceTypeReference_builder{Id: "type-small-id", Name: "small"}.Build(),
 				}.Build(),
 			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
 		}.Build())
-		fake = billingfake.New(estimateInstanceTypeScenario())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
 		server = priceEstimateService(fake.Provider())
 		seedEstimateBillingInterval(estimateTenant, "explicit-override-estimate")
 
@@ -592,9 +652,10 @@ var _ = Describe("Private PriceEstimates server", func() {
 			privatev1.InstanceTypeReference_builder{Name: "worker", Tenant: estimateTenant}.Build())
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("worker"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000002"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("uses a shared linked template default when the catalog instance type policy is absent", func() {
@@ -604,17 +665,22 @@ var _ = Describe("Private PriceEstimates server", func() {
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "shared-type-small-id"}.Build(),
 			}.Build())
 		item := createEstimateCatalogItemWithTemplate(estimateTenant, auth.SharedTenant, templateID, true,
-			privatev1.ComputeInstanceCatalogItemFields_builder{}.Build())
-		fake = billingfake.New(estimateInstanceTypeScenario())
+			privatev1.ComputeInstanceCatalogItemFields_builder{
+				BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+					SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+				}.Build(),
+			}.Build())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
 		server = priceEstimateService(fake.Provider())
 		seedEstimateBillingInterval(estimateTenant, "template-default-estimate")
 
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 			privatePriceEstimateRequest(estimateTenant, "", item))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("uses the catalog instance type policy over the linked template default", func() {
@@ -631,17 +697,21 @@ var _ = Describe("Private PriceEstimates server", func() {
 						DefaultValue: privatev1.InstanceTypeReference_builder{Id: "type-small-id", Name: "small"}.Build(),
 					}.Build(),
 				}.Build(),
+				BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+					SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+				}.Build(),
 			}.Build())
-		fake = billingfake.New(estimateInstanceTypeScenario())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
 		server = priceEstimateService(fake.Provider())
 		seedEstimateBillingInterval(estimateTenant, "policy-over-template-estimate")
 
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 			privatePriceEstimateRequest(estimateTenant, "", item))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("uses the linked template instance type when an editable policy has no default", func() {
@@ -655,17 +725,21 @@ var _ = Describe("Private PriceEstimates server", func() {
 				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 					Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
 				}.Build(),
+				BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+					SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+				}.Build(),
 			}.Build())
-		fake = billingfake.New(estimateInstanceTypeScenario())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
 		server = priceEstimateService(fake.Provider())
 		seedEstimateBillingInterval(estimateTenant, "empty-policy-template-estimate")
 
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 			privatePriceEstimateRequest(estimateTenant, "", item))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000123"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("resolves an ID-only instance type when its tenant is the shared tenant", func() {
@@ -675,8 +749,11 @@ var _ = Describe("Private PriceEstimates server", func() {
 			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 				Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
 			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
 		}.Build())
-		scenario := estimateInstanceTypeScenario()
+		scenario := estimateScenarioWithBootSize(estimateInstanceTypeScenario())
 		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{Rows: append(scenario.Services[0].Rates["USD"].Rows,
 			billing.RateRow{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.000007",
 				AttributeValues: []billing.AttributeValue{{Name: dimensionInstanceType, Value: "shared-small"}}})}
@@ -689,9 +766,10 @@ var _ = Describe("Private PriceEstimates server", func() {
 			privatev1.InstanceTypeReference_builder{Id: typeID, Tenant: auth.SharedTenant}.Build())
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
+		Expect(response.GetObject().GetComponents()).To(HaveLen(2))
 		Expect(response.GetObject().GetComponents()[0].GetDescription()).To(Equal("shared-small"))
 		Expect(response.GetObject().GetComponents()[0].GetRateAmount()).To(Equal("0.000007"))
+		Expect(response.GetObject().GetComponents()[1].GetDescription()).To(Equal("boot disk 40 GiB"))
 	})
 
 	It("rejects an ID-only instance type that selects another tenant before contacting the provider", func() {
@@ -818,6 +896,125 @@ var _ = Describe("Private PriceEstimates server", func() {
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(status.Convert(err).Message()).To(Equal("compute_instance.instance_type must be explicit"))
 		Expect(fake.Calls()).To(BeEmpty())
+	})
+
+	It("rejects an estimate whose boot size stays unresolved before contacting the provider", func() {
+		item := createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{
+					Editable: privatev1.EditableInt32Field_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		fake = billingfake.New(estimateScenarioWithBootSize(estimateInstanceTypeScenario()))
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "unresolved-boot-size-estimate")
+
+		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
+			privatePriceEstimateRequest(estimateTenant, "", item))
+		Expect(response).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(Equal("compute_instance.boot_disk.size_gib must be set"))
+		Expect(fake.Calls()).To(BeEmpty())
+	})
+
+	It("resolves an ID-only additional-disk storage tier in the shared tenant", func() {
+		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "fast")
+		item := createEstimateCatalogItem(estimateTenant, true, privatev1.ComputeInstanceCatalogItemFields_builder{
+			InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+				Locked: privatev1.InstanceTypeReference_builder{Name: "small"}.Build(),
+			}.Build(),
+			BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+				SizeGib: privatev1.Int32FieldPolicy_builder{Locked: proto.Int32(40)}.Build(),
+			}.Build(),
+		}.Build())
+		match := []billing.AttributeValue{
+			{Name: dimensionInstanceType, Value: "small"},
+			{Name: dimensionBootDiskSize, Value: "40"},
+		}
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "compute-service", Name: serviceComputeInstance,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "boot-size", Name: dimensionBootDiskSize},
+				{ID: "disk-size", Name: dimensionAdditionalDiskSize},
+				{ID: "disk-tier", Name: dimensionAdditionalStorageTier},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.0001", AttributeValues: match},
+				{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0.00002", AttributeValues: match},
+				{DimensionID: "disk-size", PriceMethod: "QUANTITY", UnitRate: "0.00003", AttributeValues: append(
+					append([]billing.AttributeValue{}, match...),
+					billing.AttributeValue{Name: dimensionAdditionalDiskSize, Value: "100"},
+					billing.AttributeValue{Name: dimensionAdditionalStorageTier, Value: "fast"},
+				)},
+			}}},
+		}}})
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "shared-tier-estimate")
+
+		request := privatePriceEstimateRequest(estimateTenant, "", item)
+		request.GetConfiguration().GetComputeInstance().SetAdditionalDisks(
+			privatev1.ComputeInstanceDiskList_builder{Items: []*privatev1.ComputeInstanceDisk{
+				privatev1.ComputeInstanceDisk_builder{
+					SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Id: "shared-tier-id"}.Build(),
+				}.Build(),
+			}}.Build())
+		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create, request)
+		Expect(err).NotTo(HaveOccurred())
+		components := response.GetObject().GetComponents()
+		Expect(components).To(HaveLen(3))
+		Expect(components[2].GetDescription()).To(Equal("additional disk 100 GiB"))
+		Expect(components[2].GetRateAmount()).To(Equal("0.00003"))
+	})
+
+	It("resolves an ID-only boot storage tier inherited from the template", func() {
+		createEstimateInstanceType(estimateTenant, "type-small-id", "small")
+		createEstimateStorageTier(auth.SharedTenant, "shared-tier-id", "fast")
+		templateID := createEstimateComputeTemplate(estimateTenant,
+			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+				InstanceType: privatev1.InstanceTypeReference_builder{Id: "type-small-id"}.Build(),
+				BootDisk: privatev1.ComputeInstanceDisk_builder{
+					SizeGib:     proto.Int32(40),
+					StorageTier: privatev1.StorageTierReference_builder{Id: "shared-tier-id"}.Build(),
+				}.Build(),
+			}.Build())
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, "", templateID, true,
+			privatev1.ComputeInstanceCatalogItemFields_builder{
+				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
+					Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
+				}.Build(),
+			}.Build())
+		match := []billing.AttributeValue{
+			{Name: dimensionInstanceType, Value: "small"},
+			{Name: dimensionBootDiskSize, Value: "40"},
+			{Name: dimensionBootDiskStorageTier, Value: "fast"},
+		}
+		fake = billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "compute-service", Name: serviceComputeInstance,
+			Attributes: []billing.PriceableAttribute{
+				{ID: "instance-type", Name: dimensionInstanceType},
+				{ID: "boot-size", Name: dimensionBootDiskSize},
+				{ID: "boot-tier", Name: dimensionBootDiskStorageTier},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{
+				{DimensionID: "instance-type", PriceMethod: "QUANTITY", UnitRate: "0.0001", AttributeValues: match},
+				{DimensionID: "boot-size", PriceMethod: "QUANTITY", UnitRate: "0.00002", AttributeValues: match},
+			}}},
+		}}})
+		server = priceEstimateService(fake.Provider())
+		seedEstimateBillingInterval(estimateTenant, "shared-boot-tier-estimate")
+
+		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
+			privatePriceEstimateRequest(estimateTenant, "", item))
+		Expect(err).NotTo(HaveOccurred())
+		components := response.GetObject().GetComponents()
+		Expect(components).To(HaveLen(2))
+		Expect(components[1].GetDescription()).To(Equal("boot disk 40 GiB"))
+		Expect(components[1].GetRateAmount()).To(Equal("0.00002"))
 	})
 
 	It("rejects BMaaS before contacting the provider", func() {

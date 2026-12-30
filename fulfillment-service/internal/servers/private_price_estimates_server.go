@@ -416,10 +416,12 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 	}
 	components := []priceEstimateComponent{newEstimateComponent(serviceComputeInstance, dimensionInstanceType,
 		instanceType.GetName(), maps.Clone(values))}
-	if size := values[dimensionBootDiskSize]; size != "" {
-		components = append(components, newEstimateComponent(serviceComputeInstance, dimensionBootDiskSize,
-			"boot disk "+size+" GiB", maps.Clone(values)))
+	size := values[dimensionBootDiskSize]
+	if size == "" {
+		return nil, status.Error(codes.InvalidArgument, "compute_instance.boot_disk.size_gib must be set")
 	}
+	components = append(components, newEstimateComponent(serviceComputeInstance, dimensionBootDiskSize,
+		"boot disk "+size+" GiB", maps.Clone(values)))
 	for index, disk := range spec.GetAdditionalDisks().GetItems() {
 		if disk == nil || !disk.HasSizeGib() || disk.GetSizeGib() <= 0 {
 			return nil, status.Errorf(codes.InvalidArgument, "compute_instance.additional_disks[%d].size_gib is required", index)
@@ -486,7 +488,7 @@ func (s *PrivatePriceEstimatesServer) resolveComputeEstimateReferences(
 	if boot := spec.GetBootDisk(); boot != nil && boot.GetStorageTier() != nil {
 		cloned := proto.Clone(boot.GetStorageTier()).(*privatev1.StorageTierReference)
 		boot.SetStorageTier(cloned)
-		if err := resolvePricedReference(ctx, s.storageTiers, owner, cloned, "storage tier"); err != nil {
+		if err := s.resolveEstimateStorageTier(ctx, cloned, " in boot disk"); err != nil {
 			return err
 		}
 	}
@@ -496,10 +498,28 @@ func (s *PrivatePriceEstimatesServer) resolveComputeEstimateReferences(
 		}
 		cloned := proto.Clone(disk.GetStorageTier()).(*privatev1.StorageTierReference)
 		disk.SetStorageTier(cloned)
-		if err := resolvePricedReference(ctx, s.storageTiers, owner, cloned, "storage tier"); err != nil {
+		if err := s.resolveEstimateStorageTier(ctx, cloned, " in additional disks"); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// resolveEstimateStorageTier fills the billing name of an ID-only storage tier. StorageTierReference
+// cannot select a tenant and VMs resolve tiers in the shared tenant, so the lookup uses the shared
+// scope like VM creation does. Name-bearing selections stay pricing identifiers and are not looked up.
+func (s *PrivatePriceEstimatesServer) resolveEstimateStorageTier(
+	ctx context.Context, reference *privatev1.StorageTierReference, source string,
+) error {
+	if reference.GetName() != "" || reference.GetId() == "" {
+		return nil
+	}
+	tier, err := resolveResourceInScope(ctx, s.storageTiers, referenceScope{tenant: auth.SharedTenant},
+		reference.GetId(), "", "storage tier", source, codes.NotFound)
+	if err != nil {
+		return err
+	}
+	reference.SetName(tier.GetMetadata().GetName())
 	return nil
 }
 

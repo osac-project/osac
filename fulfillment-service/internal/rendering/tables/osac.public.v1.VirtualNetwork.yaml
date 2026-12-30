@@ -25,6 +25,10 @@ columns:
 - header: IPV4-CIDR
   value: "has(this.spec.ipv4_cidr)? this.spec.ipv4_cidr: '-'"
 
+- header: INTERFACE-ROLE
+  value: this.spec.interface_role
+  type: osac.public.v1.VirtualNetworkInterfaceRole
+
 - header: STATE
   value: this.status.state
   type: osac.public.v1.VirtualNetworkState

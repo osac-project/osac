@@ -65,6 +65,29 @@ message VirtualNetworkSpec {
   // Reserved field numbers for removed fields (do not reuse).
   reserved 2, 3, 4;
   reserved "ipv6_cidr", "region", "network_class";
+
+  // Which virtual machine interfaces the Subnets of this network serve. Immutable after creation. When unspecified,
+  // it is stored as primary.
+  //
+  // A network with interface role secondary serves only the secondary interfaces of ComputeInstances: no default
+  // route, NATGateway or ExternalIP. It can be created only when the deployment offers secondary interfaces, which
+  // the Capabilities service reports.
+  VirtualNetworkInterfaceRole interface_role = 5 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).enum = {defined_only: true}
+  ];
+}
+
+// The virtual machine interfaces that the Subnets of a VirtualNetwork serve.
+enum VirtualNetworkInterfaceRole {
+  // Not specified; stored as primary.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED = 0;
+
+  // The primary interface, which carries the default route. BareMetalInstances and Clusters use only this role.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY = 1;
+
+  // Secondary interfaces of ComputeInstances, without a default route.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY = 2;
 }
 
 // Represents the current operational state of a VirtualNetwork.

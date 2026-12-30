@@ -162,6 +162,11 @@ func (s *PrivateSubnetsServer) Create(ctx context.Context,
 				subnet.GetMetadata().SetAnnotations(map[string]string{})
 			}
 			subnet.GetMetadata().GetAnnotations()[ownerReferenceAnnotation] = subnet.GetSpec().GetVirtualNetwork().GetId()
+			if subnet.GetSpec().GetIpv4AddressAssignment() ==
+				privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED {
+				subnet.GetSpec().SetIpv4AddressAssignment(
+					privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP)
+			}
 			subnet.SetStatus(privatev1.SubnetStatus_builder{
 				State: privatev1.SubnetState_SUBNET_STATE_PENDING,
 			}.Build())
@@ -242,6 +247,11 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context, subnet *priva
 	if err != nil {
 		return err
 	}
+	if spec.GetIpv4AddressAssignment() == privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC &&
+		!hasSecondaryRole(virtualNetwork) {
+		return grpcstatus.Error(grpccodes.InvalidArgument,
+			"static addressing is only for Subnets of a VirtualNetwork with interface role secondary")
+	}
 	if err := validateCIDRSubset(spec.GetIpv4Cidr(), virtualNetwork.GetSpec().GetIpv4Cidr(), cidrIPv4); err != nil {
 		return err
 	}
@@ -309,7 +319,7 @@ func (s *PrivateSubnetsServer) lockParent(ctx context.Context, subnet *privatev1
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.virtual_network' is required")
 	}
 	virtualNetwork, err := lockParentVirtualNetwork(ctx, s.guards, s.virtualNetworks,
-		ref.GetId(), ref.GetName(), subnet.GetMetadata())
+		ref.GetId(), ref.GetName(), subnet.GetMetadata(), "")
 	if err != nil {
 		return nil, err
 	}
@@ -322,10 +332,11 @@ func (s *PrivateSubnetsServer) lockParent(ctx context.Context, subnet *privatev1
 
 // lockParentVirtualNetwork finds the parent VirtualNetwork of a create by ID or by name in the tenant and project of the
 // new record, with the caller-scoped DAO, then locks it by ID and checks that it is READY and not being deleted. A
-// missing VirtualNetwork, or one of another tenant or project, fails with INVALID_ARGUMENT.
+// missing VirtualNetwork, or one of another tenant or project, fails with INVALID_ARGUMENT. A child that only a
+// VirtualNetwork with interface role primary can have passes the message that rejects a secondary one, in any state.
 func lockParentVirtualNetwork(ctx context.Context, guards *networkingGuards,
-	scoped *dao.GenericDAO[*privatev1.VirtualNetwork], id, name string, owner *privatev1.Metadata) (
-	*privatev1.VirtualNetwork, error) {
+	scoped *dao.GenericDAO[*privatev1.VirtualNetwork], id, name string, owner *privatev1.Metadata,
+	secondaryRejection string) (*privatev1.VirtualNetwork, error) {
 	key := referenceIdentifier(id, name)
 	match, err := findInScope(ctx, scoped, owner.GetTenant(), owner.GetProject(), "VirtualNetwork", id, name)
 	if err != nil {
@@ -343,6 +354,9 @@ func lockParentVirtualNetwork(ctx context.Context, guards *networkingGuards,
 		return nil, translateLifecycleError(err)
 	}
 	virtualNetwork := locked.GetObject()
+	if secondaryRejection != "" && hasSecondaryRole(virtualNetwork) {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, secondaryRejection)
+	}
 	if virtualNetwork.GetMetadata().HasDeletionTimestamp() {
 		return nil, grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"parent VirtualNetwork '%s' is being deleted", virtualNetwork.GetId())

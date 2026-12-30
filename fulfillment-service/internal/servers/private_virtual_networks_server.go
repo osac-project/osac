@@ -154,6 +154,10 @@ func (s *PrivateVirtualNetworksServer) Create(ctx context.Context,
 			if err := s.validateVirtualNetwork(ctx, candidate); err != nil {
 				return err
 			}
+			if !hasSecondaryRole(candidate) {
+				candidate.GetSpec().SetInterfaceRole(
+					privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY)
+			}
 			candidate.SetStatus(privatev1.VirtualNetworkStatus_builder{
 				State: privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_PENDING,
 			}.Build())
@@ -235,8 +239,9 @@ func (s *PrivateVirtualNetworksServer) Signal(ctx context.Context,
 	return
 }
 
-// validateVirtualNetwork checks a VirtualNetwork create: the CIDR, the NetworkClass gate (under the shared NetworkClass
-// lock, so a concurrent pool create can't overlap it), the prefix limit, and the excluded and pool ranges.
+// validateVirtualNetwork checks a VirtualNetwork create: the CIDR, whether the deployment offers its interface role, the
+// NetworkClass gate (under the shared NetworkClass lock, so a concurrent pool create can't overlap it), the prefix limit,
+// and the excluded and pool ranges.
 func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Context,
 	vn *privatev1.VirtualNetwork) error {
 	cidr := vn.GetSpec().GetIpv4Cidr()
@@ -248,6 +253,11 @@ func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Contex
 		return err
 	}
 	prefix := netip.MustParsePrefix(cidr)
+	if hasSecondaryRole(vn) {
+		if err := requireSecondaryRoleAvailable(ctx, s.guards, s.settings); err != nil {
+			return err
+		}
+	}
 	networkClass, err := requireReadyNetworkClass(ctx, s.guards.networkClasses, false)
 	if err != nil {
 		return err

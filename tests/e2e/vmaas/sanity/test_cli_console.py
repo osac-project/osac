@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import io
-import logging
+import base64
+import json
 import os
 import pty
 import re
-import secrets
 import select
 import subprocess
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
-from typing import TYPE_CHECKING, Protocol
+from contextlib import AbstractContextManager, contextmanager, suppress
+from typing import Protocol
 
 import pytest
 
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.vmaas.sanity.console_guest import ConsoleGuest, run_tesseract
+from tests.e2e.vmaas.sanity.console_guest import VNC_VIEWER, ConsoleGuest, run_tesseract
 from tests.e2e.vmaas.sanity.console_guest import cli_console_guest as cli_console_guest
-
-if TYPE_CHECKING:
-    from vncdotool.api import ThreadedVNCClientProxy
 
 pytestmark = [
     pytest.mark.sanity,
@@ -61,13 +57,13 @@ def _exercise_reconnect(
     with connect(cli, guest.id) as console:
         login_to_guest(console, guest)
         try:
-            assert_guest_access(console, guest.username)
+            assert_guest_access(console, guest.username, "console ready")
         except Exception:
             _logout_best_effort(console)
             raise
     with connect(cli, guest.id) as console:
         try:
-            assert_guest_access(console, guest.username)
+            assert_guest_access(console, guest.username, "console reconnected")
         finally:
             _logout_best_effort(console)
 
@@ -144,23 +140,49 @@ def open_serial_console(cli: OsacCLI, instance_id: str) -> Iterator[SerialConsol
 
 
 class VncConsole:
-    def __init__(self, client: ThreadedVNCClientProxy) -> None:
-        self.client = client
+    def __init__(self, viewer: subprocess.Popen[bytes]) -> None:
+        self.viewer = viewer
+        self.pending = b""
+
+    def reply(self) -> dict[str, object]:
+        __tracebackhide__ = True
+        pipe = self.viewer.stdout
+        assert pipe is not None
+        deadline = time.monotonic() + 20
+        while b"\n" not in self.pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+                raise E2EFailure(Kind.STUCK_STATE, "The headless noVNC viewer did not respond.")
+            chunk = os.read(pipe.fileno(), 65_536)
+            if not chunk:
+                raise E2EFailure(Kind.API_REFUSED, "The headless noVNC viewer exited.")
+            self.pending += chunk
+        line, _, self.pending = self.pending.partition(b"\n")
+        response = json.loads(line)
+        if "error" in response:
+            raise E2EFailure(Kind.API_REFUSED, response["error"])
+        return response
+
+    def request(self, action: str, **values: str) -> dict[str, object]:
+        __tracebackhide__ = True
+        pipe = self.viewer.stdin
+        assert pipe is not None
+        pipe.write(json.dumps({"action": action, **values}).encode() + b"\n")
+        pipe.flush()
+        return self.reply()
 
     def enter(self, line: str) -> None:
         __tracebackhide__ = True
-        for character in line:
-            self.client.keyPress(character)
-        self.client.keyPress("enter")
+        self.request("enter", text=line)
 
     def clear(self) -> None:
-        self.client.keyPress("ctrl-l")
+        self.request("clear")
 
     def observe(self) -> str:
         __tracebackhide__ = True
-        screen = io.BytesIO()
-        self.client.captureScreen(screen, format="PNG")
-        result = run_tesseract("stdin", "stdout", "-l", "eng", "--psm", "11", image=screen.getvalue())
+        image = self.request("screen")["image"]
+        assert isinstance(image, str)
+        result = run_tesseract("stdin", "stdout", "-l", "eng", "--psm", "11", image=base64.b64decode(image))
         if result.returncode:
             raise E2EFailure(Kind.ASSERTION, "Tesseract failed to read the CLI VNC framebuffer.")
         return result.stdout.decode(errors="replace")
@@ -186,22 +208,31 @@ def _read_proxy_port(process: subprocess.Popen[bytes]) -> int:
 
 @contextmanager
 def open_vnc_console(cli: OsacCLI, instance_id: str) -> Iterator[VncConsole]:
-    from vncdotool import api
-
     with subprocess.Popen(
         [*_console_command(cli, "vnc", instance_id), "--proxy-only"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     ) as process:
         try:
             port = _read_proxy_port(process)
-            with ExitStack() as session:
-                # These dependency loggers emit individual keystrokes at DEBUG.
-                for name in ("vncdotool.client", "vncdotool.rfb"):
-                    logger = logging.getLogger(name)
-                    session.callback(setattr, logger, "disabled", logger.disabled)
-                    logger.disabled = True
-                client = api.connect(f"127.0.0.1::{port}", timeout=15)
-                session.callback(client.disconnect)
-                yield VncConsole(client)
+            debug_variables = {"DEBUG", "PWDEBUG", "NODE_DEBUG", "NODE_DEBUG_NATIVE"}
+            viewer_env = {key: value for key, value in os.environ.items() if key not in debug_variables}
+            with subprocess.Popen(
+                ["node", str(VNC_VIEWER), str(port)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=viewer_env,
+            ) as viewer:
+                try:
+                    console = VncConsole(viewer)
+                    console.reply()
+                    yield console
+                finally:
+                    assert viewer.stdin is not None
+                    viewer.stdin.close()
+                    try:
+                        viewer.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        _stop_process(viewer)
         finally:
             _stop_process(process)
 
@@ -249,12 +280,12 @@ def login_to_guest(console: GuestConsole, guest: ConsoleGuest) -> None:
     _wait_for_text(console, rf"{guest.username}\s*@", "the authenticated shell", timeout=25, current_line=True)
 
 
-def assert_guest_access(console: GuestConsole, username: str) -> None:
-    nonce = "osac" + "".join(secrets.choice("bdfhkmnprstvwxy") for _ in range(8))
+def assert_guest_access(console: GuestConsole, username: str, marker: str) -> None:
     if isinstance(console, VncConsole):
         console.clear()
-    console.enter(f"echo {nonce}")
-    # Accept a standalone output line. Shell input echo includes the command.
-    _wait_for_text(console, rf"^\s*{nonce}\s*$", "a fresh guest command result", timeout=25)
+    console.enter(f"echo {marker}")
+    # Each connection has its own output marker. Shell input echo includes the command.
+    expected = r"[ \t]+".join(re.escape(word) for word in marker.split())
+    _wait_for_text(console, rf"^\s*{expected}\s*$", "a fresh guest command result", timeout=25)
     console.enter("whoami")
     _wait_for_text(console, rf"^\s*{username}\s*$", "the authenticated guest identity", timeout=25)

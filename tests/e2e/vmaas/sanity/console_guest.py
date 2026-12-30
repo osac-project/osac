@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import secrets
 import subprocess
@@ -25,6 +24,8 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.networking.vmaas import stack
+
+VNC_VIEWER = Path(__file__).with_name("cli_vnc_viewer.mjs")
 
 
 @dataclass(frozen=True)
@@ -68,8 +69,18 @@ def cli_console_guest(
     """Provision a guest and remove the VM before removing its user-data Secret."""
     __tracebackhide__ = True
     if "vnc" in request.node.name:
-        if importlib.util.find_spec("vncdotool") is None:
-            pytest.fail("CLI VNC requires the cli-console dependency group.", pytrace=False)
+        try:
+            viewer = subprocess.run(
+                ["node", str(VNC_VIEWER), "--check"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=False,
+            )
+        except FileNotFoundError:
+            pytest.fail("CLI VNC requires Node.js and the osac-ui workspace dependencies.", pytrace=False)
+        if viewer.returncode or viewer.stdout.strip() != b'{"ok":true}':
+            pytest.fail("CLI VNC requires the osac-ui dependencies and Playwright Chromium.", pytrace=False)
         languages = run_tesseract("--list-langs")
         if languages.returncode:
             pytest.fail(f"Tesseract could not list languages (exit {languages.returncode}).", pytrace=False)

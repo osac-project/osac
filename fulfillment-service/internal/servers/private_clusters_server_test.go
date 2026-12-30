@@ -10396,7 +10396,7 @@ var _ = Describe("Private clusters server", func() {
 							"compute": privatev1.ClusterNodeSet_builder{
 								Size: proto.Int32(3),
 								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-									Id: "acme-bmit-id", Shared: true,
+									Id: "acme-bmit-id", Tenant: "shared",
 								}.Build()}.Build(),
 							}.Build(),
 						}, attachment))

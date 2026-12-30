@@ -95,7 +95,7 @@ export const createRegisteredStorageVm = async (
   const owned = createVmOwnership(page, vmName, config.tenant);
 
   await testStep(progressLabel, `Launch VM "${vmName}" with ${additionalDisks + 1} disks`, () =>
-    launchStorageVm(page, vmName, additionalDisks, config, owned),
+    launchStorageVm(page, vmName, additionalDisks, config, owned, progressLabel),
   );
 
   await expectVmDetailsPage(page, vmName);
@@ -129,8 +129,9 @@ export const createRegisteredStorageVm = async (
 
 /**
  * Create one VM through the wizard: open it, fill every step, and submit with
- * the ownership journal recording what the server committed. Split in three
- * so each reads as one phase of the manual test case.
+ * the ownership journal recording what the server committed. Each phase is
+ * its own reported step, so the report narrates open, fill and submit like
+ * the manual test case.
  */
 const launchStorageVm = async (
   page: Page,
@@ -138,10 +139,17 @@ const launchStorageVm = async (
   additionalDisks: number,
   config: StorageVmConfig,
   owned: VmOwnership,
+  progressLabel: string,
 ): Promise<void> => {
-  await openCreateWizard(page, config);
-  await fillCreateWizard(page, vmName, additionalDisks, config);
-  await submitCreate(page, vmName, config, owned);
+  await testStep(progressLabel, 'Open the create wizard for the run-owned catalog item', () =>
+    openCreateWizard(page, config),
+  );
+  await testStep(progressLabel, 'Fill the wizard steps for the run-owned VM', () =>
+    fillCreateWizard(page, vmName, additionalDisks, config),
+  );
+  await testStep(progressLabel, 'Submit the wizard and record the VM identity', () =>
+    submitCreate(page, vmName, config, owned),
+  );
 };
 
 /** Log in as the tenant user if needed and start the run's catalog item. */
@@ -155,6 +163,22 @@ const openCreateWizard = async (page: Page, config: StorageVmConfig): Promise<vo
   await openCatalogPage(page);
   await openCatalogItemDetails(page, config.catalog);
   await launchCatalogItem(page, config.catalog);
+};
+
+/**
+ * Select the wizard's SSH key: the fixture's throwaway key when it registered
+ * one, otherwise any secret except the placeholder. The pattern fallback
+ * keeps a fixture-less local run working instead of selecting "No secret
+ * available".
+ */
+const selectSshKey = async (page: Page, config: StorageVmConfig): Promise<void> => {
+  await selectOption(
+    page,
+    VmCreatePage.sshPublicKey,
+    config.sshKey ?? /^(?!No secret available$).+$/,
+    0,
+    Boolean(config.sshKey),
+  );
 };
 
 /** Fill every wizard step up to, but not including, the Create click. */
@@ -201,15 +225,9 @@ const fillCreateWizard = async (
   await expect(page.locator(...VmCreatePage.useTenantDefaultNetwork)).toBeChecked();
   await page.getByRole(...VmCreatePage.next).click();
 
-  // Step 6: SSH key. Prefer the fixture's throwaway key; the pattern accepts
-  // any other secret if the fixture could not register one.
-  await selectOption(
-    page,
-    VmCreatePage.sshPublicKey,
-    config.sshKey ?? /^(?!No secret available$).+$/,
-    0,
-    Boolean(config.sshKey),
-  );
+  // Step 6: SSH key — the fixture's throwaway key when present, any other
+  // secret otherwise.
+  await selectSshKey(page, config);
   await page.getByRole(...VmCreatePage.next).click();
 };
 
@@ -320,7 +338,7 @@ const recordCreatedIdentity = async (
  * these records exactly, so they are the oracle for the Storage section.
  */
 export const waitForRegisteredVolumes = async (
-  page: Parameters<typeof readVm>[0],
+  page: Page,
   vmId: string,
   additionalDisks: number,
   config: StorageVmConfig,

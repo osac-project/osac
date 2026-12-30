@@ -162,7 +162,7 @@ describe('AppShell', () => {
   });
 
   it('routes provider admins to notifications', async () => {
-    renderAppShell('/admin/notifications');
+    renderAppShell('/notifications');
 
     expect(
       await screen.findByRole('heading', { name: 'Notifications', level: 1 }),

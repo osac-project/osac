@@ -11,15 +11,15 @@ import secrets
 import select
 import subprocess
 import time
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.vmaas.sanity.console_guest import ConsoleGuest
+from tests.e2e.vmaas.sanity.console_guest import ConsoleGuest, run_tesseract
 from tests.e2e.vmaas.sanity.console_guest import cli_console_guest as cli_console_guest
 
 if TYPE_CHECKING:
@@ -35,26 +35,41 @@ pytestmark = [
 
 def test_cli_serial_guest_login_and_reconnect(cli: OsacCLI, cli_console_guest: ConsoleGuest) -> None:
     """Log in through the serial CLI, then verify the same shell after reconnect."""
-    with open_serial_console(cli, cli_console_guest.id) as console:
-        login_to_guest(console, cli_console_guest)
-        assert_guest_access(console, cli_console_guest.username)
-    with open_serial_console(cli, cli_console_guest.id) as console:
-        assert_guest_access(console, cli_console_guest.username)
+    _exercise_reconnect(open_serial_console, cli, cli_console_guest)
 
 
 def test_cli_vnc_guest_login_and_reconnect(cli: OsacCLI, cli_console_guest: ConsoleGuest) -> None:
     """Log in through the CLI's VNC proxy and verify the shell after reconnect."""
-    with open_vnc_console(cli, cli_console_guest.id) as console:
-        login_to_guest(console, cli_console_guest)
-        assert_guest_access(console, cli_console_guest.username)
-    with open_vnc_console(cli, cli_console_guest.id) as console:
-        assert_guest_access(console, cli_console_guest.username)
+    _exercise_reconnect(open_vnc_console, cli, cli_console_guest)
 
 
 class GuestConsole(Protocol):
     def enter(self, line: str) -> None: ...
 
     def observe(self) -> str: ...
+
+
+def _logout_best_effort(console: GuestConsole) -> None:
+    with suppress(Exception):
+        console.enter("exit")
+        _wait_for_text(console, r"\blogin\s*[:;]", "the logout prompt", timeout=10, current_line=True)
+
+
+def _exercise_reconnect(
+    connect: Callable[[OsacCLI, str], AbstractContextManager[GuestConsole]], cli: OsacCLI, guest: ConsoleGuest
+) -> None:
+    with connect(cli, guest.id) as console:
+        login_to_guest(console, guest)
+        try:
+            assert_guest_access(console, guest.username)
+        except Exception:
+            _logout_best_effort(console)
+            raise
+    with connect(cli, guest.id) as console:
+        try:
+            assert_guest_access(console, guest.username)
+        finally:
+            _logout_best_effort(console)
 
 
 def _console_command(cli: OsacCLI, transport: str, instance_id: str) -> list[str]:
@@ -145,14 +160,7 @@ class VncConsole:
         __tracebackhide__ = True
         screen = io.BytesIO()
         self.client.captureScreen(screen, format="PNG")
-        result = subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11"],
-            input=screen.getvalue(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
-        )
+        result = run_tesseract("stdin", "stdout", "-l", "eng", "--psm", "11", image=screen.getvalue())
         if result.returncode:
             raise E2EFailure(Kind.ASSERTION, "Tesseract failed to read the CLI VNC framebuffer.")
         return result.stdout.decode(errors="replace")

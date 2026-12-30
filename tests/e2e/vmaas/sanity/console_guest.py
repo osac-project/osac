@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import secrets
-import shutil
 import subprocess
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     unique_name,
@@ -34,6 +34,28 @@ class ConsoleGuest:
     password: str = field(repr=False)
 
 
+def run_tesseract(*args: str, image: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run OCR without exposing framebuffer data in exception output."""
+    __tracebackhide__ = True
+    try:
+        return subprocess.run(
+            ["tesseract", *args],
+            input=image,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise E2EFailure(Kind.API_REFUSED, "Tesseract is not installed or is missing from PATH.") from None
+    except PermissionError:
+        raise E2EFailure(Kind.API_REFUSED, "Permission denied while starting Tesseract.") from None
+    except OSError as error:
+        raise E2EFailure(Kind.API_REFUSED, f"Could not start Tesseract (OS error {error.errno}).") from None
+    except subprocess.TimeoutExpired:
+        raise E2EFailure(Kind.STUCK_STATE, "Tesseract did not finish within 10 seconds.") from None
+
+
 @pytest.fixture
 def cli_console_guest(
     cli: OsacCLI,
@@ -46,12 +68,12 @@ def cli_console_guest(
     """Provision a guest and remove the VM before removing its user-data Secret."""
     __tracebackhide__ = True
     if "vnc" in request.node.name:
-        if importlib.util.find_spec("vncdotool") is None or shutil.which("tesseract") is None:
-            pytest.fail("CLI VNC requires the cli-console dependency group and Tesseract.", pytrace=False)
-        languages = subprocess.run(
-            ["tesseract", "--list-langs"], capture_output=True, text=True, timeout=10, check=False
-        )
-        if languages.returncode or "eng" not in languages.stdout.splitlines():
+        if importlib.util.find_spec("vncdotool") is None:
+            pytest.fail("CLI VNC requires the cli-console dependency group.", pytrace=False)
+        languages = run_tesseract("--list-langs")
+        if languages.returncode:
+            pytest.fail(f"Tesseract could not list languages (exit {languages.returncode}).", pytrace=False)
+        if b"eng" not in languages.stdout.splitlines():
             pytest.fail("CLI VNC requires Tesseract English language data.", pytrace=False)
 
     name = unique_name("cli-console")

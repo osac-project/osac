@@ -21,56 +21,14 @@ import { StorageTenantFixture } from './storage_tenant_fixture';
 import { type StorageVmConfig } from './storage_vm_flow';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 
-/** The tenant-user session configuration; the fixture fills in the rest. */
-export const configured = (): StorageVmConfig => getStorageUserConfig();
-
 // Registry of fixture-owned tenants, drained by afterEach newest-first.
 const tenants: StorageTenantFixture[] = [];
 
-/** Drain the tenant registry so afterEach cleans each tenant exactly once, newest first. */
-export const takeTenants = (): StorageTenantFixture[] => {
+/** Drain the tenant registry so finishOwnedTenants cleans each tenant exactly once, newest first. */
+const takeTenants = (): StorageTenantFixture[] => {
   const owned = [...tenants].reverse();
   tenants.length = 0;
   return owned;
-};
-
-/**
- * Provision a run-owned tenant (with its own user and SSH key) and return
- * the session config that tests use to act as that user. Skips the suite
- * when the fixture settings are incomplete, naming what is missing.
- */
-export const prepareConfig = async (
-  browser: Browser,
-  page: Page,
-  config: StorageVmConfig,
-): Promise<StorageVmConfig> => {
-  const settings = getStorageFixtureSettings(config.tier);
-  test.skip(
-    !settings.baseURL ||
-      !settings.adminUsername ||
-      !settings.adminPassword ||
-      !settings.idpURL ||
-      !settings.idpUsername ||
-      !settings.idpPassword ||
-      !config.catalog ||
-      !config.instanceType ||
-      !config.diskImage ||
-      !config.tier,
-    'Automatic tenant setup requires provider and identity-provider credentials and VM prerequisites.',
-  );
-  const tenant = new StorageTenantFixture(browser, page, settings);
-  tenants.push(tenant);
-  const credentials = await tenant.setup();
-  // The project defaults to Root so the wizard preselects it; the SSH key is
-  // the fixture's throwaway key so the VM is reachable only by this run.
-  return {
-    ...config,
-    ...credentials,
-    project: config.project || 'Root',
-    sshKey: tenant.sshName,
-    tenant: tenant.name,
-    sessionReady: true,
-  };
 };
 
 /**
@@ -107,9 +65,10 @@ export const finishOwnedTenants = async (flow: string, errors: unknown[]): Promi
 };
 
 /**
- * Provision a run-owned tenant and user as a reported step and return the
- * session config the test acts as. `label` names the step so a multi-tenant
- * test can distinguish its sessions.
+ * Provision a run-owned tenant (with its own user and SSH key) as a reported
+ * step and return the session config the test acts as. `label` names the
+ * step so a multi-tenant test can distinguish its sessions. Skips the suite
+ * when the fixture settings are incomplete, naming what is missing.
  */
 export const provisionTenant = async (
   browser: Browser,
@@ -117,4 +76,33 @@ export const provisionTenant = async (
   flow: string,
   label = 'Provision a run-owned tenant and user',
 ): Promise<StorageVmConfig> =>
-  testStep(flow, label, () => prepareConfig(browser, page, configured()));
+  testStep(flow, label, async () => {
+    const config = getStorageUserConfig();
+    const settings = getStorageFixtureSettings(config.tier);
+    test.skip(
+      !settings.baseURL ||
+        !settings.adminUsername ||
+        !settings.adminPassword ||
+        !settings.idpURL ||
+        !settings.idpUsername ||
+        !settings.idpPassword ||
+        !config.catalog ||
+        !config.instanceType ||
+        !config.diskImage ||
+        !config.tier,
+      'Automatic tenant setup requires provider and identity-provider credentials and VM prerequisites.',
+    );
+    const tenant = new StorageTenantFixture(browser, page, settings);
+    tenants.push(tenant);
+    const credentials = await tenant.setup();
+    // The project defaults to Root so the wizard preselects it; the SSH key is
+    // the fixture's throwaway key so the VM is reachable only by this run.
+    return {
+      ...config,
+      ...credentials,
+      project: config.project || 'Root',
+      sshKey: tenant.sshName,
+      tenant: tenant.name,
+      sessionReady: true,
+    };
+  });

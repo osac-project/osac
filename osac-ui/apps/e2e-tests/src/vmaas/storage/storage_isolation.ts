@@ -85,7 +85,7 @@ export const watchForForeignIds = (viewer: Page, forbidden: string[]): ForeignId
     assertNoLeaks: async () => {
       if ((await Promise.all(captured)).some(Boolean)) {
         throw new Error(
-          'A tenant response could not be inspected or exposed another tenant’s data.',
+          "A tenant response could not be inspected or exposed another tenant's data.",
         );
       }
     },

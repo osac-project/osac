@@ -11,7 +11,7 @@ import {
   openStorageHelp,
 } from './storage_ui';
 import { type RegisteredStorage, createRegisteredStorageVm } from './storage_vm_flow';
-import { findVm, finishOwnedVms, recordVm } from './storage_vm_ownership';
+import { confirmVmAbsent, finishOwnedVms, recordVm } from './storage_vm_ownership';
 import { VmDetailsPage } from '../../../../../libs/locators/vms';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import {
@@ -165,7 +165,7 @@ test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
  */
 test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page, browser }) => {
   // 1200s: 2 × (VM start 300s + volume registration 180s) + two tenant provisions.
-  test.setTimeout(1_200_000);
+  test.setTimeout(lifecycleTimeout * 2);
   const baseURL = process.env.OSAC_UI_BASE_URL;
   if (!baseURL) {
     throw new Error('The UI base URL is required for the second browser context.');
@@ -284,15 +284,7 @@ test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) =
     // The UI list no longer shows the VM; also verify through the tenant
     // public API that the ComputeInstance is confirmed absent before the
     // scenario's deletion is recorded as complete.
-    await expect
-      .poll(
-        async () => ((await findVm(page, registered.vmId)) === undefined ? 'absent' : 'present'),
-        {
-          timeout: 180_000,
-          intervals: [1_000, 2_000, 5_000],
-        },
-      )
-      .toBe('absent');
+    await confirmVmAbsent(page, registered.vmId);
   });
   await testStep(flow, 'Record the completed deletion', () => recordCompletedDeletion(registered));
 });

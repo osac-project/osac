@@ -50,7 +50,7 @@ interface Journal {
 const publicApi = '/api/fulfillment/osac.public.v1';
 const privateApi = '/api/fulfillment/osac.private.v1';
 
-const settings = requireStoragePrerequisiteSettings;
+const requireSettings = requireStoragePrerequisiteSettings;
 
 const journalPath = (directory: string) => path.join(directory, 'prerequisites.json');
 
@@ -117,7 +117,7 @@ const createResource = async (
  * treat that as a skip, not a failure.
  */
 export const createStoragePrerequisites = async (page: Page): Promise<void> => {
-  const config = settings();
+  const config = requireSettings();
   // The run directory is created fresh per run; a surviving journal from an
   // earlier attempt makes the initial write fail loudly instead of being
   // silently overwritten.
@@ -272,7 +272,7 @@ const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
 
 /** Check the run journal before skipping dependent tests or teardown. */
 export const storagePrerequisitesBlocked = async (): Promise<boolean> => {
-  const config = settings();
+  const config = requireSettings();
   const journal = JSON.parse(await readFile(journalPath(config.runDir), 'utf8')) as Journal;
   // A journal from another run must never gate this one; refuse instead.
   if (journal.runToken !== config.runToken || !Array.isArray(journal.resources)) {
@@ -292,7 +292,7 @@ export const storagePrerequisitesBlocked = async (): Promise<boolean> => {
 
 /** Delete the run's prerequisites in reverse creation order. */
 export const deleteStoragePrerequisites = async (page: Page): Promise<void> => {
-  const config = settings();
+  const config = requireSettings();
   const journal = JSON.parse(await readFile(journalPath(config.runDir), 'utf8')) as Journal;
   // Only this run's journal may be cleaned up, and only when no operation is
   // uncertain — a delete-pending resource keeps everything for recovery.

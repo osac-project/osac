@@ -21,7 +21,7 @@ import {
   openCatalogItemDetails,
 } from '../../../../libs/test-utils/src/catalog.page';
 import { selectOption } from '../../../../libs/test-utils/src/general/form_controls';
-import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
+import { logout, openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
 import { getOwnedSshKey } from '../../../../libs/test-utils/src/secrets.page';
@@ -308,6 +308,14 @@ test.afterEach(async ({ page }) => {
       const { limitId, created, originalValue } = pendingQuotaRestore;
       pendingQuotaRestore = undefined;
       try {
+        // The private QuotaLimits API is admin-scoped; if the page is on a
+        // tenant session (the common failure case), switch to admin first.
+        const adminUsername = process.env.OSAC_ADMIN_USERNAME ?? '';
+        const adminPassword = process.env.OSAC_ADMIN_PASSWORD ?? '';
+        if (adminUsername && adminPassword) {
+          await logout(page).catch(() => {});
+          await openAndLogin(page, '/', adminUsername, adminPassword, 'admin').catch(() => {});
+        }
         if (created) {
           const del = await page.request.post(
             new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
@@ -839,8 +847,27 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       return;
     }
 
-    const tenantName = await startTenantSession(page);
+    // The private QuotaLimits API is provider-admin-scoped; a tenant session
+    // gets 403. Log in as the admin first, create the override, then switch
+    // to the tenant session for the wizard part.
+    const adminUsername = process.env.OSAC_ADMIN_USERNAME ?? '';
+    const adminPassword = process.env.OSAC_ADMIN_PASSWORD ?? '';
+    if (!adminUsername || !adminPassword) {
+      test.skip(true, 'Quota test requires OSAC_ADMIN_USERNAME/PASSWORD — Not run');
+      return;
+    }
+
+    const tenantName = tenantNameOrSkip();
     if (!tenantName) {
+      test.skip(true, 'tenant_name not configured — Not run');
+      return;
+    }
+
+    const credentialsFile = tenantCredentialsFilePath(tenantName);
+    try {
+      await access(credentialsFile);
+    } catch {
+      test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
       return;
     }
 
@@ -854,12 +881,17 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     let quotaWasCreated = false;
     let quotaOriginalValue: number | undefined;
 
+    // Admin phase: create the quota override through the private API.
+    await testStep(flow, 'Log in as provider admin for the quota override', () =>
+      openAndLogin(page, '/', adminUsername, adminPassword, 'admin'),
+    );
+
     // Save/restore: record what this journey changed in pendingQuotaRestore
     // the moment the private API accepts it, so afterEach can undo the
     // override even if the journey never reaches its own restore step.
     await testStep(
       flow,
-      'Create tenant quota override for compute.vcpus=0 (private API)',
+      'Create tenant quota override for compute.vcpus=0 (private API as admin)',
       async () => {
         const createBody = {
           object: {
@@ -972,6 +1004,21 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       },
     );
 
+    // Switch from the admin session to the tenant session for the wizard
+    // part; the wizard's create must be submitted as the tenant user so
+    // the quota check applies to the tenant's resources.
+    const tenantCredentials = await readTenantCredentials(credentialsFile);
+    await testStep(flow, 'Switch to the tenant session for the wizard', async () => {
+      await logout(page);
+      await openAndLogin(
+        page,
+        '/',
+        tenantCredentials.username,
+        tenantCredentials.password,
+        'tenant_admin',
+      );
+    });
+
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
     catalogItemIdForQuota = catalogItemId;
     await fillWizardUpToReview(page, vmName);
@@ -1050,6 +1097,13 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       await openVmsPage(page);
       const vmNames = await listVmNames(page).catch(() => [] as string[]);
       expect(vmNames, 'Quota rejection should not leak a VM').not.toContain(vmName);
+    });
+
+    // Switch back to the admin session to restore the quota through the
+    // private API; a tenant session would get 403.
+    await testStep(flow, 'Switch to admin for the quota restore', async () => {
+      await logout(page);
+      await openAndLogin(page, '/', adminUsername, adminPassword, 'admin');
     });
 
     // Happy-path half of the save/restore contract: undo the override here

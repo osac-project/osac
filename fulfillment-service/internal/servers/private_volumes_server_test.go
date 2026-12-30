@@ -896,8 +896,10 @@ var _ = Describe("Private volumes server", func() {
 		It("allows a network volume without a node topology segment", func() {
 			server.tierResolver = func(_ context.Context, _ string) (*TierResolution, error) {
 				return &TierResolution{
-					Provider: "vast",
-					Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+					Provider:        "vast",
+					Protocol:        privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+					BackendID:       "network-backend",
+					BackendEndpoint: "array.example",
 				}, nil
 			}
 

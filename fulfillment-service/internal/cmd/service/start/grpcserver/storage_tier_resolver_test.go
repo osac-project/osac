@@ -26,10 +26,12 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -110,7 +112,7 @@ var _ = Describe("Storage tier resolver", func() {
 			values ('volume-tenant-2', 'volume-tenant-2', 'volume-tenant-2', '{}')`)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = pool.Exec(testCtx, `insert into storage_backends (id, name, tenant, data)
-			values ('backend', 'backend', 'shared', '{"spec":{"provider":"vast"}}')`)
+			values ('backend', 'backend', 'shared', '{"spec":{"provider":"vast","endpoint":"array-a.example"}}')`)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = pool.Exec(testCtx, `insert into storage_tiers (id, name, tenant, data)
 			values ('tier', 'tier', 'shared', '{"spec":{"protocol":"STORAGE_PROTOCOL_BLOCK",
@@ -175,8 +177,40 @@ var _ = Describe("Storage tier resolver", func() {
 		resolved, err := resolver(requestCtx, "tier")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resolved.Provider).To(Equal("vast"))
+		Expect(resolved.BackendID).To(Equal("backend"))
+		Expect(resolved.BackendEndpoint).To(Equal("array-a.example"))
 		Expect(resolved.Protocol).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK))
 		Expect(tx.End(requestCtx)).To(Succeed())
+	})
+
+	It("records the server-selected backend and rejects changes to that selection", func() {
+		requestCtx, tx := begin()
+		created, err := volumeServer.Create(requestCtx, privatev1.VolumesCreateRequest_builder{
+			Object: privatev1.Volume_builder{
+				Metadata: privatev1.Metadata_builder{Name: "bound-volume", Tenant: "volume-tenant", Annotations: map[string]string{
+					volumecontext.BackendSelection: "caller-supplied",
+				}}.Build(),
+				Spec: privatev1.VolumeSpec_builder{
+					StorageTier: "tier", SizeGib: 5,
+					AccessMode: privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		expected := "backend/" + volumecontext.Fingerprint("array-a.example", "volume-tenant")
+		Expect(created.GetObject().GetMetadata().GetAnnotations()).To(HaveKeyWithValue(volumecontext.BackendSelection, expected))
+		Expect(tx.End(requestCtx)).To(Succeed())
+
+		requestCtx, _ = begin()
+		stored, err := volumeServer.Get(requestCtx, privatev1.VolumesGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stored.GetObject().GetMetadata().GetAnnotations()).To(HaveKeyWithValue(volumecontext.BackendSelection, expected))
+		stored.GetObject().GetMetadata().SetAnnotations(map[string]string{volumecontext.BackendSelection: "caller-supplied"})
+		_, err = volumeServer.Update(requestCtx, privatev1.VolumesUpdateRequest_builder{
+			Object: stored.GetObject(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.annotations"}},
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("the volume backend selection is immutable"))
 	})
 
 	DescribeTable("preserves resolution errors and rejects deleting tiers", func(sql string, code grpccodes.Code, message string) {

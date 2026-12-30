@@ -45,6 +45,7 @@ import (
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 )
 
 // osacVolumeFinalizer is the finalizer the Volume resource controller adds so
@@ -118,6 +119,8 @@ type VendorCreateVolumeRequest struct {
 	// creating a second backend resource after a reconcile.
 	VendorContext map[string]string
 
+	storageBackends StorageBackendsClient
+
 	// NFS carries the per-tenant, per-tier NFS settings a file volume is created
 	// with. It is required when Protocol is NFS and ignored otherwise.
 	NFS *VendorNFSParams
@@ -176,6 +179,9 @@ type VendorDeleteVolumeRequest struct {
 	Protocol      v1alpha1.VolumeProtocol
 	Tenant        string
 	VendorContext map[string]string
+
+	storageBackends StorageBackendsClient
+
 	// VASTNFSConfig is freshly resolved from the tier's current backend during deletion.
 	VASTNFSConfig *VASTNFSConfig
 }
@@ -392,6 +398,12 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		return r.handleUnregisteredVendorProvisioner(ctx, vol, provider, err)
 	}
 
+	// A persisted block handle already belongs to its recorded binding.
+	// An inconsistent phase must never trigger a replacement create.
+	if provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolBlock && vol.Status.VendorVolumeID != "" {
+		return r.failProvisioning(vol, "VAST block volume already has a vendor handle")
+	}
+
 	var vastNFSConfig *VASTNFSConfig
 	if isVASTNFSVolume(vol) {
 		if routeErr := validateVendorRoute(provisioner, provider, vol.Status.Protocol); routeErr != nil {
@@ -465,6 +477,8 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		Topology:      copyVolumeTopology(vol.Spec.Topology),
 		VendorContext: maps.Clone(vol.Status.VendorContext),
 		VASTNFSConfig: vastNFSConfig,
+
+		storageBackends: r.BackendsClient,
 	})
 	if err != nil {
 		if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
@@ -686,7 +700,12 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 	// volume would leak silently. The reconcile requeues until a provisioner
 	// is available. Volumes that failed before vendor provisioning have no
 	// VendorVolumeID, so they fall through to finalizer removal.
-	if vol.Status.VendorVolumeID != "" || len(vol.Status.VendorContext) > 0 {
+	// VAST block may have a projected selection before any handle exists.
+	// That selection alone does not represent a volume to delete.
+	_, hasSelection := vol.Status.VendorContext[volumecontext.BackendSelection]
+	onlyBlockSelection := vol.Status.Provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolBlock &&
+		hasSelection && len(vol.Status.VendorContext) == 1
+	if vol.Status.VendorVolumeID != "" || (len(vol.Status.VendorContext) > 0 && !onlyBlockSelection) {
 		if len(r.VendorProvisioners) == 0 {
 			return ctrl.Result{}, fmt.Errorf(
 				"volume %q has vendor state but no vendor provisioner is configured; "+
@@ -739,6 +758,8 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 			Tenant:         vol.GetAnnotations()[osacTenantKey],
 			VendorContext:  vol.Status.VendorContext,
 			VASTNFSConfig:  vastNFSConfig,
+
+			storageBackends: r.BackendsClient,
 		})
 		if err != nil {
 			if errors.Is(err, ErrVendorCSITrustUnavailable) {

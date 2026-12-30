@@ -35,6 +35,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const fixtureVendorPreparedPassword = "prepared-password"
@@ -106,7 +108,7 @@ func newProvisionerWithEndpoints(t *testing.T, csiCli *fakeCSIClient, secret *co
 	t.Helper()
 	builder := fake.NewClientBuilder()
 	if secret != nil {
-		builder = builder.WithObjects(secret)
+		builder = builder.WithObjects(secret, blockStoreSecret(secret))
 	}
 	dialed := csiCli
 	return &VastVendorProvisioner{
@@ -182,6 +184,46 @@ func fullSecret() *corev1.Secret {
 	}
 }
 
+func blockStoreSecret(alias *corev1.Secret) *corev1.Secret {
+	secret := alias.DeepCopy()
+	secret.Name = "vast-tenant-backend-config-acme-backend"
+	secret.UID = "backend-secret-uid"
+	secret.Type = corev1.SecretTypeOpaque
+	if _, ok := secret.Data[secretKeyTenantUIDHash]; ok {
+		secret.Data[secretKeyTenantUIDHash] = []byte("abc12300")
+	}
+	secret.Labels = map[string]string{
+		osacTenantKey: "acme", "osac.openshift.io/storage-provider": "vast",
+		"osac.openshift.io/storage-backend-id": "backend",
+	}
+	secret.Data["storage_provider_type"] = []byte("vast")
+	secret.Data["vast_tenant_id"] = []byte("42")
+	return secret
+}
+
+func blockDeleteReq(t *testing.T, p *VastVendorProvisioner) VendorDeleteVolumeRequest {
+	t.Helper()
+	source := blockCreateReq()
+	selection := source.VendorContext[volumecontext.BackendSelection]
+	_, target, err := p.readBlockTenantCreds(t.Context(), source.storageBackends, source.Tenant, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := p.endpointFor(source.Provider, source.Protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const handle = "vendor-vol-1"
+	return VendorDeleteVolumeRequest{
+		Provider: source.Provider, Tenant: source.Tenant, VendorVolumeID: handle,
+		storageBackends: source.storageBackends,
+		VendorContext: map[string]string{
+			volumecontext.BackendSelection: selection,
+			volumecontext.BackendBinding:   volumecontext.Fingerprint(target, endpoint, handle),
+		},
+	}
+}
+
 func blockCreateReq() VendorCreateVolumeRequest {
 	return VendorCreateVolumeRequest{
 		Name:       "pvc-1",
@@ -191,6 +233,17 @@ func blockCreateReq() VendorCreateVolumeRequest {
 		SizeGiB:    10,
 		AccessMode: v1alpha1.VolumeAccessModeReadWriteOnce,
 		Protocol:   v1alpha1.VolumeProtocolBlock,
+		VendorContext: map[string]string{
+			volumecontext.BackendSelection: "backend/" + volumecontext.Fingerprint("vms.example.com", "acme"),
+		},
+		storageBackends: &mockStorageBackendsClient{
+			getFunc: func(_ context.Context, req *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+				return privatev1.StorageBackendsGetResponse_builder{Object: privatev1.StorageBackend_builder{
+					Id:   req.GetId(),
+					Spec: privatev1.StorageBackendSpec_builder{Provider: "vast", Endpoint: "vms.example.com"}.Build(),
+				}.Build()}.Build(), nil
+			},
+		},
 	}
 }
 
@@ -210,14 +263,14 @@ func TestCreateVolumeBlockSuccess(t *testing.T) {
 	}
 
 	req := cli.createReq
-	if got := req.GetParameters()["subsystem"]; got != "view-acme-abc123-gold" {
-		t.Errorf("subsystem = %q, want view-acme-abc123-gold", got)
+	if got := req.GetParameters()["subsystem"]; got != "view-acme-abc12300-gold" {
+		t.Errorf("subsystem = %q, want view-acme-abc12300-gold", got)
 	}
 	if got := req.GetParameters()["vip_pool_name"]; got != "osac-shared" {
 		t.Errorf("vip_pool_name = %q, want osac-shared", got)
 	}
 	if got := req.GetSecrets()["username"]; got != "osac-acme" {
-		t.Errorf("secrets.username = %q, want osac-acme", got)
+		t.Error("unexpected username in CSI create secrets")
 	}
 	if got := req.GetSecrets()["endpoint"]; got != "vms.example.com" {
 		t.Errorf("secrets.endpoint = %q, want vms.example.com", got)
@@ -400,8 +453,8 @@ func TestEndpointPerProtocol(t *testing.T) {
 	if cli.dialedEndpoint != "block.svc:50051" {
 		t.Errorf("block dialed %q, want block.svc:50051", cli.dialedEndpoint)
 	}
-	if got := cli.createReq.GetParameters()["subsystem"]; got != "view-acme-abc123-gold" {
-		t.Errorf("subsystem = %q, want view-acme-abc123-gold", got)
+	if got := cli.createReq.GetParameters()["subsystem"]; got != "view-acme-abc12300-gold" {
+		t.Errorf("subsystem = %q, want view-acme-abc12300-gold", got)
 	}
 	if got := cli.createReq.GetParameters()["tenant_name"]; got != "acme" {
 		t.Errorf("tenant_name = %q, want acme", got)
@@ -494,9 +547,7 @@ func TestDeleteVolumeNFSRoutesByProtocol(t *testing.T) {
 	}
 
 	p, cli = newProvisionerWithEndpoints(t, &fakeCSIClient{}, fullSecret(), map[string]string{"vast": "legacy.svc:50051"})
-	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
-		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
-	}); err != nil {
+	if err := p.DeleteVolume(context.Background(), blockDeleteReq(t, p)); err != nil {
 		t.Fatalf("empty-protocol delete error: %v", err)
 	}
 	if cli.dialedEndpoint != "legacy.svc:50051" {
@@ -504,9 +555,9 @@ func TestDeleteVolumeNFSRoutesByProtocol(t *testing.T) {
 	}
 
 	p, _ = newProvisionerWithEndpoints(t, &fakeCSIClient{deleteErr: fallbackFailure}, fullSecret(), perProtocolEndpoints())
-	err = p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
-		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme", Protocol: v1alpha1.VolumeProtocolBlock,
-	})
+	blockDelete := blockDeleteReq(t, p)
+	blockDelete.Protocol = v1alpha1.VolumeProtocolBlock
+	err = p.DeleteVolume(context.Background(), blockDelete)
 	if err == nil || errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
 		t.Errorf("block delete error = %v, want a non-sentinel error", err)
 	}
@@ -558,17 +609,16 @@ func TestCreateVolumeUnknownProvider(t *testing.T) {
 }
 
 func TestCreateVolumeVendorError(t *testing.T) {
-	p, _ := newProvisioner(t, &fakeCSIClient{createErr: errors.New("boom")}, fullSecret())
-	if _, err := p.CreateVolume(context.Background(), blockCreateReq()); err == nil {
-		t.Fatalf("expected vendor error to propagate, got nil")
+	vendorErr := errors.New("fixture vendor create error")
+	p, _ := newProvisioner(t, &fakeCSIClient{createErr: vendorErr}, fullSecret())
+	if _, err := p.CreateVolume(context.Background(), blockCreateReq()); !errors.Is(err, vendorErr) {
+		t.Fatalf("expected vendor error to propagate, got %v", err)
 	}
 }
 
 func TestDeleteVolumeSuccess(t *testing.T) {
 	p, cli := newProvisioner(t, &fakeCSIClient{}, fullSecret())
-	err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
-		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
-	})
+	err := p.DeleteVolume(context.Background(), blockDeleteReq(t, p))
 	if err != nil {
 		t.Fatalf("DeleteVolume error: %v", err)
 	}
@@ -576,7 +626,7 @@ func TestDeleteVolumeSuccess(t *testing.T) {
 		t.Errorf("delete volume id = %q, want vendor-vol-1", cli.deleteReq.GetVolumeId())
 	}
 	if cli.deleteReq.GetSecrets()["username"] != "osac-acme" {
-		t.Errorf("delete secrets.username = %q", cli.deleteReq.GetSecrets()["username"])
+		t.Error("unexpected username in CSI delete secrets")
 	}
 	if got := cli.deleteReq.GetSecrets()["tenant"]; got != "acme" {
 		t.Errorf("delete secrets.tenant = %q, want acme", got)
@@ -585,18 +635,14 @@ func TestDeleteVolumeSuccess(t *testing.T) {
 
 func TestDeleteVolumeNotFoundIsSuccess(t *testing.T) {
 	p, _ := newProvisioner(t, &fakeCSIClient{deleteErr: grpcstatus.Error(codes.NotFound, "gone")}, fullSecret())
-	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
-		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
-	}); err != nil {
+	if err := p.DeleteVolume(context.Background(), blockDeleteReq(t, p)); err != nil {
 		t.Fatalf("NotFound should be treated as success, got %v", err)
 	}
 }
 
 func TestDeleteVolumeVendorError(t *testing.T) {
 	p, _ := newProvisioner(t, &fakeCSIClient{deleteErr: grpcstatus.Error(codes.Internal, "boom")}, fullSecret())
-	if err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{
-		VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
-	}); err == nil {
+	if err := p.DeleteVolume(context.Background(), blockDeleteReq(t, p)); err == nil {
 		t.Fatalf("expected vendor error to propagate, got nil")
 	}
 }
@@ -623,10 +669,8 @@ func TestUnreachableVendorControllerIsAKnownFailure(t *testing.T) {
 	p.dial = p.dialVendorController
 	_, createErr := p.CreateVolume(t.Context(), blockCreateReq())
 	calls := map[string]error{
-		"CreateVolume": createErr,
-		"DeleteVolume": p.DeleteVolume(t.Context(), VendorDeleteVolumeRequest{
-			VendorVolumeID: "vendor-vol-1", Provider: "vast", Tenant: "acme",
-		}),
+		"CreateVolume":   createErr,
+		"DeleteVolume":   p.DeleteVolume(t.Context(), blockDeleteReq(t, p)),
 		"CheckReachable": p.CheckReachable(t.Context(), "vast", v1alpha1.VolumeProtocolBlock),
 	}
 	for name, err := range calls {
@@ -825,5 +869,66 @@ func TestToCSIAccessMode(t *testing.T) {
 		if got := toCSIAccessMode(mode); got != want {
 			t.Errorf("toCSIAccessMode(%q) = %v, want %v", mode, got, want)
 		}
+	}
+}
+
+func TestVASTBlockSecretSelectionRejectsInvalidPreparation(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		change    func(*corev1.Secret)
+		duplicate bool
+	}{
+		{name: "multiple records", duplicate: true},
+		{name: "other namespace", change: func(s *corev1.Secret) { s.Namespace = "another-namespace" }},
+		{name: "other tenant", change: func(s *corev1.Secret) { s.Labels[osacTenantKey] = "another-tenant" }},
+		{name: "other provider", change: func(s *corev1.Secret) { s.Labels["osac.openshift.io/storage-provider"] = "pure" }},
+		{name: "other backend", change: func(s *corev1.Secret) { s.Labels["osac.openshift.io/storage-backend-id"] = "other-backend" }},
+		{name: "alias marker despite matching labels", change: func(s *corev1.Secret) { s.Labels["osac.openshift.io/storage-config-alias"] = "true" }},
+		{name: "missing password", change: func(s *corev1.Secret) { delete(s.Data, secretKeyManagerPassword) }},
+		{name: "wrong endpoint", change: func(s *corev1.Secret) { s.Data[secretKeyVastEndpoint] = []byte("wrong.example") }},
+		{name: "malformed endpoint", change: func(s *corev1.Secret) { s.Data[secretKeyVastEndpoint] = []byte("array.example/path") }},
+		{name: "inconsistent provider", change: func(s *corev1.Secret) { s.Data["storage_provider_type"] = []byte("pure") }},
+		{name: "malformed tenant identity", change: func(s *corev1.Secret) { s.Data["vast_tenant_id"] = []byte("bad") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cli := &fakeCSIClient{}
+			p, _ := newProvisioner(t, cli, nil)
+			alias := fullSecret()
+			secret := blockStoreSecret(alias)
+			builder := fake.NewClientBuilder()
+			if test.duplicate {
+				other := secret.DeepCopy()
+				other.Name += "-duplicate"
+				builder.WithObjects(other)
+			}
+			if test.change != nil {
+				test.change(secret)
+			}
+			p.reader = builder.WithObjects(alias, secret).Build()
+			if _, err := p.CreateVolume(t.Context(), blockCreateReq()); err == nil || cli.dials != 0 {
+				t.Fatalf("invalid preparation must fail before dialing; dials=%d, err=%v", cli.dials, err)
+			}
+		})
+	}
+}
+
+func TestVASTBlockDeleteRequiresMatchingBinding(t *testing.T) {
+	p, cli := newProvisioner(t, &fakeCSIClient{}, fullSecret())
+	for _, test := range []struct {
+		name   string
+		change func(*VendorDeleteVolumeRequest)
+	}{
+		{name: "unbound legacy volume", change: func(r *VendorDeleteVolumeRequest) { r.VendorContext = nil }},
+		{name: "different tenant", change: func(r *VendorDeleteVolumeRequest) { r.Tenant = "other" }},
+		{name: "different handle", change: func(r *VendorDeleteVolumeRequest) { r.VendorVolumeID = "different" }},
+		{name: "wrong binding", change: func(r *VendorDeleteVolumeRequest) { r.VendorContext[volumecontext.BackendBinding] = "different" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := blockDeleteReq(t, p)
+			test.change(&req)
+			if err := p.DeleteVolume(t.Context(), req); err == nil || cli.dials != 0 {
+				t.Fatalf("unverified deletion must fail before dialing; dials=%d, err=%v", cli.dials, err)
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -28,6 +29,7 @@ import (
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 	"github.com/osac-project/osac/osac-operator/internal/controller/feedback"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -281,8 +283,16 @@ func syncVolumeVendorFields(obj *v1alpha1.Volume, remote *privatev1.Volume) erro
 	if obj.Status.Provider != "" {
 		remote.GetStatus().SetProvider(obj.Status.Provider)
 	}
-	if len(obj.Status.VendorContext) > 0 {
-		remote.GetStatus().SetVendorContext(obj.Status.VendorContext)
+	attachContext := obj.Status.VendorContext
+	_, selected := attachContext[volumecontext.BackendSelection]
+	_, bound := attachContext[volumecontext.BackendBinding]
+	if selected || bound {
+		attachContext = maps.Clone(attachContext)
+		delete(attachContext, volumecontext.BackendSelection)
+		delete(attachContext, volumecontext.BackendBinding)
+	}
+	if len(attachContext) > 0 {
+		remote.GetStatus().SetVendorContext(attachContext)
 	} else {
 		remote.GetStatus().SetVendorContext(nil)
 	}

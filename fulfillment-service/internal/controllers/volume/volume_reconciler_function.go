@@ -32,6 +32,7 @@ import (
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
@@ -625,12 +626,21 @@ func (t *task) stampStatus(ctx context.Context, object *osacv1alpha1.Volume) err
 		return nil
 	}
 
-	if object.Status.Provider == provider && object.Status.Protocol == protocol {
-		return nil
-	}
-
+	selection := t.volume.GetMetadata().GetAnnotations()[volumecontext.BackendSelection]
 	var lastErr error
 	for attempt := range statusStampMaxAttempts {
+		if object.Status.Provider == provider && object.Status.Protocol == protocol {
+			return nil
+		}
+		// The selection travels in the initial status write. A stamped Volume
+		// may already be provisioned, so this path never backfills a selection.
+		if provider == "vast" && protocol == osacv1alpha1.VolumeProtocolBlock && selection != "" &&
+			t.volume.GetStatus().GetVendorVolumeId() == "" && object.Status.VendorVolumeID == "" && object.Status.Phase == "" {
+			if object.Status.VendorContext == nil {
+				object.Status.VendorContext = make(map[string]string)
+			}
+			object.Status.VendorContext[volumecontext.BackendSelection] = selection
+		}
 		object.Status.Provider = provider
 		object.Status.Protocol = protocol
 		lastErr = t.hubClient.Status().Update(ctx, object)

@@ -1384,8 +1384,10 @@ func newDAOTierResolver(
 		}
 
 		return &servers.TierResolution{
-			Provider: backend.GetSpec().GetProvider(),
-			Protocol: tier.GetSpec().GetProtocol(),
+			Provider:        backend.GetSpec().GetProvider(),
+			Protocol:        tier.GetSpec().GetProtocol(),
+			BackendID:       backendID,
+			BackendEndpoint: backend.GetSpec().GetEndpoint(),
 		}, nil
 	}
 }

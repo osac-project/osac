@@ -160,7 +160,7 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
           '--catalog-item',
           catalogTestData.name,
           '--boot-disk-size',
-          '8',
+          String(catalogTestData.fields.bootDisk.sizeGib),
           '--boot-disk-storage-tier',
           storageTierTestData.name,
           '--user-data-secret',

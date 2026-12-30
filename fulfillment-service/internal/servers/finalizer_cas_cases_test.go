@@ -403,12 +403,30 @@ func finalizerTenantCases() []finalizerCase {
 		),
 		newFinalizerCase(privatev1.NotificationSubscriptionDeliveries_ServiceDesc,
 			func() *privatev1.NotificationSubscriptionDelivery {
+				GinkgoHelper()
+				// The database requires every delivery to reference a live subscription
+				// in its own tenant, so seed the parent first.
+				subscription, err := fixtureDAO[*privatev1.NotificationSubscription]().Create().
+					SetObject(privatev1.NotificationSubscription_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   finalizerName("whsub"),
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.NotificationSubscriptionSpec_builder{
+							Channel: privatev1.NotificationSubscriptionChannel_builder{
+								Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+								Target: "https://8.8.8.8/osac-hooks/finalizer-cas",
+							}.Build(),
+							Filter: `true`,
+						}.Build(),
+					}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				return privatev1.NotificationSubscriptionDelivery_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("whdeliv")}.Build(),
 					Spec: privatev1.NotificationSubscriptionDeliverySpec_builder{
 						Subscription: privatev1.NotificationSubscriptionLocalReference_builder{
-							Id:   uuid.NewString(),
-							Name: finalizerName("whsub"),
+							Id:   subscription.GetObject().GetId(),
+							Name: subscription.GetObject().GetMetadata().GetName(),
 						}.Build(),
 						Event: privatev1.NotificationSubscriptionDeliveryEvent_builder{
 							Id:     fmt.Sprintf("evt-%s", uuid.NewString()[:8]),

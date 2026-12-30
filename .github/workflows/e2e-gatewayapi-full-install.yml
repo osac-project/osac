@@ -24,14 +24,12 @@ on:
     inputs:
       repo:
         description: Repository that holds the commit to test, owner/name
-        required: false
+        required: true
         type: string
-        default: ""
       sha:
-        description: The commit to test; empty on schedule and dispatch
-        required: false
+        description: The commit to test
+        required: true
         type: string
-        default: ""
       pr-number:
         description: The pull request, empty for a merge queue entry
         required: false

@@ -2,11 +2,9 @@
 
 The fixture registers a unique email domain on the system tenant and removes it
 during teardown. Run serially on a qualification hub with a system grantor.
-For unattended runs, mount the authorized grantor's client-id and client-secret
-files in /run/secrets/osac/provider-grantor or set OSAC_PROVIDER_GRANTOR_CREDENTIALS_DIR.
-OSAC_PROVIDER_GRANTOR_CONFIG selects an existing CLI session instead. This module
-provisions its own provider identity in the system tenant.
-Keycloak HTTPS uses the configured CA bundle or the public CA from the installation.
+For password-file login, authenticate the public grantor with the OSAC CLI and
+select its profile with OSAC_PROVIDER_GRANTOR_CONFIG. See the runner requirements,
+credential precedence and command in docs/testing/e2e.md#unattended-provider-admin-login.
 """
 
 from __future__ import annotations

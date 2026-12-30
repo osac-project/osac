@@ -325,6 +325,14 @@ func (s *PrivateQuotaLimitRequestsServer) reviewRequest(
 	if err != nil {
 		return grpcstatus.Errorf(grpccodes.Internal, "failed to determine the visible tenants")
 	}
+	// The visibility check is the review's only guard on the public update path:
+	// the public facade routes a review intent to this delegate in-process, past
+	// the authorization interceptor, and a tenant admin holds the public update
+	// grant for value edits, so without it they could approve their own tenant's
+	// increase through the public API. It stays until the evaluator gains
+	// payload-aware grants or the review moves to a dedicated private RPC;
+	// quota_servers_test.go pins it with "refuses a review from a caller without
+	// total visibility".
 	if !visibility.IsTotal() {
 		return grpcstatus.Errorf(grpccodes.PermissionDenied,
 			"the review of a quota limit request is a cloud provider admin's to make")

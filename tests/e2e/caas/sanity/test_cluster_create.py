@@ -1,20 +1,27 @@
 from __future__ import annotations
 
+import base64
 import contextlib
+import ipaddress
 import itertools
+import json
 import logging
 import os
+import socket
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
+import yaml
 
 from tests.e2e.caas.acm_registration import assert_acm_registration
 from tests.e2e.caas.add_on_operators import (
@@ -29,6 +36,7 @@ from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient, host
 from tests.e2e.core.helpers import (
     assert_no_network_attachment,
     assert_no_network_jobs,
+    cluster_order_agents,
     unique_name,
     wait_for_cluster_deleting,
     wait_for_cluster_deletion_without_cleanup,
@@ -59,6 +67,36 @@ _WORKER_LEVEL_METRICS = _WORKER_METRICS[:2]
 _WORKER_FAILURE_METRIC = _WORKER_METRICS[2]
 _WORKER_METRIC_LABELS = {"tenant", "worker_type", "instance_type"}
 logger = logging.getLogger(__name__)
+
+_AGENT_INFRAENV_LABEL = "infraenvs.agent-install.openshift.io"
+_AGENT_CLUSTER_ORDER_LABEL = "osac.openshift.io/cluster-order"
+_AGENT_WORKER_NAME_LABEL = "osac.openshift.io/worker-name"
+_AGENT_NODE_SET_LABEL = "osac.openshift.io/node-set"
+_AGENT_INSTANCE_TYPE_LABEL = "osac.openshift.io/instance_type"
+_AGENT_BAREMETAL_LABEL = "agentBareMetal"
+_BINDING_LABELS = frozenset(
+    {
+        _AGENT_CLUSTER_ORDER_LABEL,
+        _AGENT_WORKER_NAME_LABEL,
+        _AGENT_NODE_SET_LABEL,
+        _AGENT_INSTANCE_TYPE_LABEL,
+        _AGENT_BAREMETAL_LABEL,
+    }
+)
+_AUTO_CREATED_LABEL = "osac.openshift.io/auto-created"
+_AUTO_CREATED_FOR_LABEL = "osac.openshift.io/auto-created-for"
+_AUTO_CREATED_KIND_LABEL = "osac.openshift.io/auto-created-kind"
+_AUTO_CREATED_ENDPOINT_LABEL = "osac.openshift.io/auto-created-endpoint"
+_PUBLISH_API_DNS_TASK = "publish_public_dns_api"
+_PUBLISH_INGRESS_DNS_TASK = "publish_public_dns_ingress"
+_NETWORK_JOB_MANAGER_NONE = "none"
+_NETWORK_JOB_STATE_SUCCEEDED = "Succeeded"
+_KUBELET_CLIENT_SIGNER = "kubernetes.io/kube-apiserver-client-kubelet"
+_KUBELET_SERVING_SIGNER = "kubernetes.io/kubelet-serving"
+# The guest node's Ready time comes from the kubelet clock while the
+# ExternalIPAttachment and ClusterOrder condition timestamps come from the
+# management API server. Tolerate a small NTP skew between them.
+_CROSS_CLOCK_SKEW = timedelta(seconds=5)
 
 
 def _metric_samples(metrics: str, metric_name: str) -> list[str]:
@@ -170,11 +208,469 @@ class _AvailableCluster(_ClusterResources):
     worker_node_set: str
     worker_instance_type: str
     original_size: int
+    automatic_endpoints: bool = False
 
 
-def _assert_worker_agents_and_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected: int) -> None:
+@dataclass(frozen=True)
+class _WorkerLease:
+    """The accepted BMI network lease an Agent must prove before binding."""
+
+    bmi_id: str
+    interface: str
+    mac_address: str
+    ip_address: str
+
+
+@dataclass(frozen=True)
+class _AgentInterface:
+    mac_address: str
+    ipv4_addresses: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _AgentObservation:
+    sequence: int
+    event_type: str
+    uid: str
+    name: str
+    approved: bool
+    labels: dict[str, str]
+    cluster_deployment_name: str
+    cluster_deployment_namespace: str
+    interfaces: tuple[_AgentInterface, ...]
+
+
+def _json_stream_objects(text: str) -> Iterator[dict[str, Any]]:
+    """Decode a kubectl watch stream, ignoring a trailing partial object."""
+    decoder = json.JSONDecoder()
+    index = 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            return
+        try:
+            event, end = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            # The writer may be in the middle of the next event.
+            return
+        index = end
+        if isinstance(event, dict):
+            yield event
+
+
+class _WatchProcess:
+    """Run a kubectl watch into a temp file so its JSON stream can be replayed."""
+
+    def __init__(self, *, args: list[str], prefix: str, description: str) -> None:
+        self._description = description
+        self._directory = tempfile.TemporaryDirectory(prefix=prefix)
+        self._stdout_path = Path(self._directory.name) / "events.json"
+        self._stderr_path = Path(self._directory.name) / "watch.err"
+        self._stdout = self._stdout_path.open("w")
+        self._stderr = self._stderr_path.open("w")
+        self._process = subprocess.Popen(args, stdout=self._stdout, stderr=self._stderr)
+
+    def wait_until_established(self, *, timeout: float = 30.0) -> None:
+        """Wait until the API server has delivered the watch's initial object."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if any(
+                isinstance(event.get("object"), dict) for event in _json_stream_objects(self._stdout_path.read_text())
+            ):
+                return
+            if self._process.poll() is not None:
+                detail = self._stderr_path.read_text().strip()
+                raise RuntimeError(f"{self._description} watch exited before establishment: {detail}")
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{self._description} watch produced no initial object within {timeout:.0f}s")
+            time.sleep(0.1)
+
+    def wait_until(self, predicate: Callable[[], bool], *, description: str, timeout: float = 30.0) -> None:
+        """Wait for recorded evidence, failing if the watch exits or stops making progress."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if predicate():
+                return
+            if self._process.poll() is not None:
+                detail = self._stderr_path.read_text().strip()
+                raise AssertionError(f"{description} watch exited before evidence was collected: {detail}")
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"{description} watch did not record the required evidence within {timeout:.0f}s")
+            time.sleep(0.1)
+
+    def events(self) -> Iterator[dict[str, Any]]:
+        if self._process.poll() is not None:
+            logger.warning("the %s watch exited before evidence was collected", self._description)
+        yield from _json_stream_objects(self._stdout_path.read_text())
+
+    def poll(self) -> int | None:
+        return self._process.poll()
+
+    def close(self) -> None:
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait(timeout=5)
+        self._stdout.close()
+        self._stderr.close()
+        self._directory.cleanup()
+
+
+class _AgentWatch(_WatchProcess):
+    """Record Agent states so the pre-approval binding evidence survives."""
+
+    def __init__(self, *, k8s: K8sClient, namespace: str) -> None:
+        super().__init__(
+            args=[
+                *k8s.base_args(),
+                "get",
+                "agents.agent-install.openshift.io",
+                "-n",
+                namespace,
+                "--watch",
+                "--output-watch-events",
+                "-o",
+                "json",
+            ],
+            prefix="osac-agent-watch-",
+            description="Agent",
+        )
+
+    def observations(self, *, co_name: str) -> list[_AgentObservation]:
+        observations: list[_AgentObservation] = []
+        for event in self.events():
+            observed = self._observation(event, co_name=co_name, sequence=len(observations))
+            if observed is not None:
+                observations.append(observed)
+        return observations
+
+    @staticmethod
+    def _observation(event: dict[str, Any], *, co_name: str, sequence: int) -> _AgentObservation | None:
+        obj = event.get("object")
+        if not isinstance(obj, dict):
+            return None
+        metadata = obj.get("metadata") or {}
+        labels = {str(key): str(value) for key, value in (metadata.get("labels") or {}).items()}
+        if labels.get(_AGENT_INFRAENV_LABEL) != f"{co_name}-infraenv":
+            return None
+        spec = obj.get("spec") or {}
+        deployment = spec.get("clusterDeploymentName") or {}
+        status = obj.get("status") or {}
+        interfaces = tuple(
+            _AgentInterface(
+                mac_address=str(interface.get("macAddress") or ""),
+                ipv4_addresses=tuple(str(address) for address in interface.get("ipV4Addresses") or []),
+            )
+            for interface in (status.get("inventory") or {}).get("interfaces") or []
+            if isinstance(interface, dict)
+        )
+        return _AgentObservation(
+            sequence=sequence,
+            event_type=str(event.get("type") or ""),
+            uid=str(metadata.get("uid") or ""),
+            name=str(metadata.get("name") or ""),
+            approved=spec.get("approved") is True,
+            labels=labels,
+            cluster_deployment_name=str(deployment.get("name") or ""),
+            cluster_deployment_namespace=str(deployment.get("namespace") or ""),
+            interfaces=interfaces,
+        )
+
+
+class _NodeWatch(_WatchProcess):
+    """Record guest node Ready transitions so the first one survives later flaps."""
+
+    def __init__(self, *, k8s: K8sClient) -> None:
+        super().__init__(
+            args=[*k8s.base_args(), "get", "nodes", "--watch", "--output-watch-events", "-o", "json"],
+            prefix="osac-node-watch-",
+            description="node",
+        )
+
+    def first_ready_times(self) -> dict[str, datetime]:
+        return _first_ready_times(self.events())
+
+
+def _first_ready_times(events: Iterable[dict[str, Any]]) -> dict[str, datetime]:
+    """Earliest observed Ready transition per node, across later readiness flaps."""
+    first_ready: dict[str, datetime] = {}
+    for event in events:
+        node = event.get("object")
+        if not isinstance(node, dict):
+            continue
+        name = str((node.get("metadata") or {}).get("name") or "")
+        if not name:
+            continue
+        ready = next(
+            (
+                condition
+                for condition in (node.get("status") or {}).get("conditions") or []
+                if condition.get("type") == "Ready"
+            ),
+            {},
+        )
+        if ready.get("status") != "True" or not ready.get("lastTransitionTime"):
+            continue
+        ready_at = datetime.fromisoformat(str(ready["lastTransitionTime"]).replace("Z", "+00:00"))
+        if name not in first_ready or ready_at < first_ready[name]:
+            first_ready[name] = ready_at
+    return first_ready
+
+
+def _node_creation_times(events: Iterable[dict[str, Any]]) -> dict[str, datetime]:
+    """Node creation timestamps, used to detect history predating a watch."""
+    created: dict[str, datetime] = {}
+    for event in events:
+        node = event.get("object")
+        if not isinstance(node, dict):
+            continue
+        metadata = node.get("metadata") or {}
+        name = str(metadata.get("name") or "")
+        if not name or not metadata.get("creationTimestamp"):
+            continue
+        created[name] = datetime.fromisoformat(str(metadata["creationTimestamp"]).replace("Z", "+00:00"))
+    return created
+
+
+class _GuestNodeWatch:
+    """Record guest node Ready transitions from before a worker can join.
+
+    The watch starts before the HostedCluster reference and kubeconfig exist,
+    so it waits for them and retries a watch that exits before guest access is
+    usable. Once the watch has observed an object, losing it means the Ready
+    history is incomplete and the caller must fail rather than guess. A node
+    that already existed when a watch session started may have flapped before
+    the first observed event, so that history is incomplete as well.
+    """
+
+    def __init__(self, *, k8s: K8sClient, co_name: str) -> None:
+        self._k8s = k8s
+        self._co_name = co_name
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._first_ready: dict[str, datetime] = {}
+        self._established = False
+        self._lost_history = False
+        self._incomplete_history = False
+        self._thread = threading.Thread(target=self._run, name=f"{co_name}-node-watch", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                hosted_cluster_name, hosted_cluster_ns = wait_for_hosted_cluster_reference(
+                    k8s=self._k8s, co_name=self._co_name
+                )
+                kubeconfig = wait_for_hosted_cluster_kubeconfig(
+                    k8s=self._k8s, hosted_cluster_namespace=hosted_cluster_ns, hosted_cluster_name=hosted_cluster_name
+                )
+            except Exception:
+                if self._stop.wait(5):
+                    return
+                continue
+            if self._stop.is_set():
+                return
+            with tempfile.NamedTemporaryFile(prefix="osac-node-watch-", suffix=".kubeconfig") as kubeconfig_file:
+                kubeconfig_file.write(kubeconfig)
+                kubeconfig_file.flush()
+                client = K8sClient(namespace=hosted_cluster_ns, kubeconfig=kubeconfig_file.name, as_system_admin=False)
+                session_started_at = datetime.now(UTC)
+                watch = _NodeWatch(k8s=client)
+                try:
+                    self._consume(watch, session_started_at=session_started_at)
+                finally:
+                    watch.close()
+            if self._stop.is_set():
+                return
+            with self._lock:
+                if self._established:
+                    self._lost_history = True
+                    return
+            if self._stop.wait(1):
+                return
+
+    def _consume(self, watch: _NodeWatch, *, session_started_at: datetime) -> None:
+        while not self._stop.is_set():
+            self._merge(watch.events(), session_started_at=session_started_at)
+            if watch.poll() is not None:
+                return
+            if self._stop.wait(1):
+                return
+
+    def _merge(self, events: Iterable[dict[str, Any]], *, session_started_at: datetime) -> None:
+        events = list(events)
+        observed = _first_ready_times(events)
+        created = _node_creation_times(events)
+        with self._lock:
+            if events:
+                self._established = True
+            # Kubernetes timestamps have second resolution. A node created in
+            # an earlier second than the watch session definitely predates it.
+            session_floor = session_started_at.replace(microsecond=0)
+            if any(created_at < session_floor for created_at in created.values()):
+                self._incomplete_history = True
+            for name, ready_at in observed.items():
+                if name not in self._first_ready or ready_at < self._first_ready[name]:
+                    self._first_ready[name] = ready_at
+
+    def first_ready_times(self) -> dict[str, datetime]:
+        with self._lock:
+            if self._lost_history:
+                raise AssertionError(f"ClusterOrder {self._co_name} node watch lost Ready history")
+            if self._incomplete_history:
+                raise AssertionError(
+                    f"ClusterOrder {self._co_name} node watch started after a worker node existed; "
+                    "first Ready history is incomplete"
+                )
+            return dict(self._first_ready)
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=10)
+
+
+def _teardown_order(events: Iterable[dict[str, Any]]) -> tuple[int | None, int | None]:
+    """Indexes of the teardown gate opening and the first worker teardown mark."""
+    gate_index: int | None = None
+    teardown_index: int | None = None
+    for index, event in enumerate(events):
+        obj = event.get("object")
+        if not isinstance(obj, dict):
+            continue
+        status = obj.get("status") or {}
+        if gate_index is None and any(
+            condition.get("type") == "ClusterTeardownReady" and condition.get("status") == "True"
+            for condition in status.get("conditions") or []
+        ):
+            gate_index = index
+        if teardown_index is None and any(
+            worker.get("phase") in ("Unbinding", "Deleting") for worker in status.get("workers") or []
+        ):
+            teardown_index = index
+    return gate_index, teardown_index
+
+
+def _cluster_order_publication_order(events: Iterable[dict[str, Any]]) -> tuple[int | None, int | None, int | None]:
+    """Indexes of bootstrap DNS publication, ingress activation, and EndpointsReady."""
+    dns_index: int | None = None
+    activation_index: int | None = None
+    endpoints_index: int | None = None
+    for index, event in enumerate(events):
+        obj = event.get("object")
+        if not isinstance(obj, dict):
+            continue
+        status = obj.get("status") or {}
+        # Bootstrap and final ingress publication share one task entry. The
+        # first success is the bootstrap publication; final publication needs
+        # a Ready guest worker and happens later.
+        if dns_index is None and any(
+            job.get("task") == _PUBLISH_INGRESS_DNS_TASK
+            and job.get("manager") == _NETWORK_JOB_MANAGER_NONE
+            and job.get("state") == _NETWORK_JOB_STATE_SUCCEEDED
+            for job in status.get("jobs") or []
+        ):
+            dns_index = index
+        if activation_index is None and (status.get("ingressEndpoint") or status.get("consoleURL")):
+            activation_index = index
+        if endpoints_index is None and any(
+            condition.get("type") == "EndpointsReady" and condition.get("status") == "True"
+            for condition in status.get("conditions") or []
+        ):
+            endpoints_index = index
+    return dns_index, activation_index, endpoints_index
+
+
+def _assert_ingress_activation_follows_worker_ready(
+    *, co_name: str, events: Iterable[dict[str, Any]], worker_ready_at: datetime
+) -> None:
+    """Order ingress activation against the first worker Ready transition.
+
+    The status update's managedFields time is the API server's authoritative
+    timestamp for the update that first exposed ingressEndpoint/consoleURL.
+    """
+    activation_event = next(
+        (
+            event
+            for event in events
+            if (status := (event.get("object") or {}).get("status") or {})
+            and (status.get("ingressEndpoint") or status.get("consoleURL"))
+        ),
+        None,
+    )
+    assert activation_event is not None, f"ClusterOrder {co_name} guest ingress activation was not observed"
+    status_entries = [
+        entry
+        for entry in (activation_event.get("object") or {}).get("metadata", {}).get("managedFields", [])
+        if entry.get("subresource") == "status" and entry.get("time")
+    ]
+    activation_entries = [
+        entry
+        for entry in status_entries
+        if any(field in json.dumps(entry.get("fieldsV1") or {}) for field in ("f:ingressEndpoint", "f:consoleURL"))
+    ]
+    timed_entries = activation_entries or status_entries
+    assert timed_entries, f"ClusterOrder {co_name} activation has no authoritative status managedFields timestamp"
+    activation_at = max(datetime.fromisoformat(str(entry["time"]).replace("Z", "+00:00")) for entry in timed_entries)
+    assert activation_at >= worker_ready_at - _CROSS_CLOCK_SKEW, (
+        f"ClusterOrder {co_name} guest ingress activation was recorded at {activation_at.isoformat()} "
+        f"before the first worker was Ready at {worker_ready_at.isoformat()}"
+    )
+
+
+class _ClusterOrderWatch(_WatchProcess):
+    """Record ClusterOrder status transitions from before endpoint activation."""
+
+    def __init__(self, *, k8s: K8sClient, co_name: str) -> None:
+        super().__init__(
+            args=[
+                *k8s.base_args(),
+                "get",
+                "clusterorder",
+                co_name,
+                "-n",
+                k8s.namespace,
+                "--watch",
+                "--output-watch-events",
+                "--show-managed-fields",
+                "-o",
+                "json",
+            ],
+            prefix="osac-cluster-order-watch-",
+            description="ClusterOrder",
+        )
+        try:
+            self.wait_until_established()
+        except Exception:
+            self.close()
+            raise
+
+    def publication_order(self) -> tuple[int | None, int | None, int | None]:
+        return _cluster_order_publication_order(self.events())
+
+    def ordering(self) -> tuple[int | None, int | None]:
+        return _teardown_order(self.events())
+
+
+class _ClusterOrderTeardownWatch(_ClusterOrderWatch):
+    """Record the ClusterOrder status transitions that order worker teardown."""
+
+
+def _assert_worker_agents_and_installation(
+    *,
+    k8s: K8sClient,
+    co_name: str,
+    namespace: str,
+    expected: int,
+    on_registered: Callable[[list[dict[str, Any]]], None] | None = None,
+) -> None:
     """Report registration and installation as separate, named bring-up phases."""
-    wait_for_worker_agents(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+    agents = wait_for_worker_agents(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+    if on_registered is not None:
+        on_registered(agents)
     wait_for_worker_installation(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
 
 
@@ -228,14 +724,12 @@ def _assert_cluster_version_propagated(
         "-o",
         "jsonpath={.spec.release.image}",
     )
-    assert hosted_cluster_image == co_release_image, (
-        f"HostedCluster image {hosted_cluster_image!r} != ClusterOrder releaseImage {co_release_image!r}"
-    )
+    assert hosted_cluster_image == co_release_image, "HostedCluster image does not match the ClusterOrder releaseImage"
     return hosted_cluster_name, hosted_cluster_ns
 
 
 def _assert_worker_node_request(
-    *, node_sets: dict[str, Any], cluster_order_spec: dict[str, Any]
+    *, node_sets: dict[str, Any], cluster_order_spec: dict[str, Any], expected_instance_type: str
 ) -> tuple[str, int, str]:
     assert node_sets, "Cluster spec should have at least one node set for the scaling test"
     worker_node_set = next(iter(node_sets))
@@ -244,9 +738,189 @@ def _assert_worker_node_request(
     assert len(node_requests) == 1, "Expected one node request for the CaaS sanity scenario"
     assert all("resourceClass" not in request for request in node_requests)
     worker_instance_type = node_requests[0]["bareMetal"]["instanceType"]
-    assert worker_instance_type == node_sets[worker_node_set]["bareMetal"]["instanceType"]["name"] == "ci-worker-bm"
+    assert (
+        worker_instance_type
+        == node_sets[worker_node_set]["bareMetal"]["instanceType"]["name"]
+        == expected_instance_type
+    )
     assert int(node_requests[0]["numberOfNodes"]) == original_size
     return worker_node_set, original_size, worker_instance_type
+
+
+def _guest_worker_nodes(k8s: K8sClient, expected_workers: int) -> list[str]:
+    nodes = [
+        str(item.get("metadata", {}).get("name") or "") for item in k8s.list_json(resource="nodes").get("items", [])
+    ]
+    nodes = [name for name in nodes if name]
+    assert len(nodes) == expected_workers, f"guest cluster has {len(nodes)} nodes, expected {expected_workers}"
+    return nodes
+
+
+def _assert_guest_api_path(
+    *, k8s: K8sClient, co_name: str, kubeconfig: dict[str, Any], api_url: str, expected_workers: int
+) -> None:
+    api_host = urlparse(api_url).hostname
+    assert api_host, f"ClusterOrder {co_name} apiURL has no hostname"
+    clusters = kubeconfig.get("clusters") or []
+    assert clusters, f"ClusterOrder {co_name} workload kubeconfig has no cluster entry"
+    cluster = clusters[0].get("cluster") or {}
+    server = str(cluster.get("server") or "")
+    assert urlparse(server).hostname == api_host, (
+        f"ClusterOrder {co_name} workload kubeconfig does not use the expected API hostname"
+    )
+    assert cluster.get("insecure-skip-tls-verify") is not True, (
+        f"ClusterOrder {co_name} workload kubeconfig disables TLS verification"
+    )
+    assert cluster.get("certificate-authority-data") or cluster.get("certificate-authority"), (
+        f"ClusterOrder {co_name} workload kubeconfig has no CA bundle"
+    )
+
+    poll_until(
+        fn=lambda: run(*k8s.base_args(), "get", "--raw", "/healthz"),
+        until=lambda body: body.strip() == "ok",
+        retries=30,
+        delay=5,
+        description=f"{co_name} guest API TLS health",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER,
+        resource_id=co_name,
+    )
+    for node in _guest_worker_nodes(k8s, expected_workers):
+        poll_until(
+            fn=lambda node=node: run(*k8s.base_args(), "get", "--raw", f"/api/v1/nodes/{node}/proxy/healthz"),
+            until=lambda body: body.strip() == "ok",
+            retries=30,
+            delay=5,
+            description=f"{co_name} guest API proxy health",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.CLUSTER,
+            resource_id=co_name,
+        )
+
+
+def _csr_subject_common_name(request: bytes) -> str:
+    """The CSR subject CN, parsed from the PEM request the API stores."""
+    try:
+        result = subprocess.run(
+            ["openssl", "req", "-noout", "-subject", "-nameopt", "RFC2253"],
+            input=request,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    subject = result.stdout.decode(errors="replace").strip()
+    prefix = "subject="
+    if not subject.startswith(prefix):
+        return ""
+    for rdn in subject[len(prefix) :].split(","):
+        key, separator, value = rdn.partition("=")
+        if separator and key.strip() == "CN":
+            return value.strip()
+    return ""
+
+
+def _csr_approved_for_node(csr: dict[str, Any], *, node: str, signer: str) -> bool:
+    spec = csr.get("spec", {})
+    if spec.get("signerName") != signer:
+        return False
+    try:
+        request = base64.b64decode(spec.get("request", ""), validate=True)
+    except (TypeError, ValueError):
+        return False
+    if _csr_subject_common_name(request) != f"system:node:{node}":
+        return False
+    status = csr.get("status", {})
+    if not status.get("certificate"):
+        return False
+    return any(
+        condition.get("type") == "Approved" and condition.get("status") == "True"
+        for condition in status.get("conditions", [])
+    )
+
+
+def _assert_worker_csrs(*, k8s: K8sClient, co_name: str, expected_workers: int) -> None:
+    nodes = _guest_worker_nodes(k8s, expected_workers)
+
+    def _complete() -> bool:
+        csrs = k8s.list_json(resource="certificatesigningrequests.certificates.k8s.io").get("items", [])
+        return all(
+            any(_csr_approved_for_node(csr, node=node, signer=signer) for csr in csrs)
+            for node in nodes
+            for signer in (_KUBELET_CLIENT_SIGNER, _KUBELET_SERVING_SIGNER)
+        )
+
+    poll_until(
+        fn=_complete,
+        until=lambda complete: complete is True,
+        retries=60,
+        delay=10,
+        description="worker kubelet client and serving CSR approval",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER,
+        resource_id=co_name,
+    )
+
+
+_PER_WORKER_PAYLOAD_PODS = {
+    "openshift-dns": "dns-default-",
+    "openshift-multus": "multus-",
+    "openshift-ovn-kubernetes": "ovnkube-node-",
+    "kube-system": "konnectivity-agent-",
+}
+_INGRESS_PAYLOAD_NAMESPACE = "openshift-ingress"
+_INGRESS_PAYLOAD_PREFIX = "router-default-"
+
+
+def _matching_running_pod(pods: list[dict[str, Any]], *, namespace: str, prefix: str) -> dict[str, Any] | None:
+    return next(
+        (
+            pod
+            for pod in pods
+            if pod.get("metadata", {}).get("namespace") == namespace
+            and str(pod.get("metadata", {}).get("name", "")).startswith(prefix)
+        ),
+        None,
+    )
+
+
+def _assert_worker_payload_images(*, k8s: K8sClient, co_name: str, expected_workers: int) -> None:
+    nodes = _guest_worker_nodes(k8s, expected_workers)
+
+    def _pulled() -> bool:
+        pods = k8s.list_json_all_namespaces(resource="pods").get("items", [])
+        worker_pods = [
+            pod
+            for pod in pods
+            if pod.get("spec", {}).get("nodeName") in nodes and (pod.get("status") or {}).get("phase") == "Running"
+        ]
+        required: list[dict[str, Any]] = []
+        for node in nodes:
+            node_pods = [pod for pod in worker_pods if pod.get("spec", {}).get("nodeName") == node]
+            for namespace, prefix in _PER_WORKER_PAYLOAD_PODS.items():
+                pod = _matching_running_pod(node_pods, namespace=namespace, prefix=prefix)
+                if pod is None:
+                    return False
+                required.append(pod)
+        ingress = _matching_running_pod(
+            worker_pods, namespace=_INGRESS_PAYLOAD_NAMESPACE, prefix=_INGRESS_PAYLOAD_PREFIX
+        )
+        if ingress is None:
+            return False
+        required.append(ingress)
+        return all(_pod_containers_pulled(pod) for pod in required)
+
+    poll_until(
+        fn=_pulled,
+        until=lambda pulled: pulled is True,
+        retries=60,
+        delay=10,
+        description="worker payload image pulls",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER,
+        resource_id=co_name,
+    )
 
 
 def _assert_guest_workers_ready(
@@ -258,7 +932,10 @@ def _assert_guest_workers_ready(
     worker_node_set: str,
     worker_instance_type: str,
     expected_workers: int,
-) -> None:
+    api_url: str = "",
+    verify_worker_join: bool = False,
+    node_watch: _GuestNodeWatch | None = None,
+) -> datetime | None:
     def _get_node_pool() -> dict[str, Any] | None:
         node_pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=hosted_cluster_ns).get(
             "items", []
@@ -297,6 +974,22 @@ def _assert_guest_workers_ready(
             node_pool_id=f"nodepool-{hosted_cluster_name}-{worker_node_set}",
             hosted_cluster_namespace=hosted_cluster_ns,
         )
+        if verify_worker_join:
+            kubeconfig = yaml.safe_load(workload_kubeconfig)
+            _assert_guest_api_path(
+                k8s=workload_k8s_client,
+                co_name=co_name,
+                kubeconfig=kubeconfig,
+                api_url=api_url,
+                expected_workers=expected_workers,
+            )
+            _assert_worker_csrs(k8s=workload_k8s_client, co_name=co_name, expected_workers=expected_workers)
+            _assert_worker_payload_images(k8s=workload_k8s_client, co_name=co_name, expected_workers=expected_workers)
+            first_worker_ready = _first_guest_worker_ready(
+                k8s=workload_k8s_client, co_name=co_name, expected_workers=expected_workers, node_watch=node_watch
+            )
+        else:
+            first_worker_ready = None
     assert node_pool is not None, f"No NodePool found for NodeSet {worker_node_set!r}"
     assert node_pool.get("metadata", {}).get("name") == f"nodepool-{hosted_cluster_name}-{worker_node_set}"
     labels = node_pool.get("metadata", {}).get("labels", {})
@@ -307,6 +1000,46 @@ def _assert_guest_workers_ready(
         "osac.openshift.io/cluster-order": co_name,
         "osac.openshift.io/node-set": worker_node_set,
     }
+    return first_worker_ready
+
+
+def _first_guest_worker_ready(
+    *, k8s: K8sClient, co_name: str, expected_workers: int, node_watch: _GuestNodeWatch | None = None
+) -> datetime:
+    def _ready_at() -> datetime | None:
+        if node_watch is not None:
+            first_ready = node_watch.first_ready_times()
+            if len(first_ready) < expected_workers:
+                return None
+            return min(first_ready.values())
+        nodes = k8s.list_json(resource="nodes").get("items", [])
+        if len(nodes) != expected_workers:
+            return None
+        ready_times: list[datetime] = []
+        for node in nodes:
+            ready = next(
+                (
+                    condition
+                    for condition in node.get("status", {}).get("conditions", [])
+                    if condition.get("type") == "Ready"
+                ),
+                {},
+            )
+            if ready.get("status") != "True" or not ready.get("lastTransitionTime"):
+                return None
+            ready_times.append(datetime.fromisoformat(str(ready["lastTransitionTime"]).replace("Z", "+00:00")))
+        return min(ready_times) if ready_times else None
+
+    return poll_until(
+        fn=_ready_at,
+        until=lambda ready_at: ready_at is not None,
+        retries=30,
+        delay=5,
+        description=f"{co_name} first guest worker Ready time",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
 
 
 def _assert_worker_bmi_resources(
@@ -365,7 +1098,15 @@ def _wait_for_cluster_infra_env_name(*, k8s: K8sClient, co_name: str) -> str:
 
 
 def _assert_worker_provisioning(
-    *, grpc: GRPCClient, k8s: K8sClient, uuid: str, co_name: str
+    *,
+    grpc: GRPCClient,
+    k8s: K8sClient,
+    uuid: str,
+    co_name: str,
+    agent_watch: _AgentWatch | None = None,
+    hosted_cluster_name: str = "",
+    hosted_cluster_ns: str = "",
+    base_domain: str = "",
 ) -> tuple[str, dict[str, dict[str, Any]]]:
     """Check tenant-visible workers, Agent installation, and operator metrics."""
     logger.info("CaaS: waiting for ClusterOrder to progress")
@@ -388,10 +1129,30 @@ def _assert_worker_provisioning(
     assert co["metadata"]["annotations"]["osac.openshift.io/tenant"] == cluster_tenant
     namespace = co["metadata"]["namespace"]
     assert namespace == k8s.namespace
+    expected_workers = _expected_worker_count(co)
+    leases: dict[str, _WorkerLease] = {}
+    if agent_watch is not None:
+        leases = _wait_for_worker_network_leases(k8s=k8s, co_name=co_name, candidate_bmis=candidate_bmis)
+
+    def _on_registered(_agents: list[dict[str, Any]]) -> None:
+        if agent_watch is not None:
+            _assert_bootstrap_ingress_publication(
+                k8s=k8s, uuid=uuid, co_name=co_name, hosted_cluster_name=hosted_cluster_name, base_domain=base_domain
+            )
+
     _assert_worker_agents_and_installation(
-        k8s=k8s, co_name=co_name, namespace=namespace, expected=_expected_worker_count(co)
+        k8s=k8s, co_name=co_name, namespace=namespace, expected=expected_workers, on_registered=_on_registered
     )
-    _assert_worker_aggregates(k8s=k8s, co_name=co_name, expected_workers=_expected_worker_count(co))
+    if agent_watch is not None:
+        _assert_agent_lease_precedes_binding(k8s=k8s, agent_watch=agent_watch, co_name=co_name, leases=leases)
+        _assert_agents_bound(
+            k8s=k8s,
+            co_name=co_name,
+            hosted_cluster_name=hosted_cluster_name,
+            hosted_cluster_ns=hosted_cluster_ns,
+            expected=expected_workers,
+        )
+    _assert_worker_aggregates(k8s=k8s, co_name=co_name, expected_workers=expected_workers)
     _assert_operator_worker_metrics(k8s=k8s, co_name=co_name)
     return cluster_tenant, candidate_bmis
 
@@ -405,10 +1166,9 @@ def _assert_disabled_networking_cluster(*, k8s: K8sClient, co_name: str, automat
     """
     if automatic_endpoints:
         endpoints = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="EndpointsReady")
-        assert endpoints.get("status") == "True", f"ClusterOrder {co_name} EndpointsReady must be True: {endpoints}"
+        assert endpoints.get("status") == "True", f"ClusterOrder {co_name} EndpointsReady must be True"
         assert endpoints.get("reason") == "ProvisioningDisabled", (
-            f"ClusterOrder {co_name} EndpointsReady reason {endpoints.get('reason')!r}, "
-            f"expected 'ProvisioningDisabled': {endpoints}"
+            f"ClusterOrder {co_name} EndpointsReady reason {endpoints.get('reason')!r}, expected 'ProvisioningDisabled'"
         )
         assert k8s.get_cluster_order_status(name=co_name).get("ingressEndpoint", "") == "", (
             f"ClusterOrder {co_name} must not claim a tenant ingress address while provider networking is disabled"
@@ -422,97 +1182,159 @@ def assert_cluster_available(
     *,
     grpc: GRPCClient,
     k8s: K8sClient,
-    metering: MeteringCollector,
+    metering: MeteringCollector | None,
     uuid: str,
     version_name: str,
     networking_provisioning_enabled: bool,
     cluster_template: str,
+    expected_worker_instance_type: str = "ci-worker-bm",
     expected_ssh_key: str = "",
 ) -> _AvailableCluster:
     """Verify provisioning, version propagation, guest readiness, and worker ownership."""
     logger.info("CaaS: waiting for ClusterOrder")
     co_name = wait_for_cluster_order_cr(k8s=k8s, uuid=uuid)
     assert uuid in grpc.list_cluster_ids()
-    cluster_tenant, candidate_bmis = _assert_worker_provisioning(grpc=grpc, k8s=k8s, uuid=uuid, co_name=co_name)
-
-    wait_for_cluster_order_condition(k8s=k8s, name=co_name, condition_type="ClusterAvailable")
-
-    # The cluster was created without a project, so its heartbeats must carry
-    # no project dimension: the engine emits only the facts a resource carries.
-    metering.expect_no_project()
-    # The control-plane meter has once: [READY] semantics: a cluster bills its
-    # installation time only when it reaches READY, and ClusterAvailable=True
-    # does not imply phase Ready (the operator's Ready gate additionally needs
-    # ClusterVersion success and all NodePools ready), so wait for the phase
-    # the billing gate actually keys on before expecting the heartbeat.
-    wait_for_cluster_ready(k8s=k8s, name=co_name)
-    if not networking_provisioning_enabled:
-        automatic_endpoints = k8s.get_cluster_order_spec(name=co_name).get("supportsAutomaticCaaSEndpoints") is True
-        _assert_disabled_networking_cluster(k8s=k8s, co_name=co_name, automatic_endpoints=automatic_endpoints)
-    metering.expect(HEARTBEAT_TYPE, resource_id=uuid, timeout=300, resource_kind=WaitResourceKind.CLUSTER_ORDER)
-    metering.verify()
-
-    cluster = grpc.get_cluster(cluster_id=uuid)
-    cluster_order_spec = k8s.get_cluster_order_spec(name=co_name)
-    # The ClusterOrder carries only the canonical Secret ID; key material never
-    # crosses the Fulfillment boundary.
-    ssh_key_id = cluster.get("object", {}).get("spec", {}).get("sshKey", {}).get("id", "")
-    if ssh_key_id:
-        assert cluster_order_spec.get("sshKey", {}).get("id") == ssh_key_id
-        assert "sshPublicKey" not in cluster_order_spec and "ssh_public_key" not in cluster_order_spec
-    hosted_cluster_name, hosted_cluster_ns = _assert_cluster_version_propagated(
-        k8s=k8s, co_name=co_name, cluster=cluster, cluster_order_spec=cluster_order_spec, version_name=version_name
+    supports_automatic_endpoints = (
+        k8s.get_cluster_order_spec(name=co_name).get("supportsAutomaticCaaSEndpoints") is True
     )
-    assert_acm_registration(
-        k8s=k8s,
-        hosted_cluster_name=hosted_cluster_name,
-        hosted_cluster_ns=hosted_cluster_ns,
-        cluster_template=cluster_template,
-    )
-    node_sets = cluster.get("object", {}).get("spec", {}).get("nodeSets", {})
-    worker_node_set, original_size, worker_instance_type = _assert_worker_node_request(
-        node_sets=node_sets, cluster_order_spec=cluster_order_spec
-    )
-    _assert_guest_workers_ready(
-        k8s=k8s,
-        co_name=co_name,
-        hosted_cluster_name=hosted_cluster_name,
-        hosted_cluster_ns=hosted_cluster_ns,
-        worker_node_set=worker_node_set,
-        worker_instance_type=worker_instance_type,
-        expected_workers=original_size,
-    )
-    owned_bmi_ids = _assert_worker_bmi_resources(
-        k8s=k8s,
-        co_name=co_name,
-        tenant=cluster_tenant,
-        candidate_bmis=candidate_bmis,
-        instance_types={worker_instance_type},
-        ssh_key_id=ssh_key_id,
-    )
-    if not networking_provisioning_enabled:
-        for bmi_id in owned_bmi_ids:
-            assert_no_network_attachment(k8s=k8s, target_kind="BareMetalInstance", target_id=bmi_id)
-    infra_env_name = _wait_for_cluster_infra_env_name(k8s=k8s, co_name=co_name)
-    if expected_ssh_key:
-        # The operator materializes the registered Secret's public key into the
-        # InfraEnv at creation; the CR is the only deployed place key bytes
-        # appear, and it must match the key the suite registered.
-        infra_env = k8s.get_json(resource="infraenvs.agent-install.openshift.io", name=infra_env_name)
-        assert infra_env["spec"]["sshAuthorizedKey"] == expected_ssh_key, (
-            "InfraEnv must carry the resolved registered SSH public key"
+    automatic_endpoints = networking_provisioning_enabled and supports_automatic_endpoints
+    agent_watch = None
+    order_watch = None
+    node_watch = None
+    try:
+        if automatic_endpoints:
+            agent_watch = _AgentWatch(k8s=k8s, namespace=k8s.namespace)
+            order_watch = _ClusterOrderWatch(k8s=k8s, co_name=co_name)
+            # Start before worker provisioning so the first guest Ready
+            # transition is recorded even if the worker later flaps.
+            node_watch = _GuestNodeWatch(k8s=k8s, co_name=co_name)
+        hosted_cluster_name = ""
+        hosted_cluster_ns = ""
+        base_domain = ""
+        if automatic_endpoints:
+            hosted_cluster_name, hosted_cluster_ns, base_domain = _assert_management_publication_and_api_dns(
+                k8s=k8s, uuid=uuid, co_name=co_name
+            )
+            _assert_management_image_pulls(
+                k8s=k8s, co_name=co_name, hosted_cluster_name=hosted_cluster_name, hosted_cluster_ns=hosted_cluster_ns
+            )
+        cluster_tenant, candidate_bmis = _assert_worker_provisioning(
+            grpc=grpc,
+            k8s=k8s,
+            uuid=uuid,
+            co_name=co_name,
+            agent_watch=agent_watch,
+            hosted_cluster_name=hosted_cluster_name,
+            hosted_cluster_ns=hosted_cluster_ns,
+            base_domain=base_domain,
         )
-    return _AvailableCluster(
-        co_name=co_name,
-        node_sets=node_sets,
-        worker_node_set=worker_node_set,
-        worker_instance_type=worker_instance_type,
-        original_size=original_size,
-        hosted_cluster_name=hosted_cluster_name,
-        hosted_cluster_namespace=hosted_cluster_ns,
-        owned_bmi_ids=owned_bmi_ids,
-        infra_env_name=infra_env_name,
-    )
+
+        wait_for_cluster_order_condition(k8s=k8s, name=co_name, condition_type="ClusterAvailable")
+
+        # The cluster was created without a project, so its heartbeats must carry
+        # no project dimension: the engine emits only the facts a resource carries.
+        if metering is not None:
+            metering.expect_no_project()
+        # The control-plane meter has once: [READY] semantics: a cluster bills its
+        # installation time only when it reaches READY, and ClusterAvailable=True
+        # does not imply phase Ready (the operator's Ready gate additionally needs
+        # ClusterVersion success and all NodePools ready), so wait for the phase
+        # the billing gate actually keys on before expecting the heartbeat.
+        wait_for_cluster_ready(k8s=k8s, name=co_name)
+        if not networking_provisioning_enabled:
+            _assert_disabled_networking_cluster(
+                k8s=k8s, co_name=co_name, automatic_endpoints=supports_automatic_endpoints
+            )
+        if metering is not None:
+            metering.expect(HEARTBEAT_TYPE, resource_id=uuid, timeout=300, resource_kind=WaitResourceKind.CLUSTER_ORDER)
+            metering.verify()
+
+        cluster = grpc.get_cluster(cluster_id=uuid)
+        cluster_order_spec = k8s.get_cluster_order_spec(name=co_name)
+        # The ClusterOrder carries only the canonical Secret ID; key material never
+        # crosses the Fulfillment boundary.
+        ssh_key_id = cluster.get("object", {}).get("spec", {}).get("sshKey", {}).get("id", "")
+        if ssh_key_id:
+            assert cluster_order_spec.get("sshKey", {}).get("id") == ssh_key_id
+            assert "sshPublicKey" not in cluster_order_spec and "ssh_public_key" not in cluster_order_spec
+        hosted_cluster_name, hosted_cluster_ns = _assert_cluster_version_propagated(
+            k8s=k8s, co_name=co_name, cluster=cluster, cluster_order_spec=cluster_order_spec, version_name=version_name
+        )
+        assert_acm_registration(
+            k8s=k8s,
+            hosted_cluster_name=hosted_cluster_name,
+            hosted_cluster_ns=hosted_cluster_ns,
+            cluster_template=cluster_template,
+        )
+        node_sets = cluster.get("object", {}).get("spec", {}).get("nodeSets", {})
+        worker_node_set, original_size, worker_instance_type = _assert_worker_node_request(
+            node_sets=node_sets,
+            cluster_order_spec=cluster_order_spec,
+            expected_instance_type=expected_worker_instance_type,
+        )
+        api_url = k8s.get_cluster_order_status(name=co_name).get("apiURL", "") if automatic_endpoints else ""
+        first_worker_ready = _assert_guest_workers_ready(
+            k8s=k8s,
+            co_name=co_name,
+            hosted_cluster_name=hosted_cluster_name,
+            hosted_cluster_ns=hosted_cluster_ns,
+            worker_node_set=worker_node_set,
+            worker_instance_type=worker_instance_type,
+            expected_workers=original_size,
+            api_url=api_url,
+            verify_worker_join=automatic_endpoints,
+            node_watch=node_watch,
+        )
+        if automatic_endpoints:
+            assert first_worker_ready is not None
+            _assert_guest_ingress_ready(
+                k8s=k8s,
+                uuid=uuid,
+                co_name=co_name,
+                hosted_cluster_name=hosted_cluster_name,
+                base_domain=base_domain,
+                worker_ready_at=first_worker_ready,
+                order_watch=order_watch,
+            )
+        owned_bmi_ids = _assert_worker_bmi_resources(
+            k8s=k8s,
+            co_name=co_name,
+            tenant=cluster_tenant,
+            candidate_bmis=candidate_bmis,
+            instance_types={worker_instance_type},
+            ssh_key_id=ssh_key_id,
+        )
+        if not networking_provisioning_enabled:
+            for bmi_id in owned_bmi_ids:
+                assert_no_network_attachment(k8s=k8s, target_kind="BareMetalInstance", target_id=bmi_id)
+        infra_env_name = _wait_for_cluster_infra_env_name(k8s=k8s, co_name=co_name)
+        if expected_ssh_key:
+            # The operator materializes the registered Secret's public key into the
+            # InfraEnv at creation; the CR is the only deployed place key bytes
+            # appear, and it must match the key the suite registered.
+            infra_env = k8s.get_json(resource="infraenvs.agent-install.openshift.io", name=infra_env_name)
+            assert infra_env["spec"]["sshAuthorizedKey"] == expected_ssh_key, (
+                "InfraEnv must carry the resolved registered SSH public key"
+            )
+        return _AvailableCluster(
+            co_name=co_name,
+            node_sets=node_sets,
+            worker_node_set=worker_node_set,
+            worker_instance_type=worker_instance_type,
+            original_size=original_size,
+            hosted_cluster_name=hosted_cluster_name,
+            hosted_cluster_namespace=hosted_cluster_ns,
+            owned_bmi_ids=owned_bmi_ids,
+            infra_env_name=infra_env_name,
+            automatic_endpoints=automatic_endpoints,
+        )
+    finally:
+        if agent_watch is not None:
+            agent_watch.close()
+        if order_watch is not None:
+            order_watch.close()
+        if node_watch is not None:
+            node_watch.close()
 
 
 def _assert_cluster_metering(*, metering: MeteringCollector, uuid: str, cluster_template: str) -> None:
@@ -620,18 +1442,175 @@ def _net_intervals(events: list[dict[str, Any]]) -> list[tuple[datetime, datetim
     return intervals
 
 
+def _worker_agent_identities(*, k8s: K8sClient, co_name: str) -> dict[str, str]:
+    """Names and UIDs of the bound worker Agents that deletion must remove."""
+    cluster_order = k8s.get_json(resource="clusterorder", name=co_name)
+    worker_names = {str(worker.get("name") or "") for worker in cluster_order.get("status", {}).get("workers", [])}
+    identities: dict[str, str] = {}
+    for agent in cluster_order_agents(k8s=k8s, co_name=co_name, namespace=k8s.namespace):
+        metadata = agent.get("metadata", {})
+        labels = metadata.get("labels", {})
+        name = str(metadata.get("name") or "")
+        uid = str(metadata.get("uid") or "")
+        if (
+            name
+            and uid
+            and labels.get(_AGENT_CLUSTER_ORDER_LABEL) == co_name
+            and labels.get(_AGENT_WORKER_NAME_LABEL) in worker_names
+        ):
+            identities[name] = uid
+    return identities
+
+
+def _agent_with_identity(*, k8s: K8sClient, name: str, uid: str) -> dict[str, Any] | None:
+    agent = k8s.get_json_optional(resource="agents.agent-install.openshift.io", name=name)
+    if agent is None:
+        return None
+    return agent if str(agent.get("metadata", {}).get("uid") or "") == uid else None
+
+
+def _agent_identity_present(*, k8s: K8sClient, name: str, uid: str) -> bool:
+    return _agent_with_identity(k8s=k8s, name=name, uid=uid) is not None
+
+
+def _worker_agents_present(*, k8s: K8sClient, expected_agents: dict[str, str]) -> bool:
+    return all(_agent_identity_present(k8s=k8s, name=name, uid=uid) for name, uid in expected_agents.items())
+
+
+def _worker_agents_retained(*, k8s: K8sClient, expected_agents: dict[str, str]) -> bool:
+    for name, uid in expected_agents.items():
+        agent = _agent_with_identity(k8s=k8s, name=name, uid=uid)
+        if agent is None or agent.get("metadata", {}).get("deletionTimestamp"):
+            return False
+    return True
+
+
+def _worker_bmis_retained(*, k8s: K8sClient, bmi_ids: set[str]) -> bool:
+    # List rather than resolving each UUID through a checked=False lookup so a
+    # transient API failure raises (and is retried) instead of looking deleted.
+    items = k8s.list_json(resource="baremetalinstance", namespace=k8s.namespace).get("items", [])
+    by_uuid = {
+        str(item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/baremetalinstance-uuid") or ""): item
+        for item in items
+    }
+    for bmi_id in bmi_ids:
+        bmi = by_uuid.get(bmi_id)
+        if bmi is None:
+            return False
+        if bmi.get("metadata", {}).get("deletionTimestamp"):
+            return False
+    return True
+
+
+def _assert_teardown_gate_closed_before_delete(
+    *, k8s: K8sClient, co_name: str, bmi_ids: set[str], expected_agents: dict[str, str]
+) -> None:
+    """Record the pre-delete observation: the gate is closed and workers are retained."""
+    condition = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="ClusterTeardownReady")
+    assert condition.get("status") != "True", (
+        f"ClusterOrder {co_name} ClusterTeardownReady is already True before deletion"
+    )
+    assert _worker_bmis_retained(k8s=k8s, bmi_ids=bmi_ids), (
+        f"ClusterOrder {co_name} worker BMIs are not retained before deletion"
+    )
+    assert _worker_agents_retained(k8s=k8s, expected_agents=expected_agents), (
+        f"ClusterOrder {co_name} worker Agents are not retained before deletion"
+    )
+
+
+def _assert_teardown_gate_precedes_worker_cleanup(
+    *,
+    k8s: K8sClient,
+    co_name: str,
+    bmi_ids: set[str],
+    expected_agents: dict[str, str],
+    teardown_watch: _ClusterOrderTeardownWatch | None = None,
+) -> None:
+    """Worker Agents and BMIs must remain while ClusterTeardownReady is closed."""
+    assert expected_agents, f"ClusterOrder {co_name} has no bound worker Agents to verify during teardown"
+    assert bmi_ids, f"ClusterOrder {co_name} has no worker BMIs to verify during teardown"
+    observed_gate_closed = False
+    observed_workers_after_gate = False
+
+    def _gate_open() -> bool:
+        nonlocal observed_gate_closed, observed_workers_after_gate
+        condition = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="ClusterTeardownReady")
+        retained = _worker_bmis_retained(k8s=k8s, bmi_ids=bmi_ids) and _worker_agents_retained(
+            k8s=k8s, expected_agents=expected_agents
+        )
+        if condition.get("status") != "True":
+            if retained:
+                observed_gate_closed = True
+            else:
+                # The gate can open between the condition read and the worker
+                # reads; re-read it before rejecting the observation.
+                latest = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="ClusterTeardownReady")
+                assert latest.get("status") == "True", (
+                    f"ClusterOrder {co_name} started worker Agent/BMI cleanup while ClusterTeardownReady was not True"
+                )
+                return True
+            return False
+        if retained:
+            observed_workers_after_gate = True
+        return True
+
+    poll_until(
+        fn=_gate_open,
+        until=lambda gate_open: gate_open is True,
+        # Endpoint/DNS cleanup runs provider jobs before the gate opens.
+        retries=240,
+        delay=5,
+        description=f"{co_name} ClusterTeardownReady gate",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+    if observed_workers_after_gate:
+        return
+    # Polling did not see the gate open while workers were still retained, so
+    # the pre-delete observation cannot order the transitions. Require the
+    # ClusterOrder watch to show the gate opening before worker teardown.
+    assert teardown_watch is not None, (
+        f"ClusterOrder {co_name} opened ClusterTeardownReady and removed its worker Agents/BMIs "
+        "before the test could observe the gate ordering"
+    )
+    teardown_watch.wait_until(
+        lambda: all(index is not None for index in teardown_watch.ordering()),
+        description=f"ClusterOrder {co_name} teardown ordering",
+    )
+    gate_index, teardown_index = teardown_watch.ordering()
+    assert gate_index is not None, f"ClusterOrder {co_name} ClusterTeardownReady was never observed open"
+    assert teardown_index is not None, f"ClusterOrder {co_name} workers were never marked for teardown"
+    assert gate_index < teardown_index, (
+        f"ClusterOrder {co_name} marked workers for teardown before ClusterTeardownReady opened"
+    )
+
+
 def _assert_cluster_deleted(
     *,
     grpc: GRPCClient,
     k8s: K8sClient,
-    metering: MeteringCollector,
+    metering: MeteringCollector | None,
     uuid: str,
     cluster: _ClusterResources,
+    require_teardown_gate: bool = False,
+    teardown_watch: _ClusterOrderTeardownWatch | None = None,
+    expected_worker_agents: dict[str, str] | None = None,
     on_removed: Callable[[], None] | None = None,
+    deleting_retries: int = 30,
 ) -> None:
     """Observe natural worker/parent teardown and dependent GC without forced cleanup."""
     co_name = cluster.co_name
-    wait_for_cluster_deleting(k8s=k8s, name=co_name)
+    expected_worker_agents = expected_worker_agents or {}
+    wait_for_cluster_deleting(k8s=k8s, name=co_name, retries=deleting_retries)
+    if require_teardown_gate:
+        _assert_teardown_gate_precedes_worker_cleanup(
+            k8s=k8s,
+            co_name=co_name,
+            bmi_ids=cluster.owned_bmi_ids,
+            expected_agents=expected_worker_agents,
+            teardown_watch=teardown_watch,
+        )
     wait_for_cluster_grpc_deleting_or_archived(grpc=grpc, uuid=uuid)
     bmi_filter = f'this.metadata.labels["osac.openshift.io/cluster-order"] == "{co_name}"'
     last_snapshot = time.monotonic() - 60
@@ -640,8 +1619,8 @@ def _assert_cluster_deleted(
         nonlocal last_snapshot
         last_snapshot = time.monotonic()
         try:
-            for line in snapshot_cluster_deletion(k8s, co_name):
-                logger.info("CaaS deletion snapshot: %s", line)
+            lines = snapshot_cluster_deletion(k8s, co_name)
+            logger.info("CaaS deletion snapshot captured %d diagnostic lines", len(lines))
         except Exception:  # Diagnostics must not change test outcomes.
             logger.warning("CaaS deletion snapshot unavailable")
 
@@ -651,7 +1630,11 @@ def _assert_cluster_deleted(
 
     def _bmis_removed_with_snapshot() -> bool:
         _snapshot_if_due()
-        return cluster.owned_bmi_ids.isdisjoint(set(grpc.list_baremetal_instance_ids(filter_expr=bmi_filter)))
+        bmis_removed = cluster.owned_bmi_ids.isdisjoint(set(grpc.list_baremetal_instance_ids(filter_expr=bmi_filter)))
+        agents_removed = not any(
+            _agent_identity_present(k8s=k8s, name=name, uid=uid) for name, uid in expected_worker_agents.items()
+        )
+        return bmis_removed and agents_removed
 
     poll_until(
         fn=_bmis_removed_with_snapshot,
@@ -660,7 +1643,7 @@ def _assert_cluster_deleted(
         # CAPI hooks and BMaaS deprovision to finish after it starts.
         retries=480,
         delay=5,
-        description=f"{co_name} CaaS worker BMI removal",
+        description=f"{co_name} CaaS worker BMI and Agent removal",
         # A transient grpcurl transport/DNS failure must not abort the
         # remaining budget: retry it like the other CaaS poll sites.
         retry_on_error=True,
@@ -682,9 +1665,10 @@ def _assert_cluster_deleted(
     # The cluster's control plane stopped billing with its deletion: net usage
     # past the moment the record was removed is zero, and nothing arrives after.
     deleted_after = datetime.now(UTC).isoformat()
-    metering.assert_no_events(HEARTBEAT_TYPE, resource_id=uuid, since=deleted_after, within=120)
-    # The deletion also clamps the workers' billing, whatever their own state.
-    _assert_worker_billing_stops(metering=metering, cluster=cluster, since=deleted_after)
+    if metering is not None:
+        metering.assert_no_events(HEARTBEAT_TYPE, resource_id=uuid, since=deleted_after, within=120)
+        # The deletion also clamps the workers' billing, whatever their own state.
+        _assert_worker_billing_stops(metering=metering, cluster=cluster, since=deleted_after)
 
 
 def _assert_catalog_created_cluster(
@@ -770,6 +1754,7 @@ def test_cluster_create(
     catalog_item_id = ""
     limit_id = ""
     uuid = ""
+    teardown_watch: _ClusterOrderTeardownWatch | None = None
     try:
         worker_instance_type_id = private_grpc.ensure_bare_metal_instance_type(name="ci-worker-bm")
         logger.info("CaaS: creating ClusterCatalogItem")
@@ -903,9 +1888,33 @@ def test_cluster_create(
 
         # Scale back before deletion.
         cli.scale_cluster(uuid=uuid, node_set=cluster.worker_node_set, size=cluster.original_size)
+        wait_for_worker_aggregates(k8s=k8s_hub_client, co_name=cluster.co_name, expected_workers=cluster.original_size)
         capture_snapshot(request.config, request.node.nodeid)
+        teardown_agents = (
+            _worker_agent_identities(k8s=k8s_hub_client, co_name=cluster.co_name) if cluster.automatic_endpoints else {}
+        )
+        if cluster.automatic_endpoints:
+            assert len(teardown_agents) == cluster.original_size, (
+                f"expected {cluster.original_size} bound worker Agents before deletion, found {len(teardown_agents)}"
+            )
+            _assert_teardown_gate_closed_before_delete(
+                k8s=k8s_hub_client,
+                co_name=cluster.co_name,
+                bmi_ids=cluster.owned_bmi_ids,
+                expected_agents=teardown_agents,
+            )
+            teardown_watch = _ClusterOrderTeardownWatch(k8s=k8s_hub_client, co_name=cluster.co_name)
         cli.delete_cluster(uuid=uuid)
-        _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
+        _assert_cluster_deleted(
+            grpc=grpc,
+            k8s=k8s_hub_client,
+            metering=metering,
+            uuid=uuid,
+            cluster=cluster,
+            require_teardown_gate=cluster.automatic_endpoints,
+            teardown_watch=teardown_watch,
+            expected_worker_agents=teardown_agents,
+        )
         poll_until(
             fn=lambda: _host_usage(private_grpc, jwt_tenant, host_dimension)[0],
             until=lambda usage: usage == baseline_usage,
@@ -920,6 +1929,8 @@ def test_cluster_create(
         capture_failure(request.config, exc, request.node.nodeid)
         raise
     finally:
+        if teardown_watch is not None:
+            teardown_watch.close()
         if uuid:
             with contextlib.suppress(subprocess.SubprocessError):
                 cli.delete_cluster(uuid=uuid)
@@ -952,6 +1963,511 @@ def _expected_worker_count(cluster_order: dict[str, Any]) -> int:
     """The number of workers the order asked for, readable before any Agent exists."""
     requests = cluster_order.get("spec", {}).get("nodeRequests") or []
     return sum(int(request.get("numberOfNodes", 0)) for request in requests)
+
+
+def _cluster_job(status: dict[str, Any], task: str) -> dict[str, Any] | None:
+    return next(
+        (
+            job
+            for job in status.get("jobs", [])
+            if job.get("task") == task and job.get("manager") == _NETWORK_JOB_MANAGER_NONE
+        ),
+        None,
+    )
+
+
+def _wait_for_network_job_success(*, k8s: K8sClient, co_name: str, task: str) -> dict[str, Any]:
+    def _succeeded() -> dict[str, Any] | None:
+        job = _cluster_job(k8s.get_cluster_order_status(name=co_name), task)
+        if job is None or job.get("state") != _NETWORK_JOB_STATE_SUCCEEDED:
+            return None
+        return job
+
+    return poll_until(
+        fn=_succeeded,
+        until=lambda job: job is not None,
+        retries=120,
+        delay=5,
+        description=f"{co_name} {task} job",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+
+
+def _automatic_external_ips(*, k8s: K8sClient, uuid: str, endpoint: str) -> list[dict[str, Any]]:
+    matches = []
+    for item in k8s.list_json_all_namespaces(resource="externalips.osac.openshift.io").get("items", []):
+        labels = item.get("metadata", {}).get("labels", {})
+        if (
+            labels.get(_AUTO_CREATED_LABEL) == "true"
+            and labels.get(_AUTO_CREATED_FOR_LABEL) == uuid
+            and labels.get(_AUTO_CREATED_KIND_LABEL) == "cluster"
+            and labels.get(_AUTO_CREATED_ENDPOINT_LABEL) == endpoint
+        ):
+            matches.append(item)
+    return matches
+
+
+def _wait_for_automatic_external_ip_address(*, k8s: K8sClient, uuid: str, endpoint: str) -> str:
+    def _address() -> str:
+        addresses = _automatic_external_ips(k8s=k8s, uuid=uuid, endpoint=endpoint)
+        assert len(addresses) <= 1, f"multiple automatic {endpoint} ExternalIPs exist for Cluster {uuid}"
+        if not addresses:
+            return ""
+        return str(addresses[0].get("status", {}).get("address") or "")
+
+    return poll_until(
+        fn=_address,
+        until=bool,
+        retries=60,
+        delay=5,
+        description=f"Cluster {uuid} automatic {endpoint} ExternalIP address",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER,
+        resource_id=uuid,
+    )
+
+
+def _automatic_attachments(*, k8s: K8sClient, uuid: str, endpoint: str) -> list[dict[str, Any]]:
+    matches = []
+    for item in k8s.list_json_all_namespaces(resource="externalipattachments.osac.openshift.io").get("items", []):
+        labels = item.get("metadata", {}).get("labels", {})
+        if labels.get(_AUTO_CREATED_LABEL) != "true" or labels.get(_AUTO_CREATED_FOR_LABEL) != uuid:
+            continue
+        if item.get("spec", {}).get("targetEndpoint") != endpoint:
+            continue
+        matches.append(item)
+    return matches
+
+
+def _wait_for_automatic_attachment(*, k8s: K8sClient, uuid: str, endpoint: str) -> dict[str, Any]:
+    def _ready_attachment() -> dict[str, Any] | None:
+        attachments = _automatic_attachments(k8s=k8s, uuid=uuid, endpoint=endpoint)
+        assert len(attachments) <= 1, f"multiple automatic {endpoint} ExternalIPAttachments exist for Cluster {uuid}"
+        if not attachments:
+            return None
+        attachment = attachments[0]
+        conditions = attachment.get("status", {}).get("conditions", [])
+        if not any(condition.get("type") == "Ready" and condition.get("status") == "True" for condition in conditions):
+            return None
+        if not (attachment.get("status", {}).get("destination") or {}).get("address"):
+            return None
+        return attachment
+
+    return poll_until(
+        fn=_ready_attachment,
+        until=lambda attachment: attachment is not None,
+        retries=120,
+        delay=5,
+        description=f"Cluster {uuid} automatic {endpoint} ExternalIPAttachment",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
+        resource_id=uuid,
+    )
+
+
+def _resolve_ipv4(host: str) -> list[str]:
+    try:
+        info = socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    return sorted({entry[4][0] for entry in info})
+
+
+def _assert_dns_a_record(*, host: str, address: str, co_name: str) -> None:
+    poll_until(
+        fn=lambda: _resolve_ipv4(host),
+        until=lambda addresses: address in addresses,
+        retries=60,
+        delay=5,
+        description=f"{co_name} DNS A record resolution",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+
+
+def _hosted_cluster_dns(*, k8s: K8sClient, co_name: str) -> tuple[str, str, str]:
+    hosted_cluster_name, hosted_cluster_ns = wait_for_hosted_cluster_reference(k8s=k8s, co_name=co_name)
+    hosted_cluster = k8s.get_json(resource="hostedcluster", name=hosted_cluster_name, namespace=hosted_cluster_ns)
+    base_domain = hosted_cluster.get("spec", {}).get("dns", {}).get("baseDomain", "")
+    assert base_domain, f"HostedCluster {hosted_cluster_name} has no DNS base domain"
+    return hosted_cluster_name, hosted_cluster_ns, base_domain
+
+
+def _assert_management_publication_and_api_dns(*, k8s: K8sClient, uuid: str, co_name: str) -> tuple[str, str, str]:
+    wait_for_cluster_order_condition(k8s=k8s, name=co_name, condition_type="ManagementPublicationReady")
+
+    def _api_published() -> dict[str, Any] | None:
+        status = k8s.get_cluster_order_status(name=co_name)
+        if not status.get("apiDNSRecordsPublishedTime"):
+            return None
+        job = _cluster_job(status, _PUBLISH_API_DNS_TASK)
+        if job is None or job.get("state") != _NETWORK_JOB_STATE_SUCCEEDED:
+            return None
+        return status
+
+    status = poll_until(
+        fn=_api_published,
+        until=lambda status: status is not None,
+        retries=120,
+        delay=5,
+        description=f"{co_name} API DNS publication",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+    hosted_cluster_name, hosted_cluster_ns, base_domain = _hosted_cluster_dns(k8s=k8s, co_name=co_name)
+    api_host = f"api.{hosted_cluster_name}.{base_domain}"
+    assert urlparse(status.get("apiURL", "")).hostname == api_host, (
+        f"ClusterOrder {co_name} apiURL does not use the expected API hostname"
+    )
+    api_address = _wait_for_automatic_external_ip_address(k8s=k8s, uuid=uuid, endpoint="api")
+    _assert_dns_a_record(host=api_host, address=api_address, co_name=co_name)
+    _assert_dns_a_record(host=f"api-int.{hosted_cluster_name}.{base_domain}", address=api_address, co_name=co_name)
+    return hosted_cluster_name, hosted_cluster_ns, base_domain
+
+
+def _assert_bootstrap_ingress_publication(
+    *, k8s: K8sClient, uuid: str, co_name: str, hosted_cluster_name: str, base_domain: str
+) -> None:
+    # This callback may run after earlier management waits allowed a worker to
+    # become Ready. Do not assert a point-in-time bootstrap snapshot here: the
+    # ClusterOrder watch and the later timestamp checks order the real events.
+    _wait_for_network_job_success(k8s=k8s, co_name=co_name, task=_PUBLISH_INGRESS_DNS_TASK)
+    ingress_address = _wait_for_automatic_external_ip_address(k8s=k8s, uuid=uuid, endpoint="ingress")
+    console_host = f"console-openshift-console.apps.{hosted_cluster_name}.{base_domain}"
+    _assert_dns_a_record(host=console_host, address=ingress_address, co_name=co_name)
+
+    status = k8s.get_cluster_order_status(name=co_name)
+    ingress_dns = status.get("ingressDNS") or {}
+    if ingress_dns.get("address"):
+        assert ingress_dns["address"] == ingress_address, (
+            f"ClusterOrder {co_name} ingress DNS address does not match the reserved address"
+        )
+
+
+def _assert_guest_ingress_ready(
+    *,
+    k8s: K8sClient,
+    uuid: str,
+    co_name: str,
+    hosted_cluster_name: str,
+    base_domain: str,
+    worker_ready_at: datetime,
+    order_watch: _ClusterOrderWatch | None,
+) -> None:
+    """After a worker is Ready, the held ingress attachment and guest endpoint converge."""
+    attachment = _wait_for_automatic_attachment(k8s=k8s, uuid=uuid, endpoint="Ingress")
+    expected_console_url = f"https://console-openshift-console.apps.{hosted_cluster_name}.{base_domain}"
+
+    def _ready() -> dict[str, Any] | None:
+        status = k8s.get_cluster_order_status(name=co_name)
+        endpoints = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="EndpointsReady")
+        if endpoints.get("status") != "True":
+            return None
+        if not status.get("ingressEndpoint") or status.get("consoleURL") != expected_console_url:
+            return None
+        return status
+
+    status = poll_until(
+        fn=_ready,
+        until=lambda status: status is not None,
+        retries=120,
+        delay=5,
+        description=f"{co_name} guest ingress endpoint and console URL",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+    endpoints = k8s.get_condition(resource="clusterorder", name=co_name, condition_type="EndpointsReady")
+    endpoints_ready_at = datetime.fromisoformat(str(endpoints["lastTransitionTime"]).replace("Z", "+00:00"))
+    assert endpoints_ready_at >= worker_ready_at - _CROSS_CLOCK_SKEW, (
+        f"ClusterOrder {co_name} EndpointsReady became True at {endpoints_ready_at.isoformat()} "
+        f"before the first worker was Ready at {worker_ready_at.isoformat()}"
+    )
+    attachment_created_at = datetime.fromisoformat(
+        str(attachment["metadata"]["creationTimestamp"]).replace("Z", "+00:00")
+    )
+    assert attachment_created_at >= worker_ready_at - _CROSS_CLOCK_SKEW, (
+        f"ClusterOrder {co_name} ingress ExternalIPAttachment was created at "
+        f"{attachment_created_at.isoformat()} before the first worker was Ready at {worker_ready_at.isoformat()}"
+    )
+    assert order_watch is not None, f"ClusterOrder {co_name} has no lifecycle watch for ingress ordering"
+    order_watch.wait_until(
+        lambda: all(index is not None for index in order_watch.publication_order()),
+        description=f"ClusterOrder {co_name} ingress publication",
+    )
+    _assert_ingress_activation_follows_worker_ready(
+        co_name=co_name, events=order_watch.events(), worker_ready_at=worker_ready_at
+    )
+    dns_index, activation_index, endpoints_index = order_watch.publication_order()
+    assert dns_index is not None, f"ClusterOrder {co_name} bootstrap ingress DNS publication was not observed"
+    assert activation_index is not None, f"ClusterOrder {co_name} guest ingress activation was not observed"
+    assert endpoints_index is not None, f"ClusterOrder {co_name} EndpointsReady=True was not observed"
+    assert dns_index < activation_index, (
+        f"ClusterOrder {co_name} activated guest ingress before bootstrap DNS publication"
+    )
+    # ExternalIPAttachment reconciliation waits for status.ingressEndpoint, so
+    # the DNS-before-activation order also covers the attachment. EndpointsReady
+    # is asserted separately because it is the published endpoint contract.
+    assert dns_index < endpoints_index, f"ClusterOrder {co_name} became EndpointsReady before bootstrap DNS publication"
+    ingress_endpoint = str(status["ingressEndpoint"])
+    destination = str((attachment.get("status", {}).get("destination") or {}).get("address") or "")
+    assert destination == ingress_endpoint, (
+        f"ClusterOrder {co_name} ingress ExternalIPAttachment destination does not match the guest ingress endpoint"
+    )
+    allocated_address = str(k8s.get_cluster_order_spec(name=co_name).get("ingressAllocatedAddress") or "")
+    assert allocated_address, f"ClusterOrder {co_name} has no Fulfillment-reserved guest ingress address"
+    assert ingress_endpoint == allocated_address, (
+        f"ClusterOrder {co_name} guest ingress endpoint does not use its reserved address"
+    )
+
+
+def _pod_containers_pulled(pod: dict[str, Any]) -> bool:
+    statuses = (pod.get("status") or {}).get("containerStatuses") or []
+    return bool(statuses) and all(status.get("imageID") and status.get("ready") is True for status in statuses)
+
+
+def _konnectivity_image_pulled(running_pods: list[dict[str, Any]]) -> bool:
+    """Accept both HyperShift topologies: standalone or kube-apiserver sidecar."""
+    standalone = [
+        pod for pod in running_pods if str(pod.get("metadata", {}).get("name", "")).startswith("konnectivity-server-")
+    ]
+    if standalone:
+        return all(_pod_containers_pulled(pod) for pod in standalone)
+    return any(
+        any(
+            status.get("name") == "konnectivity-server" and status.get("imageID") and status.get("ready") is True
+            for status in (pod.get("status") or {}).get("containerStatuses") or []
+        )
+        for pod in running_pods
+        if str(pod.get("metadata", {}).get("name", "")).startswith("kube-apiserver-")
+    )
+
+
+def _assert_management_image_pulls(
+    *, k8s: K8sClient, co_name: str, hosted_cluster_name: str, hosted_cluster_ns: str
+) -> None:
+    condition = poll_until(
+        fn=lambda: k8s.get_condition(resource="clusterorder", name=co_name, condition_type="RegistryAccessReady"),
+        until=lambda value: value.get("status") in ("True", "False"),
+        retries=60,
+        delay=5,
+        description=f"{co_name} RegistryAccessReady result",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+    assert condition.get("status") == "True", f"ClusterOrder {co_name} RegistryAccessReady is not True"
+    assert condition.get("reason") == "ManagementImagePulled", (
+        f"ClusterOrder {co_name} RegistryAccessReady reason {condition.get('reason')!r}"
+    )
+    release_image = k8s.get_cluster_order_spec(name=co_name).get("releaseImage", "")
+    assert release_image and release_image in condition.get("message", ""), (
+        f"ClusterOrder {co_name} registry probe did not observe the release image"
+    )
+
+    hcp_namespace = f"{hosted_cluster_ns}-{hosted_cluster_name}"
+    # HyperShift names the Agent CAPI provider deployment "capi-provider";
+    # "cluster-api-provider-agent" is the provider image/repository name.
+    # Konnectivity is either a standalone deployment or a kube-apiserver
+    # sidecar, so it is checked separately from these pod prefixes.
+    required_prefixes = ("kube-apiserver-", "etcd-", "capi-provider-")
+
+    def _unready_prefixes() -> str:
+        pods = k8s.list_json(resource="pods", namespace=hcp_namespace).get("items", [])
+        running = [pod for pod in pods if (pod.get("status") or {}).get("phase") == "Running"]
+        unready = []
+        for prefix in required_prefixes:
+            matches = [pod for pod in running if str(pod.get("metadata", {}).get("name", "")).startswith(prefix)]
+            if not matches or not all(_pod_containers_pulled(pod) for pod in matches):
+                unready.append(prefix)
+        if not _konnectivity_image_pulled(running):
+            unready.append("konnectivity-server")
+        return ", ".join(unready)
+
+    poll_until(
+        fn=_unready_prefixes,
+        until=lambda unready: unready == "",
+        retries=60,
+        delay=10,
+        description=f"{hosted_cluster_name} management image pulls",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.HOSTED_CONTROL_PLANE,
+        resource_id=hosted_cluster_name,
+    )
+
+
+def _agent_state_matches_lease(observation: _AgentObservation, lease: _WorkerLease) -> bool:
+    try:
+        lease_address = ipaddress.ip_address(lease.ip_address)
+    except ValueError:
+        return False
+    for interface in observation.interfaces:
+        if interface.mac_address.lower() != lease.mac_address.lower():
+            continue
+        for value in interface.ipv4_addresses:
+            try:
+                address = ipaddress.ip_interface(value).ip if "/" in value else ipaddress.ip_address(value)
+            except ValueError:
+                continue
+            if address == lease_address:
+                return True
+    return False
+
+
+def _wait_for_worker_network_leases(
+    *, k8s: K8sClient, co_name: str, candidate_bmis: dict[str, dict[str, Any]]
+) -> dict[str, _WorkerLease]:
+    def _leases() -> dict[str, _WorkerLease]:
+        leases: dict[str, _WorkerLease] = {}
+        for bmi_id in candidate_bmis:
+            cr_name = k8s.get_baremetal_instance_name(uuid=bmi_id, checked=False)
+            if not cr_name:
+                return {}
+            cr = k8s.get_json(resource="baremetalinstance", name=cr_name)
+            phase = cr.get("status", {}).get("phase")
+            assert phase != "Failed", f"worker BareMetalInstance {cr_name} entered Failed phase"
+            if phase != "Ready":
+                return {}
+            statuses = [
+                status
+                for status in cr.get("status", {}).get("networkAttachmentStatuses", [])
+                if status.get("macAddress") and status.get("ipAddress")
+            ]
+            if not statuses:
+                return {}
+            selected = next((status for status in statuses if status.get("primary")), statuses[0])
+            leases[bmi_id] = _WorkerLease(
+                bmi_id=bmi_id,
+                interface=str(selected.get("interface") or ""),
+                mac_address=str(selected["macAddress"]),
+                ip_address=str(selected["ipAddress"]),
+            )
+        return leases
+
+    return poll_until(
+        fn=_leases,
+        until=lambda leases: bool(leases) and len(leases) == len(candidate_bmis),
+        # Bare-metal provisioning (Ironic) can take tens of minutes, matching
+        # the BMaaS RUNNING budget rather than an Agent-registration budget.
+        retries=180,
+        delay=10,
+        description=f"{co_name} Ready BMI network leases",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
+
+
+def _assert_agent_lease_precedes_binding(
+    *, k8s: K8sClient, agent_watch: _AgentWatch, co_name: str, leases: dict[str, _WorkerLease]
+) -> None:
+    observations = agent_watch.observations(co_name=co_name)
+    assert observations, f"the Agent watch recorded no states for ClusterOrder {co_name}"
+    by_uid: dict[str, list[_AgentObservation]] = {}
+    for observation in observations:
+        by_uid.setdefault(observation.uid, []).append(observation)
+
+    cluster_order = k8s.get_json(resource="clusterorder", name=co_name)
+    workers = {worker.get("name", ""): worker for worker in cluster_order.get("status", {}).get("workers", [])}
+    assert workers, f"ClusterOrder {co_name} has no worker status entries"
+    agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=k8s.namespace)
+
+    verified_workers: set[str] = set()
+    for agent in agents:
+        labels = agent.get("metadata", {}).get("labels", {})
+        worker_name = labels.get(_AGENT_WORKER_NAME_LABEL, "")
+        worker = workers.get(worker_name)
+        if worker is None:
+            continue
+        assert worker_name not in verified_workers, f"multiple Agents are bound to worker {worker_name}"
+        bmi_id = (worker.get("instance") or {}).get("id", "")
+        lease = leases.get(bmi_id)
+        assert lease is not None, f"worker {worker_name} has no accepted BMI lease for {bmi_id}"
+        uid = str(agent.get("metadata", {}).get("uid") or "")
+        states = sorted(by_uid.get(uid, []), key=lambda observation: observation.sequence)
+        assert states, f"the Agent watch recorded no states for Agent {agent.get('metadata', {}).get('name')}"
+        approved_index = next((index for index, state in enumerate(states) if state.approved), None)
+        match_index = next(
+            (index for index, state in enumerate(states) if _agent_state_matches_lease(state, lease)), None
+        )
+        assert match_index is not None, (
+            f"Agent {agent.get('metadata', {}).get('name')} never reported the accepted network lease "
+            f"from BMI {lease.bmi_id}"
+        )
+        assert approved_index is not None, (
+            f"the Agent watch recorded no approval for Agent {agent.get('metadata', {}).get('name')}"
+        )
+        assert match_index < approved_index, (
+            f"Agent {agent.get('metadata', {}).get('name')} was approved before its inventory "
+            "matched the accepted BMI network lease"
+        )
+        pre_binding = states[match_index]
+        assert pre_binding.approved is False
+        assert pre_binding.cluster_deployment_name == "", (
+            f"Agent {pre_binding.name} was bound to ClusterDeployment {pre_binding.cluster_deployment_name!r} "
+            "before its inventory matched the accepted BMI lease"
+        )
+        assert pre_binding.cluster_deployment_namespace == "", (
+            f"Agent {pre_binding.name} was bound in ClusterDeployment namespace "
+            f"{pre_binding.cluster_deployment_namespace!r} before its inventory matched the accepted BMI lease"
+        )
+        assert not (_BINDING_LABELS & set(pre_binding.labels)), (
+            f"Agent {pre_binding.name} carried binding labels {sorted(_BINDING_LABELS & set(pre_binding.labels))} "
+            "before its inventory matched the accepted BMI lease"
+        )
+        verified_workers.add(worker_name)
+    assert verified_workers == set(workers), (
+        f"workers with a lease-matching pre-approval Agent {sorted(verified_workers)} "
+        f"do not match the ClusterOrder workers {sorted(workers)}"
+    )
+
+
+def _assert_agents_bound(
+    *, k8s: K8sClient, co_name: str, hosted_cluster_name: str, hosted_cluster_ns: str, expected: int
+) -> None:
+    expected_deployment_namespace = f"{hosted_cluster_ns}-{hosted_cluster_name}"
+
+    def _bound() -> bool:
+        agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=k8s.namespace)
+        if len(agents) != expected:
+            return False
+        bound_workers: set[str] = set()
+        for agent in agents:
+            spec = agent.get("spec", {})
+            labels = agent.get("metadata", {}).get("labels", {})
+            if spec.get("approved") is not True:
+                return False
+            if labels.get(_AGENT_CLUSTER_ORDER_LABEL) != co_name:
+                return False
+            worker_name = labels.get(_AGENT_WORKER_NAME_LABEL, "")
+            if not worker_name or worker_name in bound_workers:
+                return False
+            if not labels.get(_AGENT_NODE_SET_LABEL):
+                return False
+            if not labels.get(_AGENT_INSTANCE_TYPE_LABEL) or labels.get(_AGENT_BAREMETAL_LABEL) != "true":
+                return False
+            deployment = spec.get("clusterDeploymentName") or {}
+            if deployment.get("name") != hosted_cluster_name:
+                return False
+            if deployment.get("namespace") != expected_deployment_namespace:
+                return False
+            bound_workers.add(worker_name)
+        return len(bound_workers) == expected
+
+    poll_until(
+        fn=_bound,
+        until=lambda bound: bound is True,
+        retries=60,
+        delay=10,
+        description=f"{co_name} Agent approval, labels, and ClusterDeployment binding",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
 
 
 def _assert_worker_aggregates(*, k8s: K8sClient, co_name: str, expected_workers: int) -> None:

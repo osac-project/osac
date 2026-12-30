@@ -4,19 +4,26 @@ import ipaddress
 import json
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 
+from tests.e2e.caas.sanity.test_cluster_create import (
+    _assert_cluster_deleted,
+    _assert_teardown_gate_closed_before_delete,
+    _ClusterOrderTeardownWatch,
+    _worker_agent_identities,
+    assert_cluster_available,
+)
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     unique_name,
     wait_for_cluster_deletion_without_cleanup,
     wait_for_cluster_grpc_removal,
     wait_for_cluster_order_cr,
-    wait_for_cluster_ready,
     wait_for_external_ip_allocated,
     wait_for_external_ip_cr,
     wait_for_grpc_security_group_ready,
@@ -158,9 +165,7 @@ def netris_external_ip_pool(private_grpc: GRPCClient) -> dict[str, Any]:
         resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
         resource_id=name,
     )
-    assert pool.get("status", {}).get("state") == "EXTERNAL_IP_POOL_STATE_READY", (
-        f"ExternalIPPool {name} is not READY: {pool.get('status', {})}"
-    )
+    assert pool.get("status", {}).get("state") == "EXTERNAL_IP_POOL_STATE_READY", f"ExternalIPPool {name} is not READY"
     return pool
 
 
@@ -303,13 +308,12 @@ def _assert_workers_use_tenant_subnet(
             resource_id=bmi_id,
         )
         primary = [item for item in statuses if item.get("primary")]
-        assert len(primary) == 1, f"CaaS worker {bmi_id} should have exactly one primary network: {statuses}"
+        assert len(primary) == 1, f"CaaS worker {bmi_id} should have exactly one primary network"
         assert primary[0].get("subnetRef") == subnet_ref, (
-            f"CaaS worker {bmi_id} primary network uses subnet {primary[0].get('subnetRef')!r}, "
-            f"expected tenant subnet {subnet_ref!r}"
+            f"CaaS worker {bmi_id} primary network does not use the expected tenant subnet"
         )
         address = ipaddress.ip_address(primary[0]["ipAddress"])
-        assert address in subnet, f"CaaS worker {bmi_id} address {address} is outside tenant subnet {subnet}"
+        assert address in subnet, f"CaaS worker {bmi_id} address is outside the tenant subnet"
 
 
 def test_cluster_lifecycle_on_netris(
@@ -322,14 +326,18 @@ def test_cluster_lifecycle_on_netris(
     ssh_key_secret: str,
     shared_bmi_instance_type: str | None,
     caas_netris_network: dict[str, str],
+    networking_provisioning_enabled: bool,
 ) -> None:
     """Provision a BMaaS-backed CaaS cluster on an explicit Netris tenant network."""
     assert shared_bmi_instance_type, (
         "CaaS Netris setup must export OSAC_BMI_INSTANCE_TYPE and "
         "OSAC_BMI_INSTANCE_TYPE_HOST_LABEL so the shared BareMetalInstanceType exists"
     )
+    assert networking_provisioning_enabled, "CaaS Netris lifecycle validation requires provider networking"
     cluster_identity: dict[str, str] = {}
     cluster_order_name = ""
+    cluster_deleted = False
+    teardown_watch: _ClusterOrderTeardownWatch | None = None
     try:
         cluster_name = unique_name("caas-netris-cluster")
         cluster_object = {
@@ -372,7 +380,19 @@ def test_cluster_lifecycle_on_netris(
         automatic_security_group_id = _automatic_cluster_security_group_id(grpc, cluster_id=cluster_id)
         assert attachment.get("securityGroupRefs") == [caas_netris_network["sg_id"], automatic_security_group_id]
 
-        wait_for_cluster_ready(k8s=k8s_hub_client, name=cluster_order_name)
+        cluster = assert_cluster_available(
+            grpc=grpc,
+            k8s=k8s_hub_client,
+            metering=None,
+            uuid=cluster_id,
+            version_name=caas_cluster_version["name"],
+            networking_provisioning_enabled=networking_provisioning_enabled,
+            cluster_template=cluster_template,
+            expected_worker_instance_type=shared_bmi_instance_type,
+        )
+        assert cluster.automatic_endpoints, (
+            "CaaS Netris must exercise automatic endpoint provisioning for OSAC-6654 coverage"
+        )
         order_status = k8s_hub_client.get_cluster_order_status(name=cluster_order_name)
         _assert_workers_use_tenant_subnet(
             grpc=grpc,
@@ -380,10 +400,42 @@ def test_cluster_lifecycle_on_netris(
             subnet_cidr=caas_netris_network["subnet_cidr"],
             subnet_ref=caas_netris_network["sub_a_id"],
         )
+        teardown_agents = _worker_agent_identities(k8s=k8s_hub_client, co_name=cluster.co_name)
+        assert len(teardown_agents) == cluster.original_size, (
+            f"expected {cluster.original_size} bound worker Agents before deletion, found {len(teardown_agents)}"
+        )
+        _assert_teardown_gate_closed_before_delete(
+            k8s=k8s_hub_client, co_name=cluster.co_name, bmi_ids=cluster.owned_bmi_ids, expected_agents=teardown_agents
+        )
+        teardown_watch = _ClusterOrderTeardownWatch(k8s=k8s_hub_client, co_name=cluster.co_name)
+        _delete_cluster(cli, cluster_id)
+        _assert_cluster_deleted(
+            grpc=grpc,
+            k8s=k8s_hub_client,
+            metering=None,
+            uuid=cluster_id,
+            cluster=cluster,
+            require_teardown_gate=True,
+            teardown_watch=teardown_watch,
+            expected_worker_agents=teardown_agents,
+            # Fulfillment tears down the automatic workload networking before
+            # it deletes the hub ClusterOrder, so the Deleting phase can lag
+            # the API delete by several minutes on this path.
+            deleting_retries=120,
+        )
+        cluster_deleted = True
     finally:
+        if teardown_watch is not None:
+            teardown_watch.close()
         cluster_id = cluster_identity.get("id", "")
-        if cluster_id:
-            _delete_cluster(cli, cluster_id)
-            if cluster_order_name:
-                wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=cluster_order_name)
-            wait_for_cluster_grpc_removal(grpc=grpc, uuid=cluster_id)
+        if cluster_id and not cluster_deleted:
+            primary_error = sys.exc_info()[1]
+            try:
+                _delete_cluster(cli, cluster_id)
+                if cluster_order_name:
+                    wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=cluster_order_name)
+                wait_for_cluster_grpc_removal(grpc=grpc, uuid=cluster_id)
+            except Exception as cleanup_error:
+                if primary_error is None:
+                    raise
+                primary_error.add_note(f"fallback cleanup also failed: {cleanup_error}")

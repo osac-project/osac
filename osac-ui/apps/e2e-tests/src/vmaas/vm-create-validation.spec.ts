@@ -169,8 +169,9 @@ const fillWizardForValidVm = async (
   });
 
   await testStep(flow, 'Configure networking for baseline VM', async () => {
+    // Stay on the tenant default network and leave auto-external-IP off: the
+    // lab cluster has no ExternalIPPool, and requesting one fails the create.
     await expect(page.locator(...VmCreatePage.useTenantDefaultNetwork)).toBeChecked();
-    await page.locator(...VmCreatePage.autoExternalIp).check({ force: true });
     await page.getByRole(...VmCreatePage.next).click();
   });
 

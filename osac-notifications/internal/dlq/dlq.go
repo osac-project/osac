@@ -71,7 +71,7 @@ func (b *KafkaPublisherBuilder) Build() (*KafkaPublisher, error) {
 	if err := cevent.ValidateTopicPrefix(b.topicPrefix); err != nil {
 		return nil, err
 	}
-	return &KafkaPublisher{producer: b.producer, topicPrefix: b.topicPrefix}
+	return &KafkaPublisher{producer: b.producer, topicPrefix: b.topicPrefix}, nil
 }
 
 // topicFor returns the DLQ topic for a tenant.

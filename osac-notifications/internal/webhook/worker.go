@@ -174,9 +174,9 @@ func (w *Worker) promoteRetained(ctx context.Context) error {
 			delivery.GetStatus().SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
 			delivery.GetStatus().SetNextAttemptTimestamp("")
 			// Unpause starts a new sustained-failure window.
-			delivery.GetStatus().SetFirstFailureTime("")
+			delivery.GetStatus().SetFirstFailureTimestamp("")
 			if err := w.updateDelivery(ctx, delivery,
-				"status.state", "status.next_attempt_timestamp", "status.first_failure_time"); err != nil {
+				"status.state", "status.next_attempt_timestamp", "status.first_failure_timestamp"); err != nil {
 				w.logger.ErrorContext(ctx, "Failed to promote retained delivery",
 					slog.String("delivery_id", delivery.GetId()),
 					slog.Any("error", err),
@@ -354,15 +354,15 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 	status.SetAttemptCount(status.GetAttemptCount() + 1)
 	status.SetLastHttpStatus(httpStatus)
 	status.SetLastError(message)
-	if status.GetFirstFailureTime() == "" {
-		status.SetFirstFailureTime(now.Format(time.RFC3339))
+	if status.GetFirstFailureTimestamp() == "" {
+		status.SetFirstFailureTimestamp(now.Format(time.RFC3339))
 	}
 
-	firstFailure, parseErr := time.Parse(time.RFC3339, status.GetFirstFailureTime())
+	firstFailure, parseErr := time.Parse(time.RFC3339, status.GetFirstFailureTimestamp())
 	if parseErr != nil {
 		// Corrupt timestamp: restart the sustained-failure window from now.
 		firstFailure = now
-		status.SetFirstFailureTime(now.Format(time.RFC3339))
+		status.SetFirstFailureTimestamp(now.Format(time.RFC3339))
 	}
 	// Permanent failures (4xx) must fail the delivery even after the sustained window;
 	// otherwise auto-pause+retain would retry them after unpause.
@@ -371,7 +371,7 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 		status.SetNextAttemptTimestamp("")
 		if err := w.updateDelivery(ctx, delivery,
 			"status.state", "status.attempt_count", "status.last_http_status",
-			"status.last_error", "status.first_failure_time", "status.next_attempt_timestamp"); err != nil {
+			"status.last_error", "status.first_failure_timestamp", "status.next_attempt_timestamp"); err != nil {
 			return err
 		}
 		return w.updateSubscriptionStatus(ctx, sub, "failed")
@@ -385,7 +385,7 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 		status.SetNextAttemptTimestamp("")
 		return w.updateDelivery(ctx, delivery,
 			"status.state", "status.attempt_count", "status.last_http_status",
-			"status.last_error", "status.first_failure_time", "status.next_attempt_timestamp")
+			"status.last_error", "status.first_failure_timestamp", "status.next_attempt_timestamp")
 	}
 
 	delay := NextAttemptDelay(int(status.GetAttemptCount()))
@@ -393,7 +393,7 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 	status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
 	return w.updateDelivery(ctx, delivery,
 		"status.state", "status.attempt_count", "status.last_http_status",
-		"status.last_error", "status.first_failure_time", "status.next_attempt_timestamp")
+		"status.last_error", "status.first_failure_timestamp", "status.next_attempt_timestamp")
 }
 
 func (w *Worker) autoPause(ctx context.Context, sub *privatev1.NotificationSubscription, lastStatus string) error {

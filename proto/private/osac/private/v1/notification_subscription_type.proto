@@ -144,7 +144,7 @@ message NotificationSubscriptionDeliveryStatus {
   string next_attempt_timestamp = 5;
 
   // When the first failed attempt occurred (RFC3339). Used for the 5-day sustained-failure window.
-  string first_failure_time = 6;
+  string first_failure_timestamp = 6;
 }
 
 // A webhook delivery for one subscription match.

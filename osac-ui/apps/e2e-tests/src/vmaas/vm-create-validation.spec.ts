@@ -336,7 +336,7 @@ test.afterEach(async ({ page }) => {
             {
               data: {
                 object: { id: limitId, spec: { value: String(originalValue) } },
-                updateMask: { paths: ['spec.value'] },
+                updateMask: 'spec.value',
               },
               headers: { 'Connect-Protocol-Version': '1' },
             },
@@ -980,7 +980,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
             {
               data: {
                 object: { id: quotaLimitId, spec: { value: '0' } },
-                updateMask: { paths: ['spec.value'] },
+                updateMask: 'spec.value',
               },
               headers: { 'Connect-Protocol-Version': '1' },
             },
@@ -1132,7 +1132,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           {
             data: {
               object: { id: quotaLimitId, spec: { value: String(quotaOriginalValue) } },
-              updateMask: { paths: ['spec.value'] },
+              updateMask: 'spec.value',
             },
             headers: { 'Connect-Protocol-Version': '1' },
           },

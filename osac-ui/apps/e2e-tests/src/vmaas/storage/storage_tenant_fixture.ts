@@ -1,3 +1,19 @@
+/**
+ * The suite's provisioning: one run-owned tenant, one non-admin user, one
+ * SSH-key secret.
+ *
+ * Owns the full lifecycle so every test gets a fresh tenant and nothing is
+ * ever shared between runs. Every state change is journaled (see
+ * storage_journal.ts) before it is attempted and after it settles, so an
+ * interrupted test always leaves a record naming exactly what exists.
+ * Cleanup refuses to guess: it verifies each resource still matches its
+ * journal before deleting it, and accepts only a confirmed not_found as
+ * proof of deletion. No credentials are journaled.
+ *
+ * Consumed by storage_session.ts; provisioning and cleanup drive a deployed
+ * cluster and identity provider, so they have no hermetic helper spec.
+ */
+
 import { type Browser, type BrowserContext, type Page, expect } from '@playwright/test';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 
@@ -21,18 +37,6 @@ import {
   submitTenantAndReadIdentity,
 } from '../../../../../libs/test-utils/src/tenants.page';
 import { prepareVmTenant, readOwnedTenant } from '../../shared/vm_tenant_setup';
-
-/**
- * The suite's provisioning: one run-owned tenant, one non-admin user, one
- * SSH-key secret. Owns the full lifecycle so every test gets a fresh tenant
- * and nothing is ever shared between runs.
- *
- * Every state change is journaled (see `storage_journal.ts`) before it is
- * attempted and after it settles, so an interrupted test always leaves a
- * record naming exactly what exists. Cleanup refuses to guess: it verifies
- * each resource still matches its journal before deleting it and accepts only
- * a confirmed not_found as proof of deletion. No credentials are journaled.
- */
 
 const privateTenants = '/api/fulfillment/osac.private.v1.Tenants';
 const privateUsers = '/api/fulfillment/osac.private.v1.Users';

@@ -1,3 +1,21 @@
+/**
+ * Run-owned identity for a VM the storage suite creates.
+ *
+ * The ownership journal is written before the create request is sent and
+ * after every state change, so an interrupted test always leaves a record
+ * naming exactly what may be cleaned up — cleanup deletes only what this
+ * run recorded, never a same-named resource from another run. Deletion is
+ * guarded: an uncertain creation outcome fails loudly for manual
+ * inspection, the VM is opened by its ID (never by name), and only a
+ * verified not_found records a deletion. This module also owns the
+ * API-verified VM lookup, so those safety rules are regression-tested
+ * against mocked pages.
+ *
+ * Consumed by storage.vm.spec.ts, storage_vm_flow.ts and storage_isolation.ts;
+ * the lookup and guarded delete are pinned by
+ * helper-tests/storage-vm-cleanup.helper.spec.ts.
+ */
+
 import { type Page, expect } from '@playwright/test';
 
 import { assertVerifiedNotFound, parseConnectObject } from './storage_api';
@@ -9,17 +27,7 @@ import {
   isVmDeleting,
 } from '../../../../../libs/test-utils/src/vms.page';
 
-/**
- * Run-owned identity for a VM the storage suite creates, journaled so cleanup
- * deletes only what this run recorded — never a same-named resource from
- * another run. The journal is written before the create request is sent and
- * after every state change, so an interrupted test always leaves a record
- * naming exactly what may be cleaned up.
- *
- * This module also owns the API-verified VM lookup and the guarded cleanup, so
- * those safety rules can be regression-tested against mocked pages
- * (helper-tests/storage-vm-cleanup.helper.spec.ts).
- */
+/** One run-owned VM as cleanup sees it: identity plus its journal state. */
 export interface VmOwnership {
   page: Page;
   vmName: string;

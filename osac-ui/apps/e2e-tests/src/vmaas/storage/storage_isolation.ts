@@ -1,3 +1,33 @@
+/**
+ * The TC-UI-05 isolation matrix.
+ *
+ * One direction of the matrix checks that a tenant's session is denied
+ * everything belonging to another tenant while its own storage keeps
+ * working. Denials are verified at three layers — the UI list, the details
+ * page, and direct API calls — plus a passive layer that scans every
+ * VM/Volume response body the session received for foreign identifiers; a
+ * body that cannot be read counts as a leak, never a pass. Each layer is a
+ * reported step so the report says who was looking and what was denied.
+ *
+ * Consumed once per direction by storage.vm.spec.ts; the passive leak watch
+ * is pinned by helper-tests/storage-isolation.helper.spec.ts.
+ */
+
+/**
+ * The TC-UI-05 isolation matrix.
+ *
+ * One direction of the matrix checks that a tenant's session is denied
+ * everything belonging to another tenant while its own storage keeps
+ * working. Denials are verified at three layers — the UI list, the details
+ * page, and direct API calls — plus a passive layer that scans every
+ * VM/Volume response body the session received for foreign identifiers; a
+ * body that cannot be read counts as a leak, never a pass. Each layer is a
+ * reported step so the report says who was looking and what was denied.
+ *
+ * Consumed once per direction by storage.vm.spec.ts; the passive leak watch
+ * is pinned by helper-tests/storage-isolation.helper.spec.ts.
+ */
+
 import { type Page, type Response, expect } from '@playwright/test';
 
 import { assertStorageAccessDenied } from './storage_denial';
@@ -7,16 +37,6 @@ import { VmStorageSection, VmsMainPage } from '../../../../../libs/locators/vms'
 import { connectRequest } from '../../../../../libs/test-utils/src/general/connect';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import { expectVmDetailsPage, openVmsPage } from '../../../../../libs/test-utils/src/vms.page';
-
-/**
- * The TC-UI-05 isolation matrix: one direction of it checks that a tenant's
- * session is denied everything belonging to another tenant while its own
- * storage keeps working. Denials are verified at three layers — the UI list,
- * the details page, and direct API calls — plus a passive layer that scans
- * every VM/Volume response body the session received for foreign
- * identifiers. The module is used once per direction by the spec; each layer
- * is a reported step so the report says who was looking and what was denied.
- */
 
 /** Handle over the passive response capture for one isolation direction. */
 export interface ForeignIdWatch {

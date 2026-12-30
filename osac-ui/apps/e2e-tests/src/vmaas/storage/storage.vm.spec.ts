@@ -43,6 +43,27 @@ import {
  * creation order and then their tenants; any failure keeps the journals
  * (printed to stderr) and retains the tenants for recovery — an uncertain
  * deletion is never guessed at by name.
+ *
+ * Run state and who drains it: besides this file's run object (the flow tag
+ * and the isolation test's second browser context), the run's state lives
+ * in the VM registry (storage_vm_ownership.ts) and the tenant registry
+ * (storage_session.ts). afterEach is the only drainer of both registries:
+ * it unwinds every run-owned VM newest-first, then the tenants, retaining
+ * them whenever anything failed, since deleting a tenant with uncertain
+ * state destroys evidence.
+ *
+ * Module map (one line per helper module):
+ * - storage_env → the environment contract
+ * - storage_journal → atomic run-scoped journals
+ * - storage_api → Connect-body rules + verified absence
+ * - storage_session → tenant registry + provisioning
+ * - storage_tenant_fixture → tenant/user/SSH-key lifecycle
+ * - storage_identity → Keycloak provisioning
+ * - storage_prerequisites → catalog/image/type + the blocked gate
+ * - storage_vm_ownership → VM journal + guarded delete
+ * - storage_vm_flow → the wizard + registered-volume oracle
+ * - storage_ui → Storage-section page helpers
+ * - storage_isolation → the TC-UI-05 matrix
  */
 
 /** Flow tag shared by every journey in this suite, for step and log prefixes. */

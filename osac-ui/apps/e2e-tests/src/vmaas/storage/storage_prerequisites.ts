@@ -1,3 +1,20 @@
+/**
+ * Run-owned storage prerequisites: the instance type, disk image and catalog
+ * item the storage suite's VMs are launched from, plus the journal that
+ * makes their cleanup verifiable.
+ *
+ * Everything is scoped to the run's directory (OSAC_STORAGE_E2E_RUN_DIR)
+ * and names carry the run token, so two runs can never adopt or delete each
+ * other's resources. The suite runs even when the provider admin cannot
+ * read the private API: the first listing failure is journaled as "blocked"
+ * and every storage test then skips with an explanation, instead of failing
+ * halfway through setup.
+ *
+ * Consumed by the storage-prerequisites create/delete specs (the dependency
+ * projects for vmaas-storage); the blocked gate is pinned by
+ * helper-tests/storage-prerequisites.helper.spec.ts.
+ */
+
 import { type Page } from '@playwright/test';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -6,18 +23,6 @@ import { requireStoragePrerequisiteSettings } from './storage_env';
 import { writeJournal } from './storage_journal';
 import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
-
-/**
- * Run-owned storage prerequisites: the instance type, disk image and catalog
- * item the storage suite's VMs are launched from, plus the journal that makes
- * their cleanup verifiable. Everything is scoped to the run's directory
- * (OSAC_STORAGE_E2E_RUN_DIR) and names carry the run token, so two runs can
- * never adopt or delete each other's resources.
- *
- * The suite runs even when the provider admin cannot read the private API:
- * the first listing failure is journaled as "blocked" and every storage test
- * then skips with an explanation, instead of failing halfway through setup.
- */
 
 interface Resource {
   id?: string;

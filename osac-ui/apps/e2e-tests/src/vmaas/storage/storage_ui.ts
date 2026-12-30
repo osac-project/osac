@@ -1,14 +1,23 @@
+/**
+ * Page helpers for the read-only Storage section of the VM details page, for
+ * the wizard's guest-OS card, and for the delete dialog's attached-disk
+ * warning.
+ *
+ * One helper per user-visible behavior, each asserting its own outcome, so
+ * the spec reads like the manual test case. The Storage section is located
+ * through its `Storage (N)` heading (the count is dynamic) and scoped to the
+ * section that owns the volumes table, so pager and read-only assertions
+ * cannot drift onto another part of the page.
+ *
+ * Consumed by storage.vm.spec.ts and storage_vm_flow.ts; the helpers wrap
+ * locators only a deployed UI can render, so they have no hermetic helper
+ * spec.
+ */
+
 import { type Page, expect } from '@playwright/test';
 
 import type { VolumeRecord } from './storage_vm_ownership';
 import { VmCreatePage, VmDetailsPage, VmStorageSection } from '../../../../../libs/locators/vms';
-
-/**
- * Page helpers for the read-only Storage section of the VM details page,
- * for the wizard's guest-OS card, and for the delete dialog's attached-disk
- * warning. One helper per user-visible behavior, each asserting its own
- * outcome, so the spec reads like the manual test case.
- */
 
 /**
  * The Storage section heading counts the registered disks (`Storage (N)`),

@@ -1,11 +1,20 @@
-import { type Page, expect } from '@playwright/test';
-
 /**
  * Shared API-access patterns for the storage suite's public/private Connect
- * endpoints, reached through the browser session so cookies and origin match
- * a real client. It also owns the one rule for what proves a resource is
- * gone, so every cleanup path in the suite decides absence the same way.
+ * endpoints.
+ *
+ * Requests go through the browser session so cookies and origin match a real
+ * client. Bodies are parsed strictly — a Connect response must be a JSON
+ * object, never a null, array or scalar — so a malformed body can be
+ * mistaken neither for a resource nor for an absence. The module also owns
+ * the suite's one absence rule (waitForVerifiedAbsence): only a 404 whose
+ * body carries the Connect `not_found` code and no object proves a resource
+ * is gone, so every cleanup path decides absence the same way.
+ *
+ * Consumed by storage_vm_ownership and storage_tenant_fixture; the body and
+ * absence rules are pinned by helper-tests/storage-vm-cleanup.helper.spec.ts.
  */
+
+import { type Page, expect } from '@playwright/test';
 
 /**
  * Parse a Connect JSON body and require an object. A `null`, array, scalar

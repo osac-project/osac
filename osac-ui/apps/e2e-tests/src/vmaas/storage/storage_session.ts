@@ -1,10 +1,3 @@
-import { type Browser, type Page, test } from '@playwright/test';
-
-import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
-import { StorageTenantFixture } from './storage_tenant_fixture';
-import { type StorageVmConfig } from './storage_vm_flow';
-import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
-
 /**
  * Run-owned tenant sessions for the VM storage suite (OSAC-9684).
  *
@@ -14,7 +7,17 @@ import { testStep } from '../../../../../libs/test-utils/src/general/test_progre
  * tenant is unwound exactly once, newest-first. Keeping the path here means
  * the spec never repeats the provisioning step and the fixture-owned
  * tenants have exactly one owner.
+ *
+ * Consumed by storage.vm.spec.ts; provisioning talks to a live cluster and
+ * identity provider, so it has no hermetic helper spec.
  */
+
+import { type Browser, type Page, test } from '@playwright/test';
+
+import { getStorageFixtureSettings, getStorageUserConfig } from './storage_env';
+import { StorageTenantFixture } from './storage_tenant_fixture';
+import { type StorageVmConfig } from './storage_vm_flow';
+import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 
 /** The tenant-user session configuration; the fixture fills in the rest. */
 export const configured = (): StorageVmConfig => getStorageUserConfig();

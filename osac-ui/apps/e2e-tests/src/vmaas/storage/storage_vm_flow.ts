@@ -1,3 +1,18 @@
+/**
+ * The VM create wizard and the registered-volume oracle.
+ *
+ * createRegisteredStorageVm launches one run-owned VM from the run's catalog
+ * item, waits until every disk is registered as a Volume, and returns the
+ * facts the Storage-section checks compare against. Every phase is a
+ * reported step, so a failure names the phase that broke, and the ownership
+ * journal is written before the create click so cleanup never has to guess
+ * what may exist.
+ *
+ * Consumed by storage.vm.spec.ts and storage_isolation.ts (through
+ * RegisteredStorage); the wizard needs a deployed UI, so it has no hermetic
+ * helper spec.
+ */
+
 import { type Page, type Response, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 

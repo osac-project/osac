@@ -1939,7 +1939,7 @@
                 },
                 "image": {
                   "type": "object",
-                  "description": "Optional csi-driver image override for the hub VMaaS install, written to OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. An empty field keeps the image the release already has (the chart's own on a first install); clearing an override does not restore the chart's.",
+                  "description": "Optional csi-driver image override for the hub VMaaS and hosted-cluster installs, written to OSAC_CSI_DRIVER_IMAGE_REPOSITORY, _TAG and _PULL_POLICY. In the VMaaS install an empty field keeps the image the release already has (the chart's own on a first install), so clearing an override does not restore the chart's.",
                   "properties": {
                     "repository": {
                       "type": "string",

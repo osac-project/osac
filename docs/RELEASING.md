@@ -182,9 +182,10 @@ For each named component:
   means no permanent artifact gets published: no promoted image at its
   final version, no published chart, no permanent git tag. This applies
   to final artifacts only — a failed run can still leave provisional
-  `sha-<short>` images in GHCR from whatever the `build` job already
-  pushed before the failure; those were never promoted or tagged, and a
-  future run isn't affected by their presence.
+  `sha-<short>` images, and `csi-driver` and `csi-backends` charts, in GHCR
+  from whatever the `prepare` and `build` jobs already pushed before the
+  failure; those were never promoted or tagged, and a future run isn't
+  affected by their presence.
 
 Any component not named in `component_versions` uses the default
 (pin-to-latest) behavior regardless.

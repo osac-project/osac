@@ -119,7 +119,7 @@
   kubernetes.core.helm:
     release_name: "{{ cluster_csi_install_controller_release }}"
     chart_ref: "{{ cluster_csi_install_chart_ref }}"
-    chart_version: "{{ cluster_csi_install_chart_version | default(omit, true) }}"
+    chart_version: "{{ omit if '@sha256:' in cluster_csi_install_chart_ref else cluster_csi_install_chart_version }}"
     release_namespace: "{{ _cluster_csi_install_hcp_namespace }}"
     create_namespace: false
     wait: "{{ cluster_csi_install_controller_wait | bool }}"

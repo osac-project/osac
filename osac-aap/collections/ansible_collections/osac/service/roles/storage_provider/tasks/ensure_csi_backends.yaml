@@ -201,7 +201,9 @@
       kubernetes.core.helm:
         name: "{{ storage_provider_csi_backends_release_name }}"
         chart_ref: "{{ storage_provider_csi_backends_chart_ref }}"
-        chart_version: "{{ storage_provider_csi_backends_chart_version | default(omit, true) }}"
+        chart_version: >-
+          {{ omit if '@sha256:' in storage_provider_csi_backends_chart_ref
+             else storage_provider_csi_backends_chart_version | default(omit, true) }}
         release_namespace: "{{ storage_provider_csi_backends_namespace }}"
         # Namespace is created above with the required PSA labels; do not let helm
         # create a bare, unlabeled one.

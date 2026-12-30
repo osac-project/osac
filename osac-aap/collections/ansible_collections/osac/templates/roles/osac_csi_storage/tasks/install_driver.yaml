@@ -77,7 +77,7 @@
     validate_certs: "{{ false if (_remote_kubeconfig_insecure | default(false) | bool) else omit }}"
     release_name: "{{ osac_csi_driver_helm_release }}"
     chart_ref: "{{ osac_csi_driver_chart_ref }}"
-    chart_version: "{{ osac_csi_driver_chart_version }}"
+    chart_version: "{{ omit if '@sha256:' in osac_csi_driver_chart_ref else osac_csi_driver_chart_version }}"
     release_namespace: "{{ osac_csi_driver_namespace }}"
     create_namespace: false
     wait: true

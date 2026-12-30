@@ -708,12 +708,9 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
 
         // UI parity is a separate requirement from API rejection:
         // whichever surface the wizard uses, it must render the server's
-        // duplicate error.
-        const wizardError = page
-          .getByRole('alert')
-          .or(page.locator(...VmCreatePage.vmNameHelperError))
-          .or(page.getByRole('status'))
-          .first();
+        // duplicate error. PF6 inline alerts do not set role="alert", so
+        // search by the error text itself on any element.
+        const wizardError = page.getByText(/already exists|duplicate/i).first();
         await expect(wizardError, 'The wizard should display the duplicate error').toContainText(
           /already exists|duplicate/i,
           { timeout: 10_000 },
@@ -1139,12 +1136,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
 
         // UI parity is a separate requirement from API rejection:
         // whichever surface the wizard uses, it must render the server's
-        // quota error.
-        const wizardError = page
-          .getByRole('alert')
-          .or(page.locator(...VmCreatePage.vmNameHelperError))
-          .or(page.getByRole('status'))
-          .first();
+        // quota error. PF6 inline alerts do not set role="alert", so
+        // search by the error text itself on any element.
+        const wizardError = page.getByText(/quota/i).first();
         await expect(wizardError, 'The wizard should display the quota error').toContainText(
           /quota/i,
           { timeout: 10_000 },

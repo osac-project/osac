@@ -74,12 +74,14 @@ func priceEstimateService(provider *billing.Provider) *PrivatePriceEstimatesServ
 func createEstimateCatalogItem(
 	tenant string, published bool, customFields ...*privatev1.ComputeInstanceCatalogItemFields,
 ) *privatev1.ComputeInstanceCatalogItem {
-	return createEstimateCatalogItemWithTemplate(tenant, "", published, customFields...)
+	return createEstimateCatalogItemWithTemplate(tenant, "", "", published, customFields...)
 }
 
 // createEstimateCatalogItemWithTemplate links the item to templateID when it is not empty.
+// templateTenant selects the template's tenant: a shared template must be referenced with
+// the shared tenant explicitly, the way the catalog item server canonicalizes the reference.
 func createEstimateCatalogItemWithTemplate(
-	tenant, templateID string, published bool, customFields ...*privatev1.ComputeInstanceCatalogItemFields,
+	tenant, templateTenant, templateID string, published bool, customFields ...*privatev1.ComputeInstanceCatalogItemFields,
 ) *privatev1.ComputeInstanceCatalogItem {
 	var item *privatev1.ComputeInstanceCatalogItem
 	fields := privatev1.ComputeInstanceCatalogItemFields_builder{
@@ -92,7 +94,7 @@ func createEstimateCatalogItemWithTemplate(
 	}
 	var template *privatev1.ComputeInstanceTemplateReference
 	if templateID != "" {
-		template = privatev1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build()
+		template = privatev1.ComputeInstanceTemplateReference_builder{Id: templateID, Tenant: templateTenant}.Build()
 	}
 	err := tm.Run(context.Background(), func(tx database.Tx) error {
 		seedCtx := database.TxIntoContext(context.Background(), tx)
@@ -601,7 +603,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "shared-type-small-id"}.Build(),
 			}.Build())
-		item := createEstimateCatalogItemWithTemplate(estimateTenant, templateID, true,
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, auth.SharedTenant, templateID, true,
 			privatev1.ComputeInstanceCatalogItemFields_builder{}.Build())
 		fake = billingfake.New(estimateInstanceTypeScenario())
 		server = priceEstimateService(fake.Provider())
@@ -622,7 +624,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "shared-type-worker-id"}.Build(),
 			}.Build())
-		item := createEstimateCatalogItemWithTemplate(estimateTenant, templateID, true,
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, auth.SharedTenant, templateID, true,
 			privatev1.ComputeInstanceCatalogItemFields_builder{
 				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 					Editable: privatev1.EditableInstanceTypeReferenceField_builder{
@@ -648,7 +650,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 			privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "type-small-id"}.Build(),
 			}.Build())
-		item := createEstimateCatalogItemWithTemplate(estimateTenant, templateID, true,
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, "", templateID, true,
 			privatev1.ComputeInstanceCatalogItemFields_builder{
 				InstanceType: privatev1.InstanceTypeReferenceFieldPolicy_builder{
 					Editable: privatev1.EditableInstanceTypeReferenceField_builder{}.Build(),
@@ -808,7 +810,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 	It("rejects an omitted instance type without a policy or template default before contacting the provider", func() {
 		templateID := createEstimateComputeTemplate(estimateTenant,
 			privatev1.ComputeInstanceTemplateSpecDefaults_builder{}.Build())
-		item := createEstimateCatalogItemWithTemplate(estimateTenant, templateID, true,
+		item := createEstimateCatalogItemWithTemplate(estimateTenant, "", templateID, true,
 			privatev1.ComputeInstanceCatalogItemFields_builder{}.Build())
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create,
 			privatePriceEstimateRequest(estimateTenant, "", item))

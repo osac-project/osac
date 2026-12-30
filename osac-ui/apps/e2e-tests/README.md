@@ -581,12 +581,14 @@ and AAP support above. The runner creates one
 directory. The record contains the tenant and the shared name of the VM and
 its user-data secret. It stays there until cleanup succeeds.
 
-For a [container run](container/README.md), create a private directory on the
-host before launching the runner:
+For a [container run](container/README.md), create a new private host directory
+for each run. Keep the printed path for recovery:
 
 ```bash
-state_dir="$HOME/.local/state/osac-ui-e2e"
-install -d -m 700 "$state_dir"
+state_root="$HOME/.local/state/osac-ui-e2e"
+install -d -m 700 "$state_root"
+state_dir=$(mktemp -d "$state_root/run.XXXXXXXX")
+printf 'Recovery directory: %s\n' "$state_dir"
 ```
 
 Add the following options to the documented rootless `podman run` command before

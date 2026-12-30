@@ -34,7 +34,7 @@ export const useMarkAllAsRead = (filter: CelFilter<Notification>) => {
   const unreadCountError = unreadCountQuery.error ?? undefined;
 
   const updateResource = useUpdateResource(Notifications, {
-    onSuccess: async () => {
+    onSuccess: () => {
       setIsOpen(false);
     },
   });

@@ -11,8 +11,6 @@ import {
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
-
-import './InboxToolbar.css';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import MultiSelectFilter, {
   type FilterOption,
@@ -34,6 +32,8 @@ import {
   isSeverityFilterValue,
   isStateFilterValue,
 } from './filters';
+
+import './InboxToolbar.css';
 
 interface InboxToolbarProps {
   clearAllFilters: () => void;

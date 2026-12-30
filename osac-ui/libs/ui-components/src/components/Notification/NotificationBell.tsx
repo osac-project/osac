@@ -11,23 +11,13 @@ interface NotificationBellProps {
   onToggle: () => void;
 }
 
-/**
- * The masthead unread badge. It counts exactly what the drawer lists — the
- * caller's own unread rows, announcement copies included — so the two can
- * never disagree. The shell only mounts it for callers that have the
- * /notifications route.
- */
+/** Unread badge in the masthead. Counts the same rows the drawer lists. */
 const NotificationBell = ({ isExpanded, onToggle }: NotificationBellProps) => {
   const { t } = useTranslation();
   const { username } = useSession();
-  // The badge counts the caller's own unread rows — the same predicate the
-  // mark-all operation acts on, so the count and the operation can never
-  // disagree.
   const filter = markAllAsReadFilter(username, {});
   const { data, error } = useListResource(Notifications, { filter, limit: 1 });
 
-  // keepPreviousData means a failed refetch keeps the last known count; only
-  // mask a total failure (nothing cached yet) with no badge at all.
   const unread = data?.total ?? 0;
   let label: string;
   if (error) {

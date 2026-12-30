@@ -10,7 +10,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface NotificationRowActionsOptions {
-  /** Builds the shared kebab menu: View details first, then the gated actions. */
   onViewDetails?: () => void;
   /** Called after a delete succeeded. */
   onDeleted?: () => void;

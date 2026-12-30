@@ -40,7 +40,6 @@ import './ShellMasthead.css';
 
 interface ShellMastheadProps {
   onLogout: () => Promise<void>;
-  /** Whether the /notifications route is registered for the signed-in user. */
   showNotifications: boolean;
   isNotificationsOpen: boolean;
   onNotificationsToggle: () => void;

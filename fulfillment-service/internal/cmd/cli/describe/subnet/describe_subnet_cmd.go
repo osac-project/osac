@@ -104,7 +104,7 @@ func RenderSubnet(w io.Writer, s *publicv1.Subnet) error {
 	// A server that doesn't know the assignment has only DHCP subnets.
 	addressAssignment := "DHCP"
 	if s.GetSpec().GetIpv4AddressAssignment() ==
-		publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+		publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
 		addressAssignment = "STATIC"
 	}
 

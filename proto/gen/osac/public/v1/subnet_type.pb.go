@@ -38,55 +38,50 @@ const (
 )
 
 // How virtual machine interfaces on a Subnet get their IPv4 address.
-//
-// Buf derives the value prefix SUBNET_I_PV4_ from the enum name; the values keep the readable IPV4 spelling.
-type SubnetIPv4AddressAssignment int32
+type SubnetIpv4AddressAssignment int32
 
 const (
 	// Not specified; stored as DHCP.
-	// buf:lint:ignore ENUM_VALUE_PREFIX
-	SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED SubnetIPv4AddressAssignment = 0
+	SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED SubnetIpv4AddressAssignment = 0
 	// The interface gets its address by DHCP.
-	// buf:lint:ignore ENUM_VALUE_PREFIX
-	SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP SubnetIPv4AddressAssignment = 1
+	SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP SubnetIpv4AddressAssignment = 1
 	// Nothing assigns addresses: the tenant sets the address of each interface inside the guest.
-	// buf:lint:ignore ENUM_VALUE_PREFIX
-	SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC SubnetIPv4AddressAssignment = 2
+	SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC SubnetIpv4AddressAssignment = 2
 )
 
-// Enum value maps for SubnetIPv4AddressAssignment.
+// Enum value maps for SubnetIpv4AddressAssignment.
 var (
-	SubnetIPv4AddressAssignment_name = map[int32]string{
+	SubnetIpv4AddressAssignment_name = map[int32]string{
 		0: "SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED",
 		1: "SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP",
 		2: "SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC",
 	}
-	SubnetIPv4AddressAssignment_value = map[string]int32{
+	SubnetIpv4AddressAssignment_value = map[string]int32{
 		"SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED": 0,
 		"SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP":        1,
 		"SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC":      2,
 	}
 )
 
-func (x SubnetIPv4AddressAssignment) Enum() *SubnetIPv4AddressAssignment {
-	p := new(SubnetIPv4AddressAssignment)
+func (x SubnetIpv4AddressAssignment) Enum() *SubnetIpv4AddressAssignment {
+	p := new(SubnetIpv4AddressAssignment)
 	*p = x
 	return p
 }
 
-func (x SubnetIPv4AddressAssignment) String() string {
+func (x SubnetIpv4AddressAssignment) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (SubnetIPv4AddressAssignment) Descriptor() protoreflect.EnumDescriptor {
+func (SubnetIpv4AddressAssignment) Descriptor() protoreflect.EnumDescriptor {
 	return file_osac_public_v1_subnet_type_proto_enumTypes[0].Descriptor()
 }
 
-func (SubnetIPv4AddressAssignment) Type() protoreflect.EnumType {
+func (SubnetIpv4AddressAssignment) Type() protoreflect.EnumType {
 	return &file_osac_public_v1_subnet_type_proto_enumTypes[0]
 }
 
-func (x SubnetIPv4AddressAssignment) Number() protoreflect.EnumNumber {
+func (x SubnetIpv4AddressAssignment) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
@@ -371,7 +366,7 @@ type SubnetSpec struct {
 	Ipv4Cidr *string `protobuf:"bytes,2,opt,name=ipv4_cidr,json=ipv4Cidr,proto3,oneof" json:"ipv4_cidr,omitempty"`
 	// How virtual machine interfaces on this subnet get their IPv4 address. Immutable after creation. When unspecified,
 	// it is stored as DHCP. Static is accepted only when the parent VirtualNetwork has interface role secondary.
-	Ipv4AddressAssignment SubnetIPv4AddressAssignment `protobuf:"varint,4,opt,name=ipv4_address_assignment,json=ipv4AddressAssignment,proto3,enum=osac.public.v1.SubnetIPv4AddressAssignment" json:"ipv4_address_assignment,omitempty"`
+	Ipv4AddressAssignment SubnetIpv4AddressAssignment `protobuf:"varint,4,opt,name=ipv4_address_assignment,json=ipv4AddressAssignment,proto3,enum=osac.public.v1.SubnetIpv4AddressAssignment" json:"ipv4_address_assignment,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -415,11 +410,11 @@ func (x *SubnetSpec) GetIpv4Cidr() string {
 	return ""
 }
 
-func (x *SubnetSpec) GetIpv4AddressAssignment() SubnetIPv4AddressAssignment {
+func (x *SubnetSpec) GetIpv4AddressAssignment() SubnetIpv4AddressAssignment {
 	if x != nil {
 		return x.Ipv4AddressAssignment
 	}
-	return SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED
+	return SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED
 }
 
 func (x *SubnetSpec) SetVirtualNetwork(v *VirtualNetworkLocalReference) {
@@ -430,7 +425,7 @@ func (x *SubnetSpec) SetIpv4Cidr(v string) {
 	x.Ipv4Cidr = &v
 }
 
-func (x *SubnetSpec) SetIpv4AddressAssignment(v SubnetIPv4AddressAssignment) {
+func (x *SubnetSpec) SetIpv4AddressAssignment(v SubnetIpv4AddressAssignment) {
 	x.Ipv4AddressAssignment = v
 }
 
@@ -479,7 +474,7 @@ type SubnetSpec_builder struct {
 	Ipv4Cidr *string
 	// How virtual machine interfaces on this subnet get their IPv4 address. Immutable after creation. When unspecified,
 	// it is stored as DHCP. Static is accepted only when the parent VirtualNetwork has interface role secondary.
-	Ipv4AddressAssignment SubnetIPv4AddressAssignment
+	Ipv4AddressAssignment SubnetIpv4AddressAssignment
 }
 
 func (b0 SubnetSpec_builder) Build() *SubnetSpec {
@@ -886,7 +881,7 @@ var file_osac_public_v1_subnet_type_proto_rawDesc = string([]byte{
 	0x17, 0x69, 0x70, 0x76, 0x34, 0x5f, 0x61, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x5f, 0x61, 0x73,
 	0x73, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x2b,
 	0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2e, 0x76, 0x31, 0x2e,
-	0x53, 0x75, 0x62, 0x6e, 0x65, 0x74, 0x49, 0x50, 0x76, 0x34, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73,
+	0x53, 0x75, 0x62, 0x6e, 0x65, 0x74, 0x49, 0x70, 0x76, 0x34, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73,
 	0x73, 0x41, 0x73, 0x73, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x42, 0x0c, 0xe2, 0x41, 0x01,
 	0x05, 0xba, 0x48, 0x05, 0x82, 0x01, 0x02, 0x10, 0x01, 0x52, 0x15, 0x69, 0x70, 0x76, 0x34, 0x41,
 	0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x41, 0x73, 0x73, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74,
@@ -923,7 +918,7 @@ var file_osac_public_v1_subnet_type_proto_rawDesc = string([]byte{
 	0x65, 0x6e, 0x63, 0x65, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
 	0x52, 0x02, 0x69, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x02, 0x20, 0x01,
 	0x28, 0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x2a, 0xa1, 0x01, 0x0a, 0x1b, 0x53, 0x75, 0x62,
-	0x6e, 0x65, 0x74, 0x49, 0x50, 0x76, 0x34, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x41, 0x73,
+	0x6e, 0x65, 0x74, 0x49, 0x70, 0x76, 0x34, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x41, 0x73,
 	0x73, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x12, 0x2e, 0x0a, 0x2a, 0x53, 0x55, 0x42, 0x4e,
 	0x45, 0x54, 0x5f, 0x49, 0x50, 0x56, 0x34, 0x5f, 0x41, 0x44, 0x44, 0x52, 0x45, 0x53, 0x53, 0x5f,
 	0x41, 0x53, 0x53, 0x49, 0x47, 0x4e, 0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45,
@@ -962,7 +957,7 @@ var file_osac_public_v1_subnet_type_proto_rawDesc = string([]byte{
 var file_osac_public_v1_subnet_type_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_osac_public_v1_subnet_type_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_osac_public_v1_subnet_type_proto_goTypes = []any{
-	(SubnetIPv4AddressAssignment)(0),     // 0: osac.public.v1.SubnetIPv4AddressAssignment
+	(SubnetIpv4AddressAssignment)(0),     // 0: osac.public.v1.SubnetIpv4AddressAssignment
 	(SubnetState)(0),                     // 1: osac.public.v1.SubnetState
 	(*Subnet)(nil),                       // 2: osac.public.v1.Subnet
 	(*SubnetSpec)(nil),                   // 3: osac.public.v1.SubnetSpec
@@ -977,7 +972,7 @@ var file_osac_public_v1_subnet_type_proto_depIdxs = []int32{
 	3, // 1: osac.public.v1.Subnet.spec:type_name -> osac.public.v1.SubnetSpec
 	4, // 2: osac.public.v1.Subnet.status:type_name -> osac.public.v1.SubnetStatus
 	8, // 3: osac.public.v1.SubnetSpec.virtual_network:type_name -> osac.public.v1.VirtualNetworkLocalReference
-	0, // 4: osac.public.v1.SubnetSpec.ipv4_address_assignment:type_name -> osac.public.v1.SubnetIPv4AddressAssignment
+	0, // 4: osac.public.v1.SubnetSpec.ipv4_address_assignment:type_name -> osac.public.v1.SubnetIpv4AddressAssignment
 	1, // 5: osac.public.v1.SubnetStatus.state:type_name -> osac.public.v1.SubnetState
 	6, // [6:6] is the sub-list for method output_type
 	6, // [6:6] is the sub-list for method input_type

@@ -231,8 +231,6 @@ func (t *task) update(ctx context.Context) error {
 	} else {
 		update := object.DeepCopy()
 		spec.AddressPlan = object.Spec.AddressPlan
-		// The assignment is immutable in the CR, and a CR created before the field existed keeps it unset.
-		spec.IPv4AddressAssignment = object.Spec.IPv4AddressAssignment
 		update.Spec = spec
 		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
 		if err != nil {
@@ -455,7 +453,7 @@ func (t *task) buildSpec() osacv1alpha1.SubnetSpec {
 		IPv4AddressAssignment: osacv1alpha1.IPv4AddressAssignmentDHCP,
 	}
 	if t.subnet.GetSpec().GetIpv4AddressAssignment() ==
-		privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+		privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
 		spec.IPv4AddressAssignment = osacv1alpha1.IPv4AddressAssignmentStatic
 	}
 

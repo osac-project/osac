@@ -97,26 +97,21 @@ message SubnetSpec {
 
   // How virtual machine interfaces on this subnet get their IPv4 address. Immutable after creation. When unspecified,
   // it is stored as DHCP. Static is accepted only when the parent VirtualNetwork has interface role secondary.
-  SubnetIPv4AddressAssignment ipv4_address_assignment = 4 [
+  SubnetIpv4AddressAssignment ipv4_address_assignment = 4 [
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).enum = {defined_only: true}
   ];
 }
 
 // How virtual machine interfaces on a Subnet get their IPv4 address.
-//
-// Buf derives the value prefix SUBNET_I_PV4_ from the enum name; the values keep the readable IPV4 spelling.
-enum SubnetIPv4AddressAssignment {
+enum SubnetIpv4AddressAssignment {
   // Not specified; stored as DHCP.
-  // buf:lint:ignore ENUM_VALUE_PREFIX
   SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED = 0;
 
   // The interface gets its address by DHCP.
-  // buf:lint:ignore ENUM_VALUE_PREFIX
   SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP = 1;
 
   // Nothing assigns addresses: the tenant sets the address of each interface inside the guest.
-  // buf:lint:ignore ENUM_VALUE_PREFIX
   SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC = 2;
 }
 

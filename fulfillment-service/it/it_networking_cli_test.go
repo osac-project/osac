@@ -188,7 +188,7 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 
 		cli(ctx, 0, "create", "subnet", "--name", subnetName, "--virtual-network", vnName, "--ipv4-cidr", cidr, "--static")
 		Expect(storedSubnet(ctx, subnetName).GetSpec().GetIpv4AddressAssignment()).To(Equal(
-			privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC))
+			privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC))
 
 		stdout, _ := cli(ctx, 0, "describe", "virtualnetwork", vnName)
 		Expect(stdout).To(MatchRegexp(`Interface role:\s+SECONDARY`))

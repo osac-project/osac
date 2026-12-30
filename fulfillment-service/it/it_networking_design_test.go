@@ -353,7 +353,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			Expect(list.GetItems()).To(HaveLen(1))
 
 			By("creating a static and a DHCP Subnet through the public API")
-			createSubnet := func(parent, cidr string, assignment publicv1.SubnetIPv4AddressAssignment) (
+			createSubnet := func(parent, cidr string, assignment publicv1.SubnetIpv4AddressAssignment) (
 				*publicv1.Subnet, error) {
 				response, err := c.publicSubnets.Create(ctx, publicv1.SubnetsCreateRequest_builder{
 					Object: publicv1.Subnet_builder{
@@ -374,18 +374,18 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 				})
 				return response.GetObject(), nil
 			}
-			static := publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+			static := publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
 			half := base.As4()
 			half[2]++
 			for _, expected := range []struct {
 				cidr              string
-				requested, stored publicv1.SubnetIPv4AddressAssignment
+				requested, stored publicv1.SubnetIpv4AddressAssignment
 				hub               osacv1alpha1.IPv4AddressAssignment
 			}{
 				{netip.PrefixFrom(base, 24).String(), static, static, osacv1alpha1.IPv4AddressAssignmentStatic},
 				{netip.PrefixFrom(netip.AddrFrom4(half), 24).String(),
-					publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED,
-					publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP,
+					publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED,
+					publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP,
 					osacv1alpha1.IPv4AddressAssignmentDHCP},
 			} {
 				subnet, err := createSubnet(vn.GetId(), expected.cidr, expected.requested)

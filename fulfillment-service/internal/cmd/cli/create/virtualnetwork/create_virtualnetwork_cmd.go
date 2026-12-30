@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/netutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -27,6 +28,11 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+var interfaceRoleMap = map[string]publicv1.VirtualNetworkInterfaceRole{
+	"primary":   publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY,
+	"secondary": publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+}
 
 func Cmd() *cobra.Command {
 	runner := &runnerContext{}
@@ -87,7 +93,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err := netutil.ValidateIPv4CIDR(c.args.ipv4Cidr); err != nil {
 		return err
 	}
-	interfaceRole, err := parseInterfaceRole(c.args.interfaceRole)
+	interfaceRole, err := fieldutil.ParseEnum(c.args.interfaceRole, interfaceRoleMap, "interface-role")
 	if err != nil {
 		return err
 	}
@@ -117,18 +123,6 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.console.Infof(ctx, "Created virtual network '%s' (ID: %s).\n", response.Object.GetMetadata().GetName(), response.Object.GetId())
 
 	return nil
-}
-
-func parseInterfaceRole(value string) (publicv1.VirtualNetworkInterfaceRole, error) {
-	switch value {
-	case "primary":
-		return publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY, nil
-	case "secondary":
-		return publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY, nil
-	default:
-		return publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED,
-			fmt.Errorf("invalid interface role %q: must be one of primary or secondary", value)
-	}
 }
 
 const shortHelp = `Create a virtual network`

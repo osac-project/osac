@@ -1427,7 +1427,7 @@ func (s *PrivateClustersServer) applyDefaultNetworkAttachment(ctx context.Contex
 				}
 				return resolveErr
 			}
-			if err := requirePrimaryRoleSubnet(ctx, s.virtualNetworksDao, resolvedSubnet); err != nil {
+			if err := requirePrimaryRoleSubnet(ctx, s.logger, s.virtualNetworksDao, resolvedSubnet); err != nil {
 				return err
 			}
 			if err := validateResolvedSubnetReady(resolvedSubnet, refKey(attachment.GetSubnet()), " in spec.network_attachment"); err != nil {

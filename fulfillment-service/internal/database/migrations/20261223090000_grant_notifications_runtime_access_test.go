@@ -29,9 +29,9 @@ var _ = DescribeMigration("Grant notifications runtime access", func() {
 
 	It("grants only the privileges the notifications service needs", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, `
-			insert into notification_intent (tenant, source, id, kind, type, severity, topic, payload)
+			insert into notification_intent (tenant, source, id, kind, type, severity, topic, payload, status)
 			values ('acme', 'osac://test', 'evt-1', 'event', 'osac.notification.event.test', 'info',
-				'osac.notifications.acme', '{}'::jsonb)`)
+				'osac.notifications.acme', '{}'::jsonb, 'pending')`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `
 			select tenant, source, id, status, attempts from notification_intent
@@ -39,6 +39,11 @@ var _ = DescribeMigration("Grant notifications runtime access", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `update notification_intent set status = 'completed', attempts = attempts + 1`)
 		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `
+			insert into notification_intent (tenant, source, id, kind, type, severity, topic, payload, status, attempts)
+			values ('acme', 'osac://test', 'evt-2', 'event', 'osac.notification.event.test', 'info',
+				'osac.notifications.acme', '{}'::jsonb, 'pending', 0)`)
+		Expect(err).To(MatchError(ContainSubstring("permission denied for table")))
 		_, err = conn.Exec(ctx, `update notification_intent set tenant = 'acme-2'`)
 		Expect(err).To(MatchError(ContainSubstring("permission denied for table")))
 		_, err = conn.Exec(ctx, `delete from notification_intent`)

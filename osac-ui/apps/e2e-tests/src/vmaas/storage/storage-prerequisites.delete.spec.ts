@@ -17,9 +17,10 @@ const flow = 'vm-storage-prerequisites';
  * project).
  */
 test('removes verified run-owned Storage prerequisites', async ({ page }) => {
-  // 600s: login plus a verified Get and Delete per prerequisite, each call
-  // bounded by connectPost's 30s budget, with headroom for the journal writes.
-  test.setTimeout(600_000);
+  // 1200s: login plus, per prerequisite, a verified Get and Delete (each
+  // bounded by connectPost's 30s budget), a verified-absence poll
+  // (waitForVerifiedAbsence's 300s budget), and the journal writes.
+  test.setTimeout(1_200_000);
   // A blocked journal means this deployment never created the prerequisites;
   // skip with the same recorded reason instead of failing over resources that
   // do not exist. This is a gate, not a user action, so it stays outside the

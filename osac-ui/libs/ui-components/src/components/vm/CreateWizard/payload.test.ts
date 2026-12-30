@@ -34,7 +34,6 @@ const vmCatalogItem: ComputeInstanceCatalogItem = {
     name: 'tpl-rhel-9',
     project: '',
     tenant: 'foo',
-    shared: true,
   },
   published: true,
   templateParameters: {},

@@ -21,11 +21,15 @@
 -- keys below fire only on the physical removal of the archive step, never at
 -- the archive transition itself; the archive_announcement_copies trigger owns
 -- that transition instead: archiving a master archives every live linked copy
--- under the master's row lock and removes the link rows, and archiving a copy
--- removes its own link rows. The FOR SHARE locks of the linkage check
--- serialize against that row lock: a pipeline link insert either commits
--- before the archive — and its copy is archived with the master — or waits
--- and finds the master no longer live, rejected with Z0002.
+-- under the master's row lock — each the way a direct delete archives it,
+-- through the archive table down to the physical removal, because reads do
+-- not filter soft-deleted rows and a lingering row would stay readable — and
+-- removes the link rows; archiving a copy removes its own link rows, while
+-- the copy's own delete request moves it to the archive table. The FOR SHARE
+-- locks of the linkage check serialize against that row lock: a pipeline
+-- link insert either commits before the archive — and its copy is archived
+-- with the master — or waits and finds the master no longer live, rejected
+-- with Z0002.
 
 -- +goose Up
 create table notification_announcement_copies (
@@ -83,25 +87,49 @@ create trigger check_announcement_copy_linkage
 -- cascade lives here, on the archive transition, not in the foreign keys.
 -- +goose StatementBegin
 create function archive_announcement_copies() returns trigger as $$
+declare
+  copy_ids text[];
 begin
   if old.data #>> '{spec,kind}' != 'NOTIFICATION_KIND_ANNOUNCEMENT' then
     return new;
   end if;
 
   if coalesce(old.data #>> '{spec,recipient_id}', '') = '' then
-    -- The row is a master: archive every live linked copy with the master's
-    -- own timestamp, then drop the link rows. The copy updates re-enter this
-    -- trigger on the copy branch and remove their own links; the delete
-    -- below catches the rows left over after the update.
-    update notifications
-    set deletion_timestamp = new.deletion_timestamp
-    where id in (
-      select copy_id from notification_announcement_copies where master_id = old.id
+    -- The row is a master: archive every live linked copy the way a direct
+    -- delete would. Reads do not filter soft-deleted rows, so the copies
+    -- must leave the table, not only carry the master's timestamp: first
+    -- the archive transition, then the move to the archive table and the
+    -- physical removal. The copy updates re-enter this trigger on the copy
+    -- branch and remove their own links; the delete below catches the rows
+    -- left over after the update.
+    with updated as (
+      update notifications
+      set deletion_timestamp = new.deletion_timestamp
+      where id in (
+        select copy_id from notification_announcement_copies where master_id = old.id
+      )
+        and deletion_timestamp = 'epoch'
+      returning id
     )
-      and deletion_timestamp = 'epoch';
+    select array_agg(id) into copy_ids from updated;
+    with moved as (
+      delete from notifications
+      where id = any(coalesce(copy_ids, '{}'::text[]))
+      returning id, name, creation_timestamp, deletion_timestamp, creator,
+        tenant, project, description, labels, annotations, version, data
+    )
+    insert into archived_notifications (
+      id, name, creation_timestamp, deletion_timestamp, creator, tenant,
+      project, description, labels, annotations, version, data
+    )
+    select id, name, creation_timestamp, deletion_timestamp, creator, tenant,
+      project, description, labels, annotations, version, data
+    from moved;
     delete from notification_announcement_copies where master_id = old.id;
   else
-    -- The row is a copy: no link row may outlive the copy it names.
+    -- The row is a copy: no link row may outlive the copy it names. The
+    -- copy's own delete request moves it to the archive table, the way the
+    -- master branch above moves the copies it takes with it.
     delete from notification_announcement_copies where copy_id = old.id;
   end if;
 

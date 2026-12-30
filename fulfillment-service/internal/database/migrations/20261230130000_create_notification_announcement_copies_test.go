@@ -173,11 +173,19 @@ var _ = DescribeMigration("Create notification announcement copies", func() {
 			`update notifications set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'master-1'`)
 		Expect(err).ToNot(HaveOccurred())
 
-		// Every live copy is archived with the master's own timestamp.
+		// Every live copy leaves the table the way a direct delete would:
+		// archived under the master's own timestamp, not left behind as a
+		// soft-deleted row reads can still return.
 		for _, copyID := range []string{"copy-1", "copy-2"} {
+			var gone bool
+			Expect(conn.QueryRow(ctx,
+				`select not exists (select 1 from notifications where id = $1)`, copyID).
+				Scan(&gone)).To(Succeed())
+			Expect(gone).To(BeTrue())
 			var archivedWithMaster bool
 			Expect(conn.QueryRow(ctx, `select deletion_timestamp = '2026-12-01T00:00:00Z'
-				from notifications where id = $1`, copyID).Scan(&archivedWithMaster)).To(Succeed())
+				from archived_notifications where id = $1`, copyID).
+				Scan(&archivedWithMaster)).To(Succeed())
 			Expect(archivedWithMaster).To(BeTrue())
 		}
 		Expect(countLinks(ctx, "master-1")).To(BeZero())

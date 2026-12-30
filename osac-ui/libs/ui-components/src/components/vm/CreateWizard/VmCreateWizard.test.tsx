@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import {
   ComputeInstanceCatalogItemSchema,
   ComputeInstanceRunStrategy,
   type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateRequestSchema,
   ComputeInstancesCreateResponseSchema,
   DiskImageSchema,
   GuestOSFamily,
@@ -159,6 +160,96 @@ describe('VmCreateWizard', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/vms/vm-new-1');
     });
   });
+
+  it.each([
+    { firstSelection: true, review: 'linux-init', expected: { secret: { name: 'linux-init' } } },
+    { firstSelection: false, review: 'Not configured', expected: {} },
+    { firstSelection: false, review: 'Provided (hidden)', expected: { inline: '<unattend/>' } },
+  ])(
+    'reviews and submits $review with a Linux catalog default (first selection: $firstSelection)',
+    async ({ firstSelection, review, expected }) => {
+      const catalogItem = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: firstSelection ? {} : { defaultValue: { id: DISK_IMAGE_ID, name: 'rhel-9' } },
+            },
+          },
+          userDataSource: {
+            behavior: {
+              case: 'editable',
+              value: {
+                defaultValue: { source: { case: 'secret', value: { name: 'linux-init' } } },
+              },
+            },
+          },
+        },
+      });
+      const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+        create(ComputeInstancesCreateResponseSchema, {
+          object: { id: 'new-vm', metadata: request.object?.metadata },
+        }),
+      );
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalogItem} onClosed={vi.fn()} />,
+        {
+          apiFixtures: {
+            diskImages: [
+              create(DiskImageSchema, {
+                id: DISK_IMAGE_ID,
+                metadata: { name: 'rhel-9' },
+                spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+              }),
+              create(DiskImageSchema, {
+                id: 'windows-image',
+                metadata: { name: 'windows' },
+                spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS },
+              }),
+            ],
+          },
+          transportOverrides: { onComputeInstanceCreate },
+        },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      const next = () => user.click(screen.getByRole('button', { name: 'Next' }));
+      await next();
+      const linux = await screen.findByRole('radio', { name: /^Linux/, checked: !firstSelection });
+      await user.click(
+        firstSelection ? linux : screen.getByRole('radio', { name: 'Microsoft Windows' }),
+      );
+      const picker = screen.getByRole('button', { name: /^Select the image reference/ });
+      await waitFor(() => expect(picker).toBeEnabled());
+      await user.click(picker);
+      await user.click(screen.getByRole('option', { name: firstSelection ? 'rhel-9' : 'windows' }));
+      for (let step = 0; step < 3; step += 1) {
+        await next();
+      }
+      if (expected.inline) {
+        await user.type(screen.getByPlaceholderText('Paste Unattend.xml content'), expected.inline);
+      }
+      await next();
+      await screen.findByText(review);
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+      const json = toJson(
+        ComputeInstancesCreateRequestSchema,
+        onComputeInstanceCreate.mock.calls[0][0],
+        {
+          useProtoFieldName: true,
+        },
+      );
+      expect(json).toHaveProperty(
+        'object.spec.disk_image.id',
+        firstSelection ? DISK_IMAGE_ID : 'windows-image',
+      );
+      expect(json).toHaveProperty('object.spec.user_data_source', expected);
+    },
+  );
 
   it('submits a Windows user-data Secret selected through the existing wizard flow', async () => {
     const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>

@@ -124,8 +124,14 @@ defaults):
   passes `csi_driver_install_enabled` to the Tenant storage-dispatch AAP jobs
   (`{prefix}-create-tenant-storage-backend` and
   `{prefix}-create-tenant-cluster-storage`, Tenant payloads only), so their
-  `csi_driver_install` role Helm-installs the OSAC CSI driver on the hub
-  during tenant onboarding (default: `false`). The Helm value
+  `csi_driver_install` role Helm-installs the OSAC CSI driver during tenant
+  onboarding (default: `false`). The driver installs where the tenant's
+  DataVolumes are created: on the configured remote workload cluster when the
+  AAP storage-operations instance group carries
+  `OSAC_REMOTE_CLUSTER_KUBECONFIG`, and on the hub otherwise (single-node
+  deployments, where the hub is the workload cluster). With a remote workload
+  cluster configured, the Stage 1 backend job skips the install; Stage 2's
+  cluster-storage job owns the target-cluster install. The Helm value
   `vmaasCsiDriverInstall.enabled` sets it. The ClusterOrder/CaaS dispatch path
   never receives the flag. The job also needs the operator's
   `OSAC_FULFILLMENT_ENDPOINT` / `OSAC_FULFILLMENT_ISSUER_URL` (set from the

@@ -46,8 +46,7 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
           progressLabel: flow,
           vmName,
           waitForRunning: false,
-          // Recorded as soon as the details page appears, so a later failure or
-          // timeout still leaves the teardown a precise instance to clean up.
+          // Record the created instance before later checks can fail or time out.
           onVmCreated: (vmId) => {
             recordedVm = {
               tenantName,

@@ -19,9 +19,9 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,6 +64,9 @@ const (
 	wireBMI            = "b2c3d4e5-6f70-4182-93a4-b5c6d7e8f901"
 	wirePhysicalVN     = "d4e5f607-8192-4a3b-8c1d-2e3f4a5b6c7d"
 	wirePhysicalSubnet = "c3d4e5f6-7081-4293-a4b5-c6d7e8f90123"
+	wireSecondaryVN    = "e5f60718-92a3-4b4c-8d1e-3f4a5b6c7d8e"
+	wireSecondarySub   = "f6071829-a3b4-4c5d-9e2f-4a5b6c7d8e9f"
+	wireStaticSubnet   = "07182930-b4c5-4d6e-8f3a-5b6c7d8e9fa0"
 	wireSG             = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2e"
 )
 
@@ -87,7 +90,7 @@ func newWireGolden(ns string) *wireGolden {
 // register replaces obj's name by name and its UID by a fixed canonical UUID.
 func (g *wireGolden) register(obj client.Object, name string, uidSuffix int) {
 	g.subs[obj.GetName()] = name
-	g.subs[string(obj.GetUID())] = "00000000-0000-4000-8000-" + strings.Repeat("0", 11) + string(rune('0'+uidSuffix))
+	g.subs[string(obj.GetUID())] = fmt.Sprintf("00000000-0000-4000-8000-%012d", uidSuffix)
 }
 
 func (g *wireGolden) normalise(value any) any {
@@ -333,8 +336,8 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 			task string
 			drop []string
 		}{
-			{vn, networktask.CreateVirtualNetwork, []string{"network_type"}},
-			{subnet, networktask.CreateSubnet, []string{"network_type", "network_segment"}},
+			{vn, networktask.CreateVirtualNetwork, []string{"network_type", "vm_services"}},
+			{subnet, networktask.CreateSubnet, []string{"network_type", "network_segment", "vm_services"}},
 		} {
 			input := taskInput(stored.obj)
 			launch := h.aap.latest(stored.task, netFabric).vars
@@ -349,4 +352,34 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 		}
 	})
 
+	It("launches the golden Fabric inputs of a secondary-role VirtualNetwork and its DHCP and static Subnets", func() {
+		h := newNetHarness(true)
+		g := newWireGolden(h.ns)
+		h.secondaryNetworkClass()
+		vns := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		subnets := &SubnetReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+
+		vn := h.roleVirtualNetwork(wireSecondaryVN, v1alpha1.InterfaceRoleSecondary, "10.200.0.0/16")
+		g.register(vn, "vn-e5f60718", 10)
+		reconcileNet(vns, vn)
+		g.expectLaunchVariant(h, networktask.CreateVirtualNetwork, netFabric, "secondary")
+		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", wireResult(networktask.CreateVirtualNetwork, netFabric))
+		reconcileNet(vns, vn)
+		h.aap.succeed(networktask.CreateVirtualNetwork, netK8s)
+		reconcileNet(vns, vn)
+
+		dhcp := h.subnet(wireSecondarySub, wireSecondaryVN, "10.200.1.0/24", testPlan)
+		g.register(dhcp, "subnet-f6071829", 11)
+		reconcileNet(subnets, dhcp)
+		g.expectLaunchVariant(h, networktask.CreateSubnet, netFabric, "secondary")
+		h.aap.finish(networktask.CreateSubnet, netFabric, "successful", wireResult(networktask.CreateSubnet, netFabric))
+		reconcileNet(subnets, dhcp)
+		h.aap.succeed(networktask.CreateSubnet, netK8s)
+		reconcileNet(subnets, dhcp)
+
+		static := h.staticSubnet(wireStaticSubnet, wireSecondaryVN, "10.200.5.0/24", testPlan)
+		g.register(static, "subnet-07182930", 12)
+		reconcileNet(subnets, static)
+		g.expectLaunchVariant(h, networktask.CreateSubnet, netFabric, "static")
+	})
 })

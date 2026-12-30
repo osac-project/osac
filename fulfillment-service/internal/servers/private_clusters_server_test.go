@@ -839,7 +839,7 @@ var _ = Describe("Private clusters server", func() {
 				return privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(3),
 					VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Shared: true}.Build(),
+						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build()
 			}
@@ -880,7 +880,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(node.HasVirtualMachine()).To(BeTrue())
 				Expect(node.HasBareMetal()).To(BeFalse())
 				Expect(node.GetVirtualMachine().GetInstanceType().GetId()).To(Equal("vm-small"))
-				Expect(node.GetVirtualMachine().GetInstanceType().GetShared()).To(BeTrue())
+				Expect(node.GetVirtualMachine().GetInstanceType().GetTenant()).To(Equal("shared"))
 				Expect(object.GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
 				// Cluster Create installs the controller finalizer so a Cluster
 				// deleted before its first reconcile still gets its automatic
@@ -977,7 +977,7 @@ var _ = Describe("Private clusters server", func() {
 				ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetVirtualMachine().GetInstanceType()
 				Expect(ref.GetId()).To(Equal("vm-small"))
 				Expect(ref.GetName()).To(Equal("vm-small"))
-				Expect(ref.GetShared()).To(BeTrue())
+				Expect(ref.GetTenant()).To(Equal("shared"))
 			},
 				Entry("locked virtual-machine workers", false, false),
 				Entry("editable virtual-machine defaults", true, false),
@@ -1018,7 +1018,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			},
 				Entry("empty reference", &privatev1.InstanceTypeReference{}),
-				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Shared: true}.Build()),
+				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Tenant: "shared"}.Build()),
 				Entry("mismatched tenant", privatev1.InstanceTypeReference_builder{Id: "vm-small", Tenant: "other-tenant"}.Build()),
 			)
 
@@ -1060,7 +1060,7 @@ var _ = Describe("Private clusters server", func() {
 				}, nil))
 				Expect(err).ToNot(HaveOccurred())
 				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
-				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Shared: true}.Build())
+				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Tenant: "shared"}.Build())
 				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: object}.Build())
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 				Expect(err).To(MatchError(ContainSubstring("instance_type is immutable")))

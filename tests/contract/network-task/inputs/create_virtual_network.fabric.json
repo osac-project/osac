@@ -20,5 +20,9 @@
     }
   },
   "task": "create_virtual_network",
-  "tenant": "tenant-a"
+  "tenant": "tenant-a",
+  "vm_services": {
+    "default_route": true,
+    "dhcp": "kubernetes"
+  }
 }

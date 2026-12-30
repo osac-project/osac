@@ -100,7 +100,8 @@ A networking resource controller reconciles roughly like this:
 	out, err := eng.Run(ctx, subnet, networktask.Request{
 		Task: networktask.CreateSubnet, Manager: v1alpha1.NetworkJobManagerFabric,
 		ManagerRef: subnet.Status.NetworkManagers.Fabric, Kind: "Subnet",
-		Vars:         networktask.WithLaunchKeys(input, map[string]any{"network_type": "evpn"}),
+		Vars: networktask.WithLaunchKeys(input, map[string]any{"network_type": "evpn",
+			"vm_services": networktask.VMServicesVars(subnet.Status.VMServices)}),
 		BeforeLaunch: before, // lands in the same write as the first Running entry
 		Slot:         &networktask.SubnetSlot{VirtualNetworkID: subnet.Spec.VirtualNetwork},
 		SerializeVNI: true,
@@ -130,7 +131,14 @@ EVPN (EP #427): the Fabric create_virtual_network returns the L3 VNI
 (ParseVirtualNetworkResult, recorded in VirtualNetwork status.l3Vni) and the
 Fabric create_subnet returns network_segment {type, l2_vni}. The Subnet and
 NetworkAttachment inputs store the VirtualNetwork snapshot with
-status.l3Vni; network_segment is a launch key and never stored.
+status.l3Vni; network_segment is a launch key and never stored. The Kubernetes
+VirtualNetwork tasks get status.l3Vni in their resource snapshot at launch
+(WithResourceStatus).
+
+VM services (contract §4.5): VirtualNetwork, Subnet and SecurityGroup tasks of
+a resource with a Kubernetes Manager get the launch key vm_services {dhcp,
+default_route}. It follows the VirtualNetwork's interface role and, on a
+Subnet, status.vmServices; it is never stored in the input.
 
 A SecurityGroup rule update stores the new input with StoreInput and calls
 MarkForRerun for each recorded manager in the same status write that sets the

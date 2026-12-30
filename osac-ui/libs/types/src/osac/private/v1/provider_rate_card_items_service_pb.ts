@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/provider_rate_card_items_service.proto.
  */
 export const file_osac_private_v1_provider_rate_card_items_service: GenFile = /*@__PURE__*/
-  fileDesc("CjZvc2FjL3ByaXZhdGUvdjEvcHJvdmlkZXJfcmF0ZV9jYXJkX2l0ZW1zX3NlcnZpY2UucHJvdG8SD29zYWMucHJpdmF0ZS52MSKpAgogUHJvdmlkZXJSYXRlQ2FyZEl0ZW1zTGlzdFJlcXVlc3QSEwoGb2Zmc2V0GAEgASgFSACIAQESGwoFbGltaXQYAiABKAVCB7pIBBoCKABIAYgBARITCgZmaWx0ZXIYAyABKAlIAogBARISCgVvcmRlchgEIAEoCUgDiAEBEhYKCXRlbmFudF9pZBgFIAEoCUgEiAEBEhQKB3NlcnZpY2UYBiABKAlIBYgBARImCg1jdXJyZW5jeV9jb2RlGAcgASgJQgq6SAfIAQFyAhABSAaIAQFCCQoHX29mZnNldEIICgZfbGltaXRCCQoHX2ZpbHRlckIICgZfb3JkZXJCDAoKX3RlbmFudF9pZEIKCghfc2VydmljZUIQCg5fY3VycmVuY3lfY29kZSJ2CiFQcm92aWRlclJhdGVDYXJkSXRlbXNMaXN0UmVzcG9uc2USDAoEc2l6ZRgBIAEoBRINCgV0b3RhbBgCIAEoBRI0CgVpdGVtcxgDIAMoCzIlLm9zYWMucHJpdmF0ZS52MS5Qcm92aWRlclJhdGVDYXJkSXRlbTLBAQoVUHJvdmlkZXJSYXRlQ2FyZEl0ZW1zEqcBCgRMaXN0EjEub3NhYy5wcml2YXRlLnYxLlByb3ZpZGVyUmF0ZUNhcmRJdGVtc0xpc3RSZXF1ZXN0GjIub3NhYy5wcml2YXRlLnYxLlByb3ZpZGVyUmF0ZUNhcmRJdGVtc0xpc3RSZXNwb25zZSI4gtPkkwIyEjAvYXBpL3ByaXZhdGUvdjEvYmlsbGluZy9wcm92aWRlcl9yYXRlX2NhcmRfaXRlbXNCK4q1GCcIARIOb3NhYy5wdWJsaWMudjEiE3ByaXZhdGU6ZnVsZmlsbG1lbnRiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_annotations, file_osac_private_v1_provider_rate_card_item_type]);
+  fileDesc("CjZvc2FjL3ByaXZhdGUvdjEvcHJvdmlkZXJfcmF0ZV9jYXJkX2l0ZW1zX3NlcnZpY2UucHJvdG8SD29zYWMucHJpdmF0ZS52MSKdAgogUHJvdmlkZXJSYXRlQ2FyZEl0ZW1zTGlzdFJlcXVlc3QSEwoGb2Zmc2V0GAEgASgFSACIAQESGwoFbGltaXQYAiABKAVCB7pIBBoCKABIAYgBARITCgZmaWx0ZXIYAyABKAlIAogBARISCgVvcmRlchgEIAEoCUgDiAEBEhYKCXRlbmFudF9pZBgFIAEoCUgEiAEBEhQKB3NlcnZpY2UYBiABKAlIBYgBARIaCg1jdXJyZW5jeV9jb2RlGAcgASgJSAaIAQFCCQoHX29mZnNldEIICgZfbGltaXRCCQoHX2ZpbHRlckIICgZfb3JkZXJCDAoKX3RlbmFudF9pZEIKCghfc2VydmljZUIQCg5fY3VycmVuY3lfY29kZSJ2CiFQcm92aWRlclJhdGVDYXJkSXRlbXNMaXN0UmVzcG9uc2USDAoEc2l6ZRgBIAEoBRINCgV0b3RhbBgCIAEoBRI0CgVpdGVtcxgDIAMoCzIlLm9zYWMucHJpdmF0ZS52MS5Qcm92aWRlclJhdGVDYXJkSXRlbTLBAQoVUHJvdmlkZXJSYXRlQ2FyZEl0ZW1zEqcBCgRMaXN0EjEub3NhYy5wcml2YXRlLnYxLlByb3ZpZGVyUmF0ZUNhcmRJdGVtc0xpc3RSZXF1ZXN0GjIub3NhYy5wcml2YXRlLnYxLlByb3ZpZGVyUmF0ZUNhcmRJdGVtc0xpc3RSZXNwb25zZSI4gtPkkwIyEjAvYXBpL3ByaXZhdGUvdjEvYmlsbGluZy9wcm92aWRlcl9yYXRlX2NhcmRfaXRlbXNCK4q1GCcIARIOb3NhYy5wdWJsaWMudjEiE3ByaXZhdGU6ZnVsZmlsbG1lbnRiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_annotations, file_osac_private_v1_provider_rate_card_item_type]);
 
 /**
  * @generated from message osac.private.v1.ProviderRateCardItemsListRequest
@@ -76,16 +76,16 @@ export type ProviderRateCardItemsListRequest = Message<"osac.private.v1.Provider
   tenantId?: string | undefined;
 
   /**
-   * OSAC service name; matched to the provider service of the same name. Omit to list compute_instance and
-   * cluster. An unknown service returns no rate-card items.
+   * Exact provider service name. Omit or set empty to list every provider service. An unknown service returns no
+   * rate-card items.
    *
    * @generated from field: optional string service = 6;
    */
   service?: string | undefined;
 
   /**
-   * Required, nonempty currency value accepted by the billing provider. Passed unchanged; this method does not
-   * infer a currency, normalize its case, or restrict it to an OSAC-maintained list.
+   * Provider currency filter. Omit or set empty to include every current currency; returned rows carry their
+   * currency_code, so clients can derive the available currencies from the results. Values are passed unchanged.
    *
    * @generated from field: optional string currency_code = 7;
    */
@@ -134,7 +134,8 @@ export const ProviderRateCardItemsListResponseSchema: GenMessage<ProviderRateCar
  */
 export const ProviderRateCardItems: GenService<{
   /**
-   * Returns provider rate-card items as currency-specific, provider-neutral items for the Rates UI.
+   * Returns supported rows from current provider rate cards as provider-neutral items. Omitted service and currency
+   * filters include all provider services and currencies.
    *
    * @generated from rpc osac.private.v1.ProviderRateCardItems.List
    */

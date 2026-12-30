@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
+import { submitRunVm } from './vm_run';
 import { VmCreatePage } from '../../../../libs/locators/vms';
 import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
 import {
@@ -11,18 +12,19 @@ import { selectOption } from '../../../../libs/test-utils/src/general/form_contr
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openCatalogPage } from '../../../../libs/test-utils/src/main.page';
+import { getOwnedSshKey } from '../../../../libs/test-utils/src/secrets.page';
 import {
   readTenantCredentials,
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
-  expectVmDetailsPage,
-  getVmDetailsId,
   instanceTypeOptionName,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
+import { readSshKeyRunState } from '../shared/run_state';
 import {
   catalogTestData,
+  catalogTestRunId,
   instanceTypeTestData,
   storageTierTestData,
   tenantNameOrSkip,
@@ -32,7 +34,7 @@ export interface CreateVmFromCatalogOptions {
   progressLabel: string;
   vmName: string;
   onCreationStarted?: () => void;
-  /** Receives the new compute instance ID as soon as the details page is shown. */
+  /** Receives the new compute instance ID before post-creation checks. */
   onVmCreated?: (vmId: string) => Promise<void>;
   /** Wait for Running after creation. Delete flows that act on the provisioning VM set this to false. */
   waitForRunning?: boolean;
@@ -70,6 +72,13 @@ export const createVmFromCatalog = async (
   await testStep(progressLabel, 'Log in as the tenant admin', () =>
     openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
   );
+  const sshKey = await readSshKeyRunState(catalogTestRunId);
+  if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
+    throw new Error('VM creation requires the SSH key recorded by this run.');
+  }
+  if (sshKey.project !== '') {
+    throw new Error('VM creation requires an SSH key in the default project.');
+  }
   await testStep(progressLabel, 'Open the tenant Catalog', () => openCatalogPage(page));
   await testStep(progressLabel, `Open catalog item "${catalogTestData.name}"`, () =>
     openCatalogItemDetails(page, catalogTestData.name),
@@ -79,7 +88,13 @@ export const createVmFromCatalog = async (
   );
 
   const projectName = await testStep(progressLabel, 'Set the project and VM name', async () => {
-    const selectedProject = await selectOption(page, VmCreatePage.project, /.*/);
+    const selectedProject = await selectOption(
+      page,
+      VmCreatePage.project,
+      sshKey.projectName,
+      0,
+      true,
+    );
     await page.locator(...VmCreatePage.vmName).fill(options.vmName);
     await page.getByRole(...VmCreatePage.next).click();
     return selectedProject;
@@ -124,7 +139,9 @@ export const createVmFromCatalog = async (
       const selectedSshKey = await selectOption(
         page,
         VmCreatePage.sshPublicKey,
-        /^(?!No secret available$).+$/,
+        sshKey.name,
+        0,
+        true,
       );
       await page.locator(...VmCreatePage.cloudInit).fill(cloudInit);
       await page.getByRole(...VmCreatePage.next).click();
@@ -159,17 +176,8 @@ export const createVmFromCatalog = async (
   });
 
   await testStep(progressLabel, `Create VM "${options.vmName}"`, async () => {
-    await page.getByRole(...VmCreatePage.create).click();
-    await expectVmDetailsPage(page, options.vmName);
+    await submitRunVm(page, catalogTestRunId, options.vmName, sshKey, options.onVmCreated);
   });
-  const recordCreatedVm = options.onVmCreated;
-  if (recordCreatedVm) {
-    // Recorded before any later step can fail or time out, so cleanup can tell
-    // this run's VM from an instance left behind by another run.
-    await testStep(progressLabel, 'Record the created compute instance', () =>
-      recordCreatedVm(getVmDetailsId(page)),
-    );
-  }
   await testStep(progressLabel, 'Verify the VM catalog reference', () =>
     expectComputeInstanceCatalogItem(tenantName, options.vmName, catalogItemId),
   );

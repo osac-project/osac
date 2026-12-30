@@ -14,13 +14,8 @@ unexpected_arguments() {
 [[ $# -ge 2 && $1 == --tenant && $2 == test-tenant ]] || unexpected_arguments
 shift 2
 
-# Check the argument count as well as the command text. Values with spaces must
-# still be passed as a single argument.
+# Check the argument count as well as the command text.
 case "$#:$*" in
-  '8:create secret --name test-tenant-ssh-key --type ssh-public-key --from-file public_key='*.pub)
-    [[ $8 == public_key=*.pub ]] || unexpected_arguments
-    cp "${8#public_key=}" "${OSAC_CLI_TEST_PUBLIC_KEY:?}"
-    ;;
   '3:describe computeinstance test-vm')
     printf 'ID:  vm-id\nCatalog Item:  test-catalog\nState:  %s\n' "${OSAC_CLI_TEST_STATE:-RUNNING}"
     ;;

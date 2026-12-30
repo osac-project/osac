@@ -2,6 +2,20 @@ global:
   networking:
     # Shared provider-networking setting, independent of service/controller enablement.
     provisioningEnabled: true
+  # Standalone-install defaults; the osac-installer umbrella overrides these.
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: openshift-ingress
+    gatewayClassName: openshift-default
+    gatewayName: ""
+    internalGateway:
+      gatewayClassName: ""
+      name: ""
+      serviceDns: ""
+    # Shared mode keeps the public-Gateway dial target even when
+    # internalGateway is configured (shared mode renders no private
+    # Gateway).
+    internalSharedIngress: false
 
 fullnameOverride: "bmf-operator"
 
@@ -37,8 +51,16 @@ env:
   aapTokenSecretName: "osac-aap-api-token"
   aapTokenSecretKey: "token"
   aapInsecureSkipVerify: ""
+  # How often the operator reads the status of an AAP job and of the host's network, such as "10s". Empty: 30s.
+  provisionPollInterval: ""
 
 secretAPI:
+  # The chart default keeps the Secret API client on. An explicitly
+  # empty value derives the URL from the ingress
+  # driver (gatewayapi: the Gateway's own Service, the private one in
+  # split mode; envoy: fulfillment-internal-api:8001), and an empty
+  # value with no driver set disables the client. The umbrella blanks
+  # this so the driver decides.
   url: "https://fulfillment-internal-api:8001"
   # Must match the OIDC issuer configured for the Fulfillment Service.
   issuerUrl: ""

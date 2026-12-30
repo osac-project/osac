@@ -406,9 +406,11 @@ UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request
 ## VM storage suite
 
 The `vmaas-storage` project checks registered disk details, read-only help,
-pagination, and tenant isolation against a deployed UI and public API.
-Empty and registration-pending states are tracked separately under OSAC-9419;
-the delete disk-count warning is tracked under OSAC-9390.
+pagination, tenant isolation, and the delete-confirmation disk-count warning
+(TC-UI-06) against a deployed UI and public API. Empty and
+registration-pending states are tracked separately under OSAC-9419. The
+zero-registered-volume delete-confirmation check is Not run until the
+OSAC-9440 registration-pause fixture can safely hold a VM without volumes.
 
 Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
 template, VM provisioning, quota and capacity. Automatic setup creates uniquely
@@ -481,7 +483,7 @@ pnpm --filter @osac/e2e-tests exec playwright install chromium
 pnpm --filter @osac/e2e-tests run test:helpers
 ```
 
-These tests do not replace the deployed UI journeys below.
+These helper tests are not run in CI and do not replace the deployed UI journeys below.
 
 Run the container and runner support tests from `osac-ui/` without a cluster:
 
@@ -531,10 +533,28 @@ pnpm lint
 pnpm test
 ```
 
-The full flow verifies that the default tenants are `Synced`, then creates a
-tenant and reads its break-glass credentials from the tenant details page.
-Teardown uses the recorded tenant identity to clean up a tenant created by this
-run if credential setup fails.
+The full flow verifies that the default tenants are `Synced`, creates a tenant,
+and reads its break-glass credentials from the tenant details page. Test code
+generates an ephemeral Ed25519 pair and registers its public key through
+**Secrets → Create secret → SSH public key → Enter value**. File upload is not
+covered. The temporary key files are removed even if browser setup fails.
+
+VM creation selects the key in the default project. The wizard sends a name-only
+reference; the test verifies the persisted VM reference and details-page link to
+its Secret ID. Teardown verifies
+recorded VM identities before deletion. Before deleting the SSH-key Secret and
+tenant, it checks that no tenant VM remains, including resize consumers. If any
+VM is still present or terminating, cleanup retains the Secret and tenant for
+recovery rather than waiting for those VMs.
+
+Keep the original run state for split create/delete invocations: alongside the
+tenant identity, per-run `.ssh-key` and `.vm-<name>` files under the system
+temporary directory contain identities only, never key material. Missing or
+mismatched ownership, failed lookups, incomplete VM cleanup, or an attempted key
+creation without a recorded key retain resources for verified manual recovery.
+When run state proves key creation never started, tenant cleanup can proceed
+after verifying that no tenant VMs exist. Legacy state without this marker is
+treated as unknown and retains the tenant.
 
 ### VM happy flow
 
@@ -555,6 +575,6 @@ The [runner image](container/README.md) includes `oc`, `virtctl`, `ssh` and
   permission.
 - `OSAC_VM_SSH_USER`: guest account (default `fedora`).
 
-SSH uses the CLI-registered key and pins the first host key across login retries.
+SSH uses the key registered through the tenant Secrets UI and pins the first host key across login retries.
 The private key stays beside the tenant credentials until the final creation
 attempt finishes. Tenant cleanup also removes it.

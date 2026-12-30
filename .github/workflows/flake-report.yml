@@ -210,8 +210,7 @@ jobs:
       always() &&
       needs.report.result == 'success' &&
       github.repository == 'osac-project/osac' &&
-      needs.report.outputs.slack_payload != '' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      needs.report.outputs.slack_payload != ''
     runs-on: osac-ci
     timeout-minutes: 10
     permissions:

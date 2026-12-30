@@ -288,7 +288,8 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateRetainedBootDiskMinim
 }
 
 // validateAndCanonicalizeTemplate finds the Template named by this Catalog Item. A name lookup
-// starts in the item's tenant/project; project or shared selectors can choose another scope.
+// starts in the item's tenant/project; explicit tenant selectors are checked against the
+// Catalog Item's dependency policy below.
 // It stores the Template's actual ID/name/scope, checks parameter policies against that
 // Template, and forbids changing the Template on Update.
 func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTemplate(
@@ -301,6 +302,9 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTempla
 	resolved, err := resolveLockedFullResourceReference(ctx, s.templatesDao, catalogItemScope(candidate), ref,
 		"compute instance template", " in template", grpccodes.InvalidArgument)
 	if err != nil {
+		return err
+	}
+	if err := validateCatalogItemDependencyTenant(catalogItemScope(candidate), resolved.GetMetadata(), "compute instance template", " in template"); err != nil {
 		return err
 	}
 	if err := validateResourceNotDeleted("compute instance template", refKey(ref), " in template", resolved.GetMetadata()); err != nil {

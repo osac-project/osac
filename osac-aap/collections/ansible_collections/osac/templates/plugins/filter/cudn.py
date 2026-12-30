@@ -32,6 +32,7 @@ a final error (``retryable: false``) from a transient one.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from typing import Any
@@ -86,6 +87,8 @@ TASKS = (
 K8S_ONLY_TASKS = TASKS + (
     "create_external_ip_pool",
     "delete_external_ip_pool",
+    "create_external_ip",
+    "delete_external_ip",
 )
 _TASKS_BY_MANAGER = {
     CUDN_EVPN_MANAGER: TASKS,
@@ -102,6 +105,8 @@ _KIND_OF_TASK = {
     "delete_network_attachment": "NetworkAttachment",
     "create_external_ip_pool": "ExternalIPPool",
     "delete_external_ip_pool": "ExternalIPPool",
+    "create_external_ip": "ExternalIP",
+    "delete_external_ip": "ExternalIP",
 }
 
 
@@ -553,6 +558,76 @@ def _external_ip_pool_manifests(tenant: str, pool: dict, manager: str) -> tuple[
     return pool_manifest, l2_manifest
 
 
+def _claim_name(address: str) -> str:
+    return "osac-eip-claim-" + hashlib.sha256(address.encode()).hexdigest()
+
+
+def _claim_manifest(plan: dict, address: str) -> dict:
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": _meta(
+            _claim_name(address), plan["claim_labels"], plan["claim_annotations"],
+            plan["claim_namespace"]),
+        "data": {
+            "address": address,
+            "pool": plan["pool_id"],
+            "owner": plan["resource_id"],
+        },
+    }
+
+
+def _address_in_cidrs(address: str, cidrs: list[str]) -> bool:
+    try:
+        addr = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(addr in ipaddress.ip_network(cidr) for cidr in cidrs)
+
+
+def k8s_only_claim_candidate(plan: dict, claims: Any, attempted: Any = None) -> dict:
+    """Choose the address an ExternalIP create should claim.
+
+    Returns the caller's existing claim when it already owns one, otherwise
+    the first free address of the pool CIDRs. Addresses ending in .0 or .255
+    are skipped to match the pool's avoidBuggyIPs setting. Returns {} when no
+    address is free.
+    """
+    if not isinstance(claims, list):
+        raise _InputError("claims must be a list")
+    if attempted is None:
+        attempted = []
+    if not isinstance(attempted, list) or not all(isinstance(a, str) for a in attempted):
+        raise _InputError("attempted must be a list of addresses")
+    cidrs = plan.get("pool_cidrs") or []
+    taken = set(attempted)
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        labels = (claim.get("metadata") or {}).get("labels") or {}
+        if labels.get(LABEL_OWNER_KIND) != "externalip":
+            continue
+        address = (claim.get("data") or {}).get("address")
+        if not isinstance(address, str):
+            continue
+        if labels.get(LABEL_OWNER_ID) == plan["resource_id"] and _address_in_cidrs(address, cidrs):
+            return {"address": address, "recover": True}
+        taken.add(address)
+    for cidr in cidrs:
+        for addr in ipaddress.ip_network(cidr):
+            if addr.packed[-1] in (0, 255):
+                continue
+            candidate = str(addr)
+            if candidate in taken:
+                continue
+            return {
+                "address": candidate,
+                "claim_name": _claim_name(candidate),
+                "manifest": _claim_manifest(plan, candidate),
+            }
+    return {}
+
+
 def _plan_for(job: dict, manager_name: str) -> dict:
     job = _mapping(job, "osac_job_vars")
     task = job.get("task")
@@ -617,6 +692,46 @@ def _plan_for(job: dict, manager_name: str) -> dict:
                 raise _InputError("resource.spec.cidrs must not repeat a CIDR")
             plan["pool_manifest"], plan["l2_advertisement_manifest"] = _external_ip_pool_manifests(
                 tenant, resource, manager_name)
+
+    elif kind == "ExternalIP":
+        pool = _snapshot(job, "external_ip_pool", "ExternalIPPool")
+        spec = _mapping(resource.get("spec"), "resource.spec")
+        if spec.get("pool") != pool["id"]:
+            raise _InputError("resource.spec.pool must equal external_ip_pool.id")
+        metadata = _mapping(resource.get("metadata"), "resource.metadata")
+        namespace = metadata.get("namespace")
+        if not isinstance(namespace, str) or not namespace:
+            raise _InputError("resource.metadata.namespace must be a non-empty string")
+        name = metadata.get("name")
+        if not isinstance(name, str) or not name:
+            raise _InputError("resource.metadata.name must be a non-empty string")
+        plan.update(
+            pool_id=pool["id"],
+            pool_name=_external_ip_pool_name(pool),
+            claim_namespace=namespace,
+            claim_field_manager=f"k8s-only-externalip-{resource['id']}",
+            claim_labels={
+                LABEL_TENANT: tenant,
+                LABEL_OWNER_KIND: "externalip",
+                LABEL_OWNER_ID: resource["id"],
+                LABEL_MANAGER: manager_name,
+                "osac.openshift.io/externalip": name,
+                "osac.openshift.io/managed-by": "osac-fulfillment",
+            },
+            claim_annotations={
+                ANNOTATION_TENANT: tenant,
+                ANNOTATION_OWNER_REFERENCE: _owner_reference(resource, "ExternalIP"),
+            },
+        )
+        if creates:
+            cidrs = (pool.get("spec") or {}).get("cidrs")
+            if not isinstance(cidrs, list) or not cidrs:
+                raise _InputError("external_ip_pool.spec.cidrs must be a non-empty list")
+            for i, cidr in enumerate(cidrs):
+                _cidr(cidr, f"external_ip_pool.spec.cidrs[{i}]")
+            if len(set(cidrs)) != len(cidrs):
+                raise _InputError("external_ip_pool.spec.cidrs must not repeat a CIDR")
+            plan["pool_cidrs"] = list(cidrs)
 
     else:
         vn = _snapshot(job, "virtual_network", "VirtualNetwork")
@@ -921,6 +1036,7 @@ class FilterModule:
             "cudn_evpn_rules_patch": cudn_evpn_rules_patch,
             "cudn_evpn_membership_patch": cudn_evpn_membership_patch,
             "k8s_only_plan": k8s_only_plan,
+            "k8s_only_claim_candidate": k8s_only_claim_candidate,
             "k8s_only_cudn_ready": k8s_only_cudn_ready,
             "k8s_only_cudn_assess": k8s_only_cudn_assess,
             "k8s_only_owned": k8s_only_owned,

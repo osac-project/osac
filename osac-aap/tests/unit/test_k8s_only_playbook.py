@@ -93,6 +93,7 @@ def test_icmp_rule_fails_as_final_before_any_api_call(tmp_path: Path) -> None:
         "create_virtual_network", "delete_virtual_network", "create_subnet", "delete_subnet",
         "create_security_group", "delete_security_group", "apply_network_attachment", "delete_network_attachment",
         "create_external_ip_pool", "delete_external_ip_pool",
+        "create_external_ip", "delete_external_ip",
     ],
 )
 def test_an_unreachable_hub_api_is_retryable_for_every_task(tmp_path: Path, task: str) -> None:

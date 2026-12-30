@@ -71,6 +71,13 @@ def job(task: str, **overrides) -> dict:
         base["resource"] = snapshot(
             "ExternalIPPool", POOL,
             {"cidrs": ["198.51.100.0/24"], "ipFamily": "IPv4"}, "pool-a")
+    elif task in ("create_external_ip", "delete_external_ip"):
+        base.update(
+            resource=snapshot("ExternalIP", EIP, {"pool": POOL}, "eip-a"),
+            external_ip_pool=snapshot(
+                "ExternalIPPool", POOL,
+                {"cidrs": ["198.51.100.0/24"], "ipFamily": "IPv4"}, "pool-a"),
+        )
     elif task.endswith("virtual_network"):
         base["resource"] = VN_SNAP
     elif task.endswith("subnet"):
@@ -183,6 +190,73 @@ def test_external_ip_pool_rejects_bad_cidrs(cidrs) -> None:
     err = error("create_external_ip_pool", resource=resource)
     assert err["retryable"] is False
     assert err["message"].startswith("k8s_only received an invalid task input:")
+
+
+def test_external_ip_plans_claim_ownership() -> None:
+    p = plan("create_external_ip")
+    assert p["pool_id"] == POOL
+    assert p["pool_name"] == "pool-a"
+    assert p["pool_cidrs"] == ["198.51.100.0/24"]
+    assert p["claim_namespace"] == "osac-networking"
+    assert p["claim_field_manager"] == f"k8s-only-externalip-{EIP}"
+    assert p["claim_labels"][ce.LABEL_OWNER_KIND] == "externalip"
+    assert p["claim_labels"][ce.LABEL_OWNER_ID] == EIP
+    assert p["claim_labels"][ce.LABEL_MANAGER] == "k8s_only"
+    assert p["claim_annotations"][ce.ANNOTATION_OWNER_REFERENCE] == "ExternalIP/eip-a"
+
+
+def test_external_ip_delete_plans_no_candidates() -> None:
+    p = plan("delete_external_ip")
+    assert p["claim_namespace"] == "osac-networking"
+    assert "pool_cidrs" not in p
+
+
+def test_external_ip_rejects_a_pool_snapshot_mismatch() -> None:
+    other = snapshot("ExternalIPPool", VM, {"cidrs": ["198.51.100.0/24"]}, "pool-b")
+    err = error("create_external_ip", external_ip_pool=other)
+    assert err["retryable"] is False
+    assert "resource.spec.pool must equal external_ip_pool.id" in err["message"]
+
+
+def _claim(address: str, owner: str = VM) -> dict:
+    return {
+        "metadata": {"labels": {
+            ce.LABEL_OWNER_KIND: "externalip",
+            ce.LABEL_OWNER_ID: owner,
+        }},
+        "data": {"address": address, "pool": POOL, "owner": owner},
+    }
+
+
+def test_claim_candidate_skips_buggy_and_taken_addresses() -> None:
+    p = plan("create_external_ip")
+    first = ce.k8s_only_claim_candidate(p, [])
+    assert first["address"] == "198.51.100.1"
+    assert first["claim_name"] == "osac-eip-claim-" + __import__("hashlib").sha256(
+        b"198.51.100.1").hexdigest()
+    assert first["manifest"]["data"] == {
+        "address": "198.51.100.1", "pool": POOL, "owner": EIP,
+    }
+    assert first["manifest"]["metadata"]["namespace"] == "osac-networking"
+
+    claims = [_claim("198.51.100.1"), _claim("198.51.100.2"), _claim("198.51.100.255")]
+    assert ce.k8s_only_claim_candidate(p, claims)["address"] == "198.51.100.3"
+    assert ce.k8s_only_claim_candidate(p, [], ["198.51.100.1"])["address"] == "198.51.100.2"
+
+
+def test_claim_candidate_recovers_only_its_own_claim() -> None:
+    p = plan("create_external_ip")
+    own = ce.k8s_only_claim_candidate(p, [_claim("198.51.100.7", owner=EIP)])
+    assert own == {"address": "198.51.100.7", "recover": True}
+
+    other = _claim("198.51.100.7", owner=VM)
+    assert ce.k8s_only_claim_candidate(p, [other])["address"] == "198.51.100.1"
+
+
+def test_claim_candidate_reports_an_exhausted_pool() -> None:
+    p = plan("create_external_ip")
+    claims = [_claim(f"198.51.100.{i}") for i in range(1, 255)]
+    assert ce.k8s_only_claim_candidate(p, claims) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +599,11 @@ def test_only_expected_tasks_publish_results(task: str) -> None:
         assert len(stats) == 1
         assert set(stats[0]["ansible.builtin.set_stats"]["data"]["osac_result"]) == {
             "compute_instance_supported", "compute_instance_unsupported_reason",
+        }
+    elif task == "create_external_ip":
+        assert len(stats) == 1
+        assert stats[0]["ansible.builtin.set_stats"]["data"] == {
+            "osac_result": {"external_ip": {"address": "{{ _assigned_address }}"}},
         }
     else:
         assert stats == []

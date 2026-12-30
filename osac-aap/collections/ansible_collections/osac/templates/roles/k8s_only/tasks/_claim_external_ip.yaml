@@ -1,0 +1,72 @@
+---
+# Claim one free ExternalIP address. The candidate is computed from the live
+# claims, so a racing conflict simply retries with that address excluded.
+- name: List the ExternalIP address claims
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ k8s_only.claim_namespace }}"
+    label_selector: "osac.openshift.io/owner-kind=externalip"
+  register: _k8s_only_claims
+
+- name: Choose the address to claim
+  ansible.builtin.set_fact:
+    _k8s_only_claim: >-
+      {{ k8s_only | osac.templates.k8s_only_claim_candidate(
+           _k8s_only_claims.resources, _k8s_only_attempted | default([])) }}
+
+- name: Stop when the ExternalIPPool has no free address
+  when: _k8s_only_claim.address is not defined
+  ansible.builtin.include_tasks: _stop.yaml
+  vars:
+    k8s_only_stop:
+      message: >-
+        k8s_only create_external_ip: ExternalIPPool {{ k8s_only.pool_name }} has no free address
+        for ExternalIP {{ k8s_only.resource_id }}.
+      retryable: false
+
+- name: Recover the address this ExternalIP already claimed
+  when: _k8s_only_claim.recover | default(false)
+  ansible.builtin.set_fact:
+    _assigned_address: "{{ _k8s_only_claim.address }}"
+
+- name: Claim the chosen address
+  when:
+    - _k8s_only_claim.address is defined
+    - not (_k8s_only_claim.recover | default(false))
+  block:
+    - name: Create the address claim atomically
+      kubernetes.core.k8s:
+        state: present
+        apply: true
+        server_side_apply:
+          field_manager: "{{ k8s_only.claim_field_manager }}"
+          force_conflicts: false
+        definition: "{{ _k8s_only_claim.manifest }}"
+      register: _k8s_only_claim_attempt
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Try the next address after a racing claim
+      when:
+        - _k8s_only_claim_attempt is failed
+        - _k8s_only_claim_attempt.reason | default('') == 'Conflict'
+      ansible.builtin.include_tasks: _claim_external_ip.yaml
+      vars:
+        _k8s_only_attempted: "{{ (_k8s_only_attempted | default([])) + [_k8s_only_claim.address] }}"
+
+    - name: Fail when the claim failed for another reason
+      when:
+        - _k8s_only_claim_attempt is failed
+        - _k8s_only_claim_attempt.reason | default('') != 'Conflict'
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        k8s_only_stop:
+          message: >-
+            k8s_only create_external_ip: failed to claim {{ _k8s_only_claim.address }};
+            OSAC retries the task.
+          retryable: true
+
+    - name: Record the claimed address
+      when: not (_k8s_only_claim_attempt is failed)
+      ansible.builtin.set_fact:
+        _assigned_address: "{{ _k8s_only_claim.address }}"

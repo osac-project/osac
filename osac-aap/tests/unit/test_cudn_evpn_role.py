@@ -905,6 +905,6 @@ def test_the_filter_plugin_publishes_every_helper() -> None:
     assert set(ce.FilterModule().filters()) == {
         "cudn_evpn_plan", "cudn_evpn_vtep_state", "cudn_evpn_cudn_ready", "cudn_evpn_cudn_assess",
          "cudn_evpn_owned", "cudn_evpn_metadata_patch", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
-         "k8s_only_plan", "k8s_only_cudn_ready", "k8s_only_cudn_assess", "k8s_only_owned",
-         "k8s_only_rules_patch", "k8s_only_membership_patch",
+         "k8s_only_plan", "k8s_only_claim_candidate", "k8s_only_cudn_ready", "k8s_only_cudn_assess",
+         "k8s_only_owned", "k8s_only_rules_patch", "k8s_only_membership_patch",
     }

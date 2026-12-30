@@ -1,8 +1,28 @@
 ---
-# k8s_only delegates ExternalIP deletion to metallb_l2 (MetalLB LoadBalancer
-# Service). See README.md for the rationale.
+# Kubernetes delete_external_ip: release only the address claims this
+# ExternalIP owns. The operator's dependency guards run before this task.
+- name: Run k8s_only delete_external_ip
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate ExternalIP deletion to metallb_l2 role
-  ansible.builtin.include_role:
-    name: osac.templates.metallb_l2
-    tasks_from: delete_external_ip
+    - name: List the claims owned by this ExternalIP
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        namespace: "{{ k8s_only.claim_namespace }}"
+        label_selector: "osac.openshift.io/owner-kind=externalip,osac.openshift.io/owner-id={{ k8s_only.resource_id }}"
+      register: _k8s_only_claims
+
+    - name: Delete each owned claim
+      when: item | osac.templates.k8s_only_owned('externalip', k8s_only.resource_id, k8s_only.tenant, k8s_only.manager)
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        k8s_only_object: "{{ item | combine({'apiVersion': 'v1', 'kind': 'ConfigMap'}) }}"
+      loop: "{{ _k8s_only_claims.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

@@ -81,6 +81,12 @@
       id: "{{ ce_pool_id }}"
       metadata: {name: "pool-{{ ce_pool_id[:8] }}", namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
       spec: {cidrs: ["198.51.100.0/29"], ipFamily: IPv4}
+    ce_eip_snapshot:
+      apiVersion: osac.openshift.io/v1alpha1
+      kind: ExternalIP
+      id: "{{ ce_eip_id }}"
+      metadata: {name: "eip-{{ ce_eip_id[:8] }}", namespace: osac-networking, uid: "{{ sft_uid }}", generation: 1}
+      spec: {pool: "{{ ce_pool_id }}"}
     # Task inputs, shaped as osac-operator input.go and the unit tests.
     ce_vn_job:
       task: "{{ ce_task }}"
@@ -89,6 +95,11 @@
     ce_pool_job:
       task: "{{ ce_task }}"
       resource: "{{ ce_pool_snapshot }}"
+    ce_eip_job:
+      task: "{{ ce_task }}"
+      tenant: "{{ sft_tenant }}"
+      resource: "{{ ce_eip_snapshot }}"
+      external_ip_pool: "{{ ce_pool_snapshot }}"
     ce_subnet_job:
       task: "{{ ce_task }}"
       tenant: "{{ sft_tenant }}"
@@ -199,7 +210,7 @@
         ce_hub: "osac-vn-{{ ('vn1' | regex_replace('^', sft.run ~ '-')) | to_uuid }}"
       vars:
         ce_names: [vn1, vn2, vn3, vn_h, vn_p, vn_t, vn_n, vn_never, s1, s2, s3, s_h, s_t, s_n, s_never,
-                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h, pool1]
+                   sg1, sg_h, sg_f, sg_never, vm1, vm2, vm_h, pool1, eip1, eip2, eip3]
 
     - name: Name the hub network of the hub state cases
       ansible.builtin.set_fact:
@@ -874,6 +885,9 @@
 
         - name: Inject API failures
           ansible.builtin.include_tasks: cases_api_faults.yaml
+
+        - name: Exercise ExternalIPPool and ExternalIP claims
+          ansible.builtin.include_tasks: cases_external_ip.yaml
 
       always:
         - name: Stop the fault proxy

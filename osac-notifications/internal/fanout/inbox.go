@@ -57,9 +57,9 @@ func NewInbox(logger *slog.Logger, client NotificationsCreateClient) *Inbox {
 	return &Inbox{logger: *logger, client: client}
 }
 
-// SetAnnouncementResolver sets the resolver that expands an announcement
+// WithAnnouncementResolver attaches the resolver that expands an announcement
 // scope into its recipients. The announcement fan-out is disabled without it.
-func (i *Inbox) SetAnnouncementResolver(value *grant.AnnouncementResolver) *Inbox {
+func (i *Inbox) WithAnnouncementResolver(value *grant.AnnouncementResolver) *Inbox {
 	if i != nil {
 		i.announcements = value
 	}

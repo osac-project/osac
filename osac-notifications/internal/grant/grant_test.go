@@ -91,8 +91,16 @@ func userOf(id, username, tenant string) *privatev1.User {
 		}.Build(),
 		Spec: privatev1.UserSpec_builder{
 			Username: username,
+			Enabled:  true,
 		}.Build(),
 	}.Build()
+	return user
+}
+
+// disabledUserOf builds a user whose account is disabled.
+func disabledUserOf(id, username, tenant string) *privatev1.User {
+	user := userOf(id, username, tenant)
+	user.GetSpec().SetEnabled(false)
 	return user
 }
 
@@ -119,6 +127,16 @@ var _ = Describe("Announcement recipient resolver", func() {
 			[]grant.Recipient{
 				{Username: "alice", Tenant: "acme"},
 				{Username: "bob", Tenant: "acme"},
+			}),
+		Entry("tenant scope gives a disabled user no copy",
+			privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "acme",
+			[]*privatev1.User{
+				userOf("u-1", "alice", "acme"),
+				disabledUserOf("u-2", "bob", "acme"),
+			},
+			"this.spec.enabled == true",
+			[]grant.Recipient{
+				{Username: "alice", Tenant: "acme"},
 			}),
 		Entry("platform scope lists every tenant's users except shared and system",
 			privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "shared",

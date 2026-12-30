@@ -157,7 +157,7 @@ func main() {
 	usersClient := privatev1.NewUsersClient(conn)
 	resolver := grant.NewAnnouncementResolver(usersClient)
 	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn)).
-		SetAnnouncementResolver(resolver)
+		WithAnnouncementResolver(resolver)
 	subsClient := privatev1.NewNotificationSubscriptionsClient(conn)
 	deliveriesClient := privatev1.NewNotificationSubscriptionDeliveriesClient(conn)
 	matcher := match.New(logger, subsClient, deliveriesClient)

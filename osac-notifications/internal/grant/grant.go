@@ -87,11 +87,13 @@ type Recipient struct {
 
 // AnnouncementResolver expands an announcement scope into its recipients:
 // tenant scope reaches every user of the tenant, platform scope reaches every
-// user of every tenant. The copy of a username that exists in several tenants
-// lands in one deterministic tenant, so the inbox cannot offer the same login
-// several copies it cannot tell apart; users of the shared or system tenants
-// get no copy, because a copy stored there can be listed but never dismissed
-// or updated by its recipient.
+// user of every tenant. A disabled account gets no copy: it can never read
+// one, and the quota path gives a disabled tenant-admin nothing either. The
+// copy of a username that exists in several tenants lands in one
+// deterministic tenant, so the inbox cannot offer the same login several
+// copies it cannot tell apart; users of the shared or system tenants get no
+// copy, because a copy stored there can be listed but never dismissed or
+// updated by its recipient.
 type AnnouncementResolver struct {
 	users UsersListClient
 }
@@ -101,18 +103,19 @@ func NewAnnouncementResolver(users UsersListClient) *AnnouncementResolver {
 	return &AnnouncementResolver{users: users}
 }
 
-// Recipients returns the users the announcement of the given scope reaches.
-// The tenant argument is the CloudEvent's tenant: the tenant of a tenant
-// announcement, or the shared tenant a platform announcement rides. The
-// scope is enforced on the users the listing returns on top of the CEL
-// filter of the listing, so a listing that ignores the filter cannot leak a
-// copy into a tenant the scope does not reach.
+// Recipients returns the enabled users the announcement of the given scope
+// reaches. The tenant argument is the CloudEvent's tenant: the tenant of a
+// tenant announcement, or the shared tenant a platform announcement rides.
+// The scope and the enabled rule are enforced on the users the listing
+// returns on top of the CEL filter of the listing, so a listing that ignores
+// the filter cannot leak a copy into a tenant the scope does not reach, nor
+// hand a disabled account a copy it can never read.
 func (r *AnnouncementResolver) Recipients(ctx context.Context,
 	scope privatev1.NotificationScope, tenant string) ([]Recipient, error) {
 	if r == nil || r.users == nil {
 		return nil, fmt.Errorf("announcement recipient resolver is not configured")
 	}
-	filter := "!has(this.metadata.deletion_timestamp)"
+	filter := "!has(this.metadata.deletion_timestamp) && this.spec.enabled == true"
 	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT {
 		filter += fmt.Sprintf(" && this.metadata.tenant == %s", strconv.Quote(tenant))
 	}
@@ -123,6 +126,9 @@ func (r *AnnouncementResolver) Recipients(ctx context.Context,
 
 	byUsername := map[string]Recipient{}
 	for _, user := range users {
+		if !user.GetSpec().GetEnabled() {
+			continue
+		}
 		username := user.GetSpec().GetUsername()
 		if username == "" {
 			continue

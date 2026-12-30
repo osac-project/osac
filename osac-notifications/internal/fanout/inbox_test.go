@@ -76,6 +76,7 @@ func userOf(username, tenant string) *privatev1.User {
 		}.Build(),
 		Spec: privatev1.UserSpec_builder{
 			Username: username,
+			Enabled:  true,
 		}.Build(),
 	}.Build()
 }
@@ -278,7 +279,7 @@ var _ = Describe("Inbox fan-out", func() {
 var _ = Describe("Announcement fan-out", func() {
 	newAnnouncementInbox := func(client *fakeClient, users *fakeUsersClient) *fanout.Inbox {
 		return fanout.NewInbox(slog.Default(), client).
-			SetAnnouncementResolver(grant.NewAnnouncementResolver(users))
+			WithAnnouncementResolver(grant.NewAnnouncementResolver(users))
 	}
 
 	It("creates one linked copy per resolved recipient", func() {

@@ -449,7 +449,10 @@ func (t *task) assignRoleToUser(ctx context.Context, role *privatev1.Role, keycl
 	}
 	tenantName := t.binding.GetMetadata().GetTenant()
 	if clientID != "" {
-		// Client-level role (e.g., realm-management)
+		// Client-level role (e.g., realm-management). mapRoleToKeycloak never returns a clientID today, so
+		// AssignClientRolesToUser and RemoveClientRolesFromUser don't recognize missing resources. If that changes, they
+		// need the same isMissing handling as the tenant-level pair, also for "Client not found". Without it, a missing
+		// user, role or client is retried forever, and blocks the deletion of the binding.
 		return t.r.idpClient.AssignClientRolesToUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
 	}
 	// Tenant-level role

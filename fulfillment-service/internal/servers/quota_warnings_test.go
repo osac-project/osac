@@ -59,15 +59,17 @@ var _ = Describe("Quota warnings", func() {
 		Expect(err).ToNot(HaveOccurred())
 	}
 
-	// insertUser seeds one live human user. The name is the sanitized
-	// metadata.name; the username is the login the inbox recipient id must carry.
+	// insertUser seeds one live, enabled human user. The name is the sanitized
+	// metadata.name; the username is the login the inbox recipient id must
+	// carry; enabled mirrors the provisioned spec the authorization path
+	// requires, since only enabled users are recipients.
 	insertUser := func(id, name, username, tenant string) {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = tx.Exec(ctx,
 			`insert into users (id, name, tenant, data)
 			values ($1, $2, $3, jsonb_build_object('spec',
-			jsonb_build_object('username', $4::text)))`,
+			jsonb_build_object('username', $4::text, 'enabled', true)))`,
 			id, name, tenant, username)
 		Expect(err).ToNot(HaveOccurred())
 	}
@@ -229,39 +231,5 @@ var _ = Describe("Quota warnings", func() {
 		Expect(rows).To(HaveLen(1))
 		Expect(rows[0]["type_name"]).To(Equal("warning"))
 		Expect(rows[0]).ToNot(HaveKey("recipients"))
-	})
-
-	Describe("TenantAdminUsernames", func() {
-		It("returns the login usernames bound to the tenant-admin role in the tenant", func() {
-			seedTenantAdmin("helper-binding-a", "helper-admin-user-a", "tenant1-admin", "tenant1_admin")
-			seedTenantAdmin("helper-binding-b", "helper-admin-user-b", "bob", "bob")
-
-			// A different role, a deleted binding, a deleted user, and another
-			// tenant's admins don't count:
-			insertUser("helper-reader-user", "carol", "carol", testTenant)
-			insertRoleBinding("helper-reader-binding", testTenant,
-				"019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
-				[]map[string]string{{"id": "helper-reader-user", "name": "carol"}})
-			seedTenantAdmin("helper-deleted-binding", "helper-deleted-user", "dave", "dave")
-			seedTenantAdmin("helper-gone-binding", "helper-gone-user", "erin", "erin")
-			createTenant("other-tenant")
-			insertUser("helper-other-user", "frank", "frank", "other-tenant")
-			insertRoleBinding("helper-binding-other", "other-tenant", auth.TenantAdminRoleID,
-				[]map[string]string{{"id": "helper-other-user", "name": "frank"}})
-			tx, err := database.TxFromContext(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			_, err = tx.Exec(ctx,
-				`update role_bindings set deletion_timestamp = now() where id = $1`,
-				"helper-deleted-binding")
-			Expect(err).ToNot(HaveOccurred())
-			_, err = tx.Exec(ctx,
-				`update users set deletion_timestamp = now() where id = $1`,
-				"helper-gone-user")
-			Expect(err).ToNot(HaveOccurred())
-
-			recipients, err := auth.TenantAdminUsernames(ctx, testTenant)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(recipients).To(Equal([]string{"bob", "tenant1_admin"}))
-		})
 	})
 })

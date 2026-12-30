@@ -23,43 +23,15 @@ import (
 )
 
 // TenantAdminUsernames returns the login usernames of the users bound to the
-// built-in tenant-admin Role in tenant, read from the live role_bindings data
-// and resolved through the users table, using the transaction in the context.
+// built-in tenant-admin Role in tenant, using the transaction in the context.
+// The lookup goes through the role-permissions machinery, so it applies the
+// authorization predicates and a disabled tenant-admin is not a recipient.
 // The inbox matches recipient_id against the login username, so the binding's
 // sanitized reference name must never be used as a recipient. A tenant without
 // admins yields an empty list; callers keep recording the event so
 // subscriptions can still match it.
 func TenantAdminUsernames(ctx context.Context, tenant string) ([]string, error) {
-	tx, err := database.TxFromContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(ctx, `
-		select distinct u.data -> 'spec' ->> 'username'
-		from role_bindings b
-		cross join lateral jsonb_array_elements(b.data -> 'spec' -> 'users') as user_ref
-		join users u
-		  on u.id = user_ref ->> 'id'
-		 and u.tenant = $1
-		 and u.deletion_timestamp = 'epoch'
-		where b.tenant = $1
-		  and b.deletion_timestamp = 'epoch'
-		  and b.data -> 'spec' -> 'role' ->> 'id' = $2
-		  and coalesce(u.data -> 'spec' ->> 'username', '') <> ''
-		order by 1`, tenant, TenantAdminRoleID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	recipients := []string{}
-	for rows.Next() {
-		var username string
-		if err = rows.Scan(&username); err != nil {
-			return nil, err
-		}
-		recipients = append(recipients, username)
-	}
-	return recipients, rows.Err()
+	return database.LoadRoleMemberUsernames(ctx, tenant, TenantAdminRoleID)
 }
 
 // ResolveUsername resolves the creator stored on an object to the login

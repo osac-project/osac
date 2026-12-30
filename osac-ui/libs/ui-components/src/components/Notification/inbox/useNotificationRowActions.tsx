@@ -43,18 +43,6 @@ export const useNotificationRowActions = (
     updateResource.mutate(
       { object: { id: notification.id, spec: { state } } },
       {
-        onSuccess: () => {
-          addToast({
-            // The single-object update confirms exactly the one row, so the
-            // toast follows the bulk pattern ("Marked N notifications as
-            // read") with the same count key.
-            title:
-              state === NotificationState.READ
-                ? t('Marked {{count}} as read', { count: 1 })
-                : t('Marked as unread'),
-            variant: 'success',
-          });
-        },
         onError: (mutationError) => {
           addToast({
             title: t('Failed to update the notification {{title}}', { title: spec?.title }),

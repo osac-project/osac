@@ -44,9 +44,8 @@ import {
 } from './filters';
 import InboxRowActions from './InboxRowActions';
 import InboxToolbar from './InboxToolbar';
-import MarkAllAsReadDialog from './MarkAllAsReadDialog';
+import MarkAllAsReadDialog, { useMarkAllAsRead } from './MarkAllAsReadDialog';
 import SeverityLabel from './SeverityLabel';
-import { useMarkAllAsRead } from './useMarkAllAsRead';
 
 const TITLE_COLUMN_WIDTH = 50;
 const SEVERITY_COLUMN_WIDTH = 10;
@@ -143,20 +142,10 @@ const InboxTable = () => {
               <Thead>
                 <Tr>
                   <Th width={TITLE_COLUMN_WIDTH}>{t('Title')}</Th>
-                  <Th width={SEVERITY_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
-                    {t('Severity')}
-                  </Th>
-                  <Th width={STATUS_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
-                    {t('Status')}
-                  </Th>
-                  <Th width={RECEIVED_COLUMN_WIDTH} className="pf-v6-u-text-align-end">
-                    {t('Received')}
-                  </Th>
-                  <Th
-                    aria-label={t('Actions')}
-                    width={ACTIONS_COLUMN_WIDTH}
-                    className="pf-v6-u-text-align-end"
-                  />
+                  <Th width={SEVERITY_COLUMN_WIDTH}>{t('Severity')}</Th>
+                  <Th width={STATUS_COLUMN_WIDTH}>{t('Status')}</Th>
+                  <Th width={RECEIVED_COLUMN_WIDTH}>{t('Received')}</Th>
+                  <Th aria-label={t('Actions')} width={ACTIONS_COLUMN_WIDTH} />
                 </Tr>
               </Thead>
               <Tbody>
@@ -180,33 +169,16 @@ const InboxTable = () => {
                           )}
                         </Button>
                       </Td>
-                      <Td
-                        dataLabel={t('Severity')}
-                        width={SEVERITY_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Severity')} width={SEVERITY_COLUMN_WIDTH}>
                         <SeverityLabel severity={spec?.severity} />
                       </Td>
-                      <Td
-                        dataLabel={t('Status')}
-                        width={STATUS_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Status')} width={STATUS_COLUMN_WIDTH}>
                         {isUnread ? t('Unread') : t('Read')}
                       </Td>
-                      <Td
-                        dataLabel={t('Received')}
-                        width={RECEIVED_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Received')} width={RECEIVED_COLUMN_WIDTH}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />
                       </Td>
-                      <Td
-                        dataLabel={t('Actions')}
-                        isActionCell
-                        width={ACTIONS_COLUMN_WIDTH}
-                        className="pf-v6-u-text-align-end"
-                      >
+                      <Td dataLabel={t('Actions')} isActionCell width={ACTIONS_COLUMN_WIDTH}>
                         <InboxRowActions
                           notification={notification}
                           onViewDetails={() => openNotification(notification)}

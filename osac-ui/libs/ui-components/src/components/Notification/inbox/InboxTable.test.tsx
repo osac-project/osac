@@ -197,8 +197,6 @@ describe('InboxTable', () => {
     expect(updates[0].object?.id).toBe('notif-announcement-1');
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
-    // The single-row toast follows the bulk pattern and carries the count.
-    expect(await screen.findByText('Marked 1 notification as read')).toBeInTheDocument();
   });
 
   it('marks only the caller copies when a master has several recipients unread copies', async () => {
@@ -231,13 +229,9 @@ describe('InboxTable', () => {
     ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
-    // The dialog counted the caller's two unread rows (own event + own copy);
-    // the real bulk handler reports the same two — bob's copy and the master
-    // never match — so the toast carries the count the dialog promised.
-    expect(await screen.findByText('Marked 2 notifications as read')).toBeInTheDocument();
   });
 
-  it('marks all unread rows read with one bulk update and toasts the count', async () => {
+  it('marks all unread rows read with one bulk update', async () => {
     const user = userEvent.setup();
     const updates: NotificationsUpdateRequest[] = [];
     render(
@@ -272,7 +266,6 @@ describe('InboxTable', () => {
     expect(updates[0].object?.id).toBe('');
     expect(updates[0].object?.spec?.state).toBe(NotificationState.READ);
     expect(updates[0].updateMask?.paths).toEqual(['spec.state']);
-    expect(await screen.findByText('Marked 2 notifications as read')).toBeInTheDocument();
   });
 
   it('marks only the unread rows in the active filter', async () => {

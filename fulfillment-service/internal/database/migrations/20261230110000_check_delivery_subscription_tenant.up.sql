@@ -52,8 +52,12 @@ create trigger check_delivery_subscription_tenant
   before insert on notification_subscription_deliveries
   for each row execute function check_delivery_subscription_tenant();
 
--- A subscription cannot be soft-deleted while a live delivery still references it,
+-- A subscription cannot be soft-deleted while a delivery that still needs it exists,
 -- the same protection billing accounts get from check_billing_account_not_in_use_by_assignments.
+-- Only PENDING and RETAINED deliveries still need a live parent: the worker never deletes
+-- deliveries, so a terminal DELIVERED or FAILED row must not block teardown forever. The
+-- state list keeps the shape of the pending-retry index predicate (20261212122456), and the
+-- lookup stays served by notification_subscription_deliveries_by_subscription.
 -- +goose StatementBegin
 create function check_subscription_not_in_use_by_deliveries() returns trigger as $$
 begin
@@ -62,6 +66,10 @@ begin
     from notification_subscription_deliveries
     where deletion_timestamp = 'epoch'
       and data #>> '{spec,subscription,id}' = old.id
+      and coalesce(data #>> '{status,state}', '') in (
+        'NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING',
+        'NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED'
+      )
   ) then
     raise exception using
       errcode = 'Z0003',

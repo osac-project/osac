@@ -87,7 +87,7 @@ var _ = DescribeMigration("Check delivery subscription tenant", func() {
 		expectReferenceRejection(err, "del-sub-1", "del-sub-tenant-b")
 	})
 
-	It("rejects soft-deleting a subscription that a live delivery still references", func(ctx context.Context) {
+	It("rejects soft-deleting a subscription that a pending delivery still references", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `update notification_subscriptions
@@ -95,7 +95,35 @@ var _ = DescribeMigration("Check delivery subscription tenant", func() {
 		expectInUseRejection(err, "del-sub-1")
 	})
 
-	It("allows soft-deleting a subscription once its deliveries are no longer live", func(ctx context.Context) {
+	It("rejects soft-deleting a subscription that a retained delivery still references", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscription_deliveries
+			set data = jsonb_set(data, '{status,state}', '"NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED"')
+			where id = 'd1'`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscriptions
+			set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'del-sub-1'`)
+		expectInUseRejection(err, "del-sub-1")
+	})
+
+	It("allows soft-deleting a subscription once its delivery reached a terminal state", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscription_deliveries
+			set data = jsonb_set(data, '{status,state}', '"NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_DELIVERED"')
+			where id = 'd1'`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscriptions
+			set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'del-sub-1'`)
+		Expect(err).ToNot(HaveOccurred())
+		var deleted bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp != 'epoch'
+			from notification_subscriptions where id = 'del-sub-1'`).Scan(&deleted)).To(Succeed())
+		Expect(deleted).To(BeTrue())
+	})
+
+	It("allows soft-deleting a subscription once its deliveries are soft-deleted", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `update notification_subscription_deliveries

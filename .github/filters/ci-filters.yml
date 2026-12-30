@@ -730,10 +730,10 @@ unit-tests-caas-integration:
 unit-tests-conformance:
   - '{tests/conformance/**,tests/e2e/**,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The umbrella release publisher turns the packaged chart into release notes,
-# umbrella-dependencies.json, and the durable images.txt asset. Its tests mock
-# the GitHub CLI, so they need no release credentials or network.
+# umbrella-dependencies.json, and the durable images.txt asset. Release tests
+# mock the GitHub CLI, skopeo, and cosign, so they need no credentials or network.
 unit-tests-release-scripts:
-  - '{.github/scripts/umbrella_release.py,.github/scripts/test_umbrella_release.py,.github/workflows/osac-build-and-publish.yaml,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{.github/scripts/umbrella_release.py,.github/scripts/test_umbrella_release.py,.github/workflows/osac-build-and-publish.yaml,.github/workflows/tests.yml,.github/ci-tests.yml,osac-installer/scripts/nightly-charts.sh,tests/conformance/Makefile}'
 
 # The CaaS Kind suite builds the platform and simulator images, installs the
 # dev infrastructure and AWX, and runs the API-led cluster scenarios.

@@ -386,21 +386,33 @@ func (c *Client) DeleteUserFromOrganization(ctx context.Context, tenantName, use
 	return nil
 }
 
+// isMissing reports whether Keycloak says that a user or a role doesn't exist. OSAC uses a single realm, so its absence
+// also confirms that the account is gone. Unknown routes and proxy 404s don't count.
+func isMissing(err error) bool {
+	apiErr, ok := errors.AsType[*apiclient.APIError](err)
+	if !ok || apiErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(apiErr.Body), &body) != nil {
+		return false
+	}
+	switch body.Error {
+	case "User not found", "Realm not found.", "Role not found", "Could not find role":
+		return true
+	default:
+		return false
+	}
+}
+
 // DeleteUserFromRealm deletes a realm user if it still exists.
 func (c *Client) DeleteUserFromRealm(ctx context.Context, userID string) error {
 	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/users/%s", c.realmName, url.PathEscape(userID)), nil)
 	if err != nil {
-		// OSAC uses a single realm, so its absence also confirms that the
-		// account is gone. Unknown routes and proxy 404s remain errors.
-		var apiErr *apiclient.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			var body struct {
-				Error string `json:"error"`
-			}
-			if json.Unmarshal([]byte(apiErr.Body), &body) == nil &&
-				(body.Error == "User not found" || body.Error == "Realm not found.") {
-				return nil
-			}
+		if isMissing(err) {
+			return nil
 		}
 		return fmt.Errorf("failed to delete user %q from realm: %w", userID, err)
 	}
@@ -452,8 +464,14 @@ func (c *Client) ListClientRoles(ctx context.Context, tenantName, clientID strin
 	return roles, nil
 }
 
-// AssignTenantRolesToUser adds tenant-level roles to a user.
-func (c *Client) AssignTenantRolesToUser(ctx context.Context, tenantName, userID string, roles []*Role) error {
+// AssignTenantRolesToUser adds tenant-level roles to a user. It returns ErrNotFound if the user or a role doesn't exist.
+func (c *Client) AssignTenantRolesToUser(ctx context.Context, tenantName, userID string, roles []*Role) (err error) {
+	defer func() {
+		if isMissing(err) {
+			err = fmt.Errorf("%w: %w", &ErrNotFound{Kind: "user or role"}, err)
+		}
+	}()
+
 	// Fetch full role objects from Keycloak to get their IDs
 	kcRoles, err := c.fetchAndConvertRealmRoles(ctx, roles)
 	if err != nil {
@@ -490,8 +508,14 @@ func (c *Client) AssignClientRolesToUser(ctx context.Context, tenantName, userID
 	return nil
 }
 
-// RemoveTenantRolesFromUser removes tenant-level roles from a user.
-func (c *Client) RemoveTenantRolesFromUser(ctx context.Context, tenantName, userID string, roles []*Role) error {
+// RemoveTenantRolesFromUser removes tenant-level roles from a user. It isn't an error if the user or a role doesn't exist.
+func (c *Client) RemoveTenantRolesFromUser(ctx context.Context, tenantName, userID string, roles []*Role) (err error) {
+	defer func() {
+		if isMissing(err) {
+			err = nil
+		}
+	}()
+
 	// Fetch full role objects from Keycloak to get their IDs
 	kcRoles, err := c.fetchAndConvertRealmRoles(ctx, roles)
 	if err != nil {

@@ -66,7 +66,9 @@ const NotificationSubscriptionWizard = () => {
         },
       });
       setSigningSecret(created.signingSecret);
-    } catch {}
+    } catch {
+      // Surfaced via createError in the wizard footer; nothing further to do here.
+    }
   };
 
   if (permissionLoading) {

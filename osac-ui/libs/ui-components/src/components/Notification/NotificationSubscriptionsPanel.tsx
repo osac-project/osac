@@ -22,8 +22,8 @@ import CreateButton from '@osac/ui-components/components/Primitives/CreateButton
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
-import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 

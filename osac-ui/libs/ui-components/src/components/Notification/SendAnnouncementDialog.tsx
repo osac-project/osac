@@ -25,11 +25,11 @@ import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaFiel
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
-import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/components/Notification/notifications';
 import {
   selectableSeverities,
   severityText,
 } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
+import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/components/Notification/notifications';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -103,7 +103,9 @@ const SendAnnouncementDialog = ({ scope, onClose }: SendAnnouncementDialogProps)
             });
             addToast({ title: t('Announcement sent'), variant: 'success' });
             onClose();
-          } catch {}
+          } catch {
+            // The mutation's error is rendered below.
+          }
         }}
       >
         {({ isSubmitting, isValid, submitForm }) => (

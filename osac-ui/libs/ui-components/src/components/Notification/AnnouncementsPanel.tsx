@@ -5,11 +5,11 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { type Notification, NotificationScope, Notifications } from '@osac/types';
 import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
+import SeverityLabel from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import {
   byCreationTimestampDesc,
   masterAnnouncementsFilter,
 } from '@osac/ui-components/components/Notification/notifications';
-import SeverityLabel from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';

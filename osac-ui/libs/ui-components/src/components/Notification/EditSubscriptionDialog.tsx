@@ -78,7 +78,9 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
             });
             addToast({ title: t('Subscription updated'), variant: 'success' });
             onClose();
-          } catch {}
+          } catch {
+            // The mutation's error is rendered below.
+          }
         }}
       >
         {({ isSubmitting, isValid, dirty, submitForm }) => (

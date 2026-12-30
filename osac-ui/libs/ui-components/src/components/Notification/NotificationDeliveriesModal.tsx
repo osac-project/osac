@@ -125,10 +125,10 @@ const NotificationDeliveriesModal = ({
                           <TruncatedText content={lastError || undefined} maxCharsDisplayed={64} />
                         </Td>
                         <Td dataLabel={t('First failure')}>
-                          <Timestamp value={delivery.status?.firstFailureTime} />
+                          <Timestamp value={delivery.status?.firstFailureTimestamp} />
                         </Td>
                         <Td dataLabel={t('Next attempt')}>
-                          <Timestamp value={delivery.status?.nextAttemptTime} />
+                          <Timestamp value={delivery.status?.nextAttemptTimestamp} />
                         </Td>
                       </Tr>
                     );

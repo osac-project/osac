@@ -65,8 +65,8 @@ const makeDelivery = (
       attemptCount,
       lastHttpStatus: state === NotificationSubscriptionDeliveryState.FAILED ? 500 : 200,
       lastError: state === NotificationSubscriptionDeliveryState.FAILED ? 'boom' : '',
-      nextAttemptTime: '',
-      firstFailureTime: '',
+      nextAttemptTimestamp: '',
+      firstFailureTimestamp: '',
     },
   });
 

@@ -21,7 +21,6 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
  * (markAllAsReadFilter), one bulk Update carries it, and the toast reports the
  * server's count. The unread count query shares the filter, so the counts agree. */
 export const useMarkAllAsRead = (filter: CelFilter<Notification>) => {
-  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
   // Cheap server-side unread count for the dialog copy and the button's

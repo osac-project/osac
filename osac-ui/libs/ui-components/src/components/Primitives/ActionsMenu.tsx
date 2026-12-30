@@ -12,11 +12,6 @@ export interface Action {
 interface ActionsMenuProps {
   actions: readonly Action[];
   ariaLabel: string;
-  /**
-   * Controlled open state. Callers that own which menu is open — such as the
-   * notification drawer, whose rows share one open menu — pass it; callers
-   * that omit it let the menu manage its own state.
-   */
   isOpen?: boolean;
   /** Notifies the owner of every open-state change. */
   onOpenChange?: (open: boolean) => void;

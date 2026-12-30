@@ -42,10 +42,8 @@ const resolveActiveTab = (
 const NotificationsPage = () => {
   const { t } = useTranslation();
   const { role } = useSession();
-  // Tabs are role-scoped; destructive actions still go through SSAR.
   const canManageSubscriptions = role === 'tenant-admin' || role === 'tenant-user';
   const canManageAnnouncements = role === 'tenant-admin' || role === 'admin';
-  // Tenant announcements go to one tenant; platform reach all.
   const announcementsScope =
     role === 'admin' ? NotificationScope.PLATFORM : NotificationScope.TENANT;
   const [searchParams, setSearchParams] = useSearchParams();

@@ -316,11 +316,9 @@ import {
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
-/** The caller the mock authenticates as; rows are scoped like the real server scopes them. */
 export type NotificationsCaller = {
   username: string;
   isPlatformAdmin?: boolean;
-  /** Tenants where the caller is tenant-admin. */
   tenantAdminTenants?: readonly string[];
 };
 
@@ -1054,7 +1052,6 @@ export const createMockConnectTransport = (
   const notificationsCaller = fixtures.notificationsCaller;
   const requireNotificationsCaller = (): NotificationsCaller => {
     if (!notificationsCaller) {
-      // No caller fixture: fail loud instead of guessing the scope.
       throw new ConnectError(
         'the notificationsCaller fixture is required to call the Notifications service',
         Code.Unauthenticated,
@@ -1072,7 +1069,6 @@ export const createMockConnectTransport = (
     } while (notifications.some((notification) => notification.id === id));
     return id;
   };
-  // Numeric matchers skip numbers inside string literals.
   const withoutStringLiterals = (filter: string) => filter.replace(/"(?:\\.|[^"\\])*"/g, '""');
   const compareNotifications = (left: Notification, right: Notification) => {
     const leftTimestamp = left.metadata?.creationTimestamp;

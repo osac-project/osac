@@ -9,7 +9,6 @@ import {
 
 import { SUBSCRIPTION_RESOURCE_TYPES, type SubscriptionWizardValues } from './types';
 
-/** Narrows form values into the match form; a missing pick is a bug and throws. */
 export const subscriptionMatchFromValues = (
   values: SubscriptionWizardValues,
 ): SubscriptionMatch => {

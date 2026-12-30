@@ -36,7 +36,6 @@ const NotificationSubscriptionWizard = () => {
   const [currentStep, setCurrentStep] = useState<string>('general');
   const [signingSecret, setSigningSecret] = useState<string>();
 
-  // Same gate as its CreateButton, so a permitted user never bounces off the route.
   const { allowed: canCreate, isLoading: permissionLoading } = usePermissions(
     NotificationSubscriptions,
     'create',
@@ -66,7 +65,6 @@ const NotificationSubscriptionWizard = () => {
           },
         },
       });
-      // The response carries signing_secret once; it is never shown again.
       setSigningSecret(created.signingSecret);
     } catch {}
   };

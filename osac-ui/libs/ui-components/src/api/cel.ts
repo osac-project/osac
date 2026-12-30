@@ -41,7 +41,6 @@ type CelOneofCases<Ref> = OneofCase<
   { [K in keyof Ref]-?: Ref[K] extends { case: unknown } ? Ref[K] : never }[keyof Ref]
 >;
 
-/** Case names of the oneof arms an object-reference field can hold. */
 export type CelObjectRefArm<T, Path extends string> = CelOneofCases<
   NonNullable<CelFieldValue<T, Path>>
 >;
@@ -64,7 +63,6 @@ export interface CelBuilder<T> {
   or: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T>;
   /** Parenthesizes an expression to preserve its precedence when composing filters. */
   group: (filter: CelFilter<T> | EmptyCelFilter) => CelFilter<T> | EmptyCelFilter;
-  /** Address a oneof arm's object id; an unset arm reads as an empty id. */
   objectRef: <Path extends CelFieldPath<T> & string, Arm extends CelObjectRefArm<T, Path>>(
     path: Path,
     arm: Arm,
@@ -182,10 +180,8 @@ class CelField<Resource, Value> {
 class CelObjectRefId<Resource> {
   public constructor(private readonly path: string) {}
 
-  /** Match when the arm holds any object. */
   public any = (): CelFilter<Resource> => asFilter<Resource>(`${this.path}.id != ""`);
 
-  /** Match one object by id. */
   public idEquals = (id: string): CelFilter<Resource> =>
     asFilter<Resource>(`${this.path}.id == ${toCelLiteral(id)}`);
 }

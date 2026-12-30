@@ -76,7 +76,6 @@ describe('EditSubscriptionDialog', () => {
 
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0].object?.id).toBe('sub-1');
-    // channel.type never travels with the edit: it stays unspecified.
     expect(updates[0].object?.spec?.channel?.type).toBe(
       NotificationSubscriptionChannelType.UNSPECIFIED,
     );

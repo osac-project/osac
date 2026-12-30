@@ -165,7 +165,6 @@ describe('NotificationSubscriptionsPanel', () => {
     const dialog = await screen.findByRole('dialog', { name: /Deliveries — pagerduty-prod/ });
     expect(await within(dialog).findByText('Delivered')).toBeInTheDocument();
     expect(within(dialog).getByText('Failed')).toBeInTheDocument();
-    // The failed row carries its attempts and HTTP status.
     expect(within(dialog).getByText('3')).toBeInTheDocument();
     expect(within(dialog).getByText('500')).toBeInTheDocument();
     expect(within(dialog).getByText('boom')).toBeInTheDocument();

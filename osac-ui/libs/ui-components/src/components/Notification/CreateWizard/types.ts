@@ -29,7 +29,6 @@ export interface CustomSubscriptionWizardValues {
   advancedFilter: string;
 }
 
-/** The wizard's form values: a discriminated union on `mode`. */
 export type SubscriptionWizardValues =
   | CategorySubscriptionWizardValues
   | ResourceSubscriptionWizardValues
@@ -48,7 +47,6 @@ interface SubscriptionResourceTypeMeta {
   typeLabel: (t: TFunction) => string;
 }
 
-/** The flows a subscription can match, keyed by the spec.object oneof arm. */
 export const SUBSCRIPTION_RESOURCE_TYPES: Record<
   SubscriptionResourceType,
   SubscriptionResourceTypeMeta

@@ -1,4 +1,3 @@
-/** Client-side copy of the server's webhook URL rules; the server re-validates on save. */
 export const isValidWebhookUrl = (value: string): boolean => {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -18,5 +17,4 @@ export const isValidWebhookUrl = (value: string): boolean => {
   }
 };
 
-/** Server-side cap on the subscription filter. */
 export const MAX_FILTER_LENGTH = 2048;

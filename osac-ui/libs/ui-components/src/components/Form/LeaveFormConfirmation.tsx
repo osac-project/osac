@@ -12,7 +12,7 @@ import { useFormikContext } from 'formik';
 
 import { useTranslation } from '../../hooks/useTranslation';
 
-/** Blocks navigation while the form is dirty. A save in flight is never interruptible; the blocked exit resumes once it settles. */
+/** Blocks navigation while the form is dirty; a save in flight cannot be interrupted. */
 const LeaveFormConfirmation = () => {
   const { t } = useTranslation();
   const { dirty, isSubmitting } = useFormikContext();
@@ -21,7 +21,6 @@ const LeaveFormConfirmation = () => {
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     const shouldBlock = dirty && currentLocation.pathname !== nextLocation.pathname;
     if (shouldBlock) {
-      // Capture at block time: the wizard's post-save navigation races the settle.
       heldWhileSubmitting.current = isSubmitting;
     }
     return shouldBlock;

@@ -18,7 +18,6 @@ interface SigningSecretDialogProps {
   onDone: () => void;
 }
 
-/** Shown once after create; the secret is never retrievable again. */
 const SigningSecretDialog = ({ secret, onDone }: SigningSecretDialogProps) => {
   const { t } = useTranslation();
 

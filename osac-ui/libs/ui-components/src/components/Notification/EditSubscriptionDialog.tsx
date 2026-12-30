@@ -34,7 +34,6 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
   const { addToast } = useToast();
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
 
-  // The server compiles the CEL at save; errors come back with the submit.
   const validationSchema = useMemo(
     () =>
       Yup.object({

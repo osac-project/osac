@@ -61,7 +61,6 @@ const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
 const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  // SSAR gates the row actions.
   const { allowed: canUpdate } = usePermissions(NotificationSubscriptions, 'update');
   const { allowed: canDelete } = usePermissions(NotificationSubscriptions, 'delete');
   const [editing, setEditing] = useState<NotificationSubscription>();

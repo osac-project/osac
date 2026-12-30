@@ -31,7 +31,6 @@ interface AnnouncementsPanelProps {
   scope: NotificationScope;
 }
 
-/** The Announcements tab: master announcements an admin manages. Deleting one removes its copies. */
 const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -39,10 +38,8 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
   const [sendOpen, setSendOpen] = useState(false);
   const [deleting, setDeleting] = useState<Notification>();
 
-  // SSAR gates Delete.
   const { allowed: canDelete } = usePermissions(Notifications, 'delete');
 
-  // Masters only (empty recipient), pinned to this panel's scope; the list does not paginate.
   const filter = masterAnnouncementsFilter(scope);
   const { data, isLoading, error } = useListAllResources(Notifications, filter);
   const deleteNotification = useDeleteResource(Notifications);
@@ -85,7 +82,6 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
                   const actions: Action[] = [];
                   if (canDelete) {
                     actions.push({
-                      // Names the blast radius: retracts the announcement everywhere.
                       label: t('Delete announcement'),
                       isDisabled: deleteNotification.isPending,
                       onClick: () => setDeleting(announcement),

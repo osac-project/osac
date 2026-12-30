@@ -43,7 +43,6 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
     }),
   });
 
-/** Step errors keyed by field; the schema is flat, so this is not the values' union. */
 type SubscriptionWizardErrors = Partial<
   Record<'name' | 'target' | 'category' | 'resourceType' | 'resourceId' | 'advancedFilter', string>
 >;

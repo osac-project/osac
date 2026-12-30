@@ -11,7 +11,6 @@ interface Values {
   name: string;
 }
 
-/** Renders the current pathname so blocked and completed exits are observable. */
 const LocationProbe = () => {
   const location = useLocation();
   return <code data-testid="location">{location.pathname}</code>;
@@ -54,15 +53,11 @@ describe('LeaveFormConfirmation', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(screen.getByRole('link', { name: 'Leave the page' }));
 
-    // Mid-submit the exit never happens: the only way out is waiting, with
-    // no discard escape hatch.
     expect(await screen.findByText('Saving in progress')).toBeInTheDocument();
     expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Discard and close' })).not.toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/form');
 
-    // The held exit resumes on its own once the save settles: nothing is in
-    // flight anymore, so there is nothing to confirm either.
     act(() => {
       resolveSave();
     });
@@ -88,7 +83,6 @@ describe('LeaveFormConfirmation', () => {
     expect(await screen.findByText('Saving in progress')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Keep editing' }));
 
-    // The hold is cancelled: settling the save must not navigate away.
     expect(await screen.findByTestId('location')).toHaveTextContent('/form');
     expect(screen.queryByText('Saving in progress')).not.toBeInTheDocument();
     act(() => {

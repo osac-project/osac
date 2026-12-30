@@ -26,7 +26,6 @@ import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogIte
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
-import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import NatGatewayCreatePage from '@osac/ui-components/pages/networking/NatGatewayCreatePage';
 import NatGatewaysListPage from '@osac/ui-components/pages/networking/NatGatewaysListPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
@@ -388,14 +387,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <VirtualNetworksListPage />
-            </ShellRoute>
-          }
-        />
-        <Route
-          path="/networking/virtual-networks/:id/nat-gateway/attach"
-          element={
-            <ShellRoute>
-              <AttachNatGatewayWizardPage />
             </ShellRoute>
           }
         />

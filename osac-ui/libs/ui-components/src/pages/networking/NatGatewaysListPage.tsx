@@ -44,7 +44,7 @@ import {
 } from '../../components/networking/nat-gateway-list-utils';
 import NatGatewayListCard from '../../components/networking/NatGatewayListCard';
 import NatGatewaysTable from '../../components/networking/NatGatewaysTable';
-import { VIRTUAL_NETWORK_FILTER_PARAM } from '../../components/networking/subnet-list-utils';
+import { VIRTUAL_NETWORK_FILTER_PARAM } from '../../components/networking/virtual-network-list-utils';
 import VirtualNetworkFilter from '../../components/networking/VirtualNetworkFilter';
 
 const NAT_GATEWAYS_VIEW_KEY = 'nat-gateways';

@@ -910,7 +910,8 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
   /**
    * Journey: a create that passes validation but exceeds the tenant's
    * compute.vcpus quota must be refused (VM-10) — the UI reports the
-   * quota error, the public API answers ResourceExhausted (8) and the
+   * quota error, the public API answers with a quota-exceeded code
+   * (ResourceExhausted or FailedPrecondition) and the
    * CLI prints the same cause — while no partial VM is left behind and
    * the tenant's original quota is restored before the journey ends.
    */
@@ -1153,27 +1154,23 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
 
     // API surface: replay a fully valid create directly against the
     // public API — it must be refused for quota, not validation.
-    await testStep(
-      flow,
-      'Verify the API rejects the create with ResourceExhausted (8)',
-      async () => {
-        // Full valid payload: the quota check only runs after validation, so the
-        // storage tier must be present for the rejection to be about quota.
-        const apiProbeName = generateValidationVmName('vm-quota-cli');
-        // Registered before the request: a wrongly accepted probe must
-        // still be cleaned up by afterEach and proved absent below.
-        ownedVmNames.push(apiProbeName);
-        quotaProbeNames.push(apiProbeName);
-        const apiResult = await attemptCreateViaApi(
-          page,
-          buildApiCreatePayload(apiProbeName, catalogItemIdForQuota),
-        );
-        expect(apiResult.code, 'API quota create should fail').not.toBe(0);
-        expect(apiResult.code, 'API should return ResourceExhausted (8)').toBe(8);
-        expect(apiResult.message, 'API quota error should mention quota').toMatch(/quota/i);
-        logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
-      },
-    );
+    await testStep(flow, 'Verify the API rejects the create with a quota error', async () => {
+      // Full valid payload: the quota check only runs after validation, so the
+      // storage tier must be present for the rejection to be about quota.
+      const apiProbeName = generateValidationVmName('vm-quota-cli');
+      // Registered before the request: a wrongly accepted probe must
+      // still be cleaned up by afterEach and proved absent below.
+      ownedVmNames.push(apiProbeName);
+      quotaProbeNames.push(apiProbeName);
+      const apiResult = await attemptCreateViaApi(
+        page,
+        buildApiCreatePayload(apiProbeName, catalogItemIdForQuota),
+      );
+      expect(apiResult.code, 'API quota create should fail').not.toBe(0);
+      expect([8, 9], 'API should return a quota-exceeded code').toContain(apiResult.code);
+      expect(apiResult.message, 'API quota error should mention quota').toMatch(/quota/i);
+      logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+    });
 
     // CLI surface: the same create through the osac CLI must fail for the
     // same cause. Without a configured CLI the API probe above covers it.

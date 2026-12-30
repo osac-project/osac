@@ -67,6 +67,7 @@ var errTransientK8sError = errors.New("transient kubernetes error")
 // Registration errors retain their private detail for the retry log, while the
 // public PROVISIONED condition is derived separately from persisted state.
 var errDiskRegistrationRetry = errors.New("disk registration retry")
+var errStaleDiskRegistrationSnapshot = status.Error(codes.Aborted, "ComputeInstance changed during disk registration")
 
 func diskRegistrationRetry(err error) error {
 	if err != nil {
@@ -209,6 +210,9 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		reconcileErr = t.delete(ctx)
 	} else {
 		reconcileErr = t.update(ctx)
+	}
+	if errors.Is(reconcileErr, errStaleDiskRegistrationSnapshot) {
+		return reconcileErr
 	}
 	// The handoff is attempted once per task, so success and failure are mutually exclusive.
 	if t.savedDiskHandoffStatus != nil {
@@ -587,6 +591,11 @@ func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloa
 	}
 	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
+	}
+	// For an existing workload, volume sync still uses the mappings from the
+	// start of this pass. Retry rather than pairing them with a newer version.
+	if !workloadAbsent && latest.GetMetadata().GetVersion() > t.computeInstance.GetMetadata().GetVersion() {
+		return false, errStaleDiskRegistrationSnapshot
 	}
 	prepared, err := prepareDiskRegistrations(latest)
 	if err != nil {

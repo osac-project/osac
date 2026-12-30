@@ -1213,6 +1213,46 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(volumes.createRequests).To(HaveLen(1))
 	})
 
+	It("retries a stale disk registration reread before saving an existing workload's volumes", func() {
+		ctx := context.Background()
+		instance := newInstance()
+		instance.GetSpec().SetAdditionalDisks(nil)
+		volumes := &registrationVolumesClient{
+			create: func(_ context.Context, req *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
+				return privatev1.VolumesCreateResponse_builder{
+					Object: registrationTestVolume(req, "volume-boot", "system"),
+				}.Build(), nil
+			},
+		}
+		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
+		var stale *privatev1.ComputeInstance
+		stored.beforeUpdate = func(call int) {
+			if slices.Contains(stored.updateRequests[call-1].GetUpdateMask().GetPaths(), "status.volumes") {
+				stale = proto.Clone(stored.object).(*privatev1.ComputeInstance)
+			}
+		}
+		Expect(f.run(ctx, instance)).To(Succeed())
+		stored.beforeUpdate = nil
+		Expect(stale).NotTo(BeNil())
+		Expect(stale.GetStatus().GetVolumes()).To(BeEmpty())
+		Expect(stale.GetMetadata().GetVersion()).To(BeNumerically("<", stored.object.GetMetadata().GetVersion()))
+		bootMapping := And(HaveField("DiskKey", "boot"), HaveField("VolumeId", "volume-boot"))
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+		volumes.list = func(context.Context, *privatev1.VolumesListRequest) (*privatev1.VolumesListResponse, error) {
+			return registrationTestListResponse([]*privatev1.Volume{
+				registrationTestVolume(volumes.createRequests[0], "volume-boot", "system"),
+			}, 1), nil
+		}
+
+		writes := len(stored.updateRequests)
+		Expect(status.Code(f.run(ctx, stale))).To(Equal(codes.Aborted))
+		Expect(stored.updateRequests).To(HaveLen(writes))
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+
+		Expect(f.run(ctx, proto.Clone(stored.object).(*privatev1.ComputeInstance))).To(Succeed())
+		Expect(stored.object.GetStatus().GetVolumes()).To(ConsistOf(bootMapping))
+	})
+
 	It("preserves retry feedback when defaulting conditions after workload creation", func() {
 		ctx := context.Background()
 		instance := newInstance()

@@ -21,6 +21,28 @@
 - name: Check they never reached it
   ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
 
+- name: Attach something other than a secondary VM interface
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _only: openperouter_evpn attaches only secondary VM interfaces
+    _attachment: "{{ ope_jobs.apply_network_attachment.network_attachment }}"
+    ope_batch:
+      - label: attach-physical
+        expect: final
+        search: "{{ _only }}"
+        job: >-
+          {{ ope_jobs.apply_network_attachment | combine({
+               'network_attachment': _attachment | combine({'interface': {'type': 'physical', 'name': 'eth1'}})}) }}
+      - label: attach-without-namespace
+        expect: final
+        search: "{{ _only }}"
+        job: >-
+          {{ ope_jobs.apply_network_attachment | combine({
+               'network_attachment': _attachment | dict2items | rejectattr('key', 'equalto', 'vm_namespace') | items2dict}) }}
+
+- name: Check nothing was attached
+  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
+
 - name: Run the tasks for a wrong attachment segment or no cluster
   ansible.builtin.include_tasks: run_batch.yaml
   vars:

@@ -1,0 +1,90 @@
+---
+# Check everything the attachments of a VM namespace put there, and nothing else.
+# Input: ope_expect_ns {ns, baselines: a list of {sn, vms}, copies: a list of
+#        {sg, vms, sns}, exposed: Subnet IDs, default those of baselines}; the VMs are names.
+# Output: ope_versions, the versions of the namespace and its policies.
+- name: Read the namespace, its policies and its networks
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name | default(omit) }}"
+    namespace: "{{ ope_expect_ns.ns }}"
+  loop:
+    - {api: v1, kind: Namespace, name: "{{ ope_expect_ns.ns }}"}
+    - {api: k8s.cni.cncf.io/v1beta1, kind: MultiNetworkPolicy}
+    - {api: k8s.cni.cncf.io/v1, kind: NetworkAttachmentDefinition}
+  loop_control: {label: "{{ item.kind }}"}
+  register: _ope_ns
+
+- name: Read the rules of the SecurityGroups
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Keep what the namespace has
+  vars:
+    _policies: "{{ _ope_ns.results[1].resources }}"
+  ansible.builtin.set_fact:
+    ope_policies: "{{ dict(_policies | map(attribute='metadata.name') | zip(_policies)) }}"
+    ope_versions: "{{ _ope_ns.results[:2] | map(attribute='resources') | flatten | map(attribute='metadata.resourceVersion') }}"
+
+- name: "Check which policies and networks are in {{ ope_expect_ns.ns }}"
+  vars:
+    _baselines: "{{ ope_expect_ns.baselines | map(attribute='sn') | map('regex_replace', '^', 'osac-baseline-deny-') }}"
+    _copies: "{{ ope_expect_ns.copies | map(attribute='sg') | map('regex_replace', '^', 'osac-sg-') }}"
+    _exposed: "{{ ope_expect_ns.exposed | default(ope_expect_ns.baselines | map(attribute='sn')) }}"
+    _labels: "{{ _ope_ns.results[0].resources[0].metadata.labels | dict2items | selectattr('key', 'match', 'subnet.osac.openshift.io/') }}"
+    _networks: "{{ _ope_ns.results[2].resources | map(attribute='metadata.name') | select('match', 'osac-sn-') }}"
+  ansible.builtin.assert:
+    that:
+      - ope_policies.keys() | sort == (_baselines + _copies) | sort
+      - _labels | map(attribute='key') | sort == _exposed | map('regex_replace', '^', 'subnet.osac.openshift.io/') | sort
+      - _labels | rejectattr('value', 'equalto', 'true') | length == 0
+      # The network of a label that was just set or removed follows it.
+      - ope_expect_ns.exposed is defined or _networks | sort == _exposed | map('regex_replace', '^', 'osac-sn-') | sort
+    fail_msg: "policies {{ ope_policies.keys() }}, labels {{ _labels }}, networks {{ _networks }}, expected {{ ope_expect_ns }}"
+    quiet: true
+
+- name: Check each baseline deny
+  vars:
+    _live: "{{ ope_policies['osac-baseline-deny-' ~ item.sn] }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        _live.spec == {'podSelector': {}, 'policyTypes': ['Ingress', 'Egress'], 'ingress': [], 'egress': []}
+      - >-
+        _live.metadata.annotations == {
+          'osac.openshift.io/tenant': ope_id.tenant, 'osac.openshift.io/owner-reference': 'Subnet/subnet-secondary',
+          'k8s.v1.cni.cncf.io/policy-for': ope_expect_ns.ns ~ '/osac-sn-' ~ item.sn,
+          'osac.openshift.io/attached-compute-instances': item.vms | map('extract', ope_vm_ids) | sort | join(',')}
+      - >-
+        _live.metadata.labels == {
+          'osac.openshift.io/owner-kind': 'subnet', 'osac.openshift.io/owner-id': item.sn, 'osac.openshift.io/tenant': ope_id.tenant,
+          'osac.openshift.io/virtualnetwork-id': ope_id.vna, 'osac.openshift.io/k8s-manager': 'openperouter_evpn'}
+    fail_msg: "{{ _live }}, expected {{ item }}"
+    quiet: true
+  loop: "{{ ope_expect_ns.baselines }}"
+
+- name: Check each copy of a SecurityGroup
+  vars:
+    _live: "{{ ope_policies['osac-sg-' ~ item.sg] }}"
+    _map: "{{ ope_maps['osac-sg-' ~ item.sg].data }}"
+    _members:
+      - key: osac.openshift.io/compute-instance-id
+        operator: In
+        values: "{{ item.vms | map('extract', ope_vm_ids) | sort }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        _live.spec == _map.rules | from_json | combine({
+          'podSelector': {'matchExpressions': _members}, 'policyTypes': ['Ingress', 'Egress']})
+      - >-
+        _live.metadata.annotations == {
+          'osac.openshift.io/tenant': ope_id.tenant, 'osac.openshift.io/owner-reference': 'SecurityGroup/web',
+          'osac.openshift.io/rules-hash': _map.hash,
+          'k8s.v1.cni.cncf.io/policy-for': item.sns | sort | map('regex_replace', '^', ope_expect_ns.ns ~ '/osac-sn-') | join(',')}
+      - >-
+        _live.metadata.labels == {
+          'osac.openshift.io/owner-kind': 'securitygroup', 'osac.openshift.io/owner-id': item.sg, 'osac.openshift.io/tenant': ope_id.tenant,
+          'osac.openshift.io/virtualnetwork-id': ope_id.vna, 'osac.openshift.io/k8s-manager': 'openperouter_evpn'}
+    fail_msg: "{{ _live }}, expected {{ item }} with {{ _map }}"
+    quiet: true
+  loop: "{{ ope_expect_ns.copies }}"

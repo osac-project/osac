@@ -1,0 +1,33 @@
+---
+# Name the jobs of attachments of the VirtualNetwork vna.
+# Input: ope_attachments, a list of {vm: a name, sn: Subnet ID, groups:
+#        SecurityGroup IDs, ns: the VM's namespace, dhcp: of vm_services}
+# Output: ope_vm_ids, the VM's ID by name; ope_at, by name the entries of
+#         ope_batch that attach and detach it.
+- name: Name the VMs
+  ansible.builtin.set_fact:
+    ope_vm_ids: "{{ ope_vm_ids | default({}) | combine({item.vm: (ope_id.vm ~ item.vm) | to_uuid}) }}"
+  loop: "{{ ope_attachments }}"
+  loop_control: {label: "{{ item.vm }}"}
+
+- name: Name their jobs
+  vars:
+    _id: "{{ ope_vm_ids[item.vm] }}"
+    _job: >-
+      {{ ope_attach_job | combine({
+           'resource': {'kind': 'NetworkAttachment', 'id': _id, 'metadata': ope_hub | combine({'name': 'na-' ~ item.vm})},
+           'virtual_network': ope_vna, 'subnet': ope_subnet | combine({'id': item.sn}),
+           'target': {'kind': 'ComputeInstance', 'id': _id},
+           'vm_services': {'dhcp': item.dhcp | default('kubernetes'), 'default_route': false},
+           'network_attachment': {'subnet': item.sn, 'interface': {'type': 'overlay', 'name': 'net1'},
+                                  'security_group_ids': item.groups, 'vm_namespace': item.ns}}) }}
+  ansible.builtin.set_fact:
+    ope_at: >-
+      {{ ope_at | default({}) | combine({item.vm: {
+           'attach': {'label': 'attach-' ~ item.vm, 'expect': 'success',
+                      'result': {'vm_attachment': {'namespace': item.ns, 'network': 'osac-sn-' ~ item.sn}},
+                      'job': _job | combine({'task': 'apply_network_attachment'})},
+           'detach': {'label': 'detach-' ~ item.vm, 'expect': 'success', 'result': none,
+                      'job': _job | combine({'task': 'delete_network_attachment'})}}}) }}
+  loop: "{{ ope_attachments }}"
+  loop_control: {label: "{{ item.vm }}"}

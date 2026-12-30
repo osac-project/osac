@@ -1,0 +1,348 @@
+---
+# apply_network_attachment and delete_network_attachment: what an attachment puts
+# into the VM's namespace and in which order, what it needs, and what a delete
+# leaves for the other VMs. Subnets A and B and SecurityGroups ga and gb belong to
+# the VirtualNetwork vna; each of the Subnets C to E lacks one object.
+- name: Name the networks, the SecurityGroups and the namespaces
+  vars:
+    _vn: "{{ ope_vn | combine({'id': ope_id.vna, 'status': {'l3Vni': 20300}}) }}"
+  ansible.builtin.set_fact:
+    ope_vna: "{{ _vn }}"
+    ope_vna_job: "{{ {'resource': _vn} }}"
+    ope_vna_subnets:
+      - {id: "{{ ope_id.sna }}", vni: 10301}
+      - {id: "{{ ope_id.snb }}", vni: 10302}
+      - {id: "{{ ope_id.snc }}", vni: 10303}
+      - {id: "{{ ope_id.snd }}", vni: 10304}
+      - {id: "{{ ope_id.sne }}", vni: 10305}
+      - {id: "{{ ope_id.snf }}", vni: 10306}
+    ope_vna_groups: ["{{ ope_id.ga }}", "{{ ope_id.gb }}", "{{ ope_id.gc }}"]
+    ope_ns_a: "osac-vn-{{ ope_id.nsa }}"
+    ope_ns_b: "osac-vn-{{ ope_id.nsb }}"
+    ope_ns_other: "osac-vn-{{ ope_id.nsc }}"
+    ope_ns_foreign: "osac-vn-{{ ope_id.nsd }}"
+
+- name: Create the namespaces of the VMs
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: "{{ item.name }}", labels: {osac.openshift.io/tenant: "{{ item.tenant | default(ope_id.tenant) }}"}}
+  loop:
+    - {name: "{{ ope_ns_a }}"}
+    - {name: "{{ ope_ns_b }}"}
+    - {name: "{{ ope_ns_other }}", tenant: "{{ ope_id.primary_vn }}"}
+    - {name: "{{ ope_ns_foreign }}"}
+  loop_control: {label: "{{ item.name }}"}
+
+- name: Name the jobs of the network
+  vars:
+    _in: {virtual_network: "{{ ope_vna }}"}
+  ansible.builtin.set_fact:
+    ope_subnet_jobs: >-
+      {{ ope_subnet_jobs | default([]) + [_in | combine({
+           'resource': ope_subnet | combine({'id': item.id}), 'network_segment': {'type': 'evpn', 'l2_vni': item.vni}})] }}
+  loop: "{{ ope_vna_subnets }}"
+
+- name: Name the jobs of the SecurityGroups
+  ansible.builtin.set_fact:
+    ope_group_jobs: >-
+      {{ ope_group_jobs | default([]) + [{
+           'virtual_network': ope_vna, 'resource': ope_jobs.create_security_group.resource | combine({'id': item})}] }}
+  loop: "{{ ope_vna_groups }}"
+
+- name: Name the jobs that create them
+  ansible.builtin.set_fact:
+    ope_wave: "{{ ope_wave | default([]) + [{'label': 'vna-' ~ item.0 ~ '-' ~ _index, 'expect': 'success', 'job': ope_jobs[item.0] | combine(item.1)}] }}"
+  loop: >-
+    {{ ['create_subnet'] | product(ope_subnet_jobs) | list + ['create_security_group'] | product(ope_group_jobs) | list }}
+  loop_control: {index_var: _index, label: "{{ item.0 }}"}
+
+- name: Create the VirtualNetwork
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: [{label: vna-create, expect: success, job: "{{ ope_jobs.create_virtual_network | combine(ope_vna_job) }}"}]
+
+- name: Create the Subnets and the SecurityGroups
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: "{{ ope_wave }}"}
+
+- name: Name the attachments
+  ansible.builtin.include_tasks: attachments.yaml
+  vars:
+    ope_attachments:
+      - {vm: vm1, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.ga }}", "{{ ope_id.gb }}"], ns: "{{ ope_ns_a }}"}
+      - {vm: vm2, sn: "{{ ope_id.snb }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_a }}"}
+      - {vm: vm3, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: vm4, sn: "{{ ope_id.snb }}", groups: ["{{ ope_id.gb }}"], ns: "{{ ope_ns_b }}", dhcp: none}
+      - {vm: absent, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.ga }}"], ns: "osac-vn-{{ ope_id.vn }}"}
+      - {vm: other, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_other }}"}
+      - {vm: vm-c, sn: "{{ ope_id.snc }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: vm-d, sn: "{{ ope_id.snd }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: vm-e, sn: "{{ ope_id.sne }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: no-rules, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.gc }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: not-attachable, sn: "{{ ope_id.snf }}", groups: ["{{ ope_id.gb }}"], ns: "{{ ope_ns_b }}"}
+      - {vm: baseline-taken, sn: "{{ ope_id.sna }}", groups: ["{{ ope_id.ga }}"], ns: "{{ ope_ns_foreign }}"}
+      - {vm: copy-taken, sn: "{{ ope_id.snb }}", groups: ["{{ ope_id.gb }}"], ns: "{{ ope_ns_foreign }}"}
+
+- name: Attach the first VM
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm1.attach }}"]}
+
+- name: Check the policies were written before the namespace was labelled, and nothing else
+  vars:
+    _policy: PATCH multi-networkpolicies/osac-
+  ansible.builtin.assert:
+    that:
+      - >-
+        ope_writes == [_policy ~ 'baseline-deny-' ~ ope_id.sna, _policy ~ 'sg-' ~ ope_id.ga, _policy ~ 'sg-' ~ ope_id.gb,
+                       'PATCH namespaces/' ~ ope_ns_a]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Check the namespace of the first VM
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns: &first
+      ns: "{{ ope_ns_a }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: [vm1]}]
+      copies:
+        - {sg: "{{ ope_id.ga }}", vms: [vm1], sns: ["{{ ope_id.sna }}"]}
+        - {sg: "{{ ope_id.gb }}", vms: [vm1], sns: ["{{ ope_id.sna }}"]}
+
+- name: Keep the versions
+  ansible.builtin.set_fact:
+    ope_first_versions: "{{ ope_versions }}"
+
+- name: Attach it again
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm1.attach }}"]}
+
+- name: Check the namespace again
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars: {ope_expect_ns: *first}
+
+- name: Check nothing was changed
+  ansible.builtin.assert:
+    that:
+      - ope_versions == ope_first_versions
+      - ope_writes == ['PATCH namespaces/' ~ ope_ns_a]
+    fail_msg: "versions {{ ope_first_versions }}, now {{ ope_versions }}, writes: {{ ope_writes }}"
+    quiet: true
+
+- name: Attach VMs to another Subnet, in another namespace and with static addresses
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm2.attach }}", "{{ ope_at.vm3.attach }}", "{{ ope_at.vm4.attach }}"]}
+
+- name: Change the rules of a SecurityGroup that is bound in both namespaces
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - label: ga-new-rules
+        expect: success
+        job: "{{ ope_jobs.create_security_group | combine(ope_group_jobs[0], ope_sg1 | combine({'resource': {'id': ope_id.ga}}, recursive=True)) }}"
+
+- name: Check the new rules reached both namespaces and changed no member
+  ansible.builtin.include_tasks: check_namespace.yaml
+  loop:
+    - ns: "{{ ope_ns_a }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: [vm1]}, {sn: "{{ ope_id.snb }}", vms: [vm2]}]
+      copies:
+        - {sg: "{{ ope_id.ga }}", vms: [vm1, vm2], sns: ["{{ ope_id.sna }}", "{{ ope_id.snb }}"]}
+        - {sg: "{{ ope_id.gb }}", vms: [vm1], sns: ["{{ ope_id.sna }}"]}
+    - ns: "{{ ope_ns_b }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: [vm3]}, {sn: "{{ ope_id.snb }}", vms: [vm4]}]
+      copies:
+        - {sg: "{{ ope_id.ga }}", vms: [vm3], sns: ["{{ ope_id.sna }}"]}
+        - {sg: "{{ ope_id.gb }}", vms: [vm4], sns: ["{{ ope_id.snb }}"]}
+  loop_control: {loop_var: ope_expect_ns, label: "{{ ope_expect_ns.ns }}"}
+
+- name: Check the copy has them
+  ansible.builtin.assert:
+    that: (ope_maps['osac-sg-' ~ ope_id.ga].data.rules | from_json).ingress == ope_new_rules.ingress
+    quiet: true
+
+- name: Remove one object of each of three Subnets and the rules of a SecurityGroup
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - {state: absent, def: {apiVersion: k8s.ovn.org/v1, kind: ClusterUserDefinedNetwork, metadata: {name: "osac-sn-{{ ope_id.snc }}"}}}
+      - {state: absent, def: {apiVersion: nmstate.io/v1, kind: NodeNetworkConfigurationPolicy, metadata: {name: "osac-sn-{{ ope_id.snd }}"}}}
+      - state: absent
+        def:
+          apiVersion: network.openperouter.io/v1alpha1
+          kind: L2VNI
+          metadata: {name: "osac-sn-{{ ope_id.sne }}", namespace: openperouter-system}
+      - {state: absent, def: {apiVersion: v1, kind: ConfigMap, metadata: {name: "osac-sg-{{ ope_id.gc }}", namespace: "{{ ope_namespace }}"}}}
+
+- name: Attach VMs to a namespace or a Subnet that cannot be used
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _missing: {expect: final, result: null}
+    ope_batch:
+      - >-
+        {{ ope_at.absent.attach | combine({'expect': 'retryable', 'result': none,
+             'error': 'Namespace osac-vn-' ~ ope_id.vn ~ ' does not exist or is being deleted on cluster ' ~ ope_cluster}) }}
+      - >-
+        {{ ope_at.other.attach | combine({'expect': 'final', 'result': none,
+             'error': 'Namespace ' ~ ope_ns_other ~ ' does not belong to tenant ' ~ ope_id.tenant}) }}
+      - >-
+        {{ ope_at['vm-c'].attach | combine(_missing, {'error': 'the network of Subnet ' ~ ope_id.snc ~ ' is missing on cluster ' ~ ope_cluster}) }}
+      - >-
+        {{ ope_at['vm-d'].attach | combine(_missing, {'error': 'the network of Subnet ' ~ ope_id.snd ~ ' is missing on cluster ' ~ ope_cluster}) }}
+      - >-
+        {{ ope_at['vm-e'].attach | combine(_missing, {'error': 'the network of Subnet ' ~ ope_id.sne ~ ' is missing on cluster ' ~ ope_cluster}) }}
+
+- name: Check they changed nothing
+  ansible.builtin.include_tasks: check_no_write.yaml
+  vars: {ope_label: unusable, ope_reviews: 5}
+
+- name: Let nothing make the network of Subnet F attachable
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/hub.yaml
+  vars:
+    ce_hub_steps:
+      - json:
+          api: k8s.ovn.org/v1
+          kind: ClusterUserDefinedNetwork
+          name: "osac-sn-{{ ope_id.snf }}"
+          patch: [{op: replace, path: /spec/namespaceSelector/matchLabels, value: {ope: none}}]
+
+- name: Take the names of a baseline deny and of a copy
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: k8s.cni.cncf.io/v1beta1
+      kind: MultiNetworkPolicy
+      metadata: {name: "{{ item }}", namespace: "{{ ope_ns_foreign }}", annotations: {someone: else}}
+      spec: {podSelector: {}}
+  loop: ["osac-baseline-deny-{{ ope_id.sna }}", "osac-sg-{{ ope_id.gb }}"]
+
+- name: Attach VMs that fail partway
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _taken: "MultiNetworkPolicy {{ ope_ns_foreign }}/"
+    ope_batch:
+      - >-
+        {{ ope_at['no-rules'].attach | combine({'expect': 'retryable', 'result': none,
+             'search': '^ConfigMap osac-sg-' ~ ope_id.gc ~ ' with the rules of SecurityGroup ' ~ ope_id.gc ~ ' is missing'}) }}
+      - >-
+        {{ ope_at['not-attachable'].attach | combine({'expect': 'retryable', 'result': none, 'env': {'OPE_RETRIES': '3'},
+             'error': 'NetworkAttachmentDefinition osac-sn-' ~ ope_id.snf ~ ' does not exist in namespace ' ~ ope_ns_b ~ ' after 3 seconds'}) }}
+      - >-
+        {{ ope_at['baseline-taken'].attach | combine({'expect': 'final', 'result': none,
+             'error': _taken ~ 'osac-baseline-deny-' ~ ope_id.sna ~ ' exists and is not owned by Subnet ' ~ ope_id.sna}) }}
+      - >-
+        {{ ope_at['copy-taken'].attach | combine({'expect': 'final', 'result': none,
+             'error': _taken ~ 'osac-sg-' ~ ope_id.gb ~ ' exists and is not owned by SecurityGroup ' ~ ope_id.gb}) }}
+
+- name: Check the namespace with the taken names was not labelled
+  ansible.builtin.assert:
+    that: "'PATCH namespaces/' ~ ope_ns_foreign not in ope_writes"
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Detach every VM that was not attached
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    _refused: {network_attachment: {subnet: "{{ ope_id.sna }}", interface: {type: overlay}, security_group_ids: ["{{ ope_id.ga }}"]}}
+    ope_batch:
+      - "{{ ope_at['no-rules'].detach }}"
+      - "{{ ope_at['not-attachable'].detach }}"
+      - "{{ ope_at['copy-taken'].detach }}"
+      - "{{ ope_at['vm-c'].detach }}"
+      - "{{ ope_at.other.detach }}"
+      - {label: detach-refused, expect: success, result: null, job: "{{ ope_at.absent.detach.job | combine(_refused) }}"}
+      - >-
+        {{ ope_at['baseline-taken'].detach | combine({'expect': 'final',
+             'error': 'MultiNetworkPolicy ' ~ ope_ns_foreign ~ '/osac-baseline-deny-' ~ ope_id.sna ~ ' exists and is not owned by Subnet ' ~ ope_id.sna}) }}
+
+- name: Check they left nothing and took nothing of the other VMs
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns:
+      ns: "{{ ope_ns_b }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: [vm3]}, {sn: "{{ ope_id.snb }}", vms: [vm4]}]
+      copies:
+        - {sg: "{{ ope_id.ga }}", vms: [vm3], sns: ["{{ ope_id.sna }}"]}
+        - {sg: "{{ ope_id.gb }}", vms: [vm4], sns: ["{{ ope_id.snb }}"]}
+
+- name: Read the policies of someone else
+  kubernetes.core.k8s_info:
+    api_version: k8s.cni.cncf.io/v1beta1
+    kind: MultiNetworkPolicy
+    namespace: "{{ ope_ns_foreign }}"
+  register: _ope_foreign
+
+- name: Check they are as they were and the only ones
+  ansible.builtin.assert:
+    that:
+      - >-
+        _ope_foreign.resources | map(attribute='spec') | list == [{'podSelector': {}}, {'podSelector': {}}]
+      - >-
+        _ope_foreign.resources | map(attribute='metadata.annotations') | list == [{'someone': 'else'}, {'someone': 'else'}]
+      - _ope_foreign.resources | selectattr('metadata.labels', 'defined') | length == 0
+    fail_msg: "policies: {{ _ope_foreign.resources }}"
+    quiet: true
+
+- name: Detach the first VM
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm1.detach }}"]}
+
+- name: Check the label was removed after the VM and before the baseline deny
+  vars:
+    _policies: multi-networkpolicies/osac-
+  ansible.builtin.assert:
+    that:
+      - ope_writes[0] == 'PATCH ' ~ _policies ~ 'baseline-deny-' ~ ope_id.sna
+      - ope_writes[1:3] | sort == ['DELETE ' ~ _policies ~ 'sg-' ~ ope_id.gb, 'PATCH ' ~ _policies ~ 'sg-' ~ ope_id.ga]
+      - ope_writes[3:] == ['PATCH namespaces/' ~ ope_ns_a, 'DELETE ' ~ _policies ~ 'baseline-deny-' ~ ope_id.sna]
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Check the second VM kept its policies
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns:
+      ns: "{{ ope_ns_a }}"
+      baselines: [{sn: "{{ ope_id.snb }}", vms: [vm2]}]
+      copies: [{sg: "{{ ope_id.ga }}", vms: [vm2], sns: ["{{ ope_id.snb }}"]}]
+
+- name: Keep the network of Subnet A in the other namespace
+  ansible.builtin.include_tasks: keep_network.yaml
+  vars: {ope_keep: {ns: "{{ ope_ns_b }}", keep: true}}
+
+- name: Detach the second VM, the first one again, and one whose network stays
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch:
+      - "{{ ope_at.vm2.detach }}"
+      - "{{ ope_at.vm1.detach | combine({'label': 'detach-vm1-again'}) }}"
+      - >-
+        {{ ope_at.vm3.detach | combine({'expect': 'retryable', 'env': {'OPE_RETRIES': '3'},
+             'error': 'NetworkAttachmentDefinition osac-sn-' ~ ope_id.sna ~ ' is not gone after 3 seconds'}) }}
+
+- name: Check the first namespace is empty
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars: {ope_expect_ns: {ns: "{{ ope_ns_a }}", baselines: [], copies: []}}
+
+- name: Check the baseline deny stays as long as the network
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars:
+    ope_expect_ns:
+      ns: "{{ ope_ns_b }}"
+      baselines: [{sn: "{{ ope_id.sna }}", vms: []}, {sn: "{{ ope_id.snb }}", vms: [vm4]}]
+      copies: [{sg: "{{ ope_id.gb }}", vms: [vm4], sns: ["{{ ope_id.snb }}"]}]
+      exposed: ["{{ ope_id.snb }}"]
+
+- name: Let the network go
+  ansible.builtin.include_tasks: keep_network.yaml
+  vars: {ope_keep: {ns: "{{ ope_ns_b }}", keep: false}}
+
+- name: Detach the last VMs
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm3.detach }}", "{{ ope_at.vm4.detach }}"]}
+
+- name: Check the second namespace is empty
+  ansible.builtin.include_tasks: check_namespace.yaml
+  vars: {ope_expect_ns: {ns: "{{ ope_ns_b }}", baselines: [], copies: []}}

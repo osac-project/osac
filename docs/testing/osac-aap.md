@@ -110,15 +110,18 @@ in `osac-aap/Makefile`.
   DHCP with `vm_services.default_route: false`; live
   DHCP leases and port behavior remain [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843).
 - `openperouter_evpn` (also in `make test`): the role's input, credential and
-  prerequisite checks and its VirtualNetwork, Subnet and SecurityGroup tasks
-  (objects, re-runs, drift, foreign objects, readiness failures, interrupted
-  runs, delete order) through the generic playbook. The MultiNetworkPolicies a
-  rule update changes are fixtures, and no traffic checks them. Fixture CRDs, statuses and webhooks without rules
+  prerequisite checks and its VirtualNetwork, Subnet, SecurityGroup and
+  NetworkAttachment tasks (objects, re-runs, drift, foreign objects, readiness
+  failures, interrupted runs, write and delete order) through the generic
+  playbook. Ten attachments of one namespace run at once, and a proxy holds a
+  request of one job while others run, for the races of an attachment with a rule
+  update and with the delete of the last VM. One case runs `cudn_evpn` and this
+  role in the same namespace. No traffic checks the policies. Fixture CRDs, statuses and webhooks without rules
   stand in for OpenPERouter, NMState and KubeVirt. One small controller creates
   NetworkAttachmentDefinitions from namespace labels, another writes network and
-  policy conditions, node bridges and NMState enactments, which a case can hold back. A
+  policy conditions, node bridges and NMState enactments, which a case can hold back. The
   proxy's request log proves that a refused task changes nothing and in which
-  order a delete writes. It proves no
+  order it writes. It proves no
   provider behavior. The target refuses a cluster that already has these
   fixtures, except the ClusterUserDefinedNetwork, VTEP, MultiNetworkPolicy and
   NetworkAttachmentDefinition CRDs, which it uses and leaves in place.

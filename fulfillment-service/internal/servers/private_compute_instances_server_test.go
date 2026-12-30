@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -3066,36 +3067,239 @@ var _ = Describe("Private compute instances server", func() {
 		})
 
 		Context("network_attachments", func() {
-			It("Should reject multiple attachments before persisting the ComputeInstance", func() {
-				s1 := createTestSubnet(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY)
-				s2 := createTestSubnet(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY)
-				instanceID := uuid.NewString()
+			var (
+				defaultSubnet *privatev1.Subnet
+				secondarySeq  int
+			)
 
-				vm := privatev1.ComputeInstance_builder{
-					Id: instanceID,
-					Metadata: privatev1.Metadata_builder{
-						Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
+			BeforeEach(func() {
+				defaultSubnet = createTestSubnet(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY, true)
+				secondarySeq = 0
+			})
+
+			attach := func(subnet *privatev1.Subnet, groups ...*privatev1.SecurityGroup) *privatev1.ComputeNetworkAttachment {
+				result := privatev1.ComputeNetworkAttachment_builder{
+					Subnet: privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+				}
+				for _, group := range groups {
+					result.SecurityGroups = append(result.SecurityGroups,
+						privatev1.SecurityGroupLocalReference_builder{Id: group.GetId()}.Build())
+				}
+				return result.Build()
+			}
+			// inNewNetwork returns an attachment on a new Subnet of a new VirtualNetwork, with a SecurityGroup.
+			inNewNetwork := func(vn *privatev1.VirtualNetwork, cidr string) *privatev1.ComputeNetworkAttachment {
+				return attach(
+					seedSubnet(vn, "", cidr, privatev1.SubnetState_SUBNET_STATE_READY, nil),
+					seedSecurityGroup(vn, "", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil),
+				)
+			}
+			vnReady := privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY
+			primary := func(cidr string) *privatev1.ComputeNetworkAttachment {
+				return inNewNetwork(seedVirtualNetwork(testTenant, cidr, vnReady, nil), cidr)
+			}
+			secondaryAt := func(cidr string) *privatev1.ComputeNetworkAttachment {
+				return inNewNetwork(seedSecondaryVirtualNetwork(testTenant, cidr, vnReady), cidr)
+			}
+			secondaries := func(count int) []*privatev1.ComputeNetworkAttachment {
+				result := make([]*privatev1.ComputeNetworkAttachment, count)
+				for i := range result {
+					secondarySeq++
+					result[i] = secondaryAt(fmt.Sprintf("10.60.%d.0/24", secondarySeq))
+				}
+				return result
+			}
+			withoutGroups := func(attachment *privatev1.ComputeNetworkAttachment) *privatev1.ComputeNetworkAttachment {
+				attachment.SetSecurityGroups(nil)
+				return attachment
+			}
+			create := func(id string, attachments ...*privatev1.ComputeNetworkAttachment) (*privatev1.ComputeInstance, error) {
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id:       id,
+						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:           privatev1.ComputeInstanceTemplateReference_builder{Id: template.GetId()}.Build(),
+							NetworkAttachments: attachments,
+						}.Build(),
 					}.Build(),
-					Spec: privatev1.ComputeInstanceSpec_builder{
-						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template.GetId()}.Build(),
-						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
-							privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: s1.GetId()}.Build()}.Build(),
-							privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: s2.GetId()}.Build()}.Build(),
-						},
-					}.Build(),
-				}.Build()
+				}.Build())
+				return response.GetObject(), err
+			}
+			subnetIDs := func(attachments []*privatev1.ComputeNetworkAttachment) []string {
+				result := make([]string, len(attachments))
+				for i, attachment := range attachments {
+					result[i] = attachment.GetSubnet().GetId()
+				}
+				return result
+			}
+			expectStored := func(object *privatev1.ComputeInstance, expected ...string) {
+				GinkgoHelper()
+				Expect(subnetIDs(object.GetSpec().GetNetworkAttachments())).To(Equal(expected))
+				stored, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(subnetIDs(stored.GetObject().GetSpec().GetNetworkAttachments())).To(Equal(expected))
+				for _, attachment := range stored.GetObject().GetSpec().GetNetworkAttachments() {
+					Expect(attachment.GetSecurityGroups()).ToNot(BeEmpty())
+				}
+			}
 
-				request := &privatev1.ComputeInstancesCreateRequest{}
-				request.SetObject(vm)
+			const (
+				missingGroups = "spec.network_attachments[%d].security_groups: at least one SecurityGroup is " +
+					"required for a Subnet outside the tenant's default VirtualNetwork"
+				onePrimary           = "exactly one network attachment must use a VirtualNetwork with interface role primary"
+				onePerVirtualNetwork = "at most one network attachment per VirtualNetwork"
+				overlappingCIDRs     = "network attachments have overlapping Subnet CIDRs"
+				tooMany              = "at most 8 network attachments are supported"
+			)
 
-				response, err := server.Create(ctx, request)
-				Expect(err).To(HaveOccurred())
-				Expect(response).To(BeNil())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("at most one network attachment"))
+			DescribeTable("rejects a list with the error of the first rule it breaks and stores nothing",
+				func(build func() []*privatev1.ComputeNetworkAttachment, message string) {
+					id := uuid.NewString()
+					_, err := create(id, build()...)
+					expectStatus(err, grpccodes.InvalidArgument, message)
+					_, err = server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				},
+				Entry("secondary without SecurityGroups", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{withoutGroups(secondaryAt("10.50.0.0/24"))}
+				}, fmt.Sprintf(missingGroups, 0)),
+				Entry("two primary", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{primary("10.50.0.0/24"), attach(defaultSubnet)}
+				}, onePrimary),
+				Entry("two Subnets of one VirtualNetwork", func() []*privatev1.ComputeNetworkAttachment {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.50.0.0/16", vnReady)
+					return []*privatev1.ComputeNetworkAttachment{
+						inNewNetwork(vn, "10.50.0.0/24"), inNewNetwork(vn, "10.50.1.0/24"),
+					}
+				}, onePerVirtualNetwork),
+				Entry("the same Subnet twice", func() []*privatev1.ComputeNetworkAttachment {
+					attachment := secondaryAt("10.50.0.0/24")
+					return []*privatev1.ComputeNetworkAttachment{attachment, proto.CloneOf(attachment)}
+				}, onePerVirtualNetwork),
+				Entry("overlapping Subnet CIDRs", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{
+						attach(defaultSubnet), secondaryAt("10.50.0.0/16"), secondaryAt("10.50.7.0/24"),
+					}
+				}, overlappingCIDRs),
+				Entry("a Subnet CIDR that overlaps the added default", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{
+						secondaryAt(defaultSubnet.GetSpec().GetIpv4Cidr()),
+					}
+				}, overlappingCIDRs),
+				Entry("nine attachments", func() []*privatev1.ComputeNetworkAttachment {
+					return append(secondaries(8), attach(defaultSubnet))
+				}, tooMany),
+				Entry("eight secondary ones and the added default", func() []*privatev1.ComputeNetworkAttachment {
+					return secondaries(8)
+				}, tooMany),
+				Entry("missing SecurityGroups before two primary", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{
+						primary("10.50.0.0/24"), attach(defaultSubnet), withoutGroups(secondaryAt("10.51.0.0/24")),
+					}
+				}, fmt.Sprintf(missingGroups, 2)),
+				Entry("two primary before one per VirtualNetwork", func() []*privatev1.ComputeNetworkAttachment {
+					return []*privatev1.ComputeNetworkAttachment{attach(defaultSubnet), attach(defaultSubnet)}
+				}, onePrimary),
+				Entry("one per VirtualNetwork before overlapping CIDRs", func() []*privatev1.ComputeNetworkAttachment {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.50.0.0/16", vnReady)
+					return []*privatev1.ComputeNetworkAttachment{
+						secondaryAt("10.50.0.0/24"), inNewNetwork(vn, "10.50.0.0/24"), inNewNetwork(vn, "10.50.1.0/24"),
+					}
+				}, onePerVirtualNetwork),
+				Entry("overlapping CIDRs before the maximum", func() []*privatev1.ComputeNetworkAttachment {
+					return append(secondaries(8), secondaryAt("10.60.1.0/24"))
+				}, overlappingCIDRs),
+				Entry("a list rule before the readiness of a Subnet", func() []*privatev1.ComputeNetworkAttachment {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.50.0.0/16", vnReady)
+					pending := seedSubnet(vn, "", "10.50.1.0/24", privatev1.SubnetState_SUBNET_STATE_PENDING, nil)
+					group := seedSecurityGroup(vn, "", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil)
+					return []*privatev1.ComputeNetworkAttachment{attach(pending, group), inNewNetwork(vn, "10.50.2.0/24")}
+				}, onePerVirtualNetwork),
+			)
 
-				_, getErr := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: instanceID}.Build())
-				Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
+			It("stores the primary attachment first and the secondary ones in request order", func() {
+				list := append(secondaries(3), attach(defaultSubnet))
+				list = append(list, secondaries(4)...)
+				ids := subnetIDs(list)
+				expected := append([]string{ids[3], ids[0], ids[1], ids[2]}, ids[4:]...)
+				object, err := create("", list...)
+				Expect(err).ToNot(HaveOccurred())
+				expectStored(object, expected...)
+			})
+
+			It("adds the tenant defaults as the primary attachment of a list without one", func() {
+				list := secondaries(2)
+				ids := subnetIDs(list)
+				object, err := create("", list...)
+				Expect(err).ToNot(HaveOccurred())
+				expectStored(object, defaultSubnet.GetId(), ids[0], ids[1])
+				groupID := object.GetSpec().GetNetworkAttachments()[0].GetSecurityGroups()[0].GetId()
+				group, err := server.securityGroupsDao.Get().SetId(groupID).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(group.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue(defaultLabel, "true"))
+			})
+
+			DescribeTable("requires every resource of a secondary attachment to be READY",
+				func(subnetState privatev1.SubnetState, groupState privatev1.SecurityGroupState, reason string) {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.50.0.0/16", vnReady)
+					id := uuid.NewString()
+					_, err := create(id, attach(defaultSubnet),
+						attach(seedSubnet(vn, "", "10.50.1.0/24", subnetState, nil), seedSecurityGroup(vn, "", groupState, nil)))
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+					Expect(err).To(MatchError(ContainSubstring(reason)))
+					Expect(err).To(MatchError(ContainSubstring("spec.network_attachments[1]")))
+					_, err = server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				},
+				Entry("Subnet", privatev1.SubnetState_SUBNET_STATE_PENDING,
+					privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, "SUBNET_STATE_PENDING"),
+				Entry("SecurityGroup", privatev1.SubnetState_SUBNET_STATE_READY,
+					privatev1.SecurityGroupState_SECURITY_GROUP_STATE_PENDING, "SECURITY_GROUP_STATE_PENDING"),
+			)
+
+			It("rejects the delete of a Subnet or SecurityGroup that only a secondary attachment references", func() {
+				list := secondaries(1)
+				subnetID, groupID := list[0].GetSubnet().GetId(), list[0].GetSecurityGroups()[0].GetId()
+				object, err := create("", list...)
+				Expect(err).ToNot(HaveOccurred())
+
+				subnets, err := NewPrivateSubnetsServer().SetLogger(logger).SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = subnets.Delete(ctx, privatev1.SubnetsDeleteRequest_builder{Id: subnetID}.Build())
+				expectStatus(err, grpccodes.FailedPrecondition, fmt.Sprintf("cannot delete Subnet '%s': 1 workload(s) still "+
+					"reference it (including ComputeInstance '%s')", subnetID, object.GetId()))
+
+				groups, err := NewPrivateSecurityGroupsServer().SetLogger(logger).SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = groups.Delete(ctx, privatev1.SecurityGroupsDeleteRequest_builder{Id: groupID}.Build())
+				expectStatus(err, grpccodes.FailedPrecondition, fmt.Sprintf("cannot delete SecurityGroup '%s': 1 workload(s) "+
+					"still reference it (including ComputeInstance '%s')", groupID, object.GetId()))
+			})
+
+			It("accepts an update with the stored list and rejects one with another list", func() {
+				object, err := create("", secondaries(2)...)
+				Expect(err).ToNot(HaveOccurred())
+				stored := object.GetSpec().GetNetworkAttachments()
+				ids := subnetIDs(stored)
+				update := func(attachments ...*privatev1.ComputeNetworkAttachment) error {
+					_, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+						Object: privatev1.ComputeInstance_builder{
+							Id:   object.GetId(),
+							Spec: privatev1.ComputeInstanceSpec_builder{NetworkAttachments: attachments}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.network_attachments"}},
+					}.Build())
+					return err
+				}
+				Expect(update(stored...)).To(Succeed())
+				Expect(grpcstatus.Code(update(stored[0], stored[2], stored[1]))).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Code(update(append(slices.Clone(stored), secondaries(1)...)...))).To(
+					Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Code(update(stored[:2]...))).To(Equal(grpccodes.InvalidArgument))
+				expectStored(object, ids...)
 			})
 		})
 
@@ -4124,7 +4328,7 @@ var _ = Describe("Private compute instances server", func() {
 				status, ok := grpcstatus.FromError(err)
 				Expect(ok).To(BeTrue())
 				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-				Expect(status.Message()).To(ContainSubstring("at most one network attachment"))
+				Expect(status.Message()).To(Equal("cannot change number of network attachments from 1 to 2"))
 				stored, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject().GetSpec(), createResponse.GetObject().GetSpec())).To(BeTrue())

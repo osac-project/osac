@@ -66,9 +66,10 @@ superseded or extended design explicitly.
    unchanged. This is a scoped extension to the immutable target contract in
    the OSAC-1433 unified networking design. Provider-side rule reconciliation
    limitations remain tracked separately in OSAC-4888.
-7. **One tenant attachment:** Each VM, bare-metal instance, or cluster has at most
-   one tenant network attachment. Its networking is fixed at creation. Preserve
-   the resource-specific message types and compatibility rules below.
+7. **Tenant attachments:** A bare-metal instance or cluster has at most one tenant
+   network attachment. A VM has one on a primary-role VirtualNetwork and up to
+   seven on secondary-role ones. Networking is fixed at creation. Preserve the
+   resource-specific message types and compatibility rules below.
 8. **DHCP and discovery:** Workloads receive tenant-network addresses through
    DHCP. Discover assigned addresses through the service-specific status and
    feedback paths. BMaaS queries fabric DHCP leases by NIC MAC; CaaS delegates
@@ -141,14 +142,15 @@ matching EP amendment):
 
 | Resource | Attachment field and type | Accepted cardinality and primary behavior |
 |----------|---------------------------|-------------------------------------------|
-| ComputeInstance | `network_attachments`, ComputeNetworkAttachment: subnet, security groups | Plural field retained for compatibility, maximum one entry; no primary field |
+| ComputeInstance | `network_attachments`, ComputeNetworkAttachment: subnet, security groups | Maximum eight entries: one on a primary-role VirtualNetwork, stored first, then the secondary-role ones in request order; the role comes from the VirtualNetwork, there is no primary field |
 | Cluster | `network_attachment`, ClusterNetworkAttachment: subnet, security groups | Singular; no primary field |
 | BaremetalInstance | `network_attachments`, BareMetalNetworkAttachment: subnet, security groups, interface, optional primary | Maximum one entry; primary omitted or true accepted, false rejected |
 
 VMaaS reports per-attachment Subnet and assigned IPv4 details through
 `ComputeInstanceStatus.compute_network_attachment_statuses`, with `subnet_ref`
-and `ip_address`. The current single-attachment boundary permits at most one
-status entry; KubeVirt feedback population is tracked by
+and `ip_address`. The hub ComputeInstance CRD still accepts one attachment
+(OSAC-9006 raises it), so there is at most one status entry until then; KubeVirt
+feedback population is tracked by
 [OSAC-2479](https://redhat.atlassian.net/browse/OSAC-2479).
 
 An omitted attachment requests tenant defaults; a supplied attachment resolves
@@ -263,6 +265,12 @@ as follows:
   a `secondary_k8s_manager`, and static only on such a VirtualNetwork. On one it
   rejects NATGateways, FabricDomains and BareMetalInstance and Cluster
   attachments.
+- **ComputeInstance attachment list:** Fulfillment resolves each entry, adds the
+  tenant defaults when no entry is primary, applies the list rules (one primary,
+  one entry per VirtualNetwork, no overlapping Subnet CIDRs, at most eight), and
+  only then locks every Subnet and SecurityGroup by ID and checks that they are
+  READY. A request that breaks several rules gets the error of the first one.
+  Protobuf validation also rejects a request with more than eight entries.
 - **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
   Manager of its `spec.interfaceRole` as its own
   `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy

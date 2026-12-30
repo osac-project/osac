@@ -55,19 +55,44 @@ still restart the VM before Stop takes effect.
 
 # ComputeInstances API: network attachment
 
-A ComputeInstance has at most one entry in `spec.network_attachments`. Each
-part of the entry is optional:
+A ComputeInstance has one to eight entries in `spec.network_attachments`, one
+per network interface. The list can't change after the create. The interface
+role of the Subnet's VirtualNetwork decides what an entry is:
 
-- Without a Subnet, the VM uses the tenant's default Subnet `default-ipv4`.
-- Without SecurityGroups, the VM uses the tenant's default SecurityGroup, but
+- **Primary:** exactly one entry uses a VirtualNetwork with interface role
+  `primary`. It is always stored first. When the request has none, also when it
+  has no entries at all, the tenant's default Subnet `default-ipv4` and default
+  SecurityGroup are added as the primary entry.
+- **Secondary:** every other entry uses a VirtualNetwork with interface role
+  `secondary`. Secondary entries keep the order of the request.
+
+Each part of an entry is optional:
+
+- Without a Subnet, the entry uses the tenant's default Subnet, so it is the
+  primary one.
+- Without SecurityGroups, the entry uses the tenant's default SecurityGroup, but
   only when the Subnet is in the tenant's default VirtualNetwork. A Subnet in
-  another VirtualNetwork needs explicit SecurityGroups.
-- Without an entry at all, both defaults apply.
+  another VirtualNetwork, so every secondary entry, needs explicit
+  SecurityGroups.
+
+After each entry is resolved and the default is added, the list is checked in
+this order. The create fails with INVALID_ARGUMENT and the message of the first
+rule it breaks:
+
+| Rule | Message |
+|---|---|
+| One primary entry | `exactly one network attachment must use a VirtualNetwork with interface role primary` |
+| A different VirtualNetwork for each entry | `at most one network attachment per VirtualNetwork` |
+| No overlapping Subnet CIDRs | `network attachments have overlapping Subnet CIDRs` |
+| At most eight entries, with the added default | `at most 8 network attachments are supported` |
+
+A request that itself has more than eight entries fails with the last message
+before anything else is checked.
 
 The create fails with INVALID_ARGUMENT when a reference doesn't exist, when a
 SecurityGroup is listed twice or belongs to another VirtualNetwork, or when a
 default the request needs doesn't exist. It fails with FAILED_PRECONDITION
-when the Subnet or a SecurityGroup isn't READY, or when the request uses a
+when the Subnet or a SecurityGroup of any entry isn't READY, or when the request uses a
 default and the tenant's `DEFAULT_NETWORKING_READY` condition isn't true.
 The stored spec holds the resolved IDs. The CLI accepts names or IDs in
 `--network-attachment subnet=NAME[,security-groups=NAME,NAME...]` and

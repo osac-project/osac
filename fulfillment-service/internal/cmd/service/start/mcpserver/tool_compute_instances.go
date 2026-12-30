@@ -63,10 +63,13 @@ type CreateComputeInstanceInput struct {
 	ProjectID          string                                  `json:"project_id,omitempty" jsonschema:"optional ID from list_resources(project); omit to use the caller's default Project"`
 	InstanceTypeID     string                                  `json:"instance_type_id,omitempty" jsonschema:"optional ID from list_resources(instance_type); the catalog item must permit the override"`
 	BootDisk           *ComputeInstanceBootDiskInput           `json:"boot_disk,omitempty" jsonschema:"optional object with size_gib and/or storage_tier_id; example: {\"size_gib\":20,\"storage_tier_id\":\"<storage-tier-id>\"}; copy the ID from list_resources(storage_tier), not its name or a nested storageTier object; omit to use catalog defaults; the catalog item must permit each supplied field"`
-	NetworkAttachments []ComputeInstanceNetworkAttachmentInput `json:"network_attachments,omitempty" jsonschema:"optional array of objects, maximum one attachment; example: [{\"subnet_id\":\"subnet-id\",\"security_group_ids\":[\"security-group-id\"]}]; omit to use the catalog or tenant default network"`
+	NetworkAttachments []ComputeInstanceNetworkAttachmentInput `json:"network_attachments,omitempty" jsonschema:"optional array of objects, at most 8 attachments, one per network interface; example: [{\"subnet_id\":\"subnet-id\",\"security_group_ids\":[\"security-group-id\"]}]; at most one uses a VirtualNetwork with interface role primary, and without one the tenant default network is added; omit to use the catalog or tenant default network"`
 }
 
-const maxPreflightSecurityGroups = 100
+const (
+	maxNetworkAttachments      = 8
+	maxPreflightSecurityGroups = 100
+)
 
 // ComputeInstanceBootDiskInput selects values already visible through
 // list_resources. Omitted fields stay absent so the catalog item's defaults
@@ -80,7 +83,7 @@ type ComputeInstanceBootDiskInput struct {
 // IDs must come from the caller's tenant-visible list_resources results.
 type ComputeInstanceNetworkAttachmentInput struct {
 	SubnetID         string   `json:"subnet_id,omitempty" jsonschema:"optional ID from list_resources(subnet); omit to use the tenant default Subnet"`
-	SecurityGroupIDs []string `json:"security_group_ids,omitempty" jsonschema:"optional IDs from list_resources(security_group)"`
+	SecurityGroupIDs []string `json:"security_group_ids,omitempty" jsonschema:"IDs from list_resources(security_group); optional only when the Subnet is in the tenant default VirtualNetwork"`
 }
 
 type CreateComputeInstanceOutput struct {
@@ -453,8 +456,8 @@ func computeInstanceNetworkAttachmentsFromInput(input []ComputeInstanceNetworkAt
 	if len(input) == 0 {
 		return nil, nil
 	}
-	if len(input) > 1 {
-		return nil, fmt.Errorf("network_attachments must contain at most one attachment")
+	if len(input) > maxNetworkAttachments {
+		return nil, fmt.Errorf("network_attachments must contain at most %d attachments", maxNetworkAttachments)
 	}
 	attachments := make([]*publicv1.ComputeNetworkAttachment, len(input))
 	for i, attachment := range input {

@@ -145,8 +145,8 @@ func (b *NotificationSubscriptionsServerBuilder) Build() (
 }
 
 // redactSubscriptionSigningSecret clears the signing-secret reference from the
-// public view of a subscription. The plaintext is returned once on Create and
-// never on List, Get, or Update; the reference must not be readable either.
+// read paths of a subscription. The reference, like the plaintext, is returned
+// once on Create; List, Get, and Update never expose it again.
 func (s *NotificationSubscriptionsServer) redactSubscriptionSigningSecret(obj *publicv1.NotificationSubscription) {
 	status := obj.GetStatus()
 	if status != nil {
@@ -245,8 +245,9 @@ func (s *NotificationSubscriptionsServer) Create(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private subscription to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process notification subscription")
 	}
-	s.redactSubscriptionSigningSecret(createdPublic)
-
+	// The signing-secret reference is OUTPUT_ONLY and created here, so the
+	// Create response carries it once alongside the plaintext; every read
+	// path redacts it again.
 	response = &publicv1.NotificationSubscriptionsCreateResponse{}
 	response.SetObject(createdPublic)
 	response.SetSigningSecret(privateResponse.GetSigningSecret())

@@ -33,6 +33,19 @@ func SeverityFromSegment(segment string) (privatev1.NotificationSeverity, error)
 	}
 }
 
+// ScopeFromSegment maps an announcement envelope scope segment to
+// NotificationScope.
+func ScopeFromSegment(segment string) (privatev1.NotificationScope, error) {
+	switch segment {
+	case ScopeTenant:
+		return privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, nil
+	case ScopePlatform:
+		return privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil
+	default:
+		return 0, fmt.Errorf("unsupported announcement scope %q", segment)
+	}
+}
+
 // MapResource maps CE data.resource into a non-local NotificationObjectReference.
 // CE wire only carries object ids. Tenant comes from the accepted event.
 func MapResource(tenant string, resource *Resource) *privatev1.NotificationObjectReference {

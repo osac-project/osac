@@ -38,17 +38,20 @@ const (
 
 	// CloudEvent kind attribute values. The kind is the <kind> segment of
 	// osac.notification.<kind>.<name>.
-	notificationKindEvent   = "event"
-	notificationKindQuota   = "quota"
-	notificationKindBilling = "billing"
+	notificationKindEvent        = "event"
+	notificationKindQuota        = "quota"
+	notificationKindBilling      = "billing"
+	notificationKindAnnouncement = "announcement"
 )
 
 // notificationProducerKinds are the kinds fulfillment may publish to Kafka
-// ingest. Announcements are API-only and are not part of this set.
+// ingest: the event-driven kinds its servers produce, plus the announcement
+// kind a created master announcement enqueues.
 var notificationProducerKinds = map[string]struct{}{
-	notificationKindEvent:   {},
-	notificationKindQuota:   {},
-	notificationKindBilling: {},
+	notificationKindEvent:        {},
+	notificationKindQuota:        {},
+	notificationKindBilling:      {},
+	notificationKindAnnouncement: {},
 }
 
 // notificationSender is the Kafka produce surface used by NotificationPublisher.
@@ -139,7 +142,7 @@ func (b *NotificationPublisherBuilder) Build() (*NotificationPublisher, error) {
 type NotificationEvent struct {
 	ID                 string
 	Tenant             string
-	Kind               string // event | quota | billing; empty defaults to event
+	Kind               string // event | quota | billing | announcement; empty defaults to event
 	TypeName           string // <name> in osac.notification.<kind>.<name>
 	Severity           string // info | warning | critical
 	Time               time.Time
@@ -149,6 +152,7 @@ type NotificationEvent struct {
 	Recipients         []NotificationRecipient
 	Details            map[string]string
 	Resource           *NotificationResource
+	Announcement       *notificationOutboxAnnouncement
 }
 
 // NotificationRecipient is an inbox target.
@@ -158,11 +162,16 @@ type NotificationRecipient struct {
 }
 
 // NotificationResource is an optional typed API object reference for CE data.resource.
-// Only arms emitted by fulfillment lifecycle producers are included.
+// The arms every notification kind can carry are included: the lifecycle
+// producers emit cluster, compute instance, and bare metal instance, and a
+// master announcement can reference any object kind.
 type NotificationResource struct {
 	Cluster           *NotificationLocalRef `json:"cluster,omitempty"`
 	ComputeInstance   *NotificationLocalRef `json:"compute_instance,omitempty"`
 	BareMetalInstance *NotificationLocalRef `json:"bare_metal_instance,omitempty"`
+	Subnet            *NotificationLocalRef `json:"subnet,omitempty"`
+	VirtualNetwork    *NotificationLocalRef `json:"virtual_network,omitempty"`
+	ExternalIP        *NotificationLocalRef `json:"external_ip,omitempty"`
 }
 
 // NotificationLocalRef is a local object id reference.
@@ -186,11 +195,12 @@ type notificationCloudEvent struct {
 }
 
 type notificationEventData struct {
-	Title       string                  `json:"title"`
-	Description string                  `json:"description,omitempty"`
-	Recipients  []NotificationRecipient `json:"recipients,omitempty"`
-	Details     map[string]string       `json:"details,omitempty"`
-	Resource    *NotificationResource   `json:"resource,omitempty"`
+	Title        string                          `json:"title"`
+	Description  string                          `json:"description,omitempty"`
+	Recipients   []NotificationRecipient         `json:"recipients,omitempty"`
+	Details      map[string]string               `json:"details,omitempty"`
+	Resource     *NotificationResource           `json:"resource,omitempty"`
+	Announcement *notificationOutboxAnnouncement `json:"announcement,omitempty"`
 }
 
 // Publish sends one notification CloudEvent.
@@ -244,11 +254,12 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 		Severity:           severity,
 		MatchSubscriptions: event.MatchSubscriptions,
 		Data: notificationEventData{
-			Title:       event.Title,
-			Description: event.Description,
-			Recipients:  event.Recipients,
-			Details:     event.Details,
-			Resource:    event.Resource,
+			Title:        event.Title,
+			Description:  event.Description,
+			Recipients:   event.Recipients,
+			Details:      event.Details,
+			Resource:     event.Resource,
+			Announcement: event.Announcement,
 		},
 	}
 	payload, err := json.Marshal(body)

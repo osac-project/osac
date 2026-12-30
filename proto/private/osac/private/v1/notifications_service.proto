@@ -61,6 +61,15 @@ message NotificationsGetResponse {
 
 message NotificationsCreateRequest {
   Notification object = 1 [(buf.validate.field).required = true];
+
+  // Master announcement id when the notification pipeline creates one per-user
+  // copy of that master. The copy and its notification_announcement_copies link
+  // row are stored in one transaction, and the linkage trigger rejects a
+  // missing or deleted master. Only the pipeline sets it; a caller-supplied
+  // announcement carrying a recipient is rejected without it.
+  string announcement_master_id = 2 [
+    (cleanapi.field).private = true
+  ];
 }
 
 message NotificationsCreateResponse {

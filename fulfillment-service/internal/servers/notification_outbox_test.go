@@ -132,9 +132,9 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 	It("rejects a row with an unsupported kind", func() {
 		id := uuid.MustParse("019a0000-0000-7000-8000-000000000004")
 		data, err := json.Marshal(notificationOutboxPayload{
-			Kind:     "announcement",
-			TypeName: "maintenance",
-			Title:    "Maintenance",
+			Kind:     "telemetry",
+			TypeName: "usage",
+			Title:    "Usage report",
 		})
 		Expect(err).ToNot(HaveOccurred())
 
@@ -146,14 +146,108 @@ var _ = Describe("notification outbox CloudEvent mapping", func() {
 		})
 		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
 	})
+
+	It("maps an announcement row to an announcement event", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000007")
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:     notificationKindAnnouncement,
+			TypeName: "maintenance",
+			Severity: notificationSeverityWarning,
+			Title:    "Maintenance",
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "tenant",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		event, legacyRecipients, err := notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(event.Kind).To(Equal(notificationKindAnnouncement))
+		Expect(event.MatchSubscriptions).To(BeFalse())
+		Expect(event.Recipients).To(BeEmpty())
+		Expect(event.Announcement).To(Equal(&notificationOutboxAnnouncement{
+			MasterID: "master-1",
+			Scope:    "tenant",
+		}))
+		Expect(legacyRecipients).To(BeEmpty())
+	})
+
+	It("rejects an announcement row without the envelope", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000008")
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:     notificationKindAnnouncement,
+			TypeName: "maintenance",
+			Title:    "Maintenance",
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).To(MatchError(ContainSubstring("carries no announcement envelope")))
+	})
+
+	It("rejects an announcement row that requests subscription matching", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000009")
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:               notificationKindAnnouncement,
+			TypeName:           "maintenance",
+			Title:              "Maintenance",
+			MatchSubscriptions: true,
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "platform",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).To(MatchError(ContainSubstring("subscription matching for an announcement")))
+	})
+
+	It("rejects a non-announcement row carrying the announcement envelope", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000010")
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:     notificationKindQuota,
+			TypeName: "warning",
+			Title:    "Quota warning",
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "tenant",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		_, _, err = notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).To(MatchError(ContainSubstring("announcement envelope for kind")))
+	})
 })
 
 var _ = Describe("notification outbox enqueue", func() {
 	It("rejects an unsupported kind before inserting a row", func() {
 		err := enqueueNotificationOutbox(ctx, testTenant, notificationOutboxPayload{
-			Kind:     "announcement",
-			TypeName: "maintenance",
-			Title:    "Maintenance",
+			Kind:     "telemetry",
+			TypeName: "usage",
+			Title:    "Usage report",
 		})
 		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
 
@@ -162,6 +256,32 @@ var _ = Describe("notification outbox enqueue", func() {
 			`select count(*) from notification_outbox where tenant = $1`, testTenant,
 		).Scan(&count)).To(Succeed())
 		Expect(count).To(BeZero())
+	})
+
+	It("accepts the announcement kind and stores its envelope", func() {
+		err := enqueueNotificationOutbox(ctx, testTenant, notificationOutboxPayload{
+			Kind:     notificationKindAnnouncement,
+			TypeName: "maintenance",
+			Severity: notificationSeverityInfo,
+			Title:    "Maintenance",
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "platform",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		var data []byte
+		Expect(suiteTx.QueryRow(ctx,
+			`select data from notification_outbox where tenant = $1`, testTenant,
+		).Scan(&data)).To(Succeed())
+		var payload notificationOutboxPayload
+		Expect(json.Unmarshal(data, &payload)).To(Succeed())
+		Expect(payload.Kind).To(Equal(notificationKindAnnouncement))
+		Expect(payload.Announcement).To(Equal(&notificationOutboxAnnouncement{
+			MasterID: "master-1",
+			Scope:    "platform",
+		}))
 	})
 })
 
@@ -275,6 +395,37 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		Expect(body.Type).To(Equal("osac.notification.quota.warning"))
 	})
 
+	It("publishes an announcement row with its envelope and no subscription matching", func() {
+		data, err := json.Marshal(notificationOutboxPayload{
+			Kind:     notificationKindAnnouncement,
+			TypeName: "maintenance",
+			Severity: notificationSeverityInfo,
+			Title:    "Maintenance",
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "platform",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data) values ($1, $2)
+		`, tenant, data)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
+		Expect(sender.messages).To(HaveLen(1))
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(mustEncode(sender.messages[0].Value), &body)).To(Succeed())
+		Expect(body.Kind).To(Equal("announcement"))
+		Expect(body.Type).To(Equal("osac.notification.announcement.maintenance"))
+		Expect(body.MatchSubscriptions).To(BeFalse())
+		Expect(body.Data.Recipients).To(BeEmpty())
+		Expect(body.Data.Announcement).To(Equal(&notificationOutboxAnnouncement{
+			MasterID: "master-1",
+			Scope:    "platform",
+		}))
+	})
+
 	It("publishes legacy rows without a kind as event", func() {
 		data, err := json.Marshal(notificationOutboxPayload{
 			TypeName: "resource_ready",
@@ -349,9 +500,9 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 
 	It("drops an unsupported-kind row and still publishes a later valid row", func() {
 		badData, err := json.Marshal(notificationOutboxPayload{
-			Kind:     "announcement",
-			TypeName: "maintenance",
-			Title:    "Maintenance",
+			Kind:     "telemetry",
+			TypeName: "usage",
+			Title:    "Usage report",
 		})
 		Expect(err).ToNot(HaveOccurred())
 		_, err = pool.Exec(drainCtx, `

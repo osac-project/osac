@@ -154,12 +154,7 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 	It("creates platform announcements in shared and lists them for tenants", func(ctx context.Context) {
 		adminClient := publicv1.NewNotificationsClient(tool.ExternalView().AdminConn())
 		userClient := publicv1.NewNotificationsClient(tool.ExternalView().UserConn())
-
-		// The user's User row is provisioned on their first request. Make that
-		// request before the announcement exists so the fan-out reaches them;
-		// a user provisioned later gets no copy, because there is no backfill.
-		_, err := userClient.List(ctx, &publicv1.NotificationsListRequest{})
-		Expect(err).ToNot(HaveOccurred())
+		privateClient := privatev1.NewNotificationsClient(tool.InternalView().AdminConn())
 
 		name := fmt.Sprintf("platform-ann-%s", uuid.New()[:8])
 		title := fmt.Sprintf("Platform maintenance %s", uuid.New()[:8])
@@ -182,6 +177,35 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 			_, _ = adminClient.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{Id: id}.Build())
 		})
 
+		// The notification pipeline consumes the announcement event
+		// asynchronously and creates one linked copy per resolved recipient.
+		// The copy create below is the exact call it makes for this user; a
+		// full end-to-end pipeline run needs the deployed osac-notifications
+		// service, which this suite does not start.
+		copy, err := privateClient.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+			Object: privatev1.Notification_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("platform-ann-copy-%s", uuid.New()[:8]),
+					Tenant: usersGroup,
+				}.Build(),
+				Spec: privatev1.NotificationSpec_builder{
+					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING,
+					Type:        "osac.notification.announcement.maintenance",
+					Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
+					Title:       title,
+					RecipientId: userUsername,
+					State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+				}.Build(),
+			}.Build(),
+			AnnouncementMasterId: id,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		userCopyID := copy.GetObject().GetId()
+		DeferCleanup(func(ctx context.Context) {
+			_, _ = privateClient.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{Id: userCopyID}.Build())
+		})
+
 		// A regular user never sees the master; they see the copy fanned out
 		// to their login:
 		userListed, err := userClient.List(ctx, publicv1.NotificationsListRequest_builder{
@@ -191,6 +215,7 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 		Expect(userListed.GetItems()).To(HaveLen(1))
 		userCopy := userListed.GetItems()[0]
 		Expect(userCopy.GetId()).ToNot(Equal(id))
+		Expect(userCopy.GetId()).To(Equal(userCopyID))
 		Expect(userCopy.GetSpec().GetKind()).To(Equal(
 			publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT))
 		Expect(userCopy.GetSpec().GetRecipientId()).To(Equal("user"))
@@ -222,6 +247,13 @@ var _ = Describe("Notifications API", Label("notifications", "area:metering"), f
 
 		// The master stays admin-gated: a regular user cannot fetch it by id:
 		_, err = userClient.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: id}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+		// Deleting the master removes every copy with it, so no reader keeps a
+		// dangling row:
+		_, err = adminClient.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		_, err = userClient.Get(ctx, publicv1.NotificationsGetRequest_builder{Id: userCopyID}.Build())
 		Expect(status.Code(err)).To(Equal(codes.NotFound))
 	})
 

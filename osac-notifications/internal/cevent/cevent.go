@@ -47,6 +47,14 @@ const (
 	KindAnnouncement = "announcement"
 )
 
+// The scope segments an announcement CloudEvent carries in its envelope. They
+// drive the recipient resolution: tenant scope reaches the tenant's users,
+// platform scope reaches every user.
+const (
+	ScopeTenant   = "tenant"
+	ScopePlatform = "platform"
+)
+
 // GrantChecker authorizes a producer source to publish a CloudEvent kind. The
 // grant map implements it.
 type GrantChecker interface {
@@ -81,13 +89,22 @@ type LocalRef struct {
 	ID string `json:"id"`
 }
 
+// Announcement is the envelope an announcement-kind CloudEvent carries in its
+// data: the master announcement the per-user copies belong to, and the scope
+// the recipient resolver expands. No other kind may carry it.
+type Announcement struct {
+	MasterID string `json:"master_id"`
+	Scope    string `json:"scope"`
+}
+
 // Data is the CloudEvent data payload for notification ingest.
 type Data struct {
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	Recipients  []Recipient    `json:"recipients,omitempty"`
-	Resource    *Resource      `json:"resource,omitempty"`
-	Details     map[string]any `json:"details,omitempty"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description,omitempty"`
+	Recipients   []Recipient    `json:"recipients,omitempty"`
+	Resource     *Resource      `json:"resource,omitempty"`
+	Details      map[string]any `json:"details,omitempty"`
+	Announcement *Announcement  `json:"announcement,omitempty"`
 }
 
 // Accepted is a validated CloudEvent ready for intent storage and fan-out.
@@ -182,9 +199,6 @@ func Validate(topic string, body []byte, grants GrantChecker) (*Accepted, error)
 	if kind == "" {
 		return nil, fmt.Errorf("%s extension is required", extKind)
 	}
-	if kind == KindAnnouncement {
-		return nil, fmt.Errorf("kind announcement is not allowed on Kafka ingest")
-	}
 
 	severity, _ := extensionString(event, extSeverity)
 	switch severity {
@@ -227,10 +241,32 @@ func Validate(topic string, body []byte, grants GrantChecker) (*Accepted, error)
 		}
 	}
 
+	// An announcement resolves its recipients from its scope at fan-out time
+	// and reaches users only through their copies: it carries an envelope
+	// naming its master, no recipients of its own, and never matches webhook
+	// subscriptions.
+	if kind == KindAnnouncement {
+		if data.Announcement == nil || data.Announcement.MasterID == "" {
+			return nil, fmt.Errorf("data.announcement.master_id is required for announcements")
+		}
+		if data.Announcement.Scope != ScopeTenant && data.Announcement.Scope != ScopePlatform {
+			return nil, fmt.Errorf("data.announcement.scope must be %q or %q", ScopeTenant, ScopePlatform)
+		}
+		if len(data.Recipients) > 0 {
+			return nil, fmt.Errorf("data.recipients must be empty for announcements; the scope resolves them")
+		}
+		if matchSubs {
+			return nil, fmt.Errorf("%s must be false for announcements", extMatchSubscriptions)
+		}
+	} else if data.Announcement != nil {
+		return nil, fmt.Errorf("data.announcement is only valid when the kind is %q", KindAnnouncement)
+	}
+
 	// A recipient-less event is valid only when subscription matching can
 	// still produce deliveries. With matching disabled it would produce
-	// neither inbox rows nor deliveries, so reject it.
-	if len(UserRecipientIDs(data.Recipients)) == 0 && !matchSubs {
+	// neither inbox rows nor deliveries, so reject it. Announcements are
+	// exempt: the grant rule resolves their recipients downstream.
+	if kind != KindAnnouncement && len(UserRecipientIDs(data.Recipients)) == 0 && !matchSubs {
 		return nil, fmt.Errorf("data.recipients must include at least one recipient when subscription matching is disabled")
 	}
 

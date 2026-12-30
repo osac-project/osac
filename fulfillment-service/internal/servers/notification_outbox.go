@@ -31,6 +31,15 @@ import (
 
 const defaultNotificationOutboxBatch = 50
 
+// notificationOutboxAnnouncement is the envelope an announcement-kind row
+// carries: the master the copies belong to, and the scope the recipient
+// resolver expands (tenant scope → the tenant's users; platform scope → all
+// users).
+type notificationOutboxAnnouncement struct {
+	MasterID string `json:"master_id"`
+	Scope    string `json:"scope"`
+}
+
 // notificationOutboxPayload is stored in notification_outbox.data.
 type notificationOutboxPayload struct {
 	// Kind is the CloudEvent kind. Empty means event, preserving rows written
@@ -39,15 +48,16 @@ type notificationOutboxPayload struct {
 	// LegacyRecipient is the single-recipient key rows written before the
 	// field became a list carry. The reader folds it into Recipients; new
 	// rows never set it.
-	LegacyRecipient    string                `json:"recipient,omitempty"`
-	TypeName           string                `json:"type_name"`
-	Severity           string                `json:"severity"`
-	Title              string                `json:"title"`
-	Description        string                `json:"description,omitempty"`
-	Recipients         []string              `json:"recipients,omitempty"`
-	MatchSubscriptions bool                  `json:"match_subscriptions"`
-	Details            map[string]string     `json:"details,omitempty"`
-	Resource           *NotificationResource `json:"resource,omitempty"`
+	LegacyRecipient    string                          `json:"recipient,omitempty"`
+	TypeName           string                          `json:"type_name"`
+	Severity           string                          `json:"severity"`
+	Title              string                          `json:"title"`
+	Description        string                          `json:"description,omitempty"`
+	Recipients         []string                        `json:"recipients,omitempty"`
+	MatchSubscriptions bool                            `json:"match_subscriptions"`
+	Details            map[string]string               `json:"details,omitempty"`
+	Resource           *NotificationResource           `json:"resource,omitempty"`
+	Announcement       *notificationOutboxAnnouncement `json:"announcement,omitempty"`
 }
 
 // enqueueNotificationOutbox inserts one row in the current request transaction.
@@ -333,6 +343,19 @@ func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationE
 	if _, ok := notificationProducerKinds[kind]; !ok {
 		return NotificationEvent{}, nil, fmt.Errorf("unsupported notification kind %q", kind)
 	}
+	if kind == notificationKindAnnouncement && body.MatchSubscriptions {
+		return NotificationEvent{}, nil, fmt.Errorf(
+			"notification outbox row %s requests subscription matching for an announcement", row.id)
+	}
+	if kind == notificationKindAnnouncement {
+		if body.Announcement == nil || body.Announcement.MasterID == "" || body.Announcement.Scope == "" {
+			return NotificationEvent{}, nil, fmt.Errorf(
+				"notification outbox row %s carries no announcement envelope", row.id)
+		}
+	} else if body.Announcement != nil {
+		return NotificationEvent{}, nil, fmt.Errorf(
+			"notification outbox row %s carries an announcement envelope for kind %q", row.id, kind)
+	}
 	// Rows written by the previous writer carry the recipient in a single
 	// legacy string key instead of the recipients list.
 	if body.LegacyRecipient != "" {
@@ -354,6 +377,7 @@ func notificationEventFromOutbox(row notificationOutboxRow) (event NotificationE
 		Description:        body.Description,
 		Details:            body.Details,
 		Resource:           body.Resource,
+		Announcement:       body.Announcement,
 	}
 	for _, id := range body.Recipients {
 		event.Recipients = append(event.Recipients, NotificationRecipient{Type: "user", ID: id})

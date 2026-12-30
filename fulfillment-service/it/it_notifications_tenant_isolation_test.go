@@ -51,9 +51,9 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 		publicB := publicv1.NewNotificationsClient(extConnB)
 
 		// The break-glass users are provisioned on their first request. Make
-		// that request before the announcement exists so the fan-out reaches
-		// tenant A; a user provisioned later gets no copy, because there is no
-		// backfill.
+		// that request before the announcement exists so both tenants' users
+		// are live; the announcement reaches them through the per-recipient
+		// copies the pipeline creates below.
 		_, err = publicA.List(ctx, &publicv1.NotificationsListRequest{})
 		Expect(err).ToNot(HaveOccurred())
 		_, err = publicB.List(ctx, &publicv1.NotificationsListRequest{})
@@ -106,21 +106,51 @@ var _ = Describe("Notifications tenant isolation", Label("notifications", "area:
 			_, _ = privateClient.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{Id: inboxID}.Build())
 		})
 
+		// Break-glass is not a tenant admin, so the master stays out of their
+		// list. The notification pipeline consumes the announcement event
+		// asynchronously and creates one linked copy per resolved recipient;
+		// the create below is the exact call it makes for tenant A's user. A
+		// full end-to-end pipeline run needs the deployed osac-notifications
+		// service, which this suite does not start.
+		breakGlassA := fmt.Sprintf("%s-osac-break-glass", nameA)
+		copyA, err := privateClient.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+			Object: privatev1.Notification_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("ann-copy-%s", uuid.New()[:8]),
+					Tenant: nameA,
+				}.Build(),
+				Spec: privatev1.NotificationSpec_builder{
+					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+					Type:        "osac.notification.announcement.maintenance",
+					Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+					Title:       announcementTitle,
+					RecipientId: breakGlassA,
+					State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+				}.Build(),
+			}.Build(),
+			AnnouncementMasterId: annID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		copyAID := copyA.GetObject().GetId()
+		DeferCleanup(func(ctx context.Context) {
+			_, _ = privateClient.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{Id: copyAID}.Build())
+		})
+
 		listA, err := publicA.List(ctx, &publicv1.NotificationsListRequest{})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(containsId(listA.GetItems(), inboxID)).To(BeTrue())
 
-		// Break-glass is not a tenant admin, so the master stays out of their
-		// list. They see the copy fanned out to their login instead:
+		// They see the copy fanned out to their login instead:
 		Expect(containsId(listA.GetItems(), annID)).To(BeFalse())
 		announcementA, err := publicA.List(ctx, publicv1.NotificationsListRequest_builder{
 			Filter: new(fmt.Sprintf(`this.spec.title == %q`, announcementTitle)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(announcementA.GetItems()).To(HaveLen(1))
+		Expect(announcementA.GetItems()[0].GetId()).To(Equal(copyAID))
 		Expect(announcementA.GetItems()[0].GetId()).ToNot(Equal(annID))
-		Expect(announcementA.GetItems()[0].GetSpec().GetRecipientId()).To(
-			Equal(fmt.Sprintf("%s-osac-break-glass", nameA)))
+		Expect(announcementA.GetItems()[0].GetSpec().GetRecipientId()).To(Equal(breakGlassA))
 
 		listB, err := publicB.List(ctx, &publicv1.NotificationsListRequest{})
 		Expect(err).ToNot(HaveOccurred())

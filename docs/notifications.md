@@ -41,7 +41,7 @@ Producers decide recipients. Nobody configures their way into an inbox.
 | Object lifecycle (provisioning, ready, failed) | The object's creator |
 | Quota threshold crossed | The tenant's tenant-admins |
 | Quota request decided (approved or denied) | The request's creator |
-| Announcement | Every existing user of the scope (see below) |
+| Announcement | Every user of the scope when the pipeline fans out (see below) |
 
 A recipient is always a login username. The inbox matches `spec.recipient_id`
 against the caller's login, so producers resolve user ids to logins before
@@ -60,10 +60,13 @@ enabled; it produces deliveries but no inbox rows.
 2. `NotificationOutboxPublisher` drains the table every few seconds and
    publishes one CloudEvent per row to the Kafka topic
    `osac.notifications.<tenant>`.
-3. osac-notifications validates the event (source and kind must be granted,
-   announcements are rejected on Kafka), stores a durable intent row, matches
-   subscriptions, and creates one inbox row per `USER` recipient through the
-   private API. Permanent failures go to `osac.notifications.dlq.<tenant>`.
+3. osac-notifications validates the event (source and kind must be granted),
+   stores a durable intent row, matches subscriptions, and creates one inbox
+   row per `USER` recipient through the private API. Permanent failures go to
+   `osac.notifications.dlq.<tenant>`. Announcements ride the same pipeline:
+   the grant rule resolves their recipients from the scope (tenant scope →
+   the tenant's users, platform scope → all users) and creates one linked copy
+   per user.
 4. The UI lists rows through the public API. A regular user sees only the rows
    addressed to them, including their announcement copies. Each admin class
    sees only the masters of the scope it manages — platform admins the
@@ -98,8 +101,8 @@ non-empty and at most 1024 bytes each, `type` and `time` to be set, the
 set, and `severity` to be one of `info`, `warning`, or `critical`. The `type`
 must match `osac.notification.<kind>.<name>` with its `<kind>` segment equal
 to the `kind` extension, and `data.title` must be non-empty. `datacontenttype`
-is never checked. The grant check, the announcement-kind rejection, and the
-recipient requirement are described above.
+is never checked. The grant check and the recipient requirement are described
+above; the announcement envelope is described below.
 
 ## Announcements
 
@@ -110,18 +113,29 @@ platform admins manage platform announcements. A master requires a
 duplicating the announcement. The master has no recipient and appears only in
 admin lists; every recipient sees their copy.
 
-On create, the server fans out in the same transaction: tenant scope reaches
-every user of the tenant, platform scope reaches every user of the platform.
+Creating a master writes one `announcement`-kind CloudEvent to
+`notification_outbox` in the same transaction — no copies are created inline.
+The event carries no recipients; the pipeline's grant rule resolves them from
+the scope: tenant scope reaches every user of the tenant, platform scope
+reaches every user of the platform. Announcements never match webhook
+subscriptions, so their events always carry `osacmatchsubscriptions: false`
+and a `data.announcement` envelope naming the master id and the scope.
+Creation is asynchronous and at-least-once: the copies appear moments after
+the create, and a retried fan-out adds no duplicates because every copy keeps
+a deterministic name.
+
 Each copy is a normal inbox row with `spec.recipient_id` set to the user's
 username and `spec.state = UNREAD`. The copy lives in the recipient's tenant,
 so reading and dismissing it stays inside the recipient's own visibility; only
-the master is shared-tenant. The fan-out records the master↔copy link in the
-`notification_announcement_copies` table in the same transaction as the copy,
-and deleting the master removes every copy through that link.
+the master is shared-tenant. The pipeline stores each copy together with its
+`notification_announcement_copies` link row — the private Create it calls
+carries the master id — and deleting the master removes every copy through
+that link.
 
 Consequences:
 
-- No backfill. A user created after an announcement does not see it.
+- No backfill. A user created after the pipeline resolved the announcement's
+  recipients does not see it.
 - No expiry.
 - Deleting the master removes every copy in the same transaction, so no reader
   keeps a dangling row.

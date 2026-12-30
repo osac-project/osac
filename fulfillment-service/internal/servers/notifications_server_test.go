@@ -589,11 +589,38 @@ var _ = Describe("Notifications server", func() {
 				return listIDs(userContext(username))
 			}
 
+			// pipelineCopy makes the create call the notification pipeline makes
+			// for one resolved recipient: the copy plus the master id that links
+			// them in the same transaction.
+			pipelineCopy := func(master *privatev1.Notification, username, tenant string) {
+				_, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "copy-" + username + "-" + master.GetId()[:8],
+							Tenant: tenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    master.GetSpec().GetSeverity(),
+							Type:        master.GetSpec().GetType(),
+							Scope:       master.GetSpec().GetScope(),
+							Title:       master.GetSpec().GetTitle(),
+							RecipientId: username,
+							State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+						}.Build(),
+					}.Build(),
+					AnnouncementMasterId: master.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			}
+
 			It("Shows each user only their own copy, never the master or another user's copy", func() {
 				insertUser("vis-user-a", "alice", testTenant)
 				insertUser("vis-user-b", "bob", testTenant)
 				master := announcement(
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "vis-announcement")
+				pipelineCopy(master, "alice", testTenant)
+				pipelineCopy(master, "bob", testTenant)
 
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 				bobCopy := copyIDFor(master.GetId(), "bob")
@@ -616,6 +643,7 @@ var _ = Describe("Notifications server", func() {
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "masters-tenant")
 				platformMaster := announcement(
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "masters-platform")
+				pipelineCopy(tenantMaster, "alice", testTenant)
 				aliceCopy := copyIDFor(tenantMaster.GetId(), "alice")
 
 				// A tenant admin lists the tenant masters and nothing else:
@@ -696,6 +724,7 @@ var _ = Describe("Notifications server", func() {
 			It("Lets a recipient mark their copy read and dismiss it", func() {
 				insertUser("state-user-a", "alice", testTenant)
 				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "state-announcement")
+				pipelineCopy(master, "alice", testTenant)
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				fetched, err := server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
@@ -734,6 +763,7 @@ var _ = Describe("Notifications server", func() {
 				insertUser("hidden-user-a", "alice", testTenant)
 				insertUser("hidden-user-b", "bob", testTenant)
 				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "hidden-announcement")
+				pipelineCopy(master, "alice", testTenant)
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				_, err := server.Get(userContext("bob"), publicv1.NotificationsGetRequest_builder{
@@ -746,6 +776,7 @@ var _ = Describe("Notifications server", func() {
 				insertUser("del-user-a", "alice", testTenant)
 				insertUser("del-user-b", "bob", testTenant)
 				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "del-announcement")
+				pipelineCopy(master, "alice", testTenant)
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				_, err := server.Delete(userContext("bob"), publicv1.NotificationsDeleteRequest_builder{
@@ -764,6 +795,7 @@ var _ = Describe("Notifications server", func() {
 				insertUser("platform-del-user", "alice", testTenant)
 				master := announcement(
 					privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "platform-del-announcement")
+				pipelineCopy(master, "alice", testTenant)
 				aliceCopy := copyIDFor(master.GetId(), "alice")
 
 				_, err := server.Delete(userContext("alice"), publicv1.NotificationsDeleteRequest_builder{

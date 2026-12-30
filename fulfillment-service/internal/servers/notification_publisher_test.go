@@ -123,11 +123,55 @@ var _ = Describe("NotificationPublisher", func() {
 		err = publisher.Publish(context.Background(), NotificationEvent{
 			ID:       "evt-1",
 			Tenant:   "acme",
-			Kind:     "announcement",
-			TypeName: "maintenance",
-			Title:    "Maintenance",
+			Kind:     "telemetry",
+			TypeName: "usage",
+			Title:    "Usage report",
 		})
 		Expect(err).To(MatchError(ContainSubstring("unsupported notification kind")))
 		Expect(sender.messages).To(BeEmpty())
+	})
+
+	It("publishes an announcement CloudEvent carrying the master envelope", func() {
+		sender := &fakeNotificationSender{}
+		publisher, err := NewNotificationPublisher().
+			SetLogger(slog.Default()).
+			SetProducer(sender).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		err = publisher.Publish(context.Background(), NotificationEvent{
+			ID:                 "evt-announcement-1",
+			Tenant:             "acme",
+			Kind:               notificationKindAnnouncement,
+			TypeName:           "maintenance",
+			Severity:           notificationSeverityInfo,
+			Time:               time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+			MatchSubscriptions: false,
+			Title:              "Maintenance",
+			Description:        "Sunday window",
+			Announcement: &notificationOutboxAnnouncement{
+				MasterID: "master-1",
+				Scope:    "tenant",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sender.messages).To(HaveLen(1))
+		Expect(sender.messages[0].Topic).To(Equal("osac.notifications.acme"))
+
+		value, err := sender.messages[0].Value.Encode()
+		Expect(err).ToNot(HaveOccurred())
+		var body notificationCloudEvent
+		Expect(json.Unmarshal(value, &body)).To(Succeed())
+		Expect(body.Type).To(Equal("osac.notification.announcement.maintenance"))
+		Expect(body.Kind).To(Equal("announcement"))
+		Expect(body.OsacTenant).To(Equal("acme"))
+		Expect(body.MatchSubscriptions).To(BeFalse())
+		Expect(body.Data.Title).To(Equal("Maintenance"))
+		Expect(body.Data.Description).To(Equal("Sunday window"))
+		Expect(body.Data.Recipients).To(BeEmpty())
+		Expect(body.Data.Announcement).To(Equal(&notificationOutboxAnnouncement{
+			MasterID: "master-1",
+			Scope:    "tenant",
+		}))
 	})
 })

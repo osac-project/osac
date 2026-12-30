@@ -60,7 +60,7 @@ const getAdminNav = (t: TFunction): NavRow[] => [
         kind: 'link',
         id: 'notifications',
         label: t('Notifications'),
-        path: '/admin/notifications',
+        path: '/notifications',
       },
     ],
   },

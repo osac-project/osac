@@ -1,12 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import {
-  Bullseye,
-  Page,
-  PageSection,
-  SkipToContent,
-  Spinner,
-} from '@patternfly/react-core';
+import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
 import { isRoute, useExtensions } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
@@ -26,8 +20,7 @@ import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvi
 import NotificationSubscriptionWizard from '@osac/ui-components/components/Notification/CreateWizard/NotificationSubscriptionWizard';
 import NotificationCenter from '@osac/ui-components/components/Notification/drawer/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
-import ProviderNotificationsPage from '@osac/ui-components/components/Notification/ProviderNotificationsPage';
-import TenantNotificationsPage from '@osac/ui-components/components/Notification/TenantNotificationsPage';
+import NotificationsPage from '@osac/ui-components/components/Notification/NotificationsPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
 import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBindingRoutes';
@@ -518,16 +511,6 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
-        {role === 'admin' ? (
-          <Route
-            path="/admin/notifications"
-            element={
-              <ShellRoute>
-                <ProviderNotificationsPage />
-              </ShellRoute>
-            }
-          />
-        ) : null}
         {role === 'tenant-admin' ? (
           <Route
             path="/quotas"
@@ -543,7 +526,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             path="/notifications"
             element={
               <ShellRoute>
-                <TenantNotificationsPage />
+                <NotificationsPage />
               </ShellRoute>
             }
           />

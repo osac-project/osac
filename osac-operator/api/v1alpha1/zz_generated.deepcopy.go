@@ -1732,6 +1732,11 @@ func (in *NetworkAttachmentStatus) DeepCopyInto(out *NetworkAttachmentStatus) {
 		*out = new(NetworkManagers)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.VMServices != nil {
+		in, out := &in.VMServices, &out.VMServices
+		*out = new(VMServices)
+		**out = **in
+	}
 	if in.VMAttachment != nil {
 		in, out := &in.VMAttachment, &out.VMAttachment
 		*out = new(NetworkAttachmentVMAttachment)

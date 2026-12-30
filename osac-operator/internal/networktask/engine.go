@@ -387,7 +387,13 @@ func (e *Engine) blocked(obj v1alpha1.NetworkTaskObject, req Request) bool {
 }
 
 func (e *Engine) label(obj v1alpha1.NetworkTaskObject, req Request, attempt int32) string {
-	return JobLabel(req.Task, req.Manager, req.apiID(obj), attempt)
+	id := req.apiID(obj)
+	// The attachments of one VM share its API ID; the interface name keeps
+	// their jobs apart (contract §4.7).
+	if na, ok := obj.(*v1alpha1.NetworkAttachment); ok && na.Spec.Interface.Secondary() {
+		id += "-" + na.Spec.Interface.Name
+	}
+	return JobLabel(req.Task, req.Manager, id, attempt)
 }
 
 // apiID returns the API ID used in the job label.

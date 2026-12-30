@@ -40,9 +40,9 @@ spec:
         description: |-
           NetworkAttachment is OSAC's hub CR for one workload interface's attachment
           to one Subnet and its SecurityGroups. Its name is
-          <lowercase target kind>-<target API ID>, it lives in the hub networking
-          namespace and carries the osac.openshift.io/tenant annotation. It is not a
-          fulfillment API resource.
+          <lowercase target kind>-<target API ID>, followed by -<interface name> for a
+          named interface. It lives in the hub networking namespace and carries the
+          osac.openshift.io/tenant annotation. It is not a fulfillment API resource.
         properties:
           apiVersion:
             description: |-
@@ -76,7 +76,9 @@ spec:
                         address
                       rule: self.matches('^[0-9a-f]{2}(:[0-9a-f]{2}){5}$')
                   name:
-                    description: Name is the host interface name (physical only).
+                    description: |-
+                      Name is the host interface name of a physical interface, or net1 to net7
+                      for a VM's secondary interface. A VM's primary interface has no name.
                     minLength: 1
                     type: string
                   type:
@@ -126,10 +128,11 @@ spec:
             x-kubernetes-validations:
             - message: spec is immutable after creation
               rule: self == oldSelf
-            - message: interface name and macAddress are set exactly for a physical
-                interface
+            - message: a physical interface has a name and a macAddress, an overlay
+                interface no macAddress and only a name net1 to net7
               rule: 'self.interface.type == ''physical'' ? has(self.interface.name)
-                && has(self.interface.macAddress) : !has(self.interface.name) && !has(self.interface.macAddress)'
+                && has(self.interface.macAddress) : !has(self.interface.macAddress)
+                && (!has(self.interface.name) || self.interface.name.matches(''^net[1-7]$''))'
             - message: a ComputeInstance has an overlay interface and a BareMetalInstance
                 a physical one
               rule: (self.target.kind == 'ComputeInstance') == (self.interface.type
@@ -397,8 +400,32 @@ spec:
                     description: Namespace is the hub namespace where VMaaS creates
                       the VM.
                     type: string
+                  network:
+                    description: |-
+                      Network is the NetworkAttachmentDefinition in Namespace that a secondary
+                      interface plugs into; absent for the primary interface.
+                    type: string
                 required:
                 - namespace
+                type: object
+              vmServices:
+                description: VMServices are the VM services copied from the Subnet
+                  at create (contract §4.5).
+                properties:
+                  defaultRoute:
+                    description: |-
+                      DefaultRoute is true when DHCP offers the gateway as the router: only on a
+                      Subnet of a primary-role VirtualNetwork.
+                    type: boolean
+                  dhcp:
+                    description: DHCP says who serves DHCP to VM interfaces.
+                    enum:
+                    - kubernetes
+                    - none
+                    type: string
+                required:
+                - defaultRoute
+                - dhcp
                 type: object
             type: object
         required:

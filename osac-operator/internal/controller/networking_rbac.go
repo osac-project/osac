@@ -27,11 +27,12 @@ package controller
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses/finalizers,verbs=update
 //
 // The networking resource controllers read the target workloads of
-// NetworkAttachments and ExternalIPAttachments, and the namespace of an
-// accepted vm_attachment result:
+// NetworkAttachments and ExternalIPAttachments, and the namespace and network
+// of an accepted vm_attachment result:
 //
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=computeinstances;clusterorders;baremetalinstances,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
+// +kubebuilder:rbac:groups=k8s.cni.cncf.io,resources=network-attachment-definitions,verbs=get
 //
 // The physical-attachment Lease of the network task engine lives in the
 // operator namespace, where the leader-election Role of the chart grants it.

@@ -148,8 +148,11 @@ playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
 SecurityGroup and FabricDomain shapes remain unbound.
 The `secondary` and `static` input variants are the operator's Fabric launches
-for a secondary-role VirtualNetwork and its DHCP and static Subnets. No golden
-binds the `openperouter_evpn` inputs.
+for a secondary-role VirtualNetwork and its DHCP and static Subnets. The
+`secondary` variants of `apply_network_attachment` bind a VM's secondary
+interface: the Kubernetes input to the `openperouter_evpn` input check, with its
+`vm_attachment` result, and the Fabric input to the Netris playbook. No golden
+binds the other `openperouter_evpn` inputs.
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins

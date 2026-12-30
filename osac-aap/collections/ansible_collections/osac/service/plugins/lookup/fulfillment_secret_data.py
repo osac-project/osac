@@ -51,6 +51,8 @@ def _get_secret_data(secret_id: str, data_key: str, expected_tenant: str | None)
                 response = _read_secret(url, token)
                 break
             except HTTPRequestError as err:
+                if err.status == 404:
+                    return {"error": _READ_ERRORS[404], "not_found": True}
                 if refresh or err.status != 401:
                     return {"error": _READ_ERRORS.get(err.status, str(err))}
     except AnsibleError as err:

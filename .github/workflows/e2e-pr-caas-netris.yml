@@ -68,5 +68,7 @@ jobs:
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}
       pr-number: ${{ inputs.pr-number }}
+      lab-servers: "4"
+      lab-ocp-memory-gb: "64"
       fork-pr-author: ${{ needs.verify.outputs.fork-author }}
       fork-pr-author-association: ${{ needs.verify.outputs.fork-association }}

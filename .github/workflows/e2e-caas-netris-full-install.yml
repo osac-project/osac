@@ -13,6 +13,15 @@ permissions:
 on:
   workflow_call:
     inputs:
+      deploy-suite:
+        type: string
+        default: caas
+      lab-servers:
+        type: string
+        default: ""
+      lab-ocp-memory-gb:
+        type: string
+        default: ""
       repo:
         description: Repository that holds the commit to test, owner/name
         required: true
@@ -45,7 +54,9 @@ jobs:
       pull-requests: read
     uses: osac-project/osac-test-infra/.github/workflows/e2e-caas-netris-full-install.yml@main
     with:
-      deploy-suite: caas
+      deploy-suite: ${{ inputs.deploy-suite }}
+      lab-servers: ${{ inputs.lab-servers }}
+      lab-ocp-memory-gb: ${{ inputs.lab-ocp-memory-gb }}
       osac-repo: https://github.com/${{ inputs.repo }}.git
       osac-branch: ${{ inputs.sha }}
       components: >-

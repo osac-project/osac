@@ -200,13 +200,16 @@ var _ = Describe("Quota enforcement", func() {
 
 	// outboxRows returns one entry per quota warning waiting in the
 	// notification outbox: the tenant plus the decoded CloudEvent payload. The
-	// details carry the scope and the numbers the warning reports.
+	// details carry the scope and the numbers the warning reports. Request
+	// decisions are kind quota too; their specs assert them separately, so the
+	// query keeps only the warning events.
 	outboxRows := func() []map[string]any {
 		tx, err := database.TxFromContext(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		rows, err := tx.Query(ctx, `
 			select tenant, data from notification_outbox
 			where data ->> 'kind' = 'quota'
+				and data ->> 'type_name' = 'warning'
 			order by id`)
 		Expect(err).ToNot(HaveOccurred())
 		defer rows.Close()

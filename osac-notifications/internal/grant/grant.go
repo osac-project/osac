@@ -103,7 +103,10 @@ func NewAnnouncementResolver(users UsersListClient) *AnnouncementResolver {
 
 // Recipients returns the users the announcement of the given scope reaches.
 // The tenant argument is the CloudEvent's tenant: the tenant of a tenant
-// announcement, or the shared tenant a platform announcement rides.
+// announcement, or the shared tenant a platform announcement rides. The
+// scope is enforced on the users the listing returns on top of the CEL
+// filter of the listing, so a listing that ignores the filter cannot leak a
+// copy into a tenant the scope does not reach.
 func (r *AnnouncementResolver) Recipients(ctx context.Context,
 	scope privatev1.NotificationScope, tenant string) ([]Recipient, error) {
 	if r == nil || r.users == nil {
@@ -125,6 +128,9 @@ func (r *AnnouncementResolver) Recipients(ctx context.Context,
 			continue
 		}
 		userTenant := user.GetMetadata().GetTenant()
+		if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT && userTenant != tenant {
+			continue
+		}
 		if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM &&
 			(userTenant == sharedTenant || userTenant == systemTenant) {
 			continue

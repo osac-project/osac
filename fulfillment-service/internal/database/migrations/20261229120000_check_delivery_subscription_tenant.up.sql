@@ -21,6 +21,7 @@
 -- subscription is gone.
 
 -- +goose Up
+-- +goose StatementBegin
 create function check_delivery_subscription_tenant() returns trigger as $$
 declare
   subscription_id text;
@@ -45,6 +46,7 @@ begin
   return new;
 end;
 $$ language plpgsql;
+-- +goose StatementEnd
 
 create trigger check_delivery_subscription_tenant
   before insert on notification_subscription_deliveries
@@ -52,6 +54,7 @@ create trigger check_delivery_subscription_tenant
 
 -- A subscription cannot be soft-deleted while a live delivery still references it,
 -- the same protection billing accounts get from check_billing_account_not_in_use_by_assignments.
+-- +goose StatementBegin
 create function check_subscription_not_in_use_by_deliveries() returns trigger as $$
 begin
   if exists (
@@ -71,6 +74,7 @@ begin
   return new;
 end;
 $$ language plpgsql;
+-- +goose StatementEnd
 
 create trigger check_subscription_not_in_use_by_deliveries
   before update on notification_subscriptions

@@ -17,7 +17,7 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
-import NotificationCenter from '@osac/ui-components/components/Notification/NotificationCenter';
+import NotificationCenter from '@osac/ui-components/components/Notification/drawer/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';

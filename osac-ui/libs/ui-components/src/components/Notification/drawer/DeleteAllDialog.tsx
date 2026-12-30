@@ -1,6 +1,6 @@
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import BulkConfirmDialog from './BulkConfirmDialog';
+import BulkConfirmDialog from '../BulkConfirmDialog';
 
 const DeleteAllDialog = ({
   deletableCount,

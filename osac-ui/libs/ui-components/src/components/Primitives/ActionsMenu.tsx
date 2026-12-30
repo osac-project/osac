@@ -46,7 +46,10 @@ const ActionsMenu = ({
         <MenuToggle
           ref={ref}
           variant="plain"
-          onClick={() => setOpen(!isOpen)}
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(!isOpen);
+          }}
           aria-label={ariaLabel}
           isExpanded={isOpen}
         >

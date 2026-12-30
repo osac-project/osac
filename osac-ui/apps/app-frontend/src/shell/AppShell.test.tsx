@@ -452,7 +452,7 @@ describe('AppShell', () => {
     ).toBeInTheDocument();
   });
 
-  it('does not show the notification bell to the tenant-idp-manager', async () => {
+  it('does not show the notification bell to the tenant-idp-manager', () => {
     renderAppShell('/admin/tenants', 'tenant-idp-manager');
 
     expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();

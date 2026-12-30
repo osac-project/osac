@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -9,7 +10,6 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import type { ReactNode } from 'react';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 

@@ -25,6 +25,7 @@ import {
 } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
+import { severityStatus } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import {
   NEWEST_FIRST_ORDER,
   markAllAsReadFilter,
@@ -32,7 +33,6 @@ import {
   notificationResourcePath,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
-import { severityStatus } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
@@ -41,9 +41,9 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import DeleteAllDialog from './DeleteAllDialog';
-import MarkAllAsReadDialog, { useMarkAllAsRead } from './inbox/MarkAllAsReadDialog';
+import MarkAllAsReadDialog, { useMarkAllAsRead } from '../inbox/MarkAllAsReadDialog';
+import { useNotificationRowActions } from '../inbox/useNotificationRowActions';
 import { useDeleteAll } from './useDeleteAll';
-import { useNotificationRowActions } from './inbox/useNotificationRowActions';
 
 const SECTION_LIMIT = 10;
 
@@ -99,15 +99,12 @@ const NotificationDrawerItem = ({
           truncateTitle={1}
           variant={variant}
         >
-          {/* Kebab clicks belong to the menu, not the row. */}
-          <div role="presentation" onClick={(event) => event.stopPropagation()}>
-            <ActionsMenu
-              ariaLabel={t('Actions for {{name}}', { name: spec?.title })}
-              actions={actions}
-              isOpen={isMenuOpen}
-              onOpenChange={onMenuOpenChange}
-            />
-          </div>
+          <ActionsMenu
+            ariaLabel={t('Actions for {{name}}', { name: spec?.title })}
+            actions={actions}
+            isOpen={isMenuOpen}
+            onOpenChange={onMenuOpenChange}
+          />
         </NotificationDrawerListItemHeader>
         <NotificationDrawerListItemBody
           timestamp={<Timestamp value={notification.metadata?.creationTimestamp} />}

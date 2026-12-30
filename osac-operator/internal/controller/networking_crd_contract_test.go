@@ -228,9 +228,11 @@ var _ = Describe("Networking CRD contracts", func() {
 	})
 
 	Describe("NetworkAttachment", func() {
-		It("accepts an overlay and a physical attachment and keeps the spec immutable", func() {
+		It("accepts primary, secondary and physical attachments and keeps the spec immutable", func() {
 			overlay := newCRDAttachment(nil)
 			Expect(k8sClient.Create(ctx, overlay)).To(Succeed())
+			secondary := newCRDAttachment(func(spec *v1alpha1.NetworkAttachmentSpec) { spec.Interface.Name = "net1" })
+			Expect(k8sClient.Create(ctx, secondary)).To(Succeed())
 			physical := newCRDAttachment(func(spec *v1alpha1.NetworkAttachmentSpec) {
 				spec.Target.Kind = v1alpha1.NetworkAttachmentTargetBareMetalInstance
 				spec.Interface = v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0", MACAddress: "aa:bb:cc:dd:ee:ff"}
@@ -247,10 +249,14 @@ var _ = Describe("Networking CRD contracts", func() {
 			Entry("physical without MAC", func(spec *v1alpha1.NetworkAttachmentSpec) {
 				spec.Target.Kind = v1alpha1.NetworkAttachmentTargetBareMetalInstance
 				spec.Interface = v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0"}
-			}, "interface name and macAddress are set exactly for a physical interface"),
-			Entry("overlay with a name", func(spec *v1alpha1.NetworkAttachmentSpec) {
-				spec.Interface.Name = "eth0"
-			}, "interface name and macAddress are set exactly for a physical interface"),
+			}, "a physical interface has a name and a macAddress, an overlay interface no macAddress and only a name net1 to net7"),
+			Entry("overlay with another name", func(spec *v1alpha1.NetworkAttachmentSpec) {
+				spec.Interface.Name = "net8"
+			}, "a physical interface has a name and a macAddress, an overlay interface no macAddress and only a name net1 to net7"),
+			Entry("secondary interface with a MAC", func(spec *v1alpha1.NetworkAttachmentSpec) {
+				spec.Interface.Name = "net1"
+				spec.Interface.MACAddress = "aa:bb:cc:dd:ee:ff"
+			}, "a physical interface has a name and a macAddress, an overlay interface no macAddress and only a name net1 to net7"),
 			Entry("ComputeInstance with a physical interface", func(spec *v1alpha1.NetworkAttachmentSpec) {
 				spec.Interface = v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0", MACAddress: "aa:bb:cc:dd:ee:ff"}
 			}, "a ComputeInstance has an overlay interface and a BareMetalInstance a physical one"),

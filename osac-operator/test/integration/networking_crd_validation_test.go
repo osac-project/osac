@@ -494,12 +494,16 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 	})
 
 	Context("NetworkAttachment", func() {
-		It("accepts an overlay ComputeInstance and a physical BareMetalInstance attachment "+
+		It("accepts primary and secondary ComputeInstance and physical BareMetalInstance attachments "+
 			"and keeps the spec immutable", func() {
 			overlay := crdName("na-ci")
 			mustCreate(
 				unmanaged(newObject("NetworkAttachment", overlay, validNetworkAttachmentSpec("ComputeInstance", "overlay"))),
 			)
+			secondary := mutate(validNetworkAttachmentSpec("ComputeInstance", "overlay"), func(s map[string]any) {
+				s["interface"].(map[string]any)["name"] = "net1"
+			})
+			mustCreate(unmanaged(newObject("NetworkAttachment", overlay+"-net1", secondary)))
 			physical := crdName("na-bmi")
 			mustCreate(
 				unmanaged(newObject("NetworkAttachment", physical, validNetworkAttachmentSpec("BareMetalInstance", "physical"))),
@@ -513,7 +517,10 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 				"spec is immutable after creation")
 		})
 
-		It("sets name and macAddress exactly for a physical interface and pairs ComputeInstance with overlay", func() {
+		It("requires name and macAddress on a physical interface, rejects macAddress on an overlay one, "+
+			"and pairs ComputeInstance with overlay", func() {
+			const invalidInterface = "a physical interface has a name and a macAddress, " +
+				"an overlay interface no macAddress and only a name net1 to net7"
 			base := crdName("na")
 			for i, invalid := range []struct {
 				spec    map[string]any
@@ -521,13 +528,16 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 			}{
 				{mutate(validNetworkAttachmentSpec("BareMetalInstance", "physical"), func(s map[string]any) {
 					delete(s["interface"].(map[string]any), "macAddress")
-				}), "interface name and macAddress are set exactly for a physical interface"},
+				}), invalidInterface},
 				{mutate(validNetworkAttachmentSpec("BareMetalInstance", "physical"), func(s map[string]any) {
 					delete(s["interface"].(map[string]any), "name")
-				}), "interface name and macAddress are set exactly for a physical interface"},
+				}), invalidInterface},
 				{mutate(validNetworkAttachmentSpec("ComputeInstance", "overlay"), func(s map[string]any) {
 					s["interface"].(map[string]any)["macAddress"] = "52:54:00:aa:bb:cc"
-				}), "interface name and macAddress are set exactly for a physical interface"},
+				}), invalidInterface},
+				{mutate(validNetworkAttachmentSpec("ComputeInstance", "overlay"), func(s map[string]any) {
+					s["interface"].(map[string]any)["name"] = "eth1"
+				}), invalidInterface},
 				{mutate(validNetworkAttachmentSpec("ComputeInstance", "physical"), keepSpec), wrongInterfaceKind},
 				{mutate(validNetworkAttachmentSpec("BareMetalInstance", "overlay"), keepSpec), wrongInterfaceKind},
 				{mutate(validNetworkAttachmentSpec("BareMetalInstance", "physical"), func(s map[string]any) {

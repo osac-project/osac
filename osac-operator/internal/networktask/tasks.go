@@ -106,6 +106,7 @@ func TemplateName(prefix, task string) string {
 }
 
 // JobLabel is the AAP label of one launch: osac-<task>-<manager>-<API ID>-<attempt>.
+// For a VM's secondary interface the engine passes <API ID>-<interface name>.
 func JobLabel(task string, manager v1alpha1.NetworkJobManager, apiID string, attempt int32) string {
 	return fmt.Sprintf("osac-%s-%s-%s-%d", task, manager, apiID, attempt)
 }

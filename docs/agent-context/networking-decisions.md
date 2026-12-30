@@ -269,12 +269,23 @@ as follows:
   it, so every task, delete included, runs on that manager. Until a cluster is
   recorded for the secondary manager (its tasks need `cluster.id`), a
   secondary-role VirtualNetwork fails before any job. Nothing records one yet.
-- **VM services:** VirtualNetwork, Subnet and SecurityGroup tasks of a resource
-  with a Kubernetes Manager get the launch key `vm_services: {dhcp,
-  default_route}`, never stored in `status.taskInput`. `default_route` is true
-  only for the `primary` role. `dhcp` is `none` on a static Subnet, whose layout
-  is one overlay range, and `kubernetes` otherwise. The Subnet records its
-  values in `status.vmServices`.
+- **VM services:** VirtualNetwork, Subnet, SecurityGroup and NetworkAttachment
+  tasks of a resource with a Kubernetes Manager get the launch key `vm_services:
+  {dhcp, default_route}`, never stored in `status.taskInput`. `default_route` is
+  true only for the `primary` role. `dhcp` is `none` on a static Subnet, whose
+  layout is one overlay range, and `kubernetes` otherwise. The Subnet records its
+  values in `status.vmServices`, and its NetworkAttachments copy them.
+- **Secondary VM interfaces:** the operator runs one NetworkAttachment CR per VM
+  interface. A secondary one has `spec.interface.name` (`net<i>`), which is also
+  in its AAP job labels, because all attachments of a VM share its API ID. It
+  starts once the primary attachment has `status.vmAttachment`, whose namespace
+  it stores in its input as `network_attachment.vm_namespace`. Its result must
+  return that namespace and the name of a NetworkAttachmentDefinition there; a
+  primary interface's result must not name one. An attachment on a Subnet of the
+  other interface role fails before any job. On a static Subnet only the
+  Kubernetes tasks run. On a DHCP Subnet the Fabric apply waits for the address
+  in the ComputeInstance status entry of its Subnet. Nothing creates secondary
+  attachments yet.
 - **Physical attachment concurrency and capacity:** the accepted contract
   serializes physical apply and delete jobs per Fabric Manager with a Kubernetes
   Lease. Before moving a port, `apply_network_attachment` checks DHCP capacity

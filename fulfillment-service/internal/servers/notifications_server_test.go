@@ -150,55 +150,35 @@ var _ = Describe("Notifications server", func() {
 			Expect(created.GetMetadata().GetTenant()).To(Equal(testTenant))
 		})
 
-		It("Rejects tenant announcement Create for non-tenant-admins", func() {
-			_, err := server.Create(ctx, publicv1.NotificationsCreateRequest_builder{
-				Object: publicv1.Notification_builder{
-					Metadata: publicv1.Metadata_builder{Name: "maint-user"}.Build(),
-					Spec: publicv1.NotificationSpec_builder{
-						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "Maintenance",
+		DescribeTable("Creates announcements only for admins of the target scope",
+			func(callerCtx func() context.Context, scope publicv1.NotificationScope, want codes.Code) {
+				response, err := server.Create(callerCtx(), publicv1.NotificationsCreateRequest_builder{
+					Object: publicv1.Notification_builder{
+						Metadata: publicv1.Metadata_builder{Name: "maint"}.Build(),
+						Spec: publicv1.NotificationSpec_builder{
+							Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    scope,
+							Title:    "Maintenance",
+						}.Build(),
 					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		})
-
-		It("Rejects tenant announcement Create for platform admins", func() {
-			_, err := server.Create(platformAdminContext(), publicv1.NotificationsCreateRequest_builder{
-				Object: publicv1.Notification_builder{
-					Metadata: publicv1.Metadata_builder{Name: "maint-cpa"}.Build(),
-					Spec: publicv1.NotificationSpec_builder{
-						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "Maintenance",
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		})
-
-		It("Allows platform admins to create platform announcements", func() {
-			response, err := server.Create(platformAdminContext(), publicv1.NotificationsCreateRequest_builder{
-				Object: publicv1.Notification_builder{
-					Metadata: publicv1.Metadata_builder{Name: "platform-maint"}.Build(),
-					Spec: publicv1.NotificationSpec_builder{
-						Kind:     publicv1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
-						Title:    "Platform maintenance",
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetScope()).To(Equal(
-				publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM))
-		})
+				}.Build())
+				Expect(status.Code(err)).To(Equal(want), "%v", err)
+				if want == codes.OK {
+					Expect(response.GetObject().GetSpec().GetScope()).To(Equal(scope))
+				}
+			},
+			Entry("rejects a tenant user creating a tenant announcement",
+				func() context.Context { return ctx },
+				publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT, codes.PermissionDenied),
+			Entry("rejects a platform admin creating a tenant announcement",
+				platformAdminContext,
+				publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT, codes.PermissionDenied),
+			Entry("allows a platform admin to create a platform announcement",
+				platformAdminContext,
+				publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, codes.OK),
+		)
 
 		It("Rejects non-announcement public Create", func() {
 			_, err := server.Create(ctx, publicv1.NotificationsCreateRequest_builder{
@@ -398,89 +378,40 @@ var _ = Describe("Notifications server", func() {
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		})
 
-		It("Rejects announcement Delete for tenant users", func() {
-			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-				Object: privatev1.Notification_builder{
-					Metadata: privatev1.Metadata_builder{Name: "no-user-del"}.Build(),
-					Spec: privatev1.NotificationSpec_builder{
-						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "Admin only delete",
+		DescribeTable("Deletes announcements only for admins of the target scope",
+			func(callerCtx func() context.Context, scope privatev1.NotificationScope, name string, want codes.Code) {
+				created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    scope,
+							Title:    "Admin only delete",
+						}.Build(),
 					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, publicv1.NotificationsDeleteRequest_builder{
-				Id: created.GetObject().GetId(),
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		})
-
-		It("Allows tenant admins to delete tenant announcements", func() {
-			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-				Object: privatev1.Notification_builder{
-					Metadata: privatev1.Metadata_builder{Name: "ann-tenant-admin-del"}.Build(),
-					Spec: privatev1.NotificationSpec_builder{
-						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "tenant admin delete",
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-
-			_, err = server.Delete(tenantAdminContext(), publicv1.NotificationsDeleteRequest_builder{
-				Id: created.GetObject().GetId(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		It("Rejects platform admin Delete of tenant announcements", func() {
-			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-				Object: privatev1.Notification_builder{
-					Metadata: privatev1.Metadata_builder{Name: "ann-cpa-tenant-del"}.Build(),
-					Spec: privatev1.NotificationSpec_builder{
-						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "platform admin tenant delete",
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-
-			_, err = server.Delete(platformAdminContext(), publicv1.NotificationsDeleteRequest_builder{
-				Id: created.GetObject().GetId(),
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		})
-
-		It("Allows platform admin Delete of platform announcements", func() {
-			created, err := privateServer.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-				Object: privatev1.Notification_builder{
-					Metadata: privatev1.Metadata_builder{Name: "ann-admin-del"}.Build(),
-					Spec: privatev1.NotificationSpec_builder{
-						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
-						Title:    "admin delete",
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-
-			_, err = server.Delete(platformAdminContext(), publicv1.NotificationsDeleteRequest_builder{
-				Id: created.GetObject().GetId(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-		})
+				_, err = server.Delete(callerCtx(), publicv1.NotificationsDeleteRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(want), "%v", err)
+			},
+			Entry("rejects a tenant user deleting a tenant announcement",
+				func() context.Context { return ctx },
+				privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "no-user-del", codes.PermissionDenied),
+			Entry("allows a tenant admin to delete a tenant announcement",
+				tenantAdminContext,
+				privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "ann-tenant-admin-del", codes.OK),
+			Entry("rejects a platform admin deleting a tenant announcement",
+				platformAdminContext,
+				privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "ann-cpa-tenant-del", codes.PermissionDenied),
+			Entry("allows a platform admin to delete a platform announcement",
+				platformAdminContext,
+				privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "ann-admin-del", codes.OK),
+		)
 
 		Describe("Announcement copies", func() {
 			insertUser := func(id, username, tenant string) {
@@ -759,37 +690,35 @@ var _ = Describe("Notifications server", func() {
 				Expect(status.Code(err)).To(Equal(codes.NotFound))
 			})
 
-			It("Keeps another user's copy hidden from Get", func() {
-				insertUser("hidden-user-a", "alice", testTenant)
-				insertUser("hidden-user-b", "bob", testTenant)
-				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "hidden-announcement")
-				pipelineCopy(master, "alice", testTenant)
-				aliceCopy := copyIDFor(master.GetId(), "alice")
+			DescribeTable("Keeps another user's copy hidden from other users",
+				func(attempt func(copyID string) error) {
+					insertUser("hidden-user-a", "alice", testTenant)
+					insertUser("hidden-user-b", "bob", testTenant)
+					master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "hidden-announcement")
+					pipelineCopy(master, "alice", testTenant)
+					aliceCopy := copyIDFor(master.GetId(), "alice")
 
-				_, err := server.Get(userContext("bob"), publicv1.NotificationsGetRequest_builder{
-					Id: aliceCopy,
-				}.Build())
-				Expect(status.Code(err)).To(Equal(codes.NotFound))
-			})
+					Expect(status.Code(attempt(aliceCopy))).To(Equal(codes.NotFound))
 
-			It("Keeps another user's copy hidden from Delete", func() {
-				insertUser("del-user-a", "alice", testTenant)
-				insertUser("del-user-b", "bob", testTenant)
-				master := announcement(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "del-announcement")
-				pipelineCopy(master, "alice", testTenant)
-				aliceCopy := copyIDFor(master.GetId(), "alice")
-
-				_, err := server.Delete(userContext("bob"), publicv1.NotificationsDeleteRequest_builder{
-					Id: aliceCopy,
-				}.Build())
-				Expect(status.Code(err)).To(Equal(codes.NotFound))
-
-				// The owner keeps their row:
-				_, err = server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
-					Id: aliceCopy,
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
+					// The owner keeps their row:
+					_, err := server.Get(userContext("alice"), publicv1.NotificationsGetRequest_builder{
+						Id: aliceCopy,
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+				},
+				Entry("from Get", func(id string) error {
+					_, err := server.Get(userContext("bob"), publicv1.NotificationsGetRequest_builder{
+						Id: id,
+					}.Build())
+					return err
+				}),
+				Entry("from Delete", func(id string) error {
+					_, err := server.Delete(userContext("bob"), publicv1.NotificationsDeleteRequest_builder{
+						Id: id,
+					}.Build())
+					return err
+				}),
+			)
 
 			It("Lets a recipient dismiss their own platform-scope copy", func() {
 				insertUser("platform-del-user", "alice", testTenant)

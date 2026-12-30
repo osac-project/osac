@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"encoding/json"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -692,50 +693,44 @@ var _ = Describe("Private notifications server", func() {
 				Expect(copyIDs(master.GetId())).To(BeEmpty())
 			})
 
-			It("Deletes a master announcement together with every copy", func() {
-				insertUser("delete-user-a", "alice", testTenant)
-				master := tenantAnnouncement("pipeline-delete")
-				Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
-				Expect(copyIDs(master.GetId())).To(HaveLen(1))
+			DescribeTable("Deletes a master announcement together with every copy",
+				func(seed func() *privatev1.Notification, wantCopies int) {
+					master := seed()
+					Expect(copyIDs(master.GetId())).To(HaveLen(wantCopies))
 
-				_, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
-					Id: master.GetId(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
+					_, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+						Id: master.GetId(),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
 
-				Expect(copyIDs(master.GetId())).To(BeEmpty())
-				_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
-					Id: master.GetId(),
-				}.Build())
-				Expect(status.Code(err)).To(Equal(codes.NotFound))
-			})
+					Expect(copyIDs(master.GetId())).To(BeEmpty())
+					_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
+						Id: master.GetId(),
+					}.Build())
+					Expect(status.Code(err)).To(Equal(codes.NotFound))
+				},
+				Entry("a tenant master with one copy", func() *privatev1.Notification {
+					insertUser("delete-user-a", "alice", testTenant)
+					master := tenantAnnouncement("pipeline-delete")
+					Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+					return master
+				}, 1),
+				Entry("a platform master with copies across tenants", func() *privatev1.Notification {
+					insertUser("delete-user-a", "alice", testTenant)
+					createTenant("delete-other-tenant")
+					insertUser("delete-user-c", "carol", "delete-other-tenant")
 
-			It("Deletes a platform master together with its copies across tenants", func() {
-				insertUser("delete-user-a", "alice", testTenant)
-				createTenant("delete-other-tenant")
-				insertUser("delete-user-c", "carol", "delete-other-tenant")
-
-				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
-					Object: announcementObject(
-						privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "pipeline-delete-platform"),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				master := response.GetObject()
-				Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
-				Expect(pipelineCopy(ctx, master, "carol", "delete-other-tenant")).To(Succeed())
-				Expect(copyIDs(master.GetId())).To(HaveLen(2))
-
-				_, err = server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
-					Id: master.GetId(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-
-				Expect(copyIDs(master.GetId())).To(BeEmpty())
-				_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
-					Id: master.GetId(),
-				}.Build())
-				Expect(status.Code(err)).To(Equal(codes.NotFound))
-			})
+					response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+						Object: announcementObject(
+							privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "pipeline-delete-platform"),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					master := response.GetObject()
+					Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+					Expect(pipelineCopy(ctx, master, "carol", "delete-other-tenant")).To(Succeed())
+					return master
+				}, 2),
+			)
 
 			It("Adds no duplicate copies when the pipeline retries a copy", func() {
 				insertUser("retry-user-a", "alice", testTenant)

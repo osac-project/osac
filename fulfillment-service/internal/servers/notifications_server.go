@@ -194,7 +194,7 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 
 	recipientClause := fmt.Sprintf("this.spec.recipient_id == %s", strconv.Quote(subject.User))
 	if !subject.Tenants.Finite() {
-		recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil)
+		recipientClause += s.masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil)
 	} else {
 		// Limit the tenant arm to the tenants where the caller holds the
 		// tenant-admin role: list permission alone (tenant-user, tenant-reader,
@@ -206,7 +206,7 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 			}
 		}
 		if len(adminTenants) > 0 {
-			recipientClause += masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, adminTenants)
+			recipientClause += s.masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, adminTenants)
 		}
 	}
 	if userFilter == "" {
@@ -222,7 +222,7 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 // platform ones. The tenant arm is further limited to the given tenants, so
 // membership without the tenant-admin role never exposes another tenant's
 // masters.
-func masterVisibilityArm(scope privatev1.NotificationScope, tenants []string) string {
+func (s *NotificationsServer) masterVisibilityArm(scope privatev1.NotificationScope, tenants []string) string {
 	arm := fmt.Sprintf(
 		"this.spec.kind == %d && this.spec.recipient_id == \"\" && this.spec.scope == %d",
 		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),

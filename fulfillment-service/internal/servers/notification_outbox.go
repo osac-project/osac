@@ -204,7 +204,7 @@ type notificationOutboxRow struct {
 
 // notificationOutboxKind extracts the kind for diagnostics. It returns an
 // empty string when the payload is not valid JSON.
-func notificationOutboxKind(data []byte) string {
+func (p *NotificationOutboxPublisher) notificationOutboxKind(data []byte) string {
 	var header struct {
 		Kind string `json:"kind"`
 	}
@@ -274,7 +274,7 @@ func (p *NotificationOutboxPublisher) drainBatch(ctx context.Context) (drainErr,
 			p.logger.ErrorContext(ctx, "Invalid notification outbox row; dropping",
 				slog.String("id", row.id.String()),
 				slog.String("tenant", row.tenant),
-				slog.String("kind", notificationOutboxKind(row.data)),
+				slog.String("kind", p.notificationOutboxKind(row.data)),
 				slog.Any("error", convErr),
 			)
 			if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {

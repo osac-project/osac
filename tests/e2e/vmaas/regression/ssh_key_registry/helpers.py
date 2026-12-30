@@ -39,6 +39,20 @@ def _definite_create_rejection(detail: str) -> bool:
     return not status and "invalid --ssh-key value" in detail.lower() and "rpc error" not in detail.lower()
 
 
+def _named_secret_output(cli: OsacCLI, *args: str) -> str:
+    """Get a Secret by key; a key that matches nothing is an empty list.
+
+    The CLI exits with the backend's NotFound for such a key.
+    """
+    __tracebackhide__ = True
+    try:
+        return cli._run(*args)
+    except CommandFailed as exc:
+        if _rpc_status(str(exc.stderr or "")) == "notfound":
+            return "[]"
+        raise
+
+
 def _secrets(cli: OsacCLI, name: str | None = None) -> list[dict[str, Any]]:
     """Read Secrets without including their data in failure messages."""
     __tracebackhide__ = True
@@ -46,7 +60,7 @@ def _secrets(cli: OsacCLI, name: str | None = None) -> list[dict[str, Any]]:
     if name is not None:
         args.append(name)
     args.extend(["-o", "json"])
-    payload = json.loads(cli._run(*args))
+    payload = json.loads(cli._run(*args) if name is None else _named_secret_output(cli, *args))
     if isinstance(payload, dict):
         return [payload]
     if isinstance(payload, list) and all(isinstance(item, dict) for item in payload):
@@ -386,7 +400,7 @@ def _cleanup_instances(
 
 def _project_secrets(cli: OsacCLI, project: str, name: str) -> list[dict[str, Any]]:
     __tracebackhide__ = True
-    payload = json.loads(cli._run("--project", project, "get", "secrets", name, "-o", "json"))
+    payload = json.loads(_named_secret_output(cli, "--project", project, "get", "secrets", name, "-o", "json"))
     return payload if isinstance(payload, list) else [payload]
 
 

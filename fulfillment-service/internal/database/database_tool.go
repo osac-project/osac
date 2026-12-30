@@ -474,6 +474,7 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 				'external_ip_dns_claims',
 				'installation_settings',
 				'issued_project_dns_tokens',
+				'notification_announcement_copies',
 				'notification_intent',
 				'notification_outbox',
 				'project_membership_subjects',

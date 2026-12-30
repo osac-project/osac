@@ -47,19 +47,6 @@ var notificationKindSegments = map[privatev1.NotificationKind]string{
 // lowercase name of letters, digits, and underscores.
 var notificationTypePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
 
-// announcementFanoutContextKey marks the context the announcement fan-out
-// creates its copies under: only that path may set spec.source_announcement.
-type announcementFanoutContextKey struct{}
-
-func withAnnouncementFanout(ctx context.Context) context.Context {
-	return context.WithValue(ctx, announcementFanoutContextKey{}, true)
-}
-
-func isAnnouncementFanout(ctx context.Context) bool {
-	isFanout, _ := ctx.Value(announcementFanoutContextKey{}).(bool)
-	return isFanout
-}
-
 // PrivateNotificationsServerBuilder builds PrivateNotificationsServer instances.
 type PrivateNotificationsServerBuilder struct {
 	logger            *slog.Logger
@@ -165,7 +152,7 @@ func (s *PrivateNotificationsServer) Create(ctx context.Context,
 	if request.GetObject() == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
-	if err = s.validateCreate(ctx, request.GetObject()); err != nil {
+	if err = s.validateCreate(request.GetObject()); err != nil {
 		return nil, err
 	}
 	// Apply ownership and state defaults on the request before GenericServer assigns
@@ -179,9 +166,9 @@ func (s *PrivateNotificationsServer) Create(ctx context.Context,
 		return response, nil
 	}
 	object := response.GetObject()
-	// A copy carries spec.source_announcement, so only a master fans out.
+	// Only a master fans out: a copy already carries a recipient.
 	if object.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
-		object.GetSpec().GetSourceAnnouncement() == nil {
+		object.GetSpec().GetRecipientId() == "" {
 		if err = s.fanOutAnnouncement(ctx, object); err != nil {
 			return nil, err
 		}
@@ -251,10 +238,13 @@ func (s *PrivateNotificationsServer) announcementRecipients(
 // invariants as any other notification. The copies keep a deterministic name,
 // and an AlreadyExists from a retried fan-out counts as success — rolled back
 // to its own savepoint, because a unique violation would otherwise abort the
-// master's transaction — so a retry adds no duplicates. Everything runs in the
-// master's transaction, so a failure rolls the master back with the copies.
-// The plan calls this a batch insert; the copies insert one per recipient
-// inside the single transaction — same atomicity, and fine at OSAC scale.
+// master's transaction — so a retry adds no duplicates. Each savepoint writes
+// the copy together with its notification_announcement_copies link row, so the
+// link can never point at a copy the fan-out did not store. Everything runs
+// in the master's transaction, so a failure rolls the master back with the
+// copies. The plan calls this a batch insert; the copies insert one per
+// recipient inside the single transaction — same atomicity, and fine at OSAC
+// scale.
 func (s *PrivateNotificationsServer) fanOutAnnouncement(
 	ctx context.Context, master *privatev1.Notification) error {
 	tx, err := database.TxFromContext(ctx)
@@ -282,15 +272,15 @@ func (s *PrivateNotificationsServer) fanOutAnnouncement(
 		spec := object.GetSpec()
 		spec.SetRecipientId(user.username)
 		spec.SetState(privatev1.NotificationState_NOTIFICATION_STATE_UNREAD)
-		spec.SetSourceAnnouncement(&privatev1.NotificationReference{
-			Id:   master.GetId(),
-			Name: master.GetMetadata().GetName(),
-		})
 		createErr := tx.Savepoint(ctx, func(spCtx context.Context) error {
-			_, err := s.Create(withAnnouncementFanout(spCtx), privatev1.NotificationsCreateRequest_builder{
+			created, err := s.Create(spCtx, privatev1.NotificationsCreateRequest_builder{
 				Object: object,
 			}.Build())
-			return err
+			if err != nil {
+				return err
+			}
+			return s.linkAnnouncementCopy(spCtx,
+				master.GetId(), created.GetObject().GetId(), user.tenant)
 		})
 		if createErr != nil {
 			if grpcstatus.Code(createErr) == grpccodes.AlreadyExists {
@@ -305,6 +295,23 @@ func (s *PrivateNotificationsServer) fanOutAnnouncement(
 	return nil
 }
 
+// linkAnnouncementCopy stores the master↔copy link in the
+// notification_announcement_copies helper table, in the same transaction as
+// the copy it belongs to. The table's insert trigger rejects a link whose
+// master is not a live master announcement, or whose copy is not a live
+// announcement copy in the linked tenant.
+func (s *PrivateNotificationsServer) linkAnnouncementCopy(
+	ctx context.Context, masterID, copyID, tenant string) error {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		insert into notification_announcement_copies (master_id, copy_id, tenant)
+		values ($1, $2, $3)`, masterID, copyID, tenant)
+	return err
+}
+
 // announcementCopyName builds a deterministic, tenant-unique name for one copy.
 // The user's tenant tells two same-named users of different tenants apart.
 func announcementCopyName(masterID string, user announcementUser) string {
@@ -312,7 +319,7 @@ func announcementCopyName(masterID string, user announcementUser) string {
 	return "n-" + hex.EncodeToString(sum[:16])
 }
 
-func (s *PrivateNotificationsServer) validateCreate(ctx context.Context, object *privatev1.Notification) error {
+func (s *PrivateNotificationsServer) validateCreate(object *privatev1.Notification) error {
 	spec := object.GetSpec()
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
@@ -329,21 +336,14 @@ func (s *PrivateNotificationsServer) validateCreate(ctx context.Context, object 
 	if err := validateNotificationType(spec.GetKind(), spec.GetType()); err != nil {
 		return err
 	}
-	if spec.GetSourceAnnouncement() != nil && !isAnnouncementFanout(ctx) {
-		return grpcstatus.Error(grpccodes.InvalidArgument,
-			"field 'spec.source_announcement' is not accepted in input")
-	}
 
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
 		if spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED {
 			return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.scope' is required for announcements")
 		}
-		if spec.GetSourceAnnouncement() == nil {
+		if spec.GetRecipientId() == "" {
 			// A master announcement: no recipient, created by an admin under a
 			// caller-chosen name, so a retried create lands on the same row.
-			if spec.GetRecipientId() != "" {
-				return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.recipient_id")
-			}
 			if spec.GetSource() != "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.source")
 			}
@@ -356,11 +356,8 @@ func (s *PrivateNotificationsServer) validateCreate(ctx context.Context, object 
 			}
 			return nil
 		}
-		// A copy the fan-out writes: it must look like a normal inbox row.
-		if spec.GetRecipientId() == "" {
-			return grpcstatus.Error(grpccodes.InvalidArgument,
-				"field 'spec.recipient_id' is required for announcement copies")
-		}
+		// A copy: the master's fan-out created it, and it must look like a
+		// normal inbox row.
 		if spec.GetState() == privatev1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED {
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"field 'spec.state' is required for announcement copies")
@@ -368,10 +365,6 @@ func (s *PrivateNotificationsServer) validateCreate(ctx context.Context, object 
 		return nil
 	}
 
-	if spec.GetSourceAnnouncement() != nil {
-		return grpcstatus.Error(grpccodes.InvalidArgument,
-			"field 'spec.source_announcement' is only valid for announcements")
-	}
 	if spec.GetRecipientId() == "" {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.recipient_id' is required for inbox notifications")
 	}
@@ -418,7 +411,7 @@ func validateNotificationType(kind privatev1.NotificationKind, typeValue string)
 func (s *PrivateNotificationsServer) applyCreateDefaults(object *privatev1.Notification) {
 	spec := object.GetSpec()
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
-		if spec.GetSourceAnnouncement() == nil &&
+		if spec.GetRecipientId() == "" &&
 			spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
 			metadata := object.GetMetadata()
 			if metadata == nil {
@@ -509,18 +502,22 @@ func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	return
 }
 
-// deleteAnnouncementCopies removes every live copy whose spec.source_announcement
-// names the master, archiving each the way a direct delete would.
+// deleteAnnouncementCopies removes every copy linked to the master in the
+// notification_announcement_copies helper table, archiving each the way a
+// direct delete would. Archiving a copy deletes its link row through the
+// table's foreign-key cascade.
 func (s *PrivateNotificationsServer) deleteAnnouncementCopies(ctx context.Context, masterID string) error {
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `
-		select id from notifications
-		where deletion_timestamp = 'epoch'
-		  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1
-		for update`, masterID)
+		select n.id
+		from notification_announcement_copies l
+		join notifications n on n.id = l.copy_id
+		where l.master_id = $1
+		  and n.deletion_timestamp = 'epoch'
+		for update of n`, masterID)
 	if err != nil {
 		return err
 	}

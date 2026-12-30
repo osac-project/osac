@@ -113,11 +113,11 @@ admin lists; every recipient sees their copy.
 On create, the server fans out in the same transaction: tenant scope reaches
 every user of the tenant, platform scope reaches every user of the platform.
 Each copy is a normal inbox row with `spec.recipient_id` set to the user's
-username, `spec.state = UNREAD`, and `spec.source_announcement` naming the
-master. The copy lives in the recipient's tenant, so reading and dismissing it
-stays inside the recipient's own visibility; only the master is shared-tenant.
-The link is set by the fan-out alone; create rejects a caller-supplied
-`spec.source_announcement`.
+username and `spec.state = UNREAD`. The copy lives in the recipient's tenant,
+so reading and dismissing it stays inside the recipient's own visibility; only
+the master is shared-tenant. The fan-out records the master↔copy link in the
+`notification_announcement_copies` table in the same transaction as the copy,
+and deleting the master removes every copy through that link.
 
 Consequences:
 

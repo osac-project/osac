@@ -357,33 +357,6 @@ var _ = Describe("Private notifications server", func() {
 					Title:    "x",
 				}.Build(),
 			}.Build()),
-			Entry("announcement with a caller-supplied source announcement", privatev1.Notification_builder{
-				Metadata: privatev1.Metadata_builder{Name: "bad-ann-source-link"}.Build(),
-				Spec: privatev1.NotificationSpec_builder{
-					Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-					Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-					Type:     "osac.notification.announcement.maintenance",
-					Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-					Title:    "x",
-					SourceAnnouncement: privatev1.NotificationReference_builder{
-						Id: "someone-elses-master",
-					}.Build(),
-				}.Build(),
-			}.Build()),
-			Entry("inbox row with a source announcement", privatev1.Notification_builder{
-				Metadata: privatev1.Metadata_builder{Name: "bad-inbox-source-link"}.Build(),
-				Spec: privatev1.NotificationSpec_builder{
-					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
-					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-					Type:        "osac.notification.event.resource_created",
-					Source:      "osac-fulfillment",
-					RecipientId: "user-1",
-					Title:       "x",
-					SourceAnnouncement: privatev1.NotificationReference_builder{
-						Id: "some-master",
-					}.Build(),
-				}.Build(),
-			}.Build()),
 		)
 
 		Describe("Announcement fan-out", func() {
@@ -401,10 +374,12 @@ var _ = Describe("Private notifications server", func() {
 			// copyIDs returns the ids of the live copies of the master announcement.
 			copyIDs := func(masterID string) []string {
 				rows, err := suiteTx.Query(ctx, `
-					select id from notifications
-					where deletion_timestamp = 'epoch'
-					  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1
-					order by id`, masterID)
+					select n.id
+					from notification_announcement_copies l
+					join notifications n on n.id = l.copy_id
+					where l.master_id = $1
+					  and n.deletion_timestamp = 'epoch'
+					order by n.id`, masterID)
 				Expect(err).ToNot(HaveOccurred())
 				defer rows.Close()
 				var ids []string
@@ -547,20 +522,19 @@ var _ = Describe("Private notifications server", func() {
 				Expect(fetched.GetObject().GetSpec().GetRecipientId()).To(Equal("late-user"))
 			})
 
-			It("Links each copy to its master through spec.source_announcement", func() {
+			It("Links each copy to its master in the announcement copies table", func() {
 				insertUser("link-user-a", "alice", testTenant)
 				master := tenantAnnouncement("fanout-link")
 
 				ids := copyIDs(master.GetId())
 				Expect(ids).To(HaveLen(1))
-				fetched, err := server.Get(ctx, privatev1.NotificationsGetRequest_builder{
-					Id: ids[0],
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				source := fetched.GetObject().GetSpec().GetSourceAnnouncement()
-				Expect(source).ToNot(BeNil())
-				Expect(source.GetId()).To(Equal(master.GetId()))
-				Expect(source.GetName()).To(Equal(master.GetMetadata().GetName()))
+				var copyID, tenant string
+				Expect(suiteTx.QueryRow(ctx, `
+					select copy_id, tenant
+					from notification_announcement_copies
+					where master_id = $1`, master.GetId()).Scan(&copyID, &tenant)).To(Succeed())
+				Expect(copyID).To(Equal(ids[0]))
+				Expect(tenant).To(Equal(testTenant))
 			})
 
 			It("Adds no duplicate copies when the fan-out is retried", func() {
@@ -580,57 +554,34 @@ var _ = Describe("Private notifications server", func() {
 
 			It("Rejects a copy shape the fan-out would never build", func() {
 				// The master is created before any user exists, so its own fan-out
-				// stores no copy; only the refused shapes below could add one.
+				// stores no copy; only the refused shape below could add one.
 				master := tenantAnnouncement("fanout-shape")
 				insertUser("shape-user-a", "alice", testTenant)
 
-				copyObject := func(mutate func(spec *privatev1.NotificationSpec_builder)) *privatev1.Notification {
-					spec := privatev1.NotificationSpec_builder{
-						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
-						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
-						Title:    "Maintenance",
-						SourceAnnouncement: privatev1.NotificationReference_builder{
-							Id:   master.GetId(),
-							Name: master.GetMetadata().GetName(),
-						}.Build(),
-					}
-					mutate(&spec)
-					return privatev1.Notification_builder{
+				By("rejecting a copy without a state")
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
 						Metadata: privatev1.Metadata_builder{
 							Name: announcementCopyName(master.GetId(), announcementUser{
 								username: "alice", tenant: testTenant,
 							}),
 							Tenant: testTenant,
 						}.Build(),
-						Spec: spec.Build(),
-					}.Build()
-				}
-
-				By("rejecting a copy without a recipient")
-				_, err := server.Create(withAnnouncementFanout(ctx),
-					privatev1.NotificationsCreateRequest_builder{
-						Object: copyObject(func(spec *privatev1.NotificationSpec_builder) {
-							spec.RecipientId = ""
-						}),
-					}.Build())
-				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-				Expect(status.Convert(err).Message()).To(
-					ContainSubstring("field 'spec.recipient_id' is required for announcement copies"))
-
-				By("rejecting a copy without a state")
-				_, err = server.Create(withAnnouncementFanout(ctx),
-					privatev1.NotificationsCreateRequest_builder{
-						Object: copyObject(func(spec *privatev1.NotificationSpec_builder) {
-							spec.RecipientId = "alice"
-						}),
-					}.Build())
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.announcement.maintenance",
+							Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:       "Maintenance",
+							RecipientId: "alice",
+						}.Build(),
+					}.Build(),
+				}.Build())
 				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 				Expect(status.Convert(err).Message()).To(
 					ContainSubstring("field 'spec.state' is required for announcement copies"))
 
-				By("storing no copy from the refused shapes")
+				By("storing no copy from the refused shape")
 				Expect(copyIDs(master.GetId())).To(BeEmpty())
 			})
 		})

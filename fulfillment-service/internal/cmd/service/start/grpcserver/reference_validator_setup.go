@@ -78,7 +78,7 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(bareMetalInstanceSSHKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
-		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object", "object.spec.source_announcement").
+		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
 		SetExcludedReferencePaths(modelPlacementMethods(), "object.spec.placement.clusters").
 		Build()
 	if err != nil {
@@ -233,8 +233,7 @@ func computeInstanceSSHKeyMethods() []string {
 }
 
 // notificationReferenceMethods covers opaque event identity and typed resource
-// wrappers on Notifications, plus the fan-out-owned master link. These are not
-// resolved as DAO references.
+// wrappers on Notifications. These are not resolved as DAO references.
 func notificationReferenceMethods() []string {
 	return []string{
 		publicv1.Notifications_Create_FullMethodName,

@@ -556,10 +556,12 @@ var _ = Describe("Notifications server", func() {
 
 			copyIDFor := func(masterID, username string) string {
 				rows, err := suiteTx.Query(ctx, `
-					select id from notifications
-					where deletion_timestamp = 'epoch'
-					  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1
-					  and data -> 'spec' ->> 'recipient_id' = $2`, masterID, username)
+					select n.id
+					from notification_announcement_copies l
+					join notifications n on n.id = l.copy_id
+					where l.master_id = $1
+					  and n.deletion_timestamp = 'epoch'
+					  and n.data -> 'spec' ->> 'recipient_id' = $2`, masterID, username)
 				Expect(err).ToNot(HaveOccurred())
 				defer rows.Close()
 				var id string

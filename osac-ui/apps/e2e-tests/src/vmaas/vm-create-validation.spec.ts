@@ -47,8 +47,51 @@ import {
 } from './vm-create-validation.helpers';
 import { submitRunVm } from './vm_run';
 
+/**
+ * VM-10 — the negative-validation matrix for VM creation (OSAC-8911).
+ *
+ * Parity: every journey submits a Create the server must refuse and
+ * proves all three surfaces reject the same cause — the UI wizard, the
+ * public Connect API called with the browser's own session, and (when
+ * OSAC_CLI_PATH or OSAC_CLI_CONFIG is set) the osac CLI. The same field
+ * and the same reason must surface everywhere; wording may differ.
+ *
+ * The four groups and what they prove:
+ * - Invalid names (5 cases, one per Yup rule): the wizard's inline
+ *   helper error (metadata-name-helper-error) blocks the create, no VM
+ *   appears in the tenant list, the API answers InvalidArgument (3)
+ *   naming metadata.name, and the CLI rejects with a name-related
+ *   error. Cases come from invalidVmNameCases and are asserted with
+ *   expectVmNameValidationError.
+ * - Duplicate name: provision a real baseline VM through the wizard to
+ *   Running (fillWizardUpToReview + submitRunVm + waitForVmToBeRunning),
+ *   then submit a second create with the same name — UI alert, API
+ *   AlreadyExists (6), CLI same-cause text.
+ * - Missing required fields: one UI case (the empty boot-disk size
+ *   blocks Next with a required error, no VM created) and one
+ *   server-side case (buildApiCreatePayload minus boot_disk.storage_tier
+ *   is rejected). The group's contract note explains why project and
+ *   instance_type cases are unreachable on this fixture.
+ * - Quota exceeded (opt-in): set the private QuotaLimits
+ *   compute.vcpus=0 through the browser session, prove the rejection is
+ *   about quota on every surface, leave no partial VM behind, and
+ *   restore the original quota. The toggle is the OSAC_QUOTA_TENANT env
+ *   var (isQuotaTestConfigured); the journey is reported "Not run"
+ *   when it is unset.
+ *
+ * Shared mechanics: the wizard route cannot be left by sidebar
+ * navigation and a dirty wizard blocks Cancel behind the
+ * "Discard unsaved changes?" modal — closeCreateWizard handles both.
+ * Connect error codes arrive as strings; CONNECT_CODE_MAP maps them to
+ * the gRPC numbers the parity assertions use. buildApiCreatePayload is
+ * the probe-verified minimal payload the server accepts.
+ */
+
+/** Flow tag shared by every journey in this suite, for step and log prefixes. */
 const flow = 'vm-create-validation';
 
+// Serial: the file-scoped cleanup state (ownedVmNames, pendingQuotaRestore)
+// assumes one journey runs at a time.
 test.describe.configure({ mode: 'serial' });
 
 /**
@@ -148,8 +191,10 @@ const openWizardToGeneral = async (
 };
 
 /**
- * Complete the wizard from General through Review for a valid VM (used as
- * baseline for duplicate test). Fills all required fields with run-owned values.
+ * Fill every wizard step from General through Networking with valid,
+ * run-owned values, stopping with the wizard ready to submit from Review.
+ * Used as the baseline create for the duplicate journey and the quota
+ * journey's valid create.
  */
 const fillWizardForValidVm = async (
   page: import('@playwright/test').Page,
@@ -201,9 +246,15 @@ const fillWizardUpToReview = async (
 };
 
 // ---------------------------------------------------------------------------
-// Helpers for CLI parity — reuse CLI when available, otherwise use API
+// CLI parity helper — the CLI step runs only when a CLI is configured
 // ---------------------------------------------------------------------------
 
+/**
+ * Run the CLI `create computeinstance` and return its exit code plus the
+ * combined output, so parity assertions can match either stream. Extra
+ * flags (e.g. --boot-disk-storage-tier) let the create pass validation
+ * and reach the duplicate or quota check, mirroring the API probe payload.
+ */
 const attemptCliCreate = async (
   tenantName: string,
   vmName: string,
@@ -228,10 +279,24 @@ const attemptCliCreate = async (
   };
 };
 
-// Track owned VMs for cleanup across tests in this file.
+// VMs created by this file, registered before provisioning starts so a
+// journey that fails midway still gets its cleanup in afterEach.
 const ownedVmNames: string[] = [];
+
+// Quota save/restore contract: the quota journey records what it changed
+// here — a limit it created (deleted on restore) or an existing limit it
+// patched to 0 (the remembered value patched back). The journey restores
+// on the happy path and clears this; afterEach owns whatever is left, so
+// a failed journey can never leave the tenant's real quota at zero.
 let pendingQuotaRestore: { limitId: string; created: boolean; originalValue?: number } | undefined;
 
+/**
+ * Drain the file's run state: first any quota restore the journey did not
+ * finish (Connect-protocol calls through the browser session, same as the
+ * journey used), then every owned VM — deleted and confirmed absent so
+ * the UI list and the CLI agree it is gone. Cleanup failures are logged,
+ * never thrown: they must not mask the original failure.
+ */
 test.afterEach(async ({ page }) => {
   const tName = tenantName;
   try {
@@ -315,9 +380,24 @@ test.afterEach(async ({ page }) => {
 // ---------------------------------------------------------------------------
 // Scenario 1 — Invalid names (5 cases)
 // ---------------------------------------------------------------------------
+//
+// Contract note: one case per Yup test in resourceNameSchema
+// (libs/ui-components/src/validation/resource-name.ts) and per way the
+// server's ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ validateName regex can
+// fail. UI, API and CLI must reject the same cause; the per-case mapping
+// to the Yup rules and the regex lives beside invalidVmNameCases.
 
 test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => {
   for (const testCase of invalidVmNameCases) {
+    /**
+     * Journey (one per invalidVmNameCases entry): typing an invalid VM
+     * name must be refused identically on every surface (VM-10). The
+     * wizard shows the friendly inline helper error — or disables Next,
+     * its other valid UX signal — without creating anything; the tenant
+     * VM list stays empty of the name; the public API rejects the create
+     * with InvalidArgument (3) pointing at metadata.name; and the CLI
+     * refuses the same name with a name-related error.
+     */
     test(`invalid name — ${testCase.reason} — UI shows friendly error and CLI reports metadata.name`, async ({
       page,
     }) => {
@@ -357,20 +437,34 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
         `Fill invalid VM name "${invalidName}" (${testCase.reason})`,
         async () => {
           await page.locator(...VmCreatePage.vmName).fill(invalidName);
+          // Blur so the wizard runs its Yup validation without a submit.
           await page.locator(...VmCreatePage.vmName).blur();
         },
       );
 
+      // UI surface: the inline helper error must carry the friendly copy,
+      // or the wizard must at least disable its submit — both prove the
+      // create is blocked before any request leaves the browser.
       let uiMessage: string | undefined;
-      await testStep(flow, 'Verify UI rejects invalid name with friendly message', async () => {
-        await expectVmNameValidationError(page, testCase.expectedUiError);
-        uiMessage = await getVmNameValidationMessage(page);
-        logProgress(flow, `UI validation for "${invalidName}": ${uiMessage ?? '(disabled Next)'}`);
-      });
+      await testStep(
+        flow,
+        'Verify the wizard blocks the name with the inline helper error',
+        async () => {
+          await expectVmNameValidationError(page, testCase.expectedUiError);
+          uiMessage = await getVmNameValidationMessage(page);
+          logProgress(
+            flow,
+            `UI validation for "${invalidName}": ${uiMessage ?? '(disabled Next)'}`,
+          );
+        },
+      );
 
+      // The wizard cannot be left by sidebar navigation; dismiss it (the
+      // discard confirmation is expected for a dirty form) before the
+      // tenant VM list can be checked.
       await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 
-      await testStep(flow, 'Verify no VM exists with invalid name', async () => {
+      await testStep(flow, 'Verify no VM was created with the invalid name', async () => {
         await openVmsPage(page);
         const vmNames = await listVmNames(page).catch(() => [] as string[]);
         expect(vmNames, `VM list should not contain invalid name "${invalidName}"`).not.toContain(
@@ -378,7 +472,9 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
         );
       });
 
-      await testStep(flow, 'Verify API rejects the same invalid name', async () => {
+      // API surface: replay the same invalid name as a direct Create
+      // against the public API — the parity probe for the UI's block.
+      await testStep(flow, 'Verify the API rejects the name with InvalidArgument (3)', async () => {
         const apiResult = await attemptCreateViaApi(
           page,
           buildApiCreatePayload(invalidName, catalogItemId),
@@ -394,17 +490,24 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
         );
       });
 
-      await testStep(flow, 'Verify CLI rejects the same invalid name', async () => {
-        const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
-        if (!cliConfigured) {
-          logProgress(flow, 'CLI not configured — API parity above covers the same cause');
-          return;
-        }
-        const cliResult = await attemptCliCreate(tenantName, invalidName, catalogItemId);
-        expect(cliResult.exitCode, `CLI should reject invalid name "${invalidName}"`).not.toBe(0);
-        expect(cliResult.output, 'CLI error should point at the name field').toMatch(/name/i);
-        logProgress(flow, `CLI parity for "${invalidName}": ${cliResult.output.slice(0, 200)}`);
-      });
+      // CLI surface: the same create through the osac CLI must fail for
+      // the same reason. Without a configured CLI the API probe above
+      // already covers the server-side cause.
+      await testStep(
+        flow,
+        'Verify the CLI rejects the name with a name-related error',
+        async () => {
+          const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
+          if (!cliConfigured) {
+            logProgress(flow, 'CLI not configured — API parity above covers the same cause');
+            return;
+          }
+          const cliResult = await attemptCliCreate(tenantName, invalidName, catalogItemId);
+          expect(cliResult.exitCode, `CLI should reject invalid name "${invalidName}"`).not.toBe(0);
+          expect(cliResult.output, 'CLI error should point at the name field').toMatch(/name/i);
+          logProgress(flow, `CLI parity for "${invalidName}": ${cliResult.output.slice(0, 200)}`);
+        },
+      );
     });
   }
 });
@@ -412,8 +515,23 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
 // ---------------------------------------------------------------------------
 // Scenario 2 — Duplicate name
 // ---------------------------------------------------------------------------
+//
+// Contract note: name uniqueness can only be proven against a VM that
+// fully exists, so the journey provisions a real baseline through the
+// wizard and waits for it to reach Running before attempting the
+// duplicate. The second create must then be rejected with AlreadyExists
+// (6) on every surface, while the baseline survives untouched — proving
+// the rejection stopped the new create only.
 
 test.describe('VM-10 duplicate name — second create is rejected', () => {
+  /**
+   * Journey: a name that is already taken must fail the second create
+   * (VM-10). The baseline VM is provisioned through the wizard to
+   * Running first, so the duplicate collides with a settled object; the
+   * UI then reports already-exists (alert or helper text), the public
+   * API answers AlreadyExists (6) and the CLI prints the same cause —
+   * and the baseline VM is still there afterwards.
+   */
   test('duplicate VM name — UI and CLI reject AlreadyExists for same name', async ({ page }) => {
     test.setTimeout(600_000);
     const tenantName = tenantNameOrSkip();
@@ -431,6 +549,8 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
     }
 
     const dupName = generateValidationVmName('vm-dup');
+    // Registered before provisioning: a journey that fails midway must
+    // still have its baseline cleaned up by afterEach.
     ownedVmNames.push(dupName);
 
     const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
@@ -449,12 +569,20 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
     await fillWizardUpToReview(page, dupName);
 
-    await testStep(flow, `Submit baseline VM "${dupName}"`, async () => {
-      const sshKey = await readSshKeyRunState(catalogTestRunId);
-      if (!sshKey) throw new Error('SSH key missing');
-      await submitRunVm(page, catalogTestRunId, dupName, sshKey);
-    });
+    await testStep(
+      flow,
+      `Provision the baseline VM "${dupName}" and record its run state`,
+      async () => {
+        const sshKey = await readSshKeyRunState(catalogTestRunId);
+        if (!sshKey) throw new Error('SSH key missing');
+        await submitRunVm(page, catalogTestRunId, dupName, sshKey);
+      },
+    );
 
+    // The duplicate check only makes sense against a settled object: the
+    // baseline must reach Running so the rejection is unambiguously about
+    // the name of a real VM — and so the journey can also prove the
+    // baseline survives the failed duplicate below.
     await testStep(flow, `Wait for baseline VM "${dupName}" to reach Running`, () =>
       waitForVmToBeRunning(page, dupName, 300_000),
     );
@@ -473,62 +601,79 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
       await fillWizardUpToReview(page, dupName);
     });
 
-    await testStep(flow, 'Submit duplicate VM and verify UI error', async () => {
-      const [response] = await Promise.all([
-        page
-          .waitForResponse(
-            (r) =>
-              new URL(r.url()).pathname.endsWith('/osac.public.v1.ComputeInstances/Create') &&
-              r.request().method() === 'POST',
-            { timeout: 15_000 },
-          )
-          .catch(() => null),
-        page.getByRole(...VmCreatePage.create).click(),
-      ]);
+    // UI surface: capture the wizard's own Create request so the verdict
+    // is judged on the same submission the API/CLI parity steps replay.
+    // If no response is observable, fall back to the on-screen
+    // alert/helper/toast text.
+    await testStep(
+      flow,
+      'Submit the duplicate create and verify the UI reports already-exists',
+      async () => {
+        const [response] = await Promise.all([
+          page
+            .waitForResponse(
+              (r) =>
+                new URL(r.url()).pathname.endsWith('/osac.public.v1.ComputeInstances/Create') &&
+                r.request().method() === 'POST',
+              { timeout: 15_000 },
+            )
+            .catch(() => null),
+          page.getByRole(...VmCreatePage.create).click(),
+        ]);
 
-      if (response) {
-        const status = response.status();
-        expect(status, 'Duplicate create should not succeed').not.toBe(200);
-        const body = await response.json().catch(() => ({}));
-        const message = JSON.stringify(body);
-        expect(message, 'Duplicate error should mention already exists or duplicate').toMatch(
-          /already exists|duplicate|already in use/i,
+        if (response) {
+          const status = response.status();
+          expect(status, 'Duplicate create should not succeed').not.toBe(200);
+          const body = await response.json().catch(() => ({}));
+          const message = JSON.stringify(body);
+          expect(message, 'Duplicate error should mention already exists or duplicate').toMatch(
+            /already exists|duplicate|already in use/i,
+          );
+          logProgress(flow, `UI duplicate error: ${message.slice(0, 300)}`);
+        } else {
+          const alert = page.getByRole('alert');
+          const helperError = page.locator(...VmCreatePage.vmNameHelperError);
+          const toast = page.getByRole('status');
+          await expect(alert.or(helperError).or(toast).first()).toBeVisible({ timeout: 10_000 });
+          const combinedText = await alert
+            .or(helperError)
+            .or(toast)
+            .first()
+            .textContent()
+            .catch(() => '');
+          expect(combinedText ?? '', 'Duplicate error should mention already exists').toMatch(
+            /already exists|duplicate/i,
+          );
+        }
+
+        // The baseline must survive the rejection: the duplicate create
+        // failed, so the tenant still holds exactly the original VM.
+        const cliId = await findComputeInstanceIdByName(tenantName, dupName).catch(() => undefined);
+        expect(cliId, 'Baseline VM should still exist after duplicate rejection').toBeTruthy();
+      },
+    );
+
+    // API surface: replay the same create directly against the public API.
+    await testStep(
+      flow,
+      'Verify the API rejects the duplicate with AlreadyExists (6)',
+      async () => {
+        const apiResult = await attemptCreateViaApi(
+          page,
+          buildApiCreatePayload(dupName, catalogItemId),
         );
-        logProgress(flow, `UI duplicate error: ${message.slice(0, 300)}`);
-      } else {
-        const alert = page.getByRole('alert');
-        const helperError = page.locator(...VmCreatePage.vmNameHelperError);
-        const toast = page.getByRole('status');
-        await expect(alert.or(helperError).or(toast).first()).toBeVisible({ timeout: 10_000 });
-        const combinedText = await alert
-          .or(helperError)
-          .or(toast)
-          .first()
-          .textContent()
-          .catch(() => '');
-        expect(combinedText ?? '', 'Duplicate error should mention already exists').toMatch(
+        expect(apiResult.code, 'API duplicate should fail').not.toBe(0);
+        expect(apiResult.code, 'API should return AlreadyExists (6)').toBe(6);
+        expect(apiResult.message, 'API duplicate should mention already exists').toMatch(
           /already exists|duplicate/i,
         );
-      }
+        logProgress(flow, `API duplicate: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+      },
+    );
 
-      const cliId = await findComputeInstanceIdByName(tenantName, dupName).catch(() => undefined);
-      expect(cliId, 'Baseline VM should still exist after duplicate rejection').toBeTruthy();
-    });
-
-    await testStep(flow, 'Verify API rejects the duplicate name', async () => {
-      const apiResult = await attemptCreateViaApi(
-        page,
-        buildApiCreatePayload(dupName, catalogItemId),
-      );
-      expect(apiResult.code, 'API duplicate should fail').not.toBe(0);
-      expect(apiResult.code, 'API should return AlreadyExists (6)').toBe(6);
-      expect(apiResult.message, 'API duplicate should mention already exists').toMatch(
-        /already exists|duplicate/i,
-      );
-      logProgress(flow, `API duplicate: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
-    });
-
-    await testStep(flow, 'Verify CLI rejects the duplicate name', async () => {
+    // CLI surface: the same create through the osac CLI must fail for the
+    // same cause. Without a configured CLI the API probe above covers it.
+    await testStep(flow, 'Verify the CLI rejects the duplicate with the same cause', async () => {
       const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
       if (!cliConfigured) {
         logProgress(flow, 'CLI not configured — API parity above covers the same cause');
@@ -561,7 +706,7 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
 // auto-selected — the typeahead re-selects the single visible option even
 // after a manual clear — so neither "missing" state is reachable on this
 // fixture. The boot-disk size is the one required field the UI can actually
-// be left without.
+// be left without — hence exactly one UI case and one server-side case.
 
 test.describe('VM-10 missing required fields — required field errors', () => {
   const missingFieldCases = [
@@ -572,6 +717,13 @@ test.describe('VM-10 missing required fields — required field errors', () => {
   ] as const;
 
   for (const testCase of missingFieldCases) {
+    /**
+     * Journey (one per missingFieldCases entry): the one required field
+     * the UI can actually leave empty must stop the create in the wizard
+     * (VM-10). Next is blocked with a required-field helper error on the
+     * storage step, and no VM appears in the tenant list afterwards —
+     * see the contract note above for why this is the only UI case.
+     */
     test(`missing field — ${testCase.reason} — UI shows required error and blocks submission`, async ({
       page,
     }) => {
@@ -606,7 +758,7 @@ test.describe('VM-10 missing required fields — required field errors', () => {
 
       await openWizardToGeneral(page, tenantName);
 
-      await testStep(flow, 'Fill general and configuration to reach storage', async () => {
+      await testStep(flow, 'Advance the wizard to the storage step with a valid name', async () => {
         await page.locator(...VmCreatePage.vmName).fill(vmName);
         await page.getByRole(...VmCreatePage.next).click();
         // The instance type is auto-selected (single option) and the disk
@@ -614,20 +766,27 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         await page.getByRole(...VmCreatePage.next).click();
       });
 
-      await testStep(flow, 'Clear boot disk and try to proceed', async () => {
-        await page.locator(...VmCreatePage.bootDisk).fill('');
-        await page
-          .getByRole(...VmCreatePage.next)
-          .click()
-          .catch(() => {});
-        const helper = page.locator(...VmCreatePage.bootDiskHelperError);
-        await expect(helper).toBeVisible({ timeout: 5_000 });
-        await expect(helper).toContainText(testCase.expectedUiError);
-      });
+      await testStep(
+        flow,
+        'Leave the boot-disk size empty and verify the required error blocks Next',
+        async () => {
+          await page.locator(...VmCreatePage.bootDisk).fill('');
+          await page
+            .getByRole(...VmCreatePage.next)
+            .click()
+            .catch(() => {});
+          const helper = page.locator(...VmCreatePage.bootDiskHelperError);
+          await expect(helper).toBeVisible({ timeout: 5_000 });
+          await expect(helper).toContainText(testCase.expectedUiError);
+        },
+      );
 
+      // The wizard cannot be left by sidebar navigation; dismiss it (the
+      // discard confirmation is expected for a dirty form) before the
+      // tenant VM list can be checked.
       await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 
-      await testStep(flow, 'Verify no VM created for missing field case', async () => {
+      await testStep(flow, 'Verify no VM was created for the missing-field case', async () => {
         await openVmsPage(page);
         const vmNames = await listVmNames(page).catch(() => [] as string[]);
         expect(vmNames, `VM list should not contain "${vmName}"`).not.toContain(vmName);
@@ -635,9 +794,15 @@ test.describe('VM-10 missing required fields — required field errors', () => {
     });
   }
 
-  // The server-side counterpart: the catalog item auto-fills instance_type,
-  // project and boot-disk size, but a Create without the boot-disk storage
-  // tier is rejected. This is the wire-level required-field contract.
+  /**
+   * Journey: the server-side half of the required-field matrix (VM-10).
+   * The catalog item auto-fills instance_type, project and boot-disk
+   * size, but a Create without the boot-disk storage tier is still
+   * rejected — the wire-level required-field contract, answered with
+   * InvalidArgument (3) naming the missing field. The UI never reaches
+   * this state (its wizard always sends the tier), so the API is the
+   * only surface that can prove it.
+   */
   test('missing boot disk storage tier — server rejects the minimal payload', async ({ page }) => {
     test.setTimeout(300_000);
     const tenantName = tenantNameOrSkip();
@@ -670,9 +835,11 @@ test.describe('VM-10 missing required fields — required field errors', () => {
     const { catalogItemId } = await openWizardToGeneral(page, tenantName);
     await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 
+    // API surface: the probe payload minus the storage tier — the only
+    // way to reach the server's own required-field check on this fixture.
     await testStep(
       flow,
-      'Verify API rejects a payload without the boot-disk storage tier',
+      'Verify the API rejects the storage-tier-less payload with InvalidArgument (3)',
       async () => {
         const apiResult = await attemptCreateViaApi(page, {
           metadata: { name: generateValidationVmName('vm-tier') },
@@ -695,8 +862,22 @@ test.describe('VM-10 missing required fields — required field errors', () => {
 // ---------------------------------------------------------------------------
 // Scenario 4 — Quota exceeded (opt-in)
 // ---------------------------------------------------------------------------
+//
+// Contract note: this group is the suite's only private-API mutation. It
+// runs only when OSAC_QUOTA_TENANT is set (the toggle lives in
+// isQuotaTestConfigured); otherwise the journey is reported "Not run" and
+// no quota is touched. The override is recorded in pendingQuotaRestore
+// and restored by the journey on the happy path, with afterEach as the
+// safety net — see the comment beside pendingQuotaRestore above.
 
 test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => {
+  /**
+   * Journey: a create that passes validation but exceeds the tenant's
+   * compute.vcpus quota must be refused (VM-10) — the UI reports the
+   * quota error, the public API answers ResourceExhausted (8) and the
+   * CLI prints the same cause — while no partial VM is left behind and
+   * the tenant's original quota is restored before the journey ends.
+   */
   test('quota exceeded — UI and CLI report quota, no partial resources', async ({ page }) => {
     test.setTimeout(300_000);
 
@@ -720,6 +901,8 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     }
 
     const vmName = generateValidationVmName('vm-quota');
+    // Registered before provisioning: a journey that fails midway must
+    // still have its (possibly partial) VM cleaned up by afterEach.
     ownedVmNames.push(vmName);
 
     const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
@@ -740,6 +923,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     let quotaWasCreated = false;
     let quotaOriginalValue: number | undefined;
 
+    // Save/restore: record what this journey changed in pendingQuotaRestore
+    // the moment the private API accepts it, so afterEach can undo the
+    // override even if the journey never reaches its own restore step.
     await testStep(
       flow,
       'Create tenant quota override for compute.vcpus=0 (private API)',
@@ -857,43 +1043,58 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     catalogItemIdForQuota = catalogItemId;
     await fillWizardUpToReview(page, vmName);
 
-    await testStep(flow, 'Submit VM under quota exceeded and verify UI error', async () => {
-      const [response] = await Promise.all([
-        page
-          .waitForResponse(
-            (r) =>
-              new URL(r.url()).pathname.endsWith('/osac.public.v1.ComputeInstances/Create') &&
-              r.request().method() === 'POST',
-            { timeout: 15_000 },
-          )
-          .catch(() => null),
-        page.getByRole(...VmCreatePage.create).click(),
-      ]);
-      if (response) {
-        expect(response.status(), 'Quota create should fail').not.toBe(200);
-        const body = await response.json().catch(() => ({}));
-        expect(JSON.stringify(body), 'Quota error should mention quota').toMatch(/quota/i);
-        logProgress(flow, `UI quota error: ${JSON.stringify(body).slice(0, 500)}`);
-      } else {
-        const alert = page.getByRole('alert');
-        await expect(alert).toContainText(/quota/i, { timeout: 10_000 });
-      }
-    });
+    // UI surface: the wizard's own Create must be refused with a quota
+    // error (captured response or on-screen alert) — proving the wizard
+    // surfaces the server's quota rejection rather than a generic failure.
+    await testStep(
+      flow,
+      'Submit the VM under the zero quota and verify the UI reports the quota error',
+      async () => {
+        const [response] = await Promise.all([
+          page
+            .waitForResponse(
+              (r) =>
+                new URL(r.url()).pathname.endsWith('/osac.public.v1.ComputeInstances/Create') &&
+                r.request().method() === 'POST',
+              { timeout: 15_000 },
+            )
+            .catch(() => null),
+          page.getByRole(...VmCreatePage.create).click(),
+        ]);
+        if (response) {
+          expect(response.status(), 'Quota create should fail').not.toBe(200);
+          const body = await response.json().catch(() => ({}));
+          expect(JSON.stringify(body), 'Quota error should mention quota').toMatch(/quota/i);
+          logProgress(flow, `UI quota error: ${JSON.stringify(body).slice(0, 500)}`);
+        } else {
+          const alert = page.getByRole('alert');
+          await expect(alert).toContainText(/quota/i, { timeout: 10_000 });
+        }
+      },
+    );
 
-    await testStep(flow, 'Verify API reports the quota error for the same cause', async () => {
-      // Full valid payload: the quota check only runs after validation, so the
-      // storage tier must be present for the rejection to be about quota.
-      const apiResult = await attemptCreateViaApi(
-        page,
-        buildApiCreatePayload(generateValidationVmName('vm-quota-cli'), catalogItemIdForQuota),
-      );
-      expect(apiResult.code, 'API quota create should fail').not.toBe(0);
-      expect(apiResult.code, 'API should return ResourceExhausted (8)').toBe(8);
-      expect(apiResult.message, 'API quota error should mention quota').toMatch(/quota/i);
-      logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
-    });
+    // API surface: replay a fully valid create directly against the
+    // public API — it must be refused for quota, not validation.
+    await testStep(
+      flow,
+      'Verify the API rejects the create with ResourceExhausted (8)',
+      async () => {
+        // Full valid payload: the quota check only runs after validation, so the
+        // storage tier must be present for the rejection to be about quota.
+        const apiResult = await attemptCreateViaApi(
+          page,
+          buildApiCreatePayload(generateValidationVmName('vm-quota-cli'), catalogItemIdForQuota),
+        );
+        expect(apiResult.code, 'API quota create should fail').not.toBe(0);
+        expect(apiResult.code, 'API should return ResourceExhausted (8)').toBe(8);
+        expect(apiResult.message, 'API quota error should mention quota').toMatch(/quota/i);
+        logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+      },
+    );
 
-    await testStep(flow, 'Verify CLI reports the quota error for the same cause', async () => {
+    // CLI surface: the same create through the osac CLI must fail for the
+    // same cause. Without a configured CLI the API probe above covers it.
+    await testStep(flow, 'Verify the CLI rejects the create with a quota error', async () => {
       const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
       if (!cliConfigured) {
         logProgress(flow, 'CLI not configured — API parity above covers the same cause');
@@ -918,6 +1119,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       expect(vmNames, 'Quota rejection should not leak a VM').not.toContain(vmName);
     });
 
+    // Happy-path half of the save/restore contract: undo the override here
+    // and clear pendingQuotaRestore, so afterEach (the safety net for a
+    // failed journey) finds nothing left to restore.
     await testStep(flow, 'Restore original quota', async () => {
       if (!quotaLimitId) {
         logProgress(flow, 'No quota limit to restore — skipping');

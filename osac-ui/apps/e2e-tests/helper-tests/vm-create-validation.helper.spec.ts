@@ -12,6 +12,16 @@ import {
   pollForPresentVm,
 } from '../src/vmaas/vm-create-validation.helpers';
 
+/**
+ * Hermetic regression tests for the VM-10 helper contracts (no cluster,
+ * no page): DNS_LABEL_PATTERN and isValidDnsLabel mirror the Yup schema
+ * and the server regex; invalidVmNameCases covers every Yup branch;
+ * generateValidationVmName yields unique valid labels;
+ * parseCliError tolerates every CLI error shape; buildParityRow formats
+ * the parity report row; isQuotaTestConfigured honors OSAC_QUOTA_TENANT;
+ * and the poll helpers settle on mocked find callbacks.
+ */
+
 // ---------------------------------------------------------------------------
 // Pure helpers — no Playwright page needed
 // ---------------------------------------------------------------------------

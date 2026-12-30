@@ -204,10 +204,6 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		log.Info("ignoring ClusterOrder due to management-state annotation", "management-state", val)
 		return ctrl.Result{}, nil
 	}
-	if instance.DeletionTimestamp.IsZero() && instance.HasVirtualMachineNodeSet() {
-		log.Info("VM worker provisioning is pending implementation")
-		return ctrl.Result{}, nil
-	}
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
 		if err := baremetalworker.ValidateNodeSets(instance); err != nil {
 			return ctrl.Result{}, err

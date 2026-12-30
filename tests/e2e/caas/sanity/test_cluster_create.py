@@ -50,6 +50,7 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
+from tests.e2e.core.osac_watch import watch_osac_changes
 from tests.e2e.core.runner import poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
@@ -771,6 +772,8 @@ def test_cluster_create(
     to exactly its worker ask, version and releaseImage propagation to the HostedCluster,
     control-plane metering heartbeats, worker scale-up, and deletion."""
 
+    watches = contextlib.ExitStack()
+    request.addfinalizer(watches.close)
     operator_specs, publication_states, operator_ids = _ensure_published_operators(
         private_cli, private_grpc, ("cert-manager", "serverless")
     )
@@ -816,6 +819,7 @@ def test_cluster_create(
         uuid = cli.create_cluster_with_catalog_item(
             catalog_item=catalog_item_id, name=name, pull_secret=pull_secret_name
         )
+        watches.enter_context(watch_osac_changes(cli, kind="cluster", object_id=uuid))
         logger.info("CaaS: cluster created")
         usage, limit = _host_usage(private_grpc, jwt_tenant, host_dimension)
         assert usage == baseline_usage + 1, f"the ask must count immediately: usage {usage}, want {baseline_usage + 1}"

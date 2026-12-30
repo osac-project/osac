@@ -301,9 +301,9 @@ external access. Fulfillment stores `auto_external_ip_attachment: true` for
 these templates. A request or catalog policy that explicitly sets the field
 to `false` is rejected with `InvalidArgument`; do not lock it to `false` in a
 catalog item. Automatic ExternalIPs are created when provider networking is enabled,
-regardless of worker kind. VM-backed clusters always consume pool capacity for two addresses,
-which remain unattached while cluster provisioning is unsupported. When quota enforcement is
-enabled, those two addresses also count against the tenant's quota. CI and NICo
+regardless of worker kind. The two addresses consume pool capacity and attach when
+the cluster endpoints are ready. When quota enforcement is enabled, those addresses
+also count against the tenant's quota. CI and NICo
 template behavior is unchanged. When provider networking is enabled, CaaS
 worker validation requires the automatic Cluster SecurityGroup only for
 templates that declare this capability; otherwise it matches the Cluster's

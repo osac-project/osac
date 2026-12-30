@@ -256,7 +256,7 @@ Use this when you want to review or change multiple fields at once.
 
 ### Constraints
 
-- An existing node set's `bare_metal.instance_type` is immutable.
+- An existing node set's worker kind and instance type are immutable.
 - At least one node set must remain, and every node set must have a positive size.
 
 After either command, the cluster transitions to `PROGRESSING` until the new node
@@ -272,8 +272,8 @@ osac describe cluster <cluster-id>
 osac delete clusters <cluster-id>
 ```
 
-Deletion triggers cleanup of all associated resources (HostedCluster, HostPool, bare-metal host
-allocations). The cluster remains visible with a `deletion_timestamp` set until cleanup completes.
+Deletion cleans up the cluster and its workers. The cluster remains visible with a
+`deletion_timestamp` set until cleanup completes.
 
 Verify deletion:
 

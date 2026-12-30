@@ -584,13 +584,13 @@ ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 override INFRA_VALUES_EXTRA += -f values/vmaas-ci/multicluster-infra.yaml
 endif
 
-# A vmaas-ci source install runs the hub csi-driver from the checkout it
-# installs; a published chart (OSAC_CHART_OCI_REF) keeps its own stamped
+# VMaaS and CaaS CI source installs run the hub csi-driver from the checkout
+# they install; a published chart (OSAC_CHART_OCI_REF) keeps its own stamped
 # aap.csiCharts. The file goes before the caller's INSTANCE_VALUES_EXTRA so a
 # caller's own csiCharts still wins; `override` applies it when
 # INSTANCE_VALUES_EXTRA is set on the command line, and $(value ...) keeps
 # the caller's text unexpanded for the freeze below.
-ifeq ($(PROFILE),vmaas-ci)
+ifneq ($(filter $(PROFILE),vmaas-ci caas-ci),)
 ifeq ($(OSAC_CHART_OCI_REF),)
 override INSTANCE_VALUES_EXTRA := -f values/vmaas-ci/source-csi-driver.yaml $(value INSTANCE_VALUES_EXTRA)
 endif

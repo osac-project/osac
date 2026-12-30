@@ -249,14 +249,14 @@ var _ = DescribeTable("checks desired worker count bounds",
 	Entry("nonpositive requests", []v1alpha1.NodeRequest{nodeRequest("a", 0), nodeRequest("b", -1), nodeRequest("c", 1)}, int32(1)),
 )
 
-var _ = It("ignores ClusterOrders without bare-metal requests", func() {
-	r, fc, co := nodeSetHarness("non-bm", v1alpha1.NodeRequest{NodeSet: "other"})
+var _ = It("ignores ClusterOrders without worker requests", func() {
+	r, fc, co := nodeSetHarness("no-workers")
 	before := co.DeepCopy()
 	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
 	Expect(err).ToNot(HaveOccurred(), "unexpected reconcile error: %v", err)
 	Expect(result.IsZero()).To(BeTrue(), "result = %+v, want no requeue", result)
 	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
-	Expect(co).To(Equal(before), "reconciliation mutated a non-BM ClusterOrder")
+	Expect(co).To(Equal(before), "reconciliation mutated a ClusterOrder without worker requests")
 	Expect(fc.names).To(BeEmpty(), "created BMI names = %v, want none", fc.names)
 })
 

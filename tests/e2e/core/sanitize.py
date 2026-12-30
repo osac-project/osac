@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 from ipaddress import ip_address
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 REDACTED = "<redacted>"
 
@@ -42,6 +42,7 @@ def register_endpoint(address: str) -> None:
             _ENDPOINT_HOSTS = _ENDPOINT_HOSTS.union((host.rstrip("."), parsed.netloc.rsplit("@", 1)[-1]))
 
 
+_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _JWT = re.compile(r"eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*")
 # "Basic" is matched capitalised only, so prose such as "basic connectivity" survives.
 _AUTH_SCHEME = re.compile(r"\b((?i:bearer)|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}")
@@ -69,14 +70,46 @@ _VALUE_FLAGS = frozenset({"-H", "--header", "-d", "--data", "--token", "--token-
 
 # Compared without case, underscores and hyphens: user_data, userData and UserData are one key.
 _DROPPED_KEYS = frozenset(
-    {"userdata", "userdatabase64", "cloudinituserdata", "templateparameters", "sshkey", "password", "token"}
+    {
+        "userdata",
+        "userdatabase64",
+        "cloudinituserdata",
+        "templateparameters",
+        "sshkey",
+        "password",
+        "token",
+        "passwd",
+        "passphrase",
+        "clientsecret",
+        "secretkey",
+        "accesskey",
+        "privatekey",
+        "sessionid",
+        "kubeconfig",
+    }
 )
+
+
+def _redact_credential_url(match: re.Match[str]) -> str:
+    value = match.group(0)
+    try:
+        parsed = urlsplit(value)
+        signed = any(
+            key.lower() in {"sig", "signature"} or key.lower().startswith(("x-amz-", "x-goog-"))
+            for key, _ in parse_qsl(parsed.query)
+        )
+        if parsed.username is not None or signed:
+            return REDACTED
+    except ValueError:
+        return REDACTED
+    return value
 
 
 def sanitize_text(text: str | bytes) -> str:
     """Scrub credentials and known endpoint hosts without masking unrelated dotted identifiers."""
     if isinstance(text, bytes):
         text = text.decode(errors="replace")
+    text = _URL.sub(_redact_credential_url, text)
     text = _JWT.sub(REDACTED, text)
     text = _AUTH_SCHEME.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
     # JSON before the assignment rules: a secret value can itself hold "label=".
@@ -114,22 +147,19 @@ def sanitize_args(args: Iterable[object]) -> list[str]:
     return [sanitize_text(arg) for arg in cleaned]
 
 
-def _dropped(key: object) -> bool:
-    """Apply the same secret and payload key policy to decoded and byte metadata."""
-    if isinstance(key, bytes):
-        key = key.decode(errors="replace")
-    normalized = re.sub(r"[_-]", "", str(key)).lower()
-    return normalized in _DROPPED_KEYS or normalized.endswith("secret")
-
-
 def sanitize_obj(value: object) -> object:
     """Recursive copy without secret-bearing keys, with every string leaf scrubbed."""
     if isinstance(value, dict):
-        return {
-            sanitize_text(key) if isinstance(key, (str, bytes)) else key: sanitize_obj(item)
-            for key, item in value.items()
-            if not _dropped(key)
-        }
+        cleaned = {}
+        for key, item in value.items():
+            if isinstance(key, bytes):
+                key = key.decode(errors="replace")
+            normalized = re.sub(r"[_-]", "", str(key)).lower()
+            if normalized in _DROPPED_KEYS or normalized.endswith("secret"):
+                continue
+            safe_key = sanitize_text(key) if isinstance(key, str) else key
+            cleaned[safe_key] = REDACTED if normalized == "apikey" else sanitize_obj(item)
+        return cleaned
     if isinstance(value, (list, tuple)):
         return [sanitize_obj(item) for item in value]
     if isinstance(value, (str, bytes)):

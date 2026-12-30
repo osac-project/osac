@@ -130,45 +130,26 @@ func (c hostedClusterListErrorClient) List(
 
 var _ = Describe("ClusterOrder Controller", func() {
 	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
-
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: "default", // TODO(user):Modify as needed
-		}
-		clusterorder := &v1alpha1.ClusterOrder{}
+		var order *v1alpha1.ClusterOrder
 
 		BeforeEach(func() {
-			By("creating the custom resource for the Kind ClusterOrder")
-			err := k8sClient.Get(ctx, typeNamespacedName, clusterorder)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &v1alpha1.ClusterOrder{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: "default",
-					},
-					Spec: v1alpha1.ClusterOrderSpec{
-						TemplateID:     "test",
-						AddOnOperators: []string{"operator-one"},
-					},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			order = &v1alpha1.ClusterOrder{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-resource", Namespace: "default"},
+				Spec: v1alpha1.ClusterOrderSpec{
+					TemplateID: "test", AddOnOperators: []string{"operator-one"},
+				},
 			}
 		})
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &v1alpha1.ClusterOrder{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Cleanup the specific resource instance ClusterOrder")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
+		DescribeTable("reconciles ClusterOrders through the provisioning path", func(requests []v1alpha1.NodeRequest) {
+			order.Spec.NodeRequests = requests
+			Expect(k8sClient.Create(ctx, order)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(order), order)).To(Succeed())
+				order.Finalizers = nil
+				Expect(k8sClient.Update(ctx, order)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, order)).To(Succeed())
+			})
 			controllerReconciler := &ClusterOrderReconciler{
 				Client:               k8sClient,
 				apiReader:            k8sClient,
@@ -178,14 +159,19 @@ var _ = Describe("ClusterOrder Controller", func() {
 			}
 
 			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
+				NamespacedName: client.ObjectKeyFromObject(order),
 			})
 			Expect(err).NotTo(HaveOccurred())
 
-			stored := &v1alpha1.ClusterOrder{}
-			Expect(k8sClient.Get(ctx, typeNamespacedName, stored)).To(Succeed())
-			Expect(stored.Spec.AddOnOperators).To(Equal([]string{"operator-one"}))
-		})
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(order), order)).To(Succeed())
+			Expect(order.Spec.AddOnOperators).To(Equal([]string{"operator-one"}))
+			Expect(order.Finalizers).To(ContainElement(osacFinalizer))
+			Expect(order.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing))
+		},
+			Entry("without worker requests", []v1alpha1.NodeRequest(nil)),
+			Entry("with VM workers", []v1alpha1.NodeRequest{{NodeSet: "workers", NumberOfNodes: 2,
+				VirtualMachine: &v1alpha1.VirtualMachineNodeSpec{InstanceType: "standard"}}}),
+		)
 	})
 
 	Context("When adding the controller finalizer", func() {

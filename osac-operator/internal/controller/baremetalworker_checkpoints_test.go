@@ -19,7 +19,7 @@ import (
 // driveWorkerCheckpoints migrates legacy stage fixtures to explicit, finite
 // public reconciles. Only durable one-second checkpoints are advanced: errors
 // and dependency/backoff results are returned to the case unchanged. Every
-// checkpoint must persist progress, and each call may create at most one BMI.
+// checkpoint must persist progress, and each call may create at most one worker instance.
 // R01 boundary specs call Reconcile directly to assert intermediate states.
 func driveWorkerCheckpoints(r *baremetalworker.Reconciler, fc *workerFulfillmentStub, req reconcile.Request) (reconcile.Result, error) {
 	GinkgoHelper()
@@ -32,9 +32,9 @@ func driveWorkerCheckpoints(r *baremetalworker.Reconciler, fc *workerFulfillment
 		n += nr.NumberOfNodes
 	}
 	for range 16 + 8*n {
-		creates := len(fc.CreateCalls())
+		creates := len(fc.CreateCalls()) + fc.ComputeCreateCount()
 		res, err := r.Reconcile(ctx, req)
-		Expect(len(fc.CreateCalls())-creates).To(BeNumerically("<=", 1), "one Create per public reconcile")
+		Expect(len(fc.CreateCalls())+fc.ComputeCreateCount()-creates).To(BeNumerically("<=", 1), "one Create per public reconcile")
 		if err != nil || res.RequeueAfter != time.Second {
 			return res, err
 		}

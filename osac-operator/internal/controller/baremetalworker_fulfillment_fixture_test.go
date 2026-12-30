@@ -50,6 +50,7 @@ type workerFulfillmentStub struct {
 	getErrors       map[string]error
 
 	createCalls            []*privatev1.BareMetalInstance
+	computeCreateCount     int
 	deleteCalls            []string
 	getCalls               []string
 	listCalls              []string
@@ -78,11 +79,21 @@ func newWorkerFulfillmentStub() *workerFulfillmentStub {
 	}
 }
 
+// CreateComputeInstance records a Create attempt and stores a copy on success.
 func (f *workerFulfillmentStub) CreateComputeInstance(_ context.Context, obj *privatev1.ComputeInstance) (*privatev1.ComputeInstance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.computeCalls = append(f.computeCalls, "Create:"+obj.GetMetadata().GetName())
-	return nil, status.Error(codes.Unimplemented, "unexpected ComputeInstance Create")
+	f.computeCreateCount++
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	stored := proto.Clone(obj).(*privatev1.ComputeInstance)
+	if stored.GetId() == "" {
+		stored.SetId(uuid.NewString())
+	}
+	f.computes[stored.GetId()] = stored
+	return proto.Clone(stored).(*privatev1.ComputeInstance), nil
 }
 
 func (f *workerFulfillmentStub) GetComputeInstance(_ context.Context, id string) (*privatev1.ComputeInstance, error) {
@@ -116,6 +127,14 @@ func (f *workerFulfillmentStub) DeleteComputeInstance(_ context.Context, id stri
 	}
 	delete(f.computes, id)
 	return nil
+}
+
+// ComputeCreateCount returns the number of ComputeInstance Create attempts,
+// including failed requests.
+func (f *workerFulfillmentStub) ComputeCreateCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.computeCreateCount
 }
 
 func (f *workerFulfillmentStub) ComputeCalls() []string {

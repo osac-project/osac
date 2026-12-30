@@ -585,6 +585,165 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(tenantDefaultNetworkingPendingMessage))
 		})
 
+		Describe("CaaS VM worker creation", func() {
+			var cluster *privatev1.Cluster
+			var worker *privatev1.ComputeInstance
+
+			BeforeEach(func() {
+				createTemplate("vm-worker-template")
+				clusterResponse, err := fixtureDAO[*privatev1.Cluster]().Create().SetObject(privatev1.Cluster_builder{
+					Metadata: privatev1.Metadata_builder{Name: "vm-worker-cluster", Tenant: testTenant}.Build(),
+					Spec:     privatev1.ClusterSpec_builder{}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				cluster = clusterResponse.GetObject()
+				worker = privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{Name: "vm-worker", Tenant: testTenant}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "vm-worker-template"}.Build(),
+						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+							privatev1.ComputeNetworkAttachment_builder{
+								Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+									privatev1.SecurityGroupLocalReference_builder{Id: "test-sg-default"}.Build(),
+								},
+							}.Build(),
+						},
+					}.Build(),
+					Status: privatev1.ComputeInstanceStatus_builder{
+						Cluster: privatev1.ClusterLocalReference_builder{Id: cluster.GetId()}.Build(),
+						NodeSet: proto.String("workers"),
+					}.Build(),
+				}.Build()
+			})
+
+			DescribeTable("authorizes automatic Cluster SecurityGroups", func(sameCluster, workerRequest bool, wantCode grpccodes.Code) {
+				groupClusterID := cluster.GetId()
+				if !sameCluster {
+					groupClusterID = "another-cluster"
+				}
+				groupResponse, err := fixtureDAO[*privatev1.SecurityGroup]().Create().SetObject(privatev1.SecurityGroup_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "cluster-worker-sg", Tenant: testTenant, Creator: systemCreator,
+						Labels: map[string]string{autoCreatedLabel: "true", autoCreatedForLabel: groupClusterID, autoCreatedKindLabel: "cluster"},
+					}.Build(),
+					Spec: privatev1.SecurityGroupSpec_builder{VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "test-vnet"}.Build()}.Build(),
+					Status: privatev1.SecurityGroupStatus_builder{
+						State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, Hub: "network-hub-a",
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				groupID := groupResponse.GetObject().GetId()
+				worker.GetSpec().GetNetworkAttachments()[0].GetSecurityGroups()[0].SetId(groupID)
+				if !workerRequest {
+					worker.SetStatus(nil)
+				}
+				_, err = server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(wantCode))
+			},
+				Entry("owning worker", true, true, grpccodes.OK),
+				Entry("another Cluster's worker", false, true, grpccodes.FailedPrecondition),
+				Entry("standalone instance", true, false, grpccodes.FailedPrecondition),
+			)
+
+			Context("with a protected Cluster SSH key", func() {
+				var clusterKeyReference *privatev1.SecretReference
+
+				// createKey stores an SSH public key in this tenant's system project.
+				createKey := func(name string) *privatev1.SecretReference {
+					GinkgoHelper()
+					secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant, Project: auth.SystemProjectName}.Build(),
+						Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+						Data:     map[string][]byte{"public_key": []byte(testSSHPublicKey)},
+					}.Build()).Do(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					return canonicalSSHKeySecretReference(secret.GetObject())
+				}
+
+				BeforeEach(func() {
+					seedTenantProject(testTenant, auth.SystemProjectName)
+					clusterKeyReference = createKey("cluster-worker-key")
+					cluster.GetSpec().SetSshKey(clusterKeyReference)
+					_, err := fixtureDAO[*privatev1.Cluster]().Update().SetObject(cluster).Do(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					worker.GetSpec().SetSshKey(cloneMessage(clusterKeyReference))
+				})
+
+				It("inherits the exact stored key", func() {
+					created, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(proto.Equal(created.GetObject().GetSpec().GetSshKey(), clusterKeyReference)).To(BeTrue())
+				})
+
+				It("rejects another protected key", func() {
+					worker.GetSpec().SetSshKey(createKey("another-key"))
+					_, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+				})
+			})
+
+			It("requires the controller caller", func() {
+				_, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			})
+
+			It("requires an existing parent", func() {
+				worker.GetStatus().GetCluster().SetId(uuid.NewString())
+				_, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			})
+
+			It("rejects a worker from another tenant", func() {
+				ensureFixtureTenant("another-tenant")
+				worker.GetMetadata().SetTenant("another-tenant")
+				_, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			})
+
+			It("rejects a worker from another project", func() {
+				seedTenantProject(testTenant, "another-project")
+				worker.GetMetadata().SetProject("another-project")
+				_, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			})
+
+			It("rejects a parent with a deletion timestamp", func() {
+				clusters := fixtureDAO[*privatev1.Cluster]()
+				cluster.GetMetadata().SetFinalizers([]string{"test-worker"})
+				_, err := clusters.Update().SetObject(cluster).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = clusters.Delete().SetId(cluster.GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			})
+
+			It("rejects a parent in the deleting state", func() {
+				cluster.SetStatus(privatev1.ClusterStatus_builder{
+					State: privatev1.ClusterState_CLUSTER_STATE_DELETING, StateTransitionTime: timestamppb.Now(),
+				}.Build())
+				_, err := fixtureDAO[*privatev1.Cluster]().Update().SetObject(cluster).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			})
+
+			It("keeps provider-disabled workers attachment-free", func() {
+				server.settings.ProvisioningEnabled = false
+				worker.GetSpec().SetNetworkAttachments(nil)
+				created, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(created.GetObject().GetSpec().GetNetworkAttachments()).To(BeEmpty())
+			})
+
+			It("rejects tenant attachments when provider networking is disabled", func() {
+				server.settings.ProvisioningEnabled = false
+				_, err := server.Create(controllerContext(ctx), privatev1.ComputeInstancesCreateRequest_builder{Object: worker}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			})
+		})
+
 		It("Creates object", func() {
 			// Create a template first
 			createTemplate("general.small")

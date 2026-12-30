@@ -1,6 +1,6 @@
 # CaaS CI environment -- infrastructure values for osac-deps + osac-infra charts.
-# Keep the hub CSI credential hook disabled. Tenant CSI installation is handled
-# by the AAP storage-provider workflow on each remote tenant cluster.
+# The AAP storage-provider workflow installs CSI on the hub for VM workers
+# and on remote tenant clusters. The hub CSI credential hook stays disabled.
 
 # --- OLM Subscriptions (osac-deps) ---
 certManager:
@@ -23,7 +23,7 @@ metallb:
   enabled: true
   derivePoolFromNodeIP: true
 cnv:
-  enabled: false
+  enabled: true
 mce:
   # The CaaS CI profile owns and configures its standalone MCE installation.
   enabled: true

@@ -107,7 +107,6 @@ func (b0 ClusterBareMetalWorkers_builder) Build() *ClusterBareMetalWorkers {
 }
 
 // Workers running in virtual machines.
-// VM-backed clusters support configuration only; provisioning is not yet supported.
 type ClusterVirtualMachineWorkers struct {
 	state                   protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_InstanceType *InstanceTypeReference `protobuf:"bytes,1,opt,name=instance_type,json=instanceType,proto3"`

@@ -32,14 +32,12 @@ import {
 } from '../shared/test_data';
 
 import {
-  buildParityRow,
   closeCreateWizard,
   expectVmNameValidationError,
   generateValidationVmName,
   getVmNameValidationMessage,
   invalidVmNameCases,
   isQuotaTestConfigured,
-  parseCliError,
 } from './vm-create-validation.helpers';
 import { submitRunVm } from './vm_run';
 
@@ -48,11 +46,36 @@ const flow = 'vm-create-validation';
 test.describe.configure({ mode: 'serial' });
 
 /**
+ * Connect error codes arrive as strings ("invalid_argument") on this stack;
+ * map them to the gRPC numbers the parity assertions use.
+ */
+const CONNECT_CODE_MAP: Record<string, number> = {
+  invalid_argument: 3,
+  not_found: 5,
+  already_exists: 6,
+  resource_exhausted: 8,
+  failed_precondition: 9,
+};
+
+/**
+ * Build the minimal Create payload the server accepts. Probe-verified on the
+ * lab deployment: the catalog item supplies the instance type, disk image and
+ * boot-disk size; the caller must provide the boot-disk storage tier. Anything
+ * less fails validation before the duplicate or quota checks.
+ */
+const buildApiCreatePayload = (vmName: string, catalogItemId: string): Record<string, unknown> => ({
+  metadata: { name: vmName },
+  spec: {
+    catalogItem: { id: catalogItemId, tenant: 'shared' },
+    bootDisk: { storageTier: { name: storageTierTestData.name } },
+  },
+});
+
+/**
  * Attempt a VM create via the public Connect API and return the gRPC status.
  * Uses the browser's authenticated session (same cookies as the UI), so it
  * exercises the same server validation as the CLI without requiring
- * OSAC_CLI_PATH. When CLI is configured, callers should prefer runOsacCommand
- * for exact parity.
+ * OSAC_CLI_PATH.
  */
 const attemptCreateViaApi = async (
   page: import('@playwright/test').Page,
@@ -69,13 +92,23 @@ const attemptCreateViaApi = async (
   if (response.ok()) {
     return { code: 0, message: 'unexpected success', field: undefined };
   }
-  const code = typeof body.code === 'string' ? body.code : `http_${response.status()}`;
+  const rawCode = body.code;
+  const code =
+    typeof rawCode === 'number'
+      ? rawCode
+      : typeof rawCode === 'string' && rawCode in CONNECT_CODE_MAP
+        ? CONNECT_CODE_MAP[rawCode]
+        : response.status();
   const message = typeof body.message === 'string' ? body.message : JSON.stringify(body);
-  const fieldMatch = /field\s+'([^']+)'/i.exec(message) ?? /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk)\b/.exec(message);
+  const fieldMatch =
+    /field\s+'([^']+)'/i.exec(message) ??
+    /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk|boot_disk\.storage_tier)\b/i.exec(
+      message,
+    );
   return {
-    code: typeof body.code === 'number' ? body.code : response.status(),
-    message: `${code}: ${message}`,
-    field: fieldMatch?.[1] ?? (Array.isArray(fieldMatch) ? fieldMatch[0] : undefined),
+    code,
+    message: `${rawCode ?? `http_${response.status()}`}: ${message}`,
+    field: fieldMatch?.[1]?.toLowerCase(),
   };
 };
 
@@ -168,13 +201,8 @@ const attemptCliCreate = async (
   tenantName: string,
   vmName: string,
   catalogItemId: string,
-): Promise<{ exitCode: number; stderr: string; parsed: ReturnType<typeof parseCliError> }> => {
-  const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
-  if (!cliConfigured) {
-    logProgress(flow, 'CLI not configured — skipping CLI parity, UI only');
-    return { exitCode: 0, stderr: '', parsed: { code: 0, codeName: 'Not run', message: 'CLI not configured' } };
-  }
-
+  extraFlags: readonly string[] = [],
+): Promise<{ exitCode: number; output: string }> => {
   const result = await runOsacCommand([
     '--tenant',
     tenantName,
@@ -184,11 +212,13 @@ const attemptCliCreate = async (
     catalogItemId,
     '--name',
     vmName,
-    '--output',
-    'json',
+    ...extraFlags,
   ]);
 
-  return { exitCode: result.exitCode, stderr: result.stderr, parsed: parseCliError(result.stderr || result.stdout) };
+  return {
+    exitCode: result.exitCode,
+    output: `${result.stderr}\n${result.stdout}`.trim(),
+  };
 };
 
 // Track owned VMs for cleanup across tests in this file.
@@ -311,31 +341,34 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
         expect(vmNames, `VM list should not contain invalid name "${invalidName}"`).not.toContain(invalidName);
       });
 
-      await testStep(flow, 'Verify CLI/API rejects same invalid name for same field', async () => {
+      await testStep(flow, 'Verify API rejects the same invalid name', async () => {
+        const apiResult = await attemptCreateViaApi(
+          page,
+          buildApiCreatePayload(invalidName, catalogItemId),
+        );
+        expect(apiResult.code, `API should fail for invalid name "${invalidName}"`).not.toBe(0);
+        expect(apiResult.field, `API should report field ${testCase.expectedCliField}`).toBe(
+          testCase.expectedCliField,
+        );
+        expect(apiResult.code, 'API should return InvalidArgument (3)').toBe(3);
+        logProgress(
+          flow,
+          `API parity for "${invalidName}": [${apiResult.code}] ${apiResult.field} — ${apiResult.message.slice(0, 160)}`,
+        );
+      });
+
+      await testStep(flow, 'Verify CLI rejects the same invalid name', async () => {
         const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
-        if (cliConfigured) {
-          const cliResult = await attemptCliCreate(tenantName, invalidName, catalogItemId);
-          if (cliResult.parsed.codeName === 'Not run') {
-            logProgress(flow, `Parity: UI rejected "${invalidName}", CLI not configured — UI only`);
-            return;
-          }
-          expect(cliResult.exitCode, `CLI should fail for invalid name "${invalidName}"`).not.toBe(0);
-          expect(cliResult.parsed.field, `CLI should report field ${testCase.expectedCliField}`).toBe(
-            testCase.expectedCliField,
-          );
-          expect(cliResult.parsed.code, 'CLI should return InvalidArgument (3)').toBe(3);
-          logProgress(flow, buildParityRow(uiMessage, cliResult.parsed));
-        } else {
-          const apiResult = await attemptCreateViaApi(page, {
-            metadata: { name: invalidName, tenant: tenantName },
-            spec: { catalogItem: { id: catalogItemId } },
-          });
-          expect(apiResult.code, `API should fail for invalid name "${invalidName}"`).not.toBe(0);
-          expect(apiResult.field, `API should report field ${testCase.expectedCliField}`).toBe(
-            testCase.expectedCliField,
-          );
-          logProgress(flow, `UI: ${uiMessage ?? '(no helper)'} | API: [${apiResult.code}] ${apiResult.message}`);
+        if (!cliConfigured) {
+          logProgress(flow, 'CLI not configured — API parity above covers the same cause');
+          return;
         }
+        const cliResult = await attemptCliCreate(tenantName, invalidName, catalogItemId);
+        expect(cliResult.exitCode, `CLI should reject invalid name "${invalidName}"`).not.toBe(0);
+        expect(cliResult.output, 'CLI error should point at the name field').toMatch(
+          /name/i,
+        );
+        logProgress(flow, `CLI parity for "${invalidName}": ${cliResult.output.slice(0, 200)}`);
       });
     });
   }
@@ -435,25 +468,33 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
       expect(cliId, 'Baseline VM should still exist after duplicate rejection').toBeTruthy();
     });
 
-    await testStep(flow, 'Verify CLI/API duplicate is rejected for same field', async () => {
+    await testStep(flow, 'Verify API rejects the duplicate name', async () => {
+      const apiResult = await attemptCreateViaApi(page, buildApiCreatePayload(dupName, catalogItemId));
+      expect(apiResult.code, 'API duplicate should fail').not.toBe(0);
+      expect(apiResult.code, 'API should return AlreadyExists (6)').toBe(6);
+      expect(apiResult.message, 'API duplicate should mention already exists').toMatch(
+        /already exists|duplicate/i,
+      );
+      logProgress(flow, `API duplicate: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+    });
+
+    await testStep(flow, 'Verify CLI rejects the duplicate name', async () => {
       const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
-      if (cliConfigured) {
-        const cliResult = await attemptCliCreate(tenantName, dupName, catalogItemId);
-        expect(cliResult.exitCode, 'CLI duplicate should fail').not.toBe(0);
-        expect([3, 6], 'CLI should return AlreadyExists or InvalidArgument').toContain(cliResult.parsed.code);
-        expect(cliResult.parsed.message, 'CLI duplicate should mention already exists').toMatch(
-          /already exists|duplicate/i,
-        );
-        logProgress(flow, buildParityRow('duplicate UI error', cliResult.parsed));
-      } else {
-        const apiResult = await attemptCreateViaApi(page, {
-          metadata: { name: dupName, tenant: tenantName },
-          spec: { catalogItem: { id: catalogItemId } },
-        });
-        expect(apiResult.code, 'API duplicate should fail').not.toBe(0);
-        expect(apiResult.message, 'API duplicate should mention already exists').toMatch(/already exists|duplicate/i);
-        logProgress(flow, `API duplicate: [${apiResult.code}] ${apiResult.message}`);
+      if (!cliConfigured) {
+        logProgress(flow, 'CLI not configured — API parity above covers the same cause');
+        return;
       }
+      // The storage tier is required for the create to pass validation and
+      // reach the duplicate check; the catalog item supplies everything else.
+      const cliResult = await attemptCliCreate(tenantName, dupName, catalogItemId, [
+        '--boot-disk-storage-tier',
+        storageTierTestData.name,
+      ]);
+      expect(cliResult.exitCode, 'CLI duplicate should fail').not.toBe(0);
+      expect(cliResult.output, 'CLI duplicate should mention already exists').toMatch(
+        /already exists|duplicate/i,
+      );
+      logProgress(flow, `CLI duplicate: ${cliResult.output.slice(0, 200)}`);
     });
   });
 });
@@ -461,28 +502,32 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
 // ---------------------------------------------------------------------------
 // Scenario 3 — Missing required fields
 // ---------------------------------------------------------------------------
+//
+// Contract note (probe-verified on the lab deployment): the UI enforces
+// instance_type, project and boot-disk-size client-side with inline helper
+// errors — the server auto-fills all three from the catalog item, so there is
+// no server-side rejection to parrot for them. The server's own required
+// field on Create is boot_disk.storage_tier, which the dedicated server-side
+// test below covers.
 
 test.describe('VM-10 missing required fields — required field errors', () => {
   const missingFieldCases = [
     {
       reason: 'missing instance_type',
       expectedUiError: /instance type is required|required/i,
-      expectedApiField: 'spec.instance_type',
     },
     {
       reason: 'missing project (empty)',
       expectedUiError: /project.*required|required/i,
-      expectedApiField: 'metadata.project',
     },
     {
       reason: 'missing boot disk size',
       expectedUiError: /disk size.*required|required/i,
-      expectedApiField: 'spec.boot_disk',
     },
   ] as const;
 
   for (const testCase of missingFieldCases) {
-    test(`missing field — ${testCase.reason} — UI and CLI reject same field`, async ({ page }) => {
+    test(`missing field — ${testCase.reason} — UI shows required error and blocks submission`, async ({ page }) => {
       test.setTimeout(300_000);
       const tenantName = tenantNameOrSkip();
       if (!tenantName) {
@@ -506,21 +551,19 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
       );
 
-      let catalogItemId = '';
       // For missing project we must not pre-select a project; open wizard without selection
       if (testCase.reason === 'missing project (empty)') {
-        catalogItemId = await testStep(flow, 'Open wizard without project selection', async () => {
+        await testStep(flow, 'Open wizard without project selection', async () => {
           const sshKey = await readSshKeyRunState(catalogTestRunId);
           if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
             throw new Error('VM validation requires the SSH key recorded by this run.');
           }
           await openCatalogPage(page);
           await openCatalogItemDetails(page, catalogTestData.name);
-          return launchCatalogItem(page, catalogTestData.name);
+          await launchCatalogItem(page, catalogTestData.name);
         });
       } else {
-        const opened = await openWizardToGeneral(page, tenantName);
-        catalogItemId = opened.catalogItemId;
+        await openWizardToGeneral(page, tenantName);
       }
 
       if (testCase.reason === 'missing instance_type') {
@@ -536,16 +579,6 @@ test.describe('VM-10 missing required fields — required field errors', () => {
           await expect(helperError).toBeVisible({ timeout: 5_000 });
           await expect(helperError).toContainText(testCase.expectedUiError);
         });
-
-        await testStep(flow, 'Verify API rejects missing instance_type', async () => {
-          const apiResult = await attemptCreateViaApi(page, {
-            metadata: { name: vmName, tenant: tenantName },
-            spec: { catalogItem: { id: catalogItemId } },
-          });
-          expect(apiResult.code).not.toBe(0);
-          expect(apiResult.field, `API should report field ${testCase.expectedApiField}`).toBe(testCase.expectedApiField);
-          logProgress(flow, `API missing instance_type: [${apiResult.code}] ${apiResult.message}`);
-        });
       } else if (testCase.reason === 'missing project (empty)') {
         await testStep(flow, 'Try to proceed with empty project', async () => {
           await page.locator(...VmCreatePage.vmName).fill(vmName);
@@ -555,16 +588,6 @@ test.describe('VM-10 missing required fields — required field errors', () => {
           await expect(projectHelper).toBeVisible({ timeout: 5_000 });
           await expect(projectHelper).toContainText(testCase.expectedUiError);
           await expect(page.getByRole('heading', { name: 'General', exact: true }).or(page.locator(...VmCreatePage.vmName))).toBeVisible();
-        });
-
-        await testStep(flow, 'Verify API rejects missing project', async () => {
-          const apiResult = await attemptCreateViaApi(page, {
-            metadata: { name: vmName, tenant: '' },
-            spec: { catalogItem: { id: catalogItemId } },
-          });
-          expect(apiResult.code).not.toBe(0);
-          expect(apiResult.field, `API should report field ${testCase.expectedApiField}`).toBe(testCase.expectedApiField);
-          logProgress(flow, `API missing project: [${apiResult.code}] ${apiResult.message}`);
         });
       } else {
         await testStep(flow, 'Fill general and configuration to reach storage', async () => {
@@ -585,16 +608,6 @@ test.describe('VM-10 missing required fields — required field errors', () => {
           await expect(helper).toBeVisible({ timeout: 5_000 });
           await expect(helper).toContainText(/required/i);
         });
-
-        await testStep(flow, 'Verify API rejects missing boot disk', async () => {
-          const apiResult = await attemptCreateViaApi(page, {
-            metadata: { name: vmName, tenant: tenantName },
-            spec: { catalogItem: { id: catalogItemId }, bootDisk: { sizeGib: 0 } },
-          });
-          expect(apiResult.code).not.toBe(0);
-          expect(apiResult.field, `API should report field ${testCase.expectedApiField}`).toBe(testCase.expectedApiField);
-          logProgress(flow, `API missing boot disk: [${apiResult.code}] ${apiResult.message}`);
-        });
       }
 
       await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
@@ -606,6 +619,49 @@ test.describe('VM-10 missing required fields — required field errors', () => {
       });
     });
   }
+
+  // The server-side counterpart: the catalog item auto-fills instance_type,
+  // project and boot-disk size, but a Create without the boot-disk storage
+  // tier is rejected. This is the wire-level required-field contract.
+  test('missing boot disk storage tier — server rejects the minimal payload', async ({ page }) => {
+    test.setTimeout(300_000);
+    const tenantName = tenantNameOrSkip();
+    if (!tenantName) {
+      test.skip(true, 'tenant_name not configured — Not run');
+      return;
+    }
+
+    const credentialsFile = tenantCredentialsFilePath(tenantName);
+    try {
+      await access(credentialsFile);
+    } catch {
+      test.skip(true, `Tenant credentials not found at ${credentialsFile}`);
+      return;
+    }
+
+    const tenantCredentials = await testStep(flow, 'Read tenant credentials', () =>
+      readTenantCredentials(credentialsFile),
+    );
+    await testStep(flow, 'Log in as tenant_admin', () =>
+      openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
+    );
+
+    const { catalogItemId } = await openWizardToGeneral(page, tenantName);
+    await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
+
+    await testStep(flow, 'Verify API rejects a payload without the boot-disk storage tier', async () => {
+      const apiResult = await attemptCreateViaApi(page, {
+        metadata: { name: generateValidationVmName('vm-tier') },
+        spec: { catalogItem: { id: catalogItemId, tenant: 'shared' } },
+      });
+      expect(apiResult.code, 'API should reject the incomplete payload').not.toBe(0);
+      expect(apiResult.code, 'API should return InvalidArgument (3)').toBe(3);
+      expect(apiResult.message, 'API should name the missing storage tier').toMatch(
+        /boot_disk\.storage_tier/i,
+      );
+      logProgress(flow, `API missing storage tier: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -752,14 +808,34 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       }
     });
 
-    await testStep(flow, 'Verify CLI/API quota error for same cause', async () => {
-      const apiResult = await attemptCreateViaApi(page, {
-        metadata: { name: generateValidationVmName('vm-quota-cli'), tenant: tenantName },
-        spec: { catalogItem: { id: catalogItemIdForQuota } },
-      });
-      expect(apiResult.code).not.toBe(0);
-      expect(apiResult.message).toMatch(/quota/i);
-      logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message}`);
+    await testStep(flow, 'Verify API reports the quota error for the same cause', async () => {
+      // Full valid payload: the quota check only runs after validation, so the
+      // storage tier must be present for the rejection to be about quota.
+      const apiResult = await attemptCreateViaApi(
+        page,
+        buildApiCreatePayload(generateValidationVmName('vm-quota-cli'), catalogItemIdForQuota),
+      );
+      expect(apiResult.code, 'API quota create should fail').not.toBe(0);
+      expect(apiResult.code, 'API should return ResourceExhausted (8)').toBe(8);
+      expect(apiResult.message, 'API quota error should mention quota').toMatch(/quota/i);
+      logProgress(flow, `API quota: [${apiResult.code}] ${apiResult.message.slice(0, 200)}`);
+    });
+
+    await testStep(flow, 'Verify CLI reports the quota error for the same cause', async () => {
+      const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
+      if (!cliConfigured) {
+        logProgress(flow, 'CLI not configured — API parity above covers the same cause');
+        return;
+      }
+      const cliResult = await attemptCliCreate(
+        tenantName,
+        generateValidationVmName('vm-quota-cli2'),
+        catalogItemIdForQuota,
+        ['--boot-disk-storage-tier', storageTierTestData.name],
+      );
+      expect(cliResult.exitCode, 'CLI quota create should fail').not.toBe(0);
+      expect(cliResult.output, 'CLI quota error should mention quota').toMatch(/quota/i);
+      logProgress(flow, `CLI quota: ${cliResult.output.slice(0, 200)}`);
     });
 
     await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));

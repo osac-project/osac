@@ -22,7 +22,7 @@ import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationBell from './NotificationBell';
 import NotificationCenter from './NotificationCenter';
-import { formatTimestamp } from '../Primitives/dateFormat';
+import { formatTimestamp } from '../Primitives/Timestamp';
 
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async (importOriginal) => {

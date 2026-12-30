@@ -60,7 +60,14 @@ if kind == "Deployment":
             upgraded = '"module": "helm"' in capture.read()
         found = name in state["hub_deployments"] or upgraded
         available = 0 if name in state["unavailable"] else 1
-        done(resources=[{"metadata": {"name": name}, "status": {"availableReplicas": available}}] if found else [])
+        # In a stuck rollout the old pod stays available beside a new one that does not start.
+        stuck = name in state["stuck_rollouts"]
+        done(resources=[{
+            "metadata": {"name": name, "generation": 2, "annotations": state["hub_owner"]},
+            "spec": {"replicas": 1},
+            "status": {"observedGeneration": 2, "replicas": 2 if stuck else 1,
+                       "updatedReplicas": 1, "availableReplicas": available},
+        }] if found else [])
     done(resources=[{"metadata": {"name": n}} for n in state["hub_deployments"]])
 done(resources=[])
 """
@@ -76,8 +83,14 @@ CHARTS = {
 }
 
 
+OSAC_RELEASE = {
+    "meta.helm.sh/release-name": "osac-csi-backends",
+    "meta.helm.sh/release-namespace": "osac-csi-backends",
+}
+
+
 def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(), helm_fails=(),
-                 unavailable=(), charts=None):
+                 unavailable=(), charts=None, hub_owner=OSAC_RELEASE, stuck_rollouts=()):
     """Run the playbook for a ClusterOrder; return (rc, output, recorded calls)."""
     modules = tmp_path / "ansible_collections/kubernetes/core/plugins/modules"
     modules.mkdir(parents=True)
@@ -98,7 +111,7 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
         },
         "admin_kubeconfig": "apiVersion: v1\n",
         "storage_tier_definitions": tiers,
-    }}
+    }, "_cluster_csi_install_vast_nfs_ready_retries": 1, "_cluster_csi_install_vast_nfs_ready_delay": 0}
     env = {k: v for k, v in os.environ.items() if not k.startswith("OSAC_CSI_")}
     env.update(CHARTS if charts is None else charts)
     env.update({
@@ -109,6 +122,8 @@ def run_playbook(tmp_path, tiers, guest_values=GUEST_VALUES, hub_deployments=(),
             "hub_deployments": list(hub_deployments),
             "helm_fails": list(helm_fails),
             "unavailable": list(unavailable),
+            "hub_owner": hub_owner,
+            "stuck_rollouts": list(stuck_rollouts),
         }),
         "POD_NAMESPACE": "osac", "POD_NAME": "job", "POD_UID": "job-uid",
     })
@@ -157,13 +172,34 @@ def test_installs_hub_controller_and_guest_plugin_before_the_storage_class(tmp_p
     assert last_helm < first_class
 
 
-def test_leaves_an_existing_hub_controller_alone(tmp_path):
+def test_updates_the_hub_controller_of_the_osac_release(tmp_path):
     rc, output, calls = run_playbook(
         tmp_path, [NFS_TIER], hub_deployments=["vast-csi-controller-nfs"],
     )
 
     assert rc == 0, output
+    assert list(helm_upgrades(calls)) == ["osac-csi-backends", "osac-csi-node"]
+
+
+@pytest.mark.parametrize("owner", [None, {**OSAC_RELEASE, "meta.helm.sh/release-name": "other"}])
+def test_leaves_a_hub_controller_deployed_by_someone_else_alone(tmp_path, owner):
+    rc, output, calls = run_playbook(
+        tmp_path, [NFS_TIER], hub_deployments=["vast-csi-controller-nfs"], hub_owner=owner,
+    )
+
+    assert rc == 0, output
     assert list(helm_upgrades(calls)) == ["osac-csi-node"]
+
+
+def test_fails_when_the_updated_hub_controller_does_not_finish_rolling_out(tmp_path):
+    rc, output, calls = run_playbook(
+        tmp_path, [NFS_TIER], hub_deployments=["vast-csi-controller-nfs"],
+        stuck_rollouts=["vast-csi-controller-nfs"],
+    )
+
+    assert rc != 0
+    assert list(helm_upgrades(calls)) == ["osac-csi-backends"]
+    assert storage_classes(calls) == []
 
 
 def test_waits_only_for_the_vast_nfs_controller(tmp_path):

@@ -18,3 +18,16 @@ _cluster_csi_install_unready_daemonsets: >-
   {% endif -%}
   {% endfor -%}
   {{ unready }}
+
+# Templated on every retry of the vast_nfs.yaml wait, like the list above. The
+# controller is rolled out when the Deployment runs only available pods of its
+# current template, as in "kubectl rollout status".
+_cluster_csi_install_vast_nfs_rolled_out: >-
+  {% set d = _cluster_csi_install_vast_nfs_ready.resources | default([]) | first | default({}) -%}
+  {% set s = d.status | default({}) -%}
+  {% set wanted = d.spec.replicas | default(0) | int if d else 0 -%}
+  {{ wanted > 0
+     and (s.observedGeneration | default(0) | int) >= (d.metadata.generation | default(0) | int)
+     and (s.updatedReplicas | default(0) | int) == wanted
+     and (s.replicas | default(0) | int) == wanted
+     and (s.availableReplicas | default(0) | int) == wanted }}

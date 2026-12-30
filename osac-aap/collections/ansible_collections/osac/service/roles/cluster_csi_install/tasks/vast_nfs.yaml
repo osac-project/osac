@@ -2,8 +2,8 @@
 # Entry point for the cluster storage job: adds what a VAST NFS tier needs
 # before its StorageClass is created on a guest cluster.
 #   Hub:   the VAST NFS controller, in the csi-backends release all tenants
-#          share. A controller that already runs is left as it is, whoever
-#          deployed it.
+#          share. Each job brings that release up to date. A controller that
+#          another release or person deployed is left as it is.
 #   Guest: the VAST NFS node plugin, in the guest node release of the CSI
 #          install job. The upgrade starts from the release's live values.
 #
@@ -41,44 +41,49 @@
         namespace: osac-csi-backends
       register: _cluster_csi_install_vast_nfs_controller
 
-    - name: Check the csi-backends chart version
-      when: _cluster_csi_install_vast_nfs_controller.resources | length == 0
-      ansible.builtin.assert:
-        that: cluster_csi_install_backends_chart_version | length > 0
-        fail_msg: >-
-          No csi-backends chart version: set aap.csiCharts.backends.version,
-          which sets OSAC_CSI_BACKENDS_CHART_VERSION on the job.
-        quiet: true
-
-    - name: Enable the VAST NFS controller in the csi-backends release
-      when: _cluster_csi_install_vast_nfs_controller.resources | length == 0
-      ansible.builtin.include_role:
-        name: osac.service.storage_provider
-        tasks_from: ensure_csi_backends.yaml
+    - name: Install or update the VAST NFS controller on the hub
       vars:
-        _unique_providers: [vast]
-        storage_provider_csi_backends_enabled: true
-        storage_provider_csi_backends_vast_protocols:
-          nfs:
-            enabled: true
-        storage_provider_csi_backends_chart_ref: "{{ cluster_csi_install_backends_chart_ref }}"
-        storage_provider_csi_backends_chart_version: "{{ cluster_csi_install_backends_chart_version }}"
-        # The release also runs other tenants' controllers; wait only for NFS below.
-        storage_provider_csi_backends_wait_for_controllers: false
+        _owner: "{{ (_cluster_csi_install_vast_nfs_controller.resources | first).metadata.annotations | default({}, true) }}"
+      when: >-
+        _cluster_csi_install_vast_nfs_controller.resources | length == 0
+        or (_owner['meta.helm.sh/release-name'] | default('') == 'osac-csi-backends'
+            and _owner['meta.helm.sh/release-namespace'] | default('') == 'osac-csi-backends')
+      block:
+        - name: Check the csi-backends chart version
+          ansible.builtin.assert:
+            that: cluster_csi_install_backends_chart_version | length > 0
+            fail_msg: >-
+              No csi-backends chart version: set aap.csiCharts.backends.version,
+              which sets OSAC_CSI_BACKENDS_CHART_VERSION on the job.
+            quiet: true
 
-    - name: Wait for the VAST NFS controller
-      when: _cluster_csi_install_vast_nfs_controller.resources | length == 0
-      kubernetes.core.k8s_info:
-        api_version: apps/v1
-        kind: Deployment
-        name: vast-csi-controller-nfs
-        namespace: osac-csi-backends
-      register: _cluster_csi_install_vast_nfs_ready
-      retries: 30
-      delay: 10
-      until: >-
-        _cluster_csi_install_vast_nfs_ready.resources | length > 0
-        and (_cluster_csi_install_vast_nfs_ready.resources[0].status.availableReplicas | default(0) | int) > 0
+        - name: Enable the VAST NFS controller in the csi-backends release
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+            tasks_from: ensure_csi_backends.yaml
+          vars:
+            _unique_providers: [vast]
+            storage_provider_csi_backends_enabled: true
+            storage_provider_csi_backends_vast_protocols:
+              nfs:
+                enabled: true
+            storage_provider_csi_backends_chart_ref: "{{ cluster_csi_install_backends_chart_ref }}"
+            storage_provider_csi_backends_chart_version: "{{ cluster_csi_install_backends_chart_version }}"
+            # The release also runs other tenants' controllers; wait only for NFS below.
+            storage_provider_csi_backends_wait_for_controllers: false
+
+        # Only the new pod counts: the old one stays available while the new
+        # one fails to start.
+        - name: Wait for the VAST NFS controller to roll out
+          kubernetes.core.k8s_info:
+            api_version: apps/v1
+            kind: Deployment
+            name: vast-csi-controller-nfs
+            namespace: osac-csi-backends
+          register: _cluster_csi_install_vast_nfs_ready
+          retries: "{{ _cluster_csi_install_vast_nfs_ready_retries | default(30) }}"
+          delay: "{{ _cluster_csi_install_vast_nfs_ready_delay | default(10) }}"
+          until: _cluster_csi_install_vast_nfs_rolled_out | bool
 
     - name: Add the VAST NFS node plugin to the guest node release
       kubernetes.core.helm:

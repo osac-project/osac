@@ -28,11 +28,12 @@ those plugins.
 
 The cluster storage job (`playbook_osac_create_tenant_cluster_storage.yml`)
 includes this for a ClusterOrder with a VAST NFS tier, before it creates
-StorageClasses. It enables the VAST NFS controller in the hub `osac-csi-backends`
-release, unless that controller already runs, and adds the VAST NFS node plugin
-to the guest's `osac-csi-node` release. Both use the chart version below. It does
-nothing when the guest has no `osac-csi-node` release. If it fails, the job
-provisions the cluster's other tiers, leaves the VAST NFS tiers without a
+StorageClasses. It installs or updates the VAST NFS controller in the hub
+`osac-csi-backends` release, waits until it has rolled out, and adds the VAST
+NFS node plugin to the guest's `osac-csi-node` release. Both use the chart
+version below. A hub controller that this release did not install is left as it
+is. It does nothing when the guest has no `osac-csi-node` release. If it fails,
+the job provisions the cluster's other tiers, leaves the VAST NFS tiers without a
 StorageClass, and fails.
 
 ## Inputs
@@ -67,4 +68,4 @@ See `defaults/main.yaml` and `meta/argument_specs.yaml` for all of them.
 | `cluster_csi_install_controller_extra_values` | `{}` | Extra Helm values for the hub controller (for example `image.tag`). The computed values (mode, tenant, guest access, fulfillment) take precedence. |
 | `cluster_csi_install_node_extra_values` | `{}` | Extra Helm values for the guest node release (for example `image.tag`). The computed values (mode, and the release's current `vendors`) take precedence, a `vendors` key here is dropped, and `install_driver` refuses its locked keys. |
 | `cluster_csi_install_chart_ref` / `_chart_version` | `OSAC_CSI_DRIVER_CHART_REF` (else `oci://ghcr.io/osac-project/charts/csi-driver`) / `OSAC_CSI_DRIVER_CHART_VERSION` | csi-driver chart for both halves; it must support the `hubController` and `guestNode` modes. The release pipeline stamps both through `aap.csiCharts.driver`. The job fails when the version is empty. |
-| `cluster_csi_install_backends_chart_ref` / `_chart_version` | `OSAC_CSI_BACKENDS_CHART_REF` (else `oci://ghcr.io/osac-project/charts/csi-backends`) / `OSAC_CSI_BACKENDS_CHART_VERSION` | csi-backends chart for the VAST NFS controller (`tasks_from: vast_nfs.yaml`), stamped through `aap.csiCharts.backends`. Required when that job enables the controller. |
+| `cluster_csi_install_backends_chart_ref` / `_chart_version` | `OSAC_CSI_BACKENDS_CHART_REF` (else `oci://ghcr.io/osac-project/charts/csi-backends`) / `OSAC_CSI_BACKENDS_CHART_VERSION` | csi-backends chart for the VAST NFS controller (`tasks_from: vast_nfs.yaml`), stamped through `aap.csiCharts.backends`. Required when that job installs or updates the controller. |

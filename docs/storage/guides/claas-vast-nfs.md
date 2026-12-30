@@ -217,7 +217,7 @@ sequenceDiagram
     A-->>O: job succeeded
     O->>CO: CSIDriverReady is True
     O->>A: cluster storage job, with the tenant's tiers
-    A->>H: VAST NFS controller, when not already there
+    A->>H: VAST NFS controller, installed or updated
     A->>G: VAST NFS node plugin
     A->>G: StorageClass osac-TENANT-TIER
     A-->>O: job succeeded
@@ -556,6 +556,34 @@ certificate authority.
 
 Do not upgrade the node release on the hosted cluster by itself. It must match
 the controller on the hub.
+
+## Updating the VAST NFS controller on the hub
+
+All hosted clusters share one VAST NFS controller. The cluster storage job
+updates it, so after you upgrade OSAC or change a VAST setting such as
+`VAST_VALIDATE_CERTS`, the CSP reruns that job for one cluster with a VAST NFS
+tier. One run is enough for the whole hub. Creating a new cluster with such a
+tier also updates it.
+
+Find the job on the hub:
+
+```shell
+oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> \
+  -o jsonpath='{.items[0].status.clusterStorageJobs[-1:].jobID}{"\n"}'
+```
+
+In AAP, open that job of the `<prefix>-create-tenant-cluster-storage` template
+and relaunch it. The controller restarts only when something changed, and
+mounted volumes stay in place. The job fails if the updated controller does not
+start.
+
+Removing `VAST_VALIDATE_CERTS` from the settings keeps the value the controller
+already has. To turn certificate checks back on after they were off, set it to
+`"true"` and rerun the job.
+
+OSAC updates only the controller that its own Helm release,
+`osac-csi-backends` in the namespace of the same name, installed. It leaves a
+controller that you deployed another way as it is; update that one yourself.
 
 ## Limits
 

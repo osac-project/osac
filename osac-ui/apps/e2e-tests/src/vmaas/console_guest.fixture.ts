@@ -17,13 +17,10 @@ import {
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
-import { createJsonRunStateStore } from '../shared/json_run_state';
+import { resolveInstance } from '../shared/json_run_state';
 import { catalogTestData, storageTierTestData, tenantName } from '../shared/test_data';
 
 export const guestUser = 'consolecheck';
-
-const guestJournal =
-  createJsonRunStateStore<{ tenant: string; name: string }[]>('osac-console-guests');
 
 const requireCliSuccess = (result: OsacCommandResult, operation: string): void => {
   if (result.exitCode === 0) {
@@ -53,6 +50,7 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
       await openAndLogin(page, '/', username, tenantPassword, 'tenant_admin');
 
       const name = `vm-console-${randomUUID()}`;
+      const journal = path.join(tmpdir(), `osac-console-guest-${resolveInstance()}-${name}.json`);
       const password = randomBytes(16).toString('hex');
       const directory = await mkdtemp(path.join(tmpdir(), 'osac-console-'));
       const userData = path.join(directory, 'userdata');
@@ -133,7 +131,10 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
           { mode: 0o600 },
         );
 
-        guestJournal.write([...guestJournal.read([]), { tenant, name }]);
+        await writeFile(journal, `${JSON.stringify({ tenant, name })}\n`, {
+          mode: 0o600,
+          flag: 'wx',
+        });
         secretRequested = true;
         const secret = await runOsacCommand([
           '--tenant',
@@ -175,7 +176,7 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
         try {
           await cleanup();
           if (secretRequested) {
-            guestJournal.write(guestJournal.read([]).filter((guest) => guest.name !== name));
+            await rm(journal, { force: true });
           }
         } finally {
           await rm(directory, { recursive: true, force: true });

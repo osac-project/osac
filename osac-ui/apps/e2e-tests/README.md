@@ -576,7 +576,22 @@ bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_console
 ```
 
 The console flow runs separately from `vmaas_all` because it needs the tools
-and AAP support above. For recovery after an interrupted run, the runner's
-temporary directory contains `osac-console-guests-<instance>.json`. It records
-the test tenant and the shared name of the VM and its user-data secret until
-cleanup succeeds.
+and AAP support above. The runner creates one
+`osac-console-guest-<instance>-<vm-name>.json` file per guest in its temporary
+directory. The record contains the tenant and the shared name of the VM and
+its user-data secret. It stays there until cleanup succeeds.
+
+For a [container run](container/README.md), create a private directory on the
+host before launching the runner:
+
+```bash
+state_dir="$HOME/.local/state/osac-ui-e2e"
+install -d -m 700 "$state_dir"
+```
+
+Add the following options to the documented rootless `podman run` command before
+the image name, so that recovery records survive container removal:
+
+```bash
+-v "$state_dir:/var/tmp/osac-ui-e2e:Z" -e TMPDIR=/var/tmp/osac-ui-e2e
+```

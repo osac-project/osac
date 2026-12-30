@@ -504,21 +504,19 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
 // ---------------------------------------------------------------------------
 //
 // Contract note (probe-verified on the lab deployment): the UI enforces
-// instance_type, project and boot-disk-size client-side with inline helper
-// errors — the server auto-fills all three from the catalog item, so there is
-// no server-side rejection to parrot for them. The server's own required
-// field on Create is boot_disk.storage_tier, which the dedicated server-side
-// test below covers.
+// instance_type and boot-disk-size client-side with inline helper errors —
+// the server auto-fills both from the catalog item. There is no "missing
+// project" case: the root project is always selected. Its name is the empty
+// string (displayed as "Root", see ProjectSelect/getProjectName), which the
+// wizard and the server both accept, so a required-project rule would reject
+// a legitimate selection. The server's own required field on Create is
+// boot_disk.storage_tier, which the dedicated server-side test below covers.
 
 test.describe('VM-10 missing required fields — required field errors', () => {
   const missingFieldCases = [
     {
       reason: 'missing instance_type',
       expectedUiError: /instance type is required|required/i,
-    },
-    {
-      reason: 'missing project (empty)',
-      expectedUiError: /project.*required|required/i,
     },
     {
       reason: 'missing boot disk size',
@@ -551,20 +549,7 @@ test.describe('VM-10 missing required fields — required field errors', () => {
         openAndLogin(page, '/', tenantCredentials.username, tenantCredentials.password, 'tenant_admin'),
       );
 
-      // For missing project we must not pre-select a project; open wizard without selection
-      if (testCase.reason === 'missing project (empty)') {
-        await testStep(flow, 'Open wizard without project selection', async () => {
-          const sshKey = await readSshKeyRunState(catalogTestRunId);
-          if (!sshKey || sshKey.tenant !== tenantName || !(await getOwnedSshKey(page, sshKey))) {
-            throw new Error('VM validation requires the SSH key recorded by this run.');
-          }
-          await openCatalogPage(page);
-          await openCatalogItemDetails(page, catalogTestData.name);
-          await launchCatalogItem(page, catalogTestData.name);
-        });
-      } else {
-        await openWizardToGeneral(page, tenantName);
-      }
+      await openWizardToGeneral(page, tenantName);
 
       if (testCase.reason === 'missing instance_type') {
         await testStep(flow, 'Fill valid name and proceed to configuration', async () => {
@@ -578,16 +563,6 @@ test.describe('VM-10 missing required fields — required field errors', () => {
           const helperError = page.locator(...VmCreatePage.vmInstanceTypeHelperError);
           await expect(helperError).toBeVisible({ timeout: 5_000 });
           await expect(helperError).toContainText(testCase.expectedUiError);
-        });
-      } else if (testCase.reason === 'missing project (empty)') {
-        await testStep(flow, 'Try to proceed with empty project', async () => {
-          await page.locator(...VmCreatePage.vmName).fill(vmName);
-          const next = page.getByRole(...VmCreatePage.next);
-          await next.click().catch(() => {});
-          const projectHelper = page.locator(...VmCreatePage.projectHelperError);
-          await expect(projectHelper).toBeVisible({ timeout: 5_000 });
-          await expect(projectHelper).toContainText(testCase.expectedUiError);
-          await expect(page.getByRole('heading', { name: 'General', exact: true }).or(page.locator(...VmCreatePage.vmName))).toBeVisible();
         });
       } else {
         await testStep(flow, 'Fill general and configuration to reach storage', async () => {

@@ -62,7 +62,6 @@ export const VmCreatePage = {
   vmNameHelperError: id('metadata-name-helper-error'),
   vmNameHelperDescription: id('metadata-name-helper-description'),
   vmInstanceTypeHelperError: id('vm-instance-type-helper-error'),
-  projectHelperError: id('metadata.project-helper-error'),
   bootDiskHelperError: id('vm-boot-disk-size-helper-error'),
   diskImage: id('disk-image'),
   instanceType: id('vm-instance-type'),

@@ -42,7 +42,6 @@ const buildComputeInstanceFieldDefinitions = (t: TFunction) => {
       id: yup.string().required(t('catalogProvision.validation.catalogItemRequired')),
     }),
     metadataName: resourceNameSchema(t),
-    metadataProject: yup.string().trim().required(t('Project is required')),
     specInstanceType: lockedField(
       yup.object({
         id: yup.string().required(t('Instance type is required')),
@@ -112,7 +111,6 @@ export const buildComputeInstanceStepSchema = (
       return yup.object({
         metadata: yup.object({
           name: fields.metadataName,
-          project: fields.metadataProject,
         }),
       });
     case 'configuration':

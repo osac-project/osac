@@ -378,7 +378,7 @@ func finalizerTenantCases() []finalizerCase {
 						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
 						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
 						Type:     "osac.notification.announcement.maintenance",
-						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
 						Title:    "finalizer CAS",
 					}.Build(),
 				}.Build()

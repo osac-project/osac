@@ -14,7 +14,11 @@
 -- Every delivery must reference a live subscription in its own tenant. The worker
 -- writes on behalf of every tenant, so visibility checks cannot enforce the match:
 -- the database owns the invariant, and the FOR SHARE lock serializes the delivery
--- write with a concurrent subscription soft-delete.
+-- insert with a concurrent subscription soft-delete. The trigger fires only on
+-- insert because 'spec.subscription', 'spec.event' and the 'tenant' column are
+-- immutable (20261212122456): a stored delivery can never retarget its reference,
+-- while its status updates and its own soft-delete must keep working once the
+-- subscription is gone.
 
 -- +goose Up
 create function check_delivery_subscription_tenant() returns trigger as $$
@@ -43,5 +47,33 @@ end;
 $$ language plpgsql;
 
 create trigger check_delivery_subscription_tenant
-  before insert or update on notification_subscription_deliveries
+  before insert on notification_subscription_deliveries
   for each row execute function check_delivery_subscription_tenant();
+
+-- A subscription cannot be soft-deleted while a live delivery still references it,
+-- the same protection billing accounts get from check_billing_account_not_in_use_by_assignments.
+create function check_subscription_not_in_use_by_deliveries() returns trigger as $$
+begin
+  if exists (
+    select 1
+    from notification_subscription_deliveries
+    where deletion_timestamp = 'epoch'
+      and data #>> '{spec,subscription,id}' = old.id
+  ) then
+    raise exception using
+      errcode = 'Z0003',
+      message = format(
+        'cannot delete subscription ''%s'': it has pending deliveries',
+        old.id
+      );
+  end if;
+
+  return new;
+end;
+$$ language plpgsql;
+
+create trigger check_subscription_not_in_use_by_deliveries
+  before update on notification_subscriptions
+  for each row
+  when (old.deletion_timestamp = 'epoch' and new.deletion_timestamp != 'epoch')
+  execute function check_subscription_not_in_use_by_deliveries();

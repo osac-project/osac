@@ -42,6 +42,15 @@ var _ = DescribeMigration("Check delivery subscription tenant", func() {
 			fmt.Sprintf("subscription '%s' does not exist in tenant '%s'", subscriptionID, tenant)))
 	}
 
+	expectInUseRejection := func(err error, subscriptionID string) {
+		GinkgoHelper()
+		var pgErr *pgconn.PgError
+		Expect(errors.As(err, &pgErr)).To(BeTrue(), "expected PostgreSQL rejection: %v", err)
+		Expect(pgErr.Code).To(Equal("Z0003"))
+		Expect(pgErr.Message).To(Equal(
+			fmt.Sprintf("cannot delete subscription '%s': it has pending deliveries", subscriptionID)))
+	}
+
 	BeforeEach(func(ctx context.Context) {
 		Expect(tool.Migrate(ctx, migrationVersion)).To(Succeed())
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
@@ -76,5 +85,28 @@ var _ = DescribeMigration("Check delivery subscription tenant", func() {
 	It("rejects a delivery whose tenant differs from the subscription's tenant", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-b", deliveryData("del-sub-1"))
 		expectReferenceRejection(err, "del-sub-1", "del-sub-tenant-b")
+	})
+
+	It("rejects soft-deleting a subscription that a live delivery still references", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscriptions
+			set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'del-sub-1'`)
+		expectInUseRejection(err, "del-sub-1")
+	})
+
+	It("allows soft-deleting a subscription once its deliveries are no longer live", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertDelivery, "d1", "del-1", "del-sub-tenant-a", deliveryData("del-sub-1"))
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscription_deliveries
+			set deletion_timestamp = '2026-11-01T00:00:00Z' where id = 'd1'`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `update notification_subscriptions
+			set deletion_timestamp = '2026-12-01T00:00:00Z' where id = 'del-sub-1'`)
+		Expect(err).ToNot(HaveOccurred())
+		var deleted bool
+		Expect(conn.QueryRow(ctx, `select deletion_timestamp != 'epoch'
+			from notification_subscriptions where id = 'del-sub-1'`).Scan(&deleted)).To(Succeed())
+		Expect(deleted).To(BeTrue())
 	})
 })

@@ -30,9 +30,10 @@ import (
 // quotaTypeLookup resolves the types a request references, from the database, in the request's
 // transaction. It implements quota.TypeLookup, which has no error return: a database failure is
 // remembered in failure, and the caller fails the request with an internal error instead of
-// mistaking it for a missing type. A reference that carries its type's tenant selects that row
-// exactly, by tenant and project; a name-only reference falls back to a type of the resource's
-// own tenant, or the shared tenant, the way the usage counter's type join orders them.
+// mistaking it for a missing type. A reference's tenant scopes ID and name lookups; its project
+// scopes name lookups. An ID is unique within its tenant, so a project selector does not change
+// its target. A name-only reference without a tenant falls back to the resource's tenant or the
+// shared tenant.
 type quotaTypeLookup struct {
 	ctx      context.Context
 	tenant   string
@@ -40,11 +41,10 @@ type quotaTypeLookup struct {
 	failure  error
 }
 
-// Type returns the message of the type the key points at, or nil when no type of the kind
-// carries it. The key is a reference's id when set, else its name: references are
-// id-or-name with id winning, the way RefKeyStr reads them, and the servers' fill-in
-// stores both, so the row is matched by either and the message carries the row's name.
-func (l *quotaTypeLookup) Type(kind, key, refTenant, refProject string) protoreflect.Message {
+// Type returns the message of the type the reference points at, or nil when no type of the kind
+// carries it. IDs win over names, and project only scopes name lookups, matching reference
+// validation and the public API contract.
+func (l *quotaTypeLookup) Type(kind, id, refName, refTenant, refProject string) protoreflect.Message {
 	message, table := l.enforcer.kindMessage[kind], l.enforcer.kindTables[kind]
 	if message == "" || table == "" {
 		return nil
@@ -55,16 +55,16 @@ func (l *quotaTypeLookup) Type(kind, key, refTenant, refProject string) protoref
 		return nil
 	}
 	var data []byte
-	var name string
+	var resolvedName string
 	err = tx.QueryRow(l.ctx, fmt.Sprintf(
 		`select data, name from %s
-		where (id = $1 or name = $1)
+		where case when $1 <> '' then id = $1 else name = $2 end
 			and case
-				when $3 <> '' then tenant = $3 and project::text = coalesce($4, '')
-				else tenant = $2 or tenant = 'shared'
+				when $4 <> '' then tenant = $4 and ($1 <> '' or project::text = coalesce($5, ''))
+				else tenant = $3 or tenant = 'shared'
 			end
-		order by (tenant = $2) desc, project::text limit 1`, table), key, l.tenant, refTenant, refProject,
-	).Scan(&data, &name)
+		order by (tenant = $3) desc, project::text limit 1`, table), id, refName, l.tenant, refTenant, refProject,
+	).Scan(&data, &resolvedName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -88,6 +88,6 @@ func (l *quotaTypeLookup) Type(kind, key, refTenant, refProject string) protoref
 	// the key can be the reference's id.
 	metadata := result.Descriptor().Fields().ByName("metadata")
 	nameField := metadata.Message().Fields().ByName("name")
-	result.Mutable(metadata).Message().Set(nameField, protoreflect.ValueOfString(name))
+	result.Mutable(metadata).Message().Set(nameField, protoreflect.ValueOfString(resolvedName))
 	return result
 }

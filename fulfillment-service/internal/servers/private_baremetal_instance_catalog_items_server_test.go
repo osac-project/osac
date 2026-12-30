@@ -93,7 +93,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			_, err := server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 				Object: privatev1.BareMetalInstanceCatalogItem_builder{
 					Metadata: privatev1.Metadata_builder{Name: "system-bmi-offering", Tenant: auth.SystemTenant}.Build(),
-					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id", Shared: true}.Build(),
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
@@ -109,7 +109,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 					}.Build(),
 					Title:       "My catalog item",
 					Description: "A test catalog item.",
-					Template:    privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Template:    privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id", Tenant: "shared"}.Build(),
 					Published:   true,
 				}.Build(),
 			}.Build())
@@ -118,7 +118,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(object.GetId()).ToNot(BeEmpty())
 			Expect(object.GetTitle()).To(Equal("My catalog item"))
 			Expect(object.GetTemplate().GetId()).To(Equal("my-shared-template-id"))
-			Expect(object.GetTemplate().GetShared()).To(BeTrue())
+			Expect(object.GetTemplate().GetTenant()).To(Equal("shared"))
 			Expect(object.GetPublished()).To(BeTrue())
 			Expect(object.GetMetadata().GetTenant()).To(Equal(testTenant))
 		})
@@ -294,7 +294,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			_, err = server.Update(ctx, privatev1.BareMetalInstanceCatalogItemsUpdateRequest_builder{
 				Object: privatev1.BareMetalInstanceCatalogItem_builder{
 					Id:       createResponse.GetObject().GetId(),
-					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id"}.Build(),
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-shared-template-id", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).To(HaveOccurred())
@@ -688,7 +688,7 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 
 var _ = Describe("Bare Metal Instance Catalog Item policy application", func() {
 	It("applies every Bare Metal policy and deep-clones lists and messages", func() {
-		instanceType := privatev1.BareMetalInstanceTypeReference_builder{Id: "host-id", Name: "host", Shared: true}.Build()
+		instanceType := privatev1.BareMetalInstanceTypeReference_builder{Id: "host-id", Name: "host", Tenant: "shared"}.Build()
 		diskImage := privatev1.DiskImageReference_builder{Id: "image-id", Name: "disk-image"}.Build()
 		attachment := privatev1.BareMetalNetworkAttachment_builder{
 			Subnet:         policyTestSubnet("bare-metal-subnet"),
@@ -722,7 +722,7 @@ var _ = Describe("Bare Metal Instance Catalog Item policy application", func() {
 		Expect(spec.GetAutoExternalIpAttachment()).To(BeFalse())
 		Expect(spec.GetInstanceType()).NotTo(BeIdenticalTo(instanceType))
 		Expect(spec.GetInstanceType().GetName()).To(Equal(instanceType.GetName()))
-		Expect(spec.GetInstanceType().GetShared()).To(BeTrue())
+		Expect(spec.GetInstanceType().GetTenant()).To(Equal("shared"))
 		Expect(spec.GetDiskImage()).NotTo(BeIdenticalTo(diskImage))
 
 		spec.GetNetworkAttachments()[1].GetSubnet().SetName("changed")

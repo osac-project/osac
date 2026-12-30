@@ -112,7 +112,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Shared: true}.Build()}.Build(), Size: 1,
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Tenant: "shared"}.Build()}.Build(), Size: 1,
 								}.Build(),
 							},
 						}.Build(),
@@ -172,7 +172,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
 									Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-										Id: instanceType.GetId(), Shared: true,
+										Id: instanceType.GetId(), Tenant: "shared",
 									}.Build()}.Build(),
 								}.Build(),
 							},
@@ -194,7 +194,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 			}.Build()
 			_, err := server.bareMetalInstanceTypesDao.Create().SetObject(instanceType).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			ref := privatev1.BareMetalInstanceTypeReference_builder{Name: "shared-policy-type", Shared: true}.Build()
+			ref := privatev1.BareMetalInstanceTypeReference_builder{Name: "shared-policy-type", Tenant: "shared"}.Build()
 			item := privatev1.ClusterCatalogItem_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
 				Fields: privatev1.ClusterCatalogItemFields_builder{
@@ -210,7 +210,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-policy-type"))
 			Expect(ref.GetName()).To(Equal("shared-policy-type"))
-			Expect(ref.GetShared()).To(BeTrue())
+			Expect(ref.GetTenant()).To(Equal("shared"))
 		})
 
 		It("resolves editable default NodeSet references to shared for a tenant-owned catalog item", func() {
@@ -220,7 +220,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 			}.Build()
 			_, err := server.bareMetalInstanceTypesDao.Create().SetObject(instanceType).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			ref := privatev1.BareMetalInstanceTypeReference_builder{Name: "shared-default-policy-type", Shared: true}.Build()
+			ref := privatev1.BareMetalInstanceTypeReference_builder{Name: "shared-default-policy-type", Tenant: "shared"}.Build()
 			item := privatev1.ClusterCatalogItem_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
 				Fields: privatev1.ClusterCatalogItemFields_builder{
@@ -235,7 +235,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 			}.Build()
 			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-default-policy-type"))
-			Expect(ref.GetShared()).To(BeTrue())
+			Expect(ref.GetTenant()).To(Equal("shared"))
 		})
 
 		It("does not take node sets from the referenced template", func() {

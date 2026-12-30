@@ -823,7 +823,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{
 						Locked: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 3,
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitID, Name: bmitName, Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitID, Name: bmitName, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
 					}.Build(),

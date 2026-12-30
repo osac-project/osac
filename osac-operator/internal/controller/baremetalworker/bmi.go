@@ -119,7 +119,7 @@ func (a bareMetalWorkerAdapter) buildBMICreateRequest(params workerCreateParams)
 
 	specBuilder := privatev1.BareMetalInstanceSpec_builder{
 		Template: privatev1.BareMetalInstanceTemplateReference_builder{
-			Id: aap.BareMetalHostProvisioningTemplateID, Tenant: sharedTenant, Shared: true,
+			Id: aap.BareMetalHostProvisioningTemplateID, Tenant: sharedTenant,
 		}.Build(),
 		DiskImage:          params.Image,
 		UserDataSource:     privatev1.UserDataSource_builder{Inline: &params.Ignition}.Build(),

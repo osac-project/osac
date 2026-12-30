@@ -306,7 +306,7 @@ var _ = Describe("run user-data failure handling", func() {
 			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
 			Spec: privatev1.BareMetalInstanceSpec_builder{
 				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				UserDataSource: privatev1.UserDataSource_builder{
 					Secret: privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
 				}.Build(),
@@ -1615,7 +1615,7 @@ var _ = Describe("update", func() {
 				Status: privatev1.BareMetalInstanceStatus_builder{Hub: hubID}.Build(),
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					SshKey:             privatev1.SecretReference_builder{Id: sshKeyID}.Build(),
 					UserDataSource:     &privatev1.UserDataSource{},
 					TemplateParameters: map[string]*anypb.Any{"userDataSecret": secretParam},

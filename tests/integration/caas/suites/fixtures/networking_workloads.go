@@ -134,11 +134,11 @@ func CreateBareMetalInstance(
 		}.Build(),
 		InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
 			Name:   catalog.InstanceTypeName,
-			Shared: true,
+			Tenant: "shared",
 		}.Build(),
 		DiskImage: publicv1.DiskImageReference_builder{
 			Name:   catalog.DiskImageName,
-			Shared: true,
+			Tenant: "shared",
 		}.Build(),
 		UserDataSource: publicv1.UserDataSource_builder{
 			Inline: new("#cloud-config\n"),

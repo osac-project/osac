@@ -75,9 +75,9 @@ def test_compatible_direct_template_provisions(
             "object": {
                 "metadata": {"name": unique_name("e2e-bmi-direct-template")},
                 "spec": {
-                    "template": {"name": bmi_template, "shared": True},
-                    "instance_type": {"name": bmi_instance_type, "shared": True},
-                    "disk_image": {"name": bmi_disk_image, "shared": True},
+                    "template": {"name": bmi_template, "tenant": "shared"},
+                    "instance_type": {"name": bmi_instance_type, "tenant": "shared"},
+                    "disk_image": {"name": bmi_disk_image, "tenant": "shared"},
                     "ssh_key": {"name": ssh_key_secret},
                     "run_strategy": "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",
                 },
@@ -154,8 +154,8 @@ def test_architecture_mismatch_has_no_side_effects(
             output = (rejected.value.stdout or "") + (rejected.value.stderr or "")
         else:
             spec: dict[str, Any] = {
-                "disk_image": {"id": image_id},
-                "instance_type": {"name": bmi_instance_type, "shared": True},
+                "disk_image": {"id": image_id, "tenant": "shared"},
+                "instance_type": {"name": bmi_instance_type, "tenant": "shared"},
                 "ssh_key": {"name": ssh_key_secret},
                 "run_strategy": "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",
             }
@@ -164,7 +164,7 @@ def test_architecture_mismatch_has_no_side_effects(
             if request_path == "private":
                 client, api = private_grpc, PRIVATE_API
                 metadata["tenant"] = "tenant1"
-                spec["template"] = {"name": bmi_template, "shared": True}
+                spec["template"] = {"name": bmi_template, "tenant": "shared"}
             else:
                 spec["catalog_item"] = {"id": catalog_item}
             try:

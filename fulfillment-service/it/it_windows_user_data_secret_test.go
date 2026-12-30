@@ -532,14 +532,14 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 		spec := func(secretID string) *publicv1.BareMetalInstanceSpec {
 			return publicv1.BareMetalInstanceSpec_builder{
 				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{
-					Id: item.GetId(),
+					Id: item.GetId(), Tenant: auth.SharedTenant,
 				}.Build(),
 				DiskImage: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
 				UserDataSource: publicv1.UserDataSource_builder{
 					Secret: publicv1.SecretLocalReference_builder{Id: secretID}.Build(),
 				}.Build(),
 				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Id: instanceType, Shared: true,
+					Id: instanceType, Tenant: "shared",
 				}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{
 					network.bareMetalInstanceAttachment(),

@@ -118,7 +118,7 @@ var _ = Describe("Reference selector normalization", func() {
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"workers": privatev1.ClusterNodeSet_builder{
 						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-							Id: "shared-instance-type", Shared: true,
+							Id: "shared-instance-type", Tenant: "shared",
 						}.Build()}.Build(),
 					}.Build(),
 				},
@@ -136,7 +136,6 @@ var _ = Describe("Reference selector normalization", func() {
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[1].GetShared()).To(BeFalse())
 		nodeSet := cluster.GetSpec().GetNodeSets()["workers"]
 		Expect(nodeSet.GetBareMetal().GetInstanceType().GetTenant()).To(Equal(auth.SharedTenant))
-		Expect(nodeSet.GetBareMetal().GetInstanceType().GetShared()).To(BeFalse())
 		Expect(proto.Equal(localReference, cluster.GetSpec().GetPullSecretSecret())).To(BeTrue())
 	})
 
@@ -164,7 +163,6 @@ var _ = Describe("Reference selector normalization", func() {
 		Expect(cluster.GetSpec().GetTemplate().GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(cluster.GetSpec().GetTemplate().GetShared()).To(BeTrue())
 		Expect(cluster.GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeTrue())
-		Expect(cluster.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 	})
 
 	It("marshals a normalized clone without mutating the supplied object", func() {

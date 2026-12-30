@@ -77,7 +77,10 @@ def test_cluster_create_requires_ready_nat_gateway(
                         "template": {"name": cluster_template},
                         "version": {"name": caas_cluster_version["name"]},
                         "node_sets": {
-                            "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
+                            "workers": {
+                                "size": 1,
+                                "bare_metal": {"instance_type": {"name": "ci-worker-bm", "tenant": "shared"}},
+                            }
                         },
                         "pull_secret_secret": {"name": pull_secret_name},
                         "ssh_key": {"name": ssh_key_secret},

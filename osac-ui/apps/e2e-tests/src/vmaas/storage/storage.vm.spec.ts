@@ -11,7 +11,7 @@ import {
   openStorageHelp,
 } from './storage_ui';
 import { type RegisteredStorage, createRegisteredStorageVm } from './storage_vm_flow';
-import { deleteOwnedVm, findVm, recordVm, takeVmOwnerships } from './storage_vm_ownership';
+import { findVm, finishOwnedVms, recordVm } from './storage_vm_ownership';
 import { VmDetailsPage } from '../../../../../libs/locators/vms';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import {
@@ -48,9 +48,10 @@ import {
  * and the isolation test's second browser context), the run's state lives
  * in the VM registry (storage_vm_ownership.ts) and the tenant registry
  * (storage_session.ts). afterEach is the only drainer of both registries:
- * it unwinds every run-owned VM newest-first, then drains the tenants
- * through finishOwnedTenants, retaining them whenever anything failed,
- * since deleting a tenant with uncertain state destroys evidence.
+ * it unwinds the VMs through finishOwnedVms and the tenants through
+ * finishOwnedTenants, newest-first, retaining the tenants whenever
+ * anything failed, since deleting a tenant with uncertain state destroys
+ * evidence.
  *
  * Module map (one line per helper module):
  * - storage_env → the environment contract
@@ -60,7 +61,7 @@ import {
  * - storage_tenant_fixture → tenant/user/SSH-key lifecycle
  * - storage_identity → Keycloak provisioning
  * - storage_prerequisites → catalog/image/type + the blocked gate
- * - storage_vm_ownership → VM journal + guarded delete
+ * - storage_vm_ownership → VM journal + guarded delete + VM teardown
  * - storage_vm_flow → the wizard + registered-volume oracle
  * - storage_ui → Storage-section page helpers
  * - storage_isolation → the TC-UI-05 matrix
@@ -88,16 +89,10 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   const errors: unknown[] = [];
   // VMs first: a tenant cannot be deleted while its VMs exist.
-  const records = takeVmOwnerships();
-  for (const record of records) {
-    try {
-      await deleteOwnedVm(record);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  // Tenants only when every VM cleanup succeeded; otherwise keep them for a
-  // human, since deleting a tenant with uncertain state destroys evidence.
+  await finishOwnedVms(flow, errors);
+  // Tenants only when every VM cleanup succeeded; finishOwnedTenants keeps
+  // them for a human when anything failed, since deleting a tenant with
+  // uncertain state destroys evidence.
   await finishOwnedTenants(flow, errors);
   // The isolation test's second session goes away with its context.
   try {

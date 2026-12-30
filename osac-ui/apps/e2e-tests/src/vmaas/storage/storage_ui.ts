@@ -117,9 +117,13 @@ export const expectRegistrationPendingStorage = async (page: Page): Promise<void
   // pending condition the API oracle already verified.
   const conditions = section.getByRole(...VmStorageSection.conditionsGrid);
   await expect(conditions).toBeVisible();
+  // filter({ has }) resolves the inner locator relative to each candidate
+  // row, so it must stay a single-step, page-rooted text locator — a
+  // grid-scoped locator here would look for a grid inside every row and
+  // match nothing (expectVolumeRows uses the same page-rooted pattern).
   const provisionedRow = conditions
     .getByRole('row')
-    .filter({ has: conditions.getByText(...VmStorageSection.conditionTypeProvisioned) });
+    .filter({ has: page.getByText(...VmStorageSection.conditionTypeProvisioned) });
   await expect(provisionedRow).toHaveCount(1);
   await expect(provisionedRow.getByText(...VmStorageSection.conditionStatusFalse)).toBeVisible();
   await expect(provisionedRow.locator(...VmStorageSection.conditionReasonCell)).toHaveText(

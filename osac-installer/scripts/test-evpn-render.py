@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import hashlib
+import importlib.util
+import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import yaml
@@ -16,6 +23,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEPS_CHART = ROOT / "charts/osac-deps"
 INFRA_CHART = ROOT / "charts/osac-infra"
 HOOK_SCRIPT = INFRA_CHART / "files/hooks/configure-evpn.sh"
+ROLE_FILTERS = ROOT.parent / (
+    "osac-aap/collections/ansible_collections/osac/templates/plugins/filter/"
+    "openperouter_evpn.py"
+)
 
 
 def render(release: str, chart: pathlib.Path, *args: str) -> list[dict[str, Any]]:
@@ -527,7 +538,6 @@ def test_single_node() -> None:
         )
 
     for api_group, resource in (
-        ("", "nodes"),
         ("k8s.ovn.org", "vteps"),
         ("k8s.ovn.org", "routeadvertisements"),
     ):
@@ -1334,6 +1344,761 @@ def test_validation_errors_do_not_log_node_names() -> None:
             assert expected in result.stderr, f"{name}: no {expected} message"
 
 
+# The Underlay an administrator writes by hand to prepare a cluster without the
+# installer. The chart must render the same object for the same values.
+REFERENCE_UNDERLAY = """
+apiVersion: network.openperouter.io/v1alpha1
+kind: Underlay
+metadata:
+  name: osac-secondary-{name}
+  namespace: openperouter-system
+  labels:
+    osac.openshift.io/evpn: "true"
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: {name}
+  asn: 4209999999
+  routerIDCIDR: 10.200.254.0/24
+  interfaces:
+    - type: CNIDevice
+      cniDevice:
+        type: RawConfig
+        interfaceName: ul-{hash}
+        rawConfig:
+          cniVersion: "1.0.0"
+          name: openpe-underlay
+          plugins:
+            - type: macvlan
+              master: {interface}
+              mode: bridge
+              ipam:
+                type: static
+                addresses:
+                  - address: {address}
+  neighbors:
+    - address: {peerAddress}
+      asn: {peerASN}
+      addressFamilies:
+        - type: ipv4unicast
+        - type: evpn
+  tunnelEndpoint:
+    cidrs:
+      - 10.200.254.0/24
+"""
+
+
+def reference_underlay(name: str, link: dict[str, Any]) -> dict[str, Any]:
+    """Fill the reference Underlay with one node's secondaryUplinks entry."""
+    digest = hashlib.sha256(
+        f"{link['interface']}/{link['address']}".encode()
+    ).hexdigest()
+    return yaml.safe_load(
+        REFERENCE_UNDERLAY.format(name=name, hash=digest[:8], **link)
+    )
+
+
+def secondary_values(count: int = 2) -> dict[str, Any]:
+    """Build values that prepare every node for both EVPN endpoints."""
+    nodes = []
+    for index in range(count):
+        entry = node(
+            f"worker-{index}.internal.example.com",
+            f"10.200.255.{index + 1}",
+            [
+                uplink(
+                    "ens6",
+                    f"169.254.133.{2 * index}",
+                    address=f"169.254.133.{2 * index + 1}/31",
+                )
+            ],
+        )
+        entry["secondaryUplinks"] = [
+            uplink(
+                "ens8",
+                f"169.254.134.{2 * index}",
+                peer_asn=4200300001,
+                address=f"169.254.134.{2 * index + 1}/31",
+            )
+        ]
+        nodes.append(entry)
+    values = base_values(nodes)
+    values["evpn"]["secondaryVtepCIDR"] = "10.200.254.0/24"
+    values["evpn"]["configureClusterNetwork"] = False
+    values["evpn"]["bgp"]["waitForEstablished"] = False
+    return values
+
+
+def without_secondary(values: dict[str, Any]) -> dict[str, Any]:
+    """Return the values with everything of the secondary endpoint removed."""
+    result = copy.deepcopy(values)
+    del result["evpn"]["secondaryVtepCIDR"]
+    for entry in result["evpn"]["nodes"]:
+        del entry["secondaryUplinks"]
+    return result
+
+
+def render_infra(values: dict[str, Any]) -> list[dict[str, Any]]:
+    """Render the infra chart with the values."""
+    with tempfile.TemporaryDirectory(prefix="evpn-secondary-") as temp:
+        values_file = write_values(pathlib.Path(temp), "values.yaml", values)
+        return render("osac-infra", INFRA_CHART, "--values", str(values_file))
+
+
+def test_secondary_uplinks_render_the_reference_underlays() -> None:
+    """Every node gets the Underlay of the reference manifests."""
+    values = secondary_values()
+    infra = render_infra(values)
+    data = config_data(infra)
+
+    assert parse_documents(data["underlay.yaml"]) == [
+        reference_underlay(entry["name"], entry["secondaryUplinks"][0])
+        for entry in values["evpn"]["nodes"]
+    ]
+    assert not any(
+        item["metadata"].get("namespace") == "openperouter-system"
+        for item in infra
+    ), "Helm fails on a cluster without the OpenPERouter namespace"
+
+
+def test_secondary_uplinks_leave_the_primary_endpoint_unchanged() -> None:
+    """The secondary values add the Underlays and one device per node policy."""
+    values = secondary_values()
+    both = render_infra(values)
+    primary = render_infra(without_secondary(values))
+    both_data, primary_data = config_data(both), config_data(primary)
+
+    assert primary_data["underlay.yaml"] == ""
+    policies = parse_documents(both_data["nncp.yaml"])
+    for policy in policies:
+        interfaces = policy["spec"]["desiredState"]["interfaces"]
+        device = next(item for item in interfaces if item["name"] == "ens8")
+        assert device == {
+            "name": "ens8",
+            "type": "ethernet",
+            "state": "up",
+            "ipv4": {"enabled": False},
+            "ipv6": {"enabled": False},
+        }
+        interfaces.remove(device)
+    assert policies == parse_documents(primary_data["nncp.yaml"])
+    settings = both_data["settings.env"].splitlines()
+    settings[settings.index("SECONDARY_VTEP_CIDR=10.200.254.0/24")] = (
+        "SECONDARY_VTEP_CIDR="
+    )
+    assert settings == primary_data["settings.env"].splitlines()
+
+    # The Job also gets the time that the waits for OpenPERouter can take.
+    both_job = named(both, "Job", "osac-infra-configure-evpn")
+    primary_job = named(primary, "Job", "osac-infra-configure-evpn")
+    assert both_job["spec"].pop("activeDeadlineSeconds") == 5400
+    assert primary_job["spec"].pop("activeDeadlineSeconds") == 3600
+    for key in ("nncp.yaml", "settings.env", "underlay.yaml"):
+        del both_data[key], primary_data[key]
+    assert both == primary
+
+
+def invalid_secondary_values() -> list[tuple[str, dict[str, Any]]]:
+    """Return each rejected change of the values with its message."""
+    cases = []
+
+    def reject(message: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        values = secondary_values()
+        cases.append((message, values))
+        return values["evpn"], values["evpn"]["nodes"][1]
+
+    evpn, _ = reject("evpn.secondaryVtepCIDR: needs evpn.enabled")
+    evpn["enabled"] = False
+    evpn, _ = reject("evpn.secondaryVtepCIDR: must differ from evpn.vtepCIDR")
+    evpn["secondaryVtepCIDR"] = evpn["vtepCIDR"]
+    evpn, _ = reject(
+        "evpn.nodes: node index 0 has secondaryUplinks but"
+        " evpn.secondaryVtepCIDR is empty"
+    )
+    evpn["secondaryVtepCIDR"] = ""
+    exactly_one = (
+        "evpn.nodes: node index 1 needs exactly one secondaryUplinks entry"
+    )
+    _, entry = reject(exactly_one)
+    del entry["secondaryUplinks"]
+    _, entry = reject(exactly_one)
+    entry["secondaryUplinks"].append(
+        uplink("ens9", "169.254.135.0", address="169.254.135.1/31")
+    )
+    for field in ("interface", "address", "peerAddress", "peerASN"):
+        _, entry = reject(
+            f"evpn.nodes: node index 1 secondaryUplinks entry requires {field}"
+        )
+        del entry["secondaryUplinks"][0][field]
+    _, entry = reject(
+        "evpn.nodes: node index 1 has its secondaryUplinks interface in uplinks"
+    )
+    entry["secondaryUplinks"][0]["interface"] = entry["uplinks"][0]["interface"]
+    _, entry = reject(
+        "evpn.nodes: node index 1 asn must equal evpn.bgp.asn when"
+        " evpn.secondaryVtepCIDR is set"
+    )
+    entry["asn"] = 4209999998
+    return cases
+
+
+def test_invalid_secondary_values_name_the_setting() -> None:
+    """A rejected value is named by setting and index, also by the installer."""
+    with tempfile.TemporaryDirectory(prefix="evpn-secondary-invalid-") as temp:
+        for number, (message, values) in enumerate(invalid_secondary_values()):
+            values_file = write_values(
+                pathlib.Path(temp), f"invalid-{number}.yaml", values
+            )
+            result = render_failure_result(INFRA_CHART, values_file)
+            assert result.returncode != 0, f"rendered in spite of: {message}"
+            assert message in result.stderr, result.stderr
+
+            configured = {
+                str(value)
+                for entry in values["evpn"]["nodes"]
+                for link in [
+                    entry,
+                    *entry["uplinks"],
+                    *entry.get("secondaryUplinks", []),
+                ]
+                for value in link.values()
+                if not isinstance(value, list)
+            } | {values["evpn"]["vtepCIDR"], "10.200.254.0/24"}
+            for value in configured:
+                assert value not in result.stderr, f"{message}: printed {value}"
+
+            filtered = subprocess.run(
+                ["bash", "-c", 'source "$1"; offline_render_error "$2"', "bash",
+                 str(ROOT / "scripts/lib.sh"), result.stderr],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert filtered.stderr.splitlines()[1:] == [message], filtered.stderr
+
+
+def test_secondary_uplinks_schema() -> None:
+    """The schema rejects malformed secondary values."""
+    changes = (
+        {"interface": "a-name-that-is-too-long"},
+        {"address": "169.254.134.1"},
+        {"peerAddress": "leaf-0"},
+        {"peerASN": 0},
+        {"unnumbered": True},
+    )
+    with tempfile.TemporaryDirectory(prefix="evpn-secondary-schema-") as temp:
+        directory = pathlib.Path(temp)
+        for number, change in enumerate(changes):
+            values = secondary_values()
+            values["evpn"]["nodes"][0]["secondaryUplinks"][0].update(change)
+            result = render_failure_result(
+                INFRA_CHART, write_values(directory, f"{number}.yaml", values)
+            )
+            path = result.stderr.replace("/", ".")
+            assert "evpn.nodes.0.secondaryUplinks.0" in path, result.stderr
+        values = secondary_values()
+        values["evpn"]["secondaryVtepCIDR"] = "10.200.254.0"
+        result = render_failure_result(
+            INFRA_CHART, write_values(directory, "cidr.yaml", values)
+        )
+        path = result.stderr.replace("/", ".")
+        assert "evpn.secondaryVtepCIDR'" in path or (
+            "evpn.secondaryVtepCIDR:" in path
+        ), result.stderr
+
+
+def test_secondary_permissions() -> None:
+    """The hook's ClusterRole covers the Underlays and their status."""
+    # Without the secondary values too: clearing them deletes the Underlays.
+    for values in (secondary_values(), without_secondary(secondary_values())):
+        infra = render_infra(values)
+        rules = named(infra, "ClusterRole", "osac-infra-configure-evpn")["rules"]
+        group = "network.openperouter.io"
+        assert granted_verbs(rules, group, "underlays") == {
+            "get", "list", "create", "patch", "delete"
+        }
+        assert granted_verbs(rules, group, "routernodeconfigurationstatuses") == {
+            "get", "list"
+        }
+        assert granted_verbs(rules, "", "nodes") == {"get", "list"}
+
+
+# A stub `oc` that keeps the applied objects in a file between calls.
+FAKE_OC = '''import json, os, pathlib, sys
+
+path = pathlib.Path(os.environ["FAKE_OC_STATE"])
+state = json.loads(path.read_text())
+args = sys.argv[1:]
+if args[0] == "--kubeconfig":
+    args = args[2:]
+with open(f"{path}.calls", "a") as calls:
+    print(*args, file=calls)
+objects = state["objects"]
+
+
+def finish(output="", error="", code=0):
+    if verb in ("apply", "delete"):
+        path.write_text(json.dumps(state))
+    print(output, end="")
+    print(error, end="", file=sys.stderr)
+    sys.exit(code)
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else ""
+
+
+def documents():
+    import yaml
+
+    source = option("-f")
+    text = sys.stdin.read() if source == "-" else pathlib.Path(source).read_text()
+    return [item for item in yaml.safe_load_all(text) if item]
+
+
+verb, target = args[0], args[1] if len(args) > 1 else ""
+if verb == "apply":
+    for item in documents():
+        name = item["metadata"]["name"]
+        if item["kind"] == "Underlay":
+            if state["refusals"]:
+                state["refusals"] -= 1
+                finish(error="Error from server (InternalError): Internal error "
+                             'occurred: failed calling webhook "underlay": connection '
+                             "refused", code=1)
+            if state["denied"] == name:
+                finish(error=f'admission webhook "underlay" denied the request: {name}', code=1)
+        key = f"{item['kind'].lower()}/{name}"
+        if objects.get(key) != item:
+            state["changes"].append(key)
+        objects[key] = item
+        if item["kind"] == "Underlay":
+            finish(f"underlay.network.openperouter.io/{name} configured\\n")
+elif verb == "delete":
+    key = args[-1].replace(".network.openperouter.io", "")
+    state["changes"].append(f"delete {key}")
+    del objects[key]
+elif verb == "create" and option("-f"):
+    finish(json.dumps(documents()[0]))
+elif verb == "create":
+    finish(json.dumps({"kind": args[1], "metadata": {"name": args[2]}}))
+elif verb == "get" and target == "crd":
+    if "network.openperouter.io" in args[2] and not state["served"]:
+        ignored = "--ignore-not-found" in args
+        finish(error="" if ignored else "NotFound", code=0 if ignored else 1)
+    finish(f"crd/{args[2]}\\n")
+elif verb == "get" and target.startswith("network.operator"):
+    finish("OVNKubernetes")
+elif verb == "get" and target == "pods":
+    finish("True\\n")
+elif verb == "get" and target == "csv":
+    finish("Succeeded\\n")
+elif verb == "get" and target.startswith("vtep"):
+    finish("Allocated" if "reason" in args[-1] else "True")
+elif verb == "get" and target == "node":
+    finish(code=0 if args[2] in state["cluster_nodes"] else 1)
+elif verb == "get" and option("-o") == "json":
+    if state["unreadable"] == target.split(".")[0]:
+        finish(error="connection refused", code=1)
+    found = {
+        "nodes": state["vm_nodes"],
+        "underlays": [o for k, o in objects.items() if k.startswith("underlay/")],
+        "routernodeconfigurationstatuses": state["statuses"],
+    }[target.split(".")[0]]
+    finish(json.dumps({"items": found}))
+elif verb == "get" and option("-l") == "osac.openshift.io/evpn=true":
+    kinds = {
+        "nncp": "nodenetworkconfigurationpolicy",
+        "frrconfigurations": "frrconfiguration",
+        "underlays.network.openperouter.io": "underlay",
+    }
+    suffix = ".network.openperouter.io" if "." in target else ""
+    finish("".join(
+        f"{kinds[target]}{suffix}/{key.split('/', 1)[1]}\\n"
+        for key, item in objects.items()
+        if key.startswith(kinds[target] + "/")
+        and item["metadata"].get("labels", {}).get("osac.openshift.io/evpn") == "true"
+    ))
+finish()
+'''
+
+
+def router_status(name: str, reason: str = "", failed: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Build a RouterNodeConfigurationStatus; a reason makes it not Ready."""
+    return {
+        "metadata": {"name": name},
+        "status": {
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "False" if reason else "True",
+                    "reason": reason or "ConfigurationSuccessful",
+                    "message": f"interface ens8 on {name}",
+                }
+            ],
+            "failedResources": [{"kind": kind, "name": name} for kind in failed],
+        },
+    }
+
+
+class Cluster:
+    """A VM-hosting cluster behind the stub `oc`, prepared by the real script."""
+
+    def __init__(self, directory: pathlib.Path, node_count: int = 3) -> None:
+        self.bin = directory / "bin"
+        self.config = directory / "config"
+        self.bin.mkdir()
+        self.config.mkdir()
+        self.state_file = directory / "state.json"
+        for name, text in (
+            ("oc", f"#!{sys.executable} -S\n{FAKE_OC}"),
+            ("sleep", "#!/bin/sh\n"),
+        ):
+            (self.bin / name).write_text(text, encoding="utf-8")
+            (self.bin / name).chmod(0o755)
+        names = [f"worker-{index}.internal.example.com" for index in range(node_count)]
+        self.state: dict[str, Any] = {
+            "objects": {},
+            "cluster_nodes": names,
+            "vm_nodes": [
+                {"metadata": {"name": name, "labels": {"kubernetes.io/hostname": name}}}
+                for name in names
+            ],
+            "statuses": [router_status(name) for name in names],
+            "served": True,
+            "refusals": 0,
+            "denied": "",
+            "unreadable": "",
+            "changes": [],
+        }
+        self.calls: list[str] = []
+
+    def remove_node(self, index: int) -> None:
+        """Take a node out of the cluster."""
+        for key in ("cluster_nodes", "vm_nodes", "statuses"):
+            del self.state[key][index]
+
+    def underlays(self) -> dict[str, Any]:
+        """Return the specs of the Underlays by node name."""
+        return {
+            key.removeprefix("underlay/osac-secondary-"): item["spec"]
+            for key, item in self.state["objects"].items()
+            if key.startswith("underlay/")
+        }
+
+    def execute(
+        self, command: list[str], timeout_seconds: int = 0, **env: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a script against the cluster and read back what it changed."""
+        self.state["changes"] = []
+        self.state_file.write_text(json.dumps(self.state), encoding="utf-8")
+        calls_file = pathlib.Path(f"{self.state_file}.calls")
+        calls_file.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+            env={
+                **os.environ,
+                "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                "FAKE_OC_STATE": str(self.state_file),
+                "PYTHONPATH": str(pathlib.Path(yaml.__file__).parents[1]),
+                "OPENPEROUTER_TIMEOUT_SECONDS": str(timeout_seconds),
+                **env,
+            },
+        )
+        self.state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.calls = calls_file.read_text(encoding="utf-8").splitlines()
+        return result
+
+    def configure(
+        self, values: dict[str, Any], timeout_seconds: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the hook script with the rendered values."""
+        for key, text in config_data(render_infra(values)).items():
+            (self.config / key).write_text(text, encoding="utf-8")
+        return self.execute(
+            ["bash", str(HOOK_SCRIPT)], timeout_seconds, CONFIG_DIR=str(self.config)
+        )
+
+    def prepared(self, values: dict[str, Any]) -> list[str]:
+        """Run the hook script, which must succeed, and return its changes."""
+        result = self.configure(values)
+        assert result.returncode == 0, result.stderr
+        return self.state["changes"]
+
+
+def node_the_role_rejects(hub: Cluster) -> str:
+    """Return the node that fails the openperouter_evpn role's underlay check."""
+    spec = importlib.util.spec_from_file_location("openperouter_evpn", ROLE_FILTERS)
+    assert spec is not None and spec.loader is not None
+    role = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(role)
+    return role._node_without_underlay(
+        {
+            "nodes": hub.state["vm_nodes"],
+            "underlays": [
+                item
+                for key, item in hub.state["objects"].items()
+                if key.startswith("underlay/")
+            ],
+            "statuses": hub.state["statuses"],
+        }
+    )
+
+
+@contextlib.contextmanager
+def cluster(node_count: int = 3) -> Iterator[Cluster]:
+    """Yield a cluster in a temporary directory."""
+    with tempfile.TemporaryDirectory(prefix="evpn-cluster-") as temp:
+        yield Cluster(pathlib.Path(temp), node_count)
+
+
+def test_job_follows_the_secondary_values() -> None:
+    """Each change of the values changes only the Underlays it concerns."""
+    names = [f"worker-{index}.internal.example.com" for index in range(3)]
+    underlays = [f"underlay/osac-secondary-{name}" for name in names]
+    with cluster() as hub:
+        foreign = {
+            "kind": "Underlay",
+            "metadata": {"name": "admin"},
+            "spec": {"nodeSelector": {"matchLabels": {"role": "other"}}},
+        }
+        hub.state["objects"]["underlay/admin"] = foreign
+        values = secondary_values(2)
+        hub.remove_node(2)
+        assert hub.prepared(values)[-2:] == underlays[:2]
+        order = [
+            call for call in hub.calls
+            if call.startswith("wait nncp/") or call == "apply -f -"
+        ]
+        assert order[:2] == [
+            f"wait nncp/osac-evpn-{name} --for=condition=Available --timeout=900s"
+            for name in names[:2]
+        ], "a macvlan needs its device up first"
+
+        assert hub.prepared(values) == [], "a rerun must change nothing"
+
+        name = names[2]
+        hub.state["cluster_nodes"].append(name)
+        hub.state["vm_nodes"].append(
+            {"metadata": {"name": name, "labels": {"kubernetes.io/hostname": name}}}
+        )
+        hub.state["statuses"].append(router_status(name))
+        values = secondary_values(3)
+        policy = "nodenetworkconfigurationpolicy/osac-evpn-"
+        assert hub.prepared(values) == [
+            f"{policy}{name}",
+            f"frrconfiguration/osac-evpn-{name}",
+            f"frrconfiguration/osac-evpn-raw-{name}",
+            underlays[2],
+        ]
+
+        def interface() -> str:
+            spec = hub.underlays()[names[1]]
+            return spec["interfaces"][0]["cniDevice"]["interfaceName"]
+
+        link = values["evpn"]["nodes"][1]["secondaryUplinks"][0]
+        first = interface()
+        link["address"] = "169.254.134.33/31"
+        assert hub.prepared(values) == [underlays[1]]
+        second = interface()
+        assert second != first
+        link["peerASN"] = 4200300009
+        assert hub.prepared(values) == [underlays[1]]
+        assert interface() == second
+        assert hub.underlays()[names[1]]["neighbors"][0]["asn"] == 4200300009
+
+        hub.remove_node(2)
+        del values["evpn"]["nodes"][2]
+        assert hub.prepared(values) == [
+            f"delete {policy}{name}",
+            f"delete frrconfiguration/osac-evpn-{name}",
+            f"delete frrconfiguration/osac-evpn-raw-{name}",
+            f"delete {underlays[2]}",
+        ]
+        assert set(hub.underlays()) == {names[0], names[1], "underlay/admin"}
+
+        primary = without_secondary(values)
+        assert hub.prepared(primary) == [
+            f"{policy}{names[0]}",
+            f"{policy}{names[1]}",
+            f"delete {underlays[0]}",
+            f"delete {underlays[1]}",
+        ]
+        assert not any("routernode" in call for call in hub.calls), (
+            "nothing is left to wait for"
+        )
+        assert hub.state["objects"]["underlay/admin"] == foreign
+
+
+def test_job_without_openperouter() -> None:
+    """Only a set secondaryVtepCIDR needs OpenPERouter."""
+    with cluster(2) as hub:
+        hub.state["served"] = False
+        result = hub.configure(secondary_values())
+        assert result.returncode != 0
+        assert "OpenPERouter" in result.stderr, result.stderr
+        assert hub.underlays() == {}
+        hub.prepared(without_secondary(secondary_values()))
+
+
+def test_job_rejects_overlapping_vtep_ranges() -> None:
+    """Overlapping ranges fail before the first change."""
+    for cidr in ("10.200.255.128/25", "10.200.0.0/16"):
+        with cluster(2) as hub:
+            values = secondary_values()
+            values["evpn"]["configureClusterNetwork"] = True
+            values["evpn"]["secondaryVtepCIDR"] = cidr
+            result = hub.configure(values)
+            assert result.returncode != 0
+            assert "evpn.secondaryVtepCIDR and evpn.vtepCIDR overlap" in result.stderr
+            assert cidr not in result.stderr
+            assert all(call.startswith("get ") for call in hub.calls)
+
+
+def test_job_reports_failed_underlays_by_index() -> None:
+    """A node without a working underlay fails the job, named by its index."""
+    values = secondary_values()
+    name = "worker-1.internal.example.com"
+
+    def no_status(hub: Cluster) -> None:
+        del hub.state["statuses"][1]
+
+    def other_hostname(hub: Cluster) -> None:
+        hub.state["vm_nodes"][1]["metadata"]["labels"] = {
+            "kubernetes.io/hostname": "worker-1"
+        }
+
+    def reports(*status: Any) -> Callable[[Cluster], None]:
+        def change(hub: Cluster) -> None:
+            hub.state["statuses"][1] = router_status(name, *status)
+        return change
+
+    cases = (
+        ("reports a failed underlay", reports("UnderlayFailed", ("L2VNI",))),
+        ("reports a failed underlay", reports("ConfigurationFailed")),
+        ("reports a failed underlay", reports("ConfigurationFailed", ("Underlay",))),
+        ("reports no status", no_status),
+        ("no Underlay selects the node", other_hostname),
+    )
+    for message, change in cases:
+        with cluster(2) as hub:
+            change(hub)
+            result = hub.configure(values)
+            output = result.stdout + result.stderr
+            assert result.returncode != 0, f"succeeded in spite of: {message}"
+            assert "evpn.nodes: node index 1: " in result.stderr, result.stderr
+            assert message in result.stderr, result.stderr
+            assert "node index 0" not in result.stderr
+            assert "OpenPERouter" in result.stderr
+            assert node_the_role_rejects(hub) == name, f"the role accepts: {message}"
+            assert name not in output, "the job printed the node name"
+            assert "ens8" not in output, "the job printed OpenPERouter's message"
+
+    # A failed VNI is a problem of its VirtualNetwork or Subnet.
+    with cluster(2) as hub:
+        reports("ConfigurationFailed", ("L2VNI",))(hub)
+        hub.prepared(values)
+        assert node_the_role_rejects(hub) == ""
+
+    with cluster(2) as hub:
+        hub.state["unreadable"] = "routernodeconfigurationstatuses"
+        assert hub.configure(values).returncode != 0, "an unread status passed"
+
+
+def test_job_reports_a_missing_vm_node() -> None:
+    """A VM-capable node that is not in evpn.nodes is reported unnamed."""
+    with cluster(3) as hub:
+        result = hub.configure(secondary_values(2))
+        assert result.returncode != 0
+        assert "evpn.nodes: a VM-capable node is missing" in result.stderr
+        assert "oc get nodes -l kubevirt.io/schedulable=true" in result.stderr
+        assert "worker-2" not in result.stdout + result.stderr
+        name = "worker-2.internal.example.com"
+        assert node_the_role_rejects(hub) == name
+
+        # An Underlay of the administrator serves the node as well.
+        hub.state["objects"]["underlay/admin"] = {
+            "kind": "Underlay",
+            "metadata": {"name": "admin"},
+            "spec": {
+                "nodeSelector": {
+                    "matchExpressions": [
+                        {
+                            "key": "kubernetes.io/hostname",
+                            "operator": "In",
+                            "values": [name],
+                        },
+                        {"key": "zone", "operator": "NotIn", "values": ["b"]},
+                        {"key": "kubernetes.io/hostname", "operator": "Exists"},
+                        {"key": "retired", "operator": "DoesNotExist"},
+                    ]
+                }
+            },
+        }
+        hub.prepared(secondary_values(2))
+        assert node_the_role_rejects(hub) == ""
+
+
+def test_job_repeats_an_apply_the_webhook_did_not_answer() -> None:
+    """A webhook that is not up yet delays the job; a rejection fails it."""
+    with cluster(2) as hub:
+        hub.state["refusals"] = 3
+        result = hub.configure(secondary_values(), timeout_seconds=30)
+        assert result.returncode == 0, result.stderr
+        assert len(hub.underlays()) == 2
+
+    with cluster(2) as hub:
+        hub.state["refusals"] = 1
+        result = hub.configure(secondary_values())
+        assert result.returncode != 0
+        assert "OpenPERouter's admission webhook" in result.stderr, result.stderr
+
+    name = "worker-1.internal.example.com"
+    with cluster(2) as hub:
+        hub.state["denied"] = f"osac-secondary-{name}"
+        result = hub.configure(secondary_values(), timeout_seconds=30)
+        assert result.returncode != 0
+        assert (
+            "evpn.nodes: node index 1: the OpenPERouter Underlay could not be applied"
+            in result.stderr
+        ), result.stderr
+        assert name not in result.stdout + result.stderr
+
+
+def test_remote_cluster_gets_the_same_underlays() -> None:
+    """The remote cluster script applies the Underlays of the chart."""
+    values = secondary_values()
+    with cluster(2) as remote, tempfile.TemporaryDirectory() as temp:
+        result = remote.execute(
+            ["bash", str(ROOT / "scripts/setup-remote-cluster.sh"), "prepare"],
+            REMOTE_KUBECONFIG="/remote",
+            SKIP_PREREQUISITES="true",
+            EVPN_VALUES=str(write_values(pathlib.Path(temp), "evpn.yaml", values)),
+        )
+        assert result.returncode == 0, result.stderr
+        assert remote.underlays() == {
+            entry["name"]: reference_underlay(
+                entry["name"], entry["secondaryUplinks"][0]
+            )["spec"]
+            for entry in values["evpn"]["nodes"]
+        }
+
+        values["evpn"]["nodes"][1]["secondaryUplinks"][0]["address"] = "10.9.8.7"
+        result = remote.execute(
+            ["bash", str(ROOT / "scripts/setup-remote-cluster.sh"), "prepare"],
+            REMOTE_KUBECONFIG="/remote",
+            SKIP_PREREQUISITES="true",
+            EVPN_VALUES=str(write_values(pathlib.Path(temp), "evpn.yaml", values)),
+        )
+        assert result.returncode != 0
+        assert "secondaryUplinks" in result.stderr, result.stderr
+        assert "10.9.8.7" not in result.stdout + result.stderr
+
+
 def main() -> None:
     """Run every EVPN render contract test."""
     test_defaults()
@@ -1363,6 +2128,18 @@ def main() -> None:
     test_nmstate_install_disabled()
     test_invalid_values()
     test_validation_errors_do_not_log_node_names()
+    test_secondary_uplinks_render_the_reference_underlays()
+    test_secondary_uplinks_leave_the_primary_endpoint_unchanged()
+    test_invalid_secondary_values_name_the_setting()
+    test_secondary_uplinks_schema()
+    test_secondary_permissions()
+    test_job_follows_the_secondary_values()
+    test_job_without_openperouter()
+    test_job_rejects_overlapping_vtep_ranges()
+    test_job_reports_failed_underlays_by_index()
+    test_job_reports_a_missing_vm_node()
+    test_job_repeats_an_apply_the_webhook_did_not_answer()
+    test_remote_cluster_gets_the_same_underlays()
     print("EVPN host networking Helm render contract passed.")
 
 

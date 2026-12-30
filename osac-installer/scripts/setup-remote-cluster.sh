@@ -173,7 +173,7 @@ if [[ "${MODE}" == "prepare" && -n "${EVPN_VALUES}" ]]; then
     fi
 
     infra_values_args=("${values_args[@]}" --set "osacNamespace=${INSTALLER_NAMESPACE}")
-    helm template osac-infra "${infra_chart}" "${infra_values_args[@]}" >/dev/null
+    render_chart_offline osac-infra "${infra_chart}" "${infra_values_args[@]}"
     if evpn_manifest=$(helm template osac-infra "${infra_chart}" \
         "${infra_values_args[@]}" --show-only templates/evpn.yaml 2>/dev/null); then
         if [[ -n "${evpn_manifest}" ]]; then
@@ -190,7 +190,8 @@ if [[ "${MODE}" == "prepare" && -n "${EVPN_VALUES}" ]]; then
                 nncp.yaml \
                 vtep.yaml \
                 frr.yaml \
-                routeadvertisements.yaml; do
+                routeadvertisements.yaml \
+                underlay.yaml; do
                 jq -er --arg key "${config_key}" '.data[$key]' \
                     <<< "${evpn_configmap}" > "${evpn_tmp}/${config_key}"
             done

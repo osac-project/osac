@@ -19,7 +19,9 @@
 -- service-account client claims, and API audience); no Keycloak realm role
 -- is involved. The ingest role covers the private API surface the runtime
 -- calls: inbox fan-out, subscription matching, and webhook delivery worker
--- status writes. The signing-secret read and the subscription status write
+-- status writes. Announcement fan-out resolves its recipients through the
+-- private Users/List API, so the ingest role also reads users across
+-- tenants. The signing-secret read and the subscription status write
 -- are kept in dedicated one-method roles that the evaluator assigns only on
 -- Secrets/Get and NotificationSubscriptions/Update, mirroring the
 -- aap-secret-reader grant, so the ingest role alone never widens Secret or
@@ -30,7 +32,7 @@ insert into roles (id, name, tenant, data) values
   '9e0a1b2c-3d4e-4f5a-6b7c-8d9e0f1a2b3e',
   'osac-notifications',
   'system',
-  '{"spec":{"title":"OSAC notifications","description":"Platform-scoped permissions for the osac-notifications runtime: create inbox notifications, match webhook subscriptions, and update deliveries across tenants.","permissions":[{"service":"osac.private.notifications","methods":["create"]},{"service":"osac.private.notificationsubscriptions","methods":["get","list"]},{"service":"osac.private.notificationsubscriptiondeliveries","methods":["create","list","update"]}]},"status":{"state":"ROLE_STATE_READY"}}'
+  '{"spec":{"title":"OSAC notifications","description":"Platform-scoped permissions for the osac-notifications runtime: create inbox notifications, match webhook subscriptions, and update deliveries across tenants.","permissions":[{"service":"osac.private.notifications","methods":["create"]},{"service":"osac.private.notificationsubscriptions","methods":["get","list"]},{"service":"osac.private.notificationsubscriptiondeliveries","methods":["create","list","update"]},{"service":"osac.private.users","methods":["list"]}]},"status":{"state":"ROLE_STATE_READY"}}'
 ),
 (
   '5a5b5c5d-6e6f-4a5b-8c5d-9e5f0a5b5c5d',

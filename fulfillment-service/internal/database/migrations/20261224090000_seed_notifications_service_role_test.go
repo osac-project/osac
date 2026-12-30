@@ -56,11 +56,13 @@ var _ = DescribeMigration("Seed notifications service role", func() {
 
 		// Expanding against the live proto catalog proves the seeded rules
 		// name real services and methods, so the evaluator binding grants
-		// exactly the ingest, subscription and delivery access the runtime
-		// calls: inbox fan-out, subscription matching, delivery creation
-		// and the worker's delivery status writes. The subscription status
-		// write lives only in the dedicated role below, and the delivery
-		// read is absent because the runtime never calls it.
+		// exactly the ingest, subscription, delivery and user access the
+		// runtime calls: inbox fan-out, subscription matching, delivery
+		// creation, the worker's delivery status writes, and announcement
+		// recipient resolution, which reads the tenant's users through
+		// Users/List. The subscription status write lives only in the
+		// dedicated role below, and the delivery read is absent because
+		// the runtime never calls it.
 		Expect(expand(ctx, role)).To(ConsistOf(
 			"osac.private.v1.Notifications/Create",
 			"osac.private.v1.NotificationSubscriptions/Get",
@@ -68,6 +70,7 @@ var _ = DescribeMigration("Seed notifications service role", func() {
 			"osac.private.v1.NotificationSubscriptionDeliveries/Create",
 			"osac.private.v1.NotificationSubscriptionDeliveries/List",
 			"osac.private.v1.NotificationSubscriptionDeliveries/Update",
+			"osac.private.v1.Users/List",
 		))
 	})
 

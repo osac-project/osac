@@ -45,7 +45,7 @@ type NotificationSubscriptionDeliveriesListRequest struct {
 	Limit  *int32                 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
 	Filter *string                `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
 	// Ordering of results. Supported fields are `id`,
-	// `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+	// `metadata.creation_timestamp`, and `status.next_attempt_timestamp`, with an
 	// optional `asc` or `desc` direction. The default is `id asc`.
 	Order         *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -172,7 +172,7 @@ type NotificationSubscriptionDeliveriesListRequest_builder struct {
 	Limit  *int32
 	Filter *string
 	// Ordering of results. Supported fields are `id`,
-	// `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+	// `metadata.creation_timestamp`, and `status.next_attempt_timestamp`, with an
 	// optional `asc` or `desc` direction. The default is `id asc`.
 	Order *string
 }

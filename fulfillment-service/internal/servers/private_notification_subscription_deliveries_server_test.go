@@ -164,7 +164,7 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 		})
 
 		It("Places unscheduled deliveries by their epoch sentinel in both directions", func() {
-			// Unscheduled deliveries carry no next attempt time, so the
+			// Unscheduled deliveries carry no next attempt timestamp, so the
 			// registered order expression coalesces the NULL to the epoch
 			// sentinel: unscheduled rows sort before every scheduled time
 			// ascending and after it descending.
@@ -184,7 +184,7 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 					set data = jsonb_set(data, '{status}',
 						jsonb_build_object(
 							'state', 'NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING',
-							'next_attempt_time', $1::text))
+							'next_attempt_timestamp', $1::text))
 					where id = $2`,
 					base.Add(time.Duration(i)*time.Minute).Format(time.RFC3339Nano), id)
 				Expect(err).ToNot(HaveOccurred())
@@ -205,14 +205,14 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 
 			// Ascending: the unscheduled row first (epoch), then the scheduled
 			// times in order:
-			ascending := listIDs("status.next_attempt_time asc")
+			ascending := listIDs("status.next_attempt_timestamp asc")
 			Expect(ascending).To(Equal([]string{
 				createdIDs[2], createdIDs[0], createdIDs[1],
 			}))
 
 			// Descending mirrors it exactly, so NULL placement is
 			// direction-symmetric:
-			descending := listIDs("status.next_attempt_time desc")
+			descending := listIDs("status.next_attempt_timestamp desc")
 			Expect(descending).To(Equal([]string{
 				createdIDs[1], createdIDs[0], createdIDs[2],
 			}))

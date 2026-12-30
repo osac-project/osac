@@ -107,13 +107,13 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 		SetFilterDesc(b.filterDesc).
 		SetAllowOrder(true).
 		SetOrderColumns(map[string]dao.OrderColumn{
-			// Unscheduled deliveries have no next attempt time; the epoch
+			// Unscheduled deliveries have no next attempt timestamp; the epoch
 			// sentinel places them before every scheduled time in ascending
 			// order and after it in descending order, so NULL placement is
 			// explicit and direction-symmetric.
-			"status.next_attempt_time": {
-				Inner: "coalesce((data->'status'->>'next_attempt_time')::timestamptz, 'epoch')",
-				Outer: "coalesce((page.data->'status'->>'next_attempt_time')::timestamptz, 'epoch')",
+			"status.next_attempt_timestamp": {
+				Inner: "coalesce((data->'status'->>'next_attempt_timestamp')::timestamptz, 'epoch')",
+				Outer: "coalesce((page.data->'status'->>'next_attempt_timestamp')::timestamptz, 'epoch')",
 			},
 		}).
 		Build()

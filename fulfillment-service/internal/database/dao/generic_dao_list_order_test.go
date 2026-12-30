@@ -185,7 +185,7 @@ var _ = Describe("List order", func() {
 		It("orders by a registered extended column and keeps the default columns", func() {
 			// The epoch sentinel coalesces NULL timestamps, so NULL placement
 			// is explicit and direction-symmetric — the same convention the
-			// deliveries server registers for next_attempt_time.
+			// deliveries server registers for next_attempt_timestamp.
 			columns := map[string]OrderColumn{
 				"status.status_timestamp": {
 					Inner: "coalesce((data->'status'->>'status_timestamp')::timestamptz, 'epoch')",

@@ -263,7 +263,7 @@ var _ = Describe("Worker", func() {
 		Expect(d.updates).ToNot(BeEmpty())
 		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED))
-		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).To(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetNextAttemptTimestamp()).To(BeEmpty())
 	})
 
 	It("leaves the delivery pending when auto-pause fails after sustained failure", func() {
@@ -301,7 +301,7 @@ var _ = Describe("Worker", func() {
 		Expect(d.updates).ToNot(BeEmpty())
 		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
-		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).ToNot(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetNextAttemptTimestamp()).ToNot(BeEmpty())
 	})
 
 	It("fails permanently when the signing secret value is missing", func() {
@@ -336,17 +336,17 @@ var _ = Describe("Worker", func() {
 		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
 		// First attempt → NextAttemptDelay(1) = 5s from attempt now, not list now.
-		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).To(Equal("2026-11-27T12:00:35Z"))
+		Expect(d.updates[0].GetStatus().GetNextAttemptTimestamp()).To(Equal("2026-11-27T12:00:35Z"))
 	})
 })
 
 var _ = Describe("duePendingFilter", func() {
-	It("selects due pending deliveries and is used with next_attempt_time order", func() {
+	It("selects due pending deliveries and is used with next_attempt_timestamp order", func() {
 		now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 		filter := duePendingFilter(now)
 		Expect(filter).To(ContainSubstring(`this.status.state == 1`))
-		Expect(filter).To(ContainSubstring(`!has(this.status.next_attempt_time)`))
-		Expect(filter).To(ContainSubstring(`next_attempt_time == ""`))
+		Expect(filter).To(ContainSubstring(`!has(this.status.next_attempt_timestamp)`))
+		Expect(filter).To(ContainSubstring(`next_attempt_timestamp == ""`))
 		Expect(filter).To(ContainSubstring(`"2026-11-27T12:00:00Z"`))
 
 		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
@@ -356,6 +356,6 @@ var _ = Describe("duePendingFilter", func() {
 		w := testWorker(d, s, http.StatusOK)
 		Expect(w.Once(context.Background())).To(Succeed())
 		Expect(d.filter).To(Equal(filter))
-		Expect(d.order).To(Equal("status.next_attempt_time"))
+		Expect(d.order).To(Equal("status.next_attempt_timestamp"))
 	})
 })

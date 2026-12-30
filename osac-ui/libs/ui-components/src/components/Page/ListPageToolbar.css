@@ -7,6 +7,3 @@
   gap: var(--pf-t--global--spacer--md);
 }
 
-.list-page-toolbar .pf-v6-c-label {
-  max-width: 40ch;
-}

@@ -62,11 +62,12 @@ const NotificationDetails = ({ notification }: { notification: Notification }) =
     }
   }, [spec?.state, isMaster, markState]);
 
-  const scopeLabel: Partial<Record<NotificationScope, string>> = {
+  const scopeLabel: Record<NotificationScope, string> = {
+    [NotificationScope.UNSPECIFIED]: '—',
     [NotificationScope.TENANT]: t('Tenant'),
     [NotificationScope.PLATFORM]: t('Platform'),
   };
-  const scope = spec?.scope === undefined ? '—' : (scopeLabel[spec.scope] ?? '—');
+  const scope = spec?.scope === undefined ? '—' : scopeLabel[spec.scope];
 
   return (
     <>

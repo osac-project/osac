@@ -4,7 +4,7 @@ import { NotificationSeverity } from '@osac/types';
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 
 /** The four status kinds whose palette carries the matching severity color. */
-export type SeverityStatus = Extract<StatusKind, 'danger' | 'warning' | 'info' | 'custom'>;
+type SeverityStatus = Extract<StatusKind, 'danger' | 'warning' | 'info' | 'custom'>;
 
 /** Every severity maps to its status kind; the palette owns the colors. */
 export const severityStatus: Record<NotificationSeverity, SeverityStatus> = {

@@ -29,7 +29,6 @@ import {
   myRowsListFilter,
   notificationResourcePath,
   notificationsListFilter,
-  subscriptionDeliveriesFilter,
 } from './notifications';
 import { ApiProvider } from '../../api/api-context';
 import {
@@ -226,17 +225,6 @@ describe('markAllAsReadFilter', () => {
   });
 });
 
-describe('subscriptionDeliveriesFilter', () => {
-  it('matches deliveries by subscription id', () => {
-    expect(subscriptionDeliveriesFilter('sub-123')).toBe('this.spec.subscription.id == "sub-123"');
-  });
-
-  it('escapes quotes and backslashes in the id literal', () => {
-    expect(subscriptionDeliveriesFilter('a"b\\c')).toBe(
-      'this.spec.subscription.id == "a\\"b\\\\c"',
-    );
-  });
-});
 
 describe('notificationResourcePath', () => {
   const ref = (object: NotificationObjectReference['object']) =>

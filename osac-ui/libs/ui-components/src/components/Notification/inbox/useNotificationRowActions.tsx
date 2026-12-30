@@ -9,8 +9,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface NotificationRowActionsOptions {
-  /** Called after a mark-read/unread update succeeded. */
-  onUpdated?: () => void;
   /** Called after a delete succeeded. */
   onDeleted?: () => void;
 }
@@ -19,7 +17,7 @@ interface NotificationRowActionsOptions {
  * every surface offers the same actions for the same row by construction. */
 export const useNotificationRowActions = (
   notification: Notification,
-  { onUpdated, onDeleted }: NotificationRowActionsOptions = {},
+  { onDeleted }: NotificationRowActionsOptions = {},
 ) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
@@ -56,7 +54,6 @@ export const useNotificationRowActions = (
                 : t('Marked as unread'),
             variant: 'success',
           });
-          onUpdated?.();
         },
         onError: (mutationError) => {
           addToast({
@@ -71,14 +68,13 @@ export const useNotificationRowActions = (
 
   const deleteModal: ReactNode = confirmDelete ? (
     <DeleteResourceModal
-      resourceName={spec?.title}
       title={t('Delete notification?')}
       label={
         isMasterAnnouncement
           ? t('This deletes the announcement for everyone in its audience. This cannot be undone.')
           : t('This removes the notification only for you.')
       }
-      errorLabel={t('Failed to delete the notification')}
+      errorLabel={t('Failed to delete the notification {{title}}', { title: spec?.title })}
       confirmLabel={t('Delete')}
       mutation={deleteResource}
       variables={{ id: notification.id }}
@@ -96,7 +92,6 @@ export const useNotificationRowActions = (
     canMarkRead,
     canMarkUnread,
     markState,
-    markStatePending: updateResource.isPending,
     requestDelete: () => setConfirmDelete(true),
     deleteModal,
   };

@@ -11,6 +11,8 @@ import {
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
+
+import './InboxToolbar.css';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import MultiSelectFilter, {
   type FilterOption,
@@ -74,7 +76,7 @@ const InboxToolbar = ({
 
   return (
     <StackItem>
-      <ListPageToolbar clearAllFilters={clearAllFilters}>
+      <ListPageToolbar clearAllFilters={clearAllFilters} className="notifications-inbox-toolbar">
         <ToolbarContent>
           <ToolbarToggleGroup toggleIcon={<RhUiFilterFillIcon />} breakpoint="xl">
             <ToolbarGroup variant="filter-group">

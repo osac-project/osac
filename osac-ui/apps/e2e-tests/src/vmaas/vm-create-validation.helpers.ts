@@ -145,16 +145,30 @@ export const getVmNameValidationMessage = async (page: Page): Promise<string | u
  * The wizard runs at /catalog/vms/<id>/launch, a route the sidebar cannot
  * navigate away from (the nav click lands but the URL never changes), so
  * every journey that verifies the tenant VM list after a rejected create
- * must dismiss the wizard first. No-op when the wizard is not open.
+ * must dismiss the wizard first. A dirty wizard blocks the Cancel
+ * navigation behind the leave-confirmation modal ("Discard unsaved
+ * changes?"), so the discard must be confirmed too. No-op when the wizard
+ * is not open.
  */
 export const closeCreateWizard = async (page: Page): Promise<void> => {
   const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
-  if (await cancel.isVisible().catch(() => false)) {
-    await cancel.click();
-    await page.waitForURL((url) => !url.pathname.endsWith('/launch'), {
-      timeout: 10_000,
-    });
+  if (!(await cancel.isVisible().catch(() => false))) {
+    return;
   }
+  await cancel.click();
+
+  const discard = page.getByRole('button', { name: 'Discard and close' });
+  const sawConfirmation = await discard
+    .waitFor({ state: 'visible', timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (sawConfirmation) {
+    await discard.click();
+  }
+
+  await page.waitForURL((url) => !url.pathname.endsWith('/launch'), {
+    timeout: 10_000,
+  });
 };
 
 // ---------------------------------------------------------------------------

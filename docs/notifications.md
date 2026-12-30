@@ -98,7 +98,8 @@ non-empty and at most 1024 bytes each, `type` and `time` to be set, the
 set, and `severity` to be one of `info`, `warning`, or `critical`. The `type`
 must match `osac.notification.<kind>.<name>` with its `<kind>` segment equal
 to the `kind` extension, and `data.title` must be non-empty. `datacontenttype`
-is never checked.
+is never checked. The grant check, the announcement-kind rejection, and the
+recipient requirement are described above.
 
 ## Announcements
 

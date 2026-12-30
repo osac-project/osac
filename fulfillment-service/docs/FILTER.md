@@ -175,8 +175,8 @@ String fields an object does not set read as the empty string in List filters, f
 object type. So `this.spec.some_field == ""` matches rows that never set the field, and
 `this.spec.some_field != "value"` also matches them: previously an unset field compared as
 SQL `NULL`, which matched nothing. An absent field and a field explicitly set to `""` are
-indistinguishable: the stored JSON omits zero-value strings, so `has(this.spec.some_field)`
-is `false` in both cases.
+indistinguishable in non-optional string fields: the stored JSON omits zero-value strings,
+so `has(this.spec.some_field)` is `false` in both cases.
 
 ## The `has` macro
 

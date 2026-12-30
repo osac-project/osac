@@ -14,3 +14,34 @@ spec:
         - ansible-runner
         - worker
         - '--private-data-dir=/runner'
+      volumeMounts:
+        # The provisioning guard's hub read falls back to in-cluster
+        # auth: no KUBECONFIG or K8S_AUTH_* env exists in these pods,
+        # and automount does not happen for vcluster-synced pods
+        # (live-verified: "Could not create API client: Invalid
+        # kube-config file. No configuration found." with no token at
+        # /var/run/secrets/kubernetes.io/serviceaccount). The explicit
+        # projection is the same one cluster-fulfillment-ig.j2 mounts,
+        # whose guard passes against the same API.
+        - name: kube-api-access
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+  volumes:
+    - name: kube-api-access
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3600
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - key: ca.crt
+                  path: ca.crt
+          - downwardAPI:
+              items:
+                - path: namespace
+                  fieldRef:
+                    apiVersion: v1
+                    fieldPath: metadata.namespace
+        defaultMode: 420

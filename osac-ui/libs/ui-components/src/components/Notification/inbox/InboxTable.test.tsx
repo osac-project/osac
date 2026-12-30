@@ -228,7 +228,6 @@ describe('InboxTable', () => {
       within(dialog).getByText('Mark 2 matching unread notifications as read?'),
     ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
-
   });
 
   it('marks all unread rows read with one bulk update', async () => {

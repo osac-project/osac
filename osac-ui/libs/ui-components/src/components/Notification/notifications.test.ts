@@ -225,7 +225,6 @@ describe('markAllAsReadFilter', () => {
   });
 });
 
-
 describe('notificationResourcePath', () => {
   const ref = (object: NotificationObjectReference['object']) =>
     create(NotificationObjectReferenceSchema, { object });

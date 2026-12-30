@@ -424,6 +424,29 @@ func taskRequest(obj networkResource, kind, task string, manager v1alpha1.Networ
 	}
 }
 
+// externalIPManager returns the manager of an ExternalIP-family resource: the
+// Fabric Manager when the NetworkClass has one, otherwise the standalone
+// Kubernetes Manager.
+func externalIPManager(obj networkResource) v1alpha1.NetworkJobManager {
+	if hasFabric(obj) {
+		return v1alpha1.NetworkJobManagerFabric
+	}
+	return v1alpha1.NetworkJobManagerKubernetes
+}
+
+// externalIPTaskRequest builds the Request of an ExternalIP-family task with
+// the manager selected by externalIPManager.
+func externalIPTaskRequest(obj networkResource, kind, task string, vars map[string]any) networktask.Request {
+	return taskRequest(obj, kind, task, externalIPManager(obj), vars)
+}
+
+// copyExternalIPManagers records the ExternalIP-family managers of a
+// NetworkClass: a paired class keeps the legacy Fabric-only copy, while a
+// standalone class records its Kubernetes Manager.
+func copyExternalIPManagers(obj networkResource, managers *v1alpha1.NetworkManagers) {
+	copyManagers(obj, managers, managers != nil && managers.Fabric != nil)
+}
+
 // hasKubernetes reports whether a Kubernetes Manager is recorded.
 func hasKubernetes(obj networkResource) bool {
 	m := obj.GetNetworkManagers()

@@ -271,3 +271,31 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 		Expect(h.aap.tasks("")).To(BeEmpty())
 	})
 })
+
+var _ = Describe("Standalone ExternalIP manager selection", func() {
+	var h *netHarness
+	BeforeEach(func() {
+		h = newNetHarness(true)
+	})
+
+	It("uses the Kubernetes Manager and its hub for a standalone NetworkClass", func() {
+		pool := &v1alpha1.ExternalIPPool{ObjectMeta: h.meta(kindExternalIPPool, "pool-1")}
+		copyExternalIPManagers(pool, standaloneManagers())
+		Expect(pool.Status.NetworkManagers).To(Equal(standaloneManagers()))
+
+		req := externalIPTaskRequest(pool, kindExternalIPPool, networktask.CreateExternalIPPool, nil)
+		Expect(req.Manager).To(Equal(v1alpha1.NetworkJobManagerKubernetes))
+		Expect(req.ManagerRef).To(Equal(standaloneManagers().Kubernetes))
+		Expect(req.ManagerRef.Cluster).To(Equal(standaloneHub))
+	})
+
+	It("keeps ExternalIP tasks on Fabric when the NetworkClass has a Fabric Manager", func() {
+		pool := &v1alpha1.ExternalIPPool{ObjectMeta: h.meta(kindExternalIPPool, "pool-1")}
+		copyExternalIPManagers(pool, testManagers(true))
+		Expect(pool.Status.NetworkManagers).To(Equal(&v1alpha1.NetworkManagers{Fabric: testFabricRef}))
+
+		req := externalIPTaskRequest(pool, kindExternalIPPool, networktask.CreateExternalIPPool, nil)
+		Expect(req.Manager).To(Equal(v1alpha1.NetworkJobManagerFabric))
+		Expect(req.ManagerRef).To(Equal(testFabricRef))
+	})
+})

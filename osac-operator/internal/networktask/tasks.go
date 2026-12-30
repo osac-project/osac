@@ -60,12 +60,15 @@ var FabricTasks = map[string]bool{
 	CreateFabricDomain: true, DeleteFabricDomain: true,
 }
 
-// KubernetesTasks is the fixed Kubernetes Manager task set (8 tasks).
+// KubernetesTasks is the fixed Kubernetes Manager task set (14 tasks).
 var KubernetesTasks = map[string]bool{
 	CreateVirtualNetwork: true, DeleteVirtualNetwork: true,
 	CreateSubnet: true, DeleteSubnet: true,
 	CreateSecurityGroup: true, DeleteSecurityGroup: true,
 	ApplyNetworkAttachment: true, DeleteNetworkAttachment: true,
+	CreateExternalIPPool: true, DeleteExternalIPPool: true,
+	CreateExternalIP: true, DeleteExternalIP: true,
+	AttachExternalIP: true, DetachExternalIP: true,
 }
 
 // ValidateTask rejects a task outside the manager type's fixed set (contract

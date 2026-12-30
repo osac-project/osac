@@ -198,12 +198,13 @@ func (e *RoleEvaluator) isAAPReader(identity *AuthContext) bool {
 		matchesClient(identity, aapSecretReaderClientID) && slices.Contains(identity.Audiences, Audience)
 }
 
-// isNotificationsClient validates the deployment issuer behind the
+// isNotificationsClient validates all claims required by the issuer-bound
 // notifications grants, so a token from another trusted issuer cannot claim
 // the platform-scoped notifications identity.
 func (e *RoleEvaluator) isNotificationsClient(identity *AuthContext) bool {
-	return e.notificationsIssuer != "" && identity.Issuer == e.notificationsIssuer &&
-		matchesClient(identity, notificationsClientID)
+	return !identity.ManagedServiceAccountCandidate && e.notificationsIssuer != "" &&
+		identity.Issuer == e.notificationsIssuer &&
+		matchesClient(identity, notificationsClientID) && slices.Contains(identity.Audiences, Audience)
 }
 
 // matchesClient ties a service-account username to the authorized Keycloak client.

@@ -13,7 +13,11 @@ metadata:
     {{- include "osac-notifications.labels" . | nindent 4 }}
     app.kubernetes.io/component: notifications
 spec:
-  replicas: {{ .Values.replicaCount }}
+  # Hard-coded single replica: the service consumes as one Kafka consumer
+  # group (osac-notifications) and the intent drain would race itself across
+  # pods. The Recreate strategy below keeps a rolling upgrade from running
+  # two consumers at once.
+  replicas: 1
   strategy:
     type: Recreate
   selector:

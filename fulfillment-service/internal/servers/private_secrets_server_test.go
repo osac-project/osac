@@ -2229,6 +2229,7 @@ var _ = Describe("Private secrets server", func() {
 					"iss":                issuer,
 					"azp":                clientID,
 					"client_id":          clientID,
+					"aud":                auth.Audience,
 					"preferred_username": "service-account-" + clientID,
 					"realm_access":       map[string]any{"roles": []any{clientID}},
 				}})

@@ -8,12 +8,6 @@ image:
 # (and any other global) merges over it on a real install.
 global: {}
 
-# The service consumes as one Kafka consumer group (osac-notifications).
-# Keep a single replica: extra replicas only split the partitions of the
-# discovered topics and the intent drain would race itself. The strategy is
-# Recreate, so a rolling upgrade never runs two consumers at once.
-replicaCount: 1
-
 resources:
   requests:
     cpu: 50m

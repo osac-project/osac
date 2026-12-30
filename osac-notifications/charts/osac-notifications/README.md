@@ -13,8 +13,6 @@ rejects and permanent fan-out failures are written to
 
 See `values.yaml`. The notable groups:
 
-- `replicaCount` — keep 1; the service is a single Kafka consumer group and
-  the intent drain is not designed to race.
 - `kafka.*` — bootstrap address and the Strimzi cluster name/namespace used
   for the KafkaUser. Override brokers to point at an external cluster.
 - `database.urlSecret` — the Secret key read as the `DATABASE_URL` env var.

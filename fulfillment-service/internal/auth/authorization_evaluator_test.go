@@ -402,6 +402,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
 				Issuer:          issuer,
+				Audiences:       []string{Audience},
 				Groups:          []any{"admins"},
 				Organization:    []any{"tenant-a"},
 				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
@@ -434,6 +435,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				AuthorizedParty: "osac-notifications",
 				AuthMethod:      "jwt",
 				Issuer:          issuer,
+				Audiences:       []string{Audience},
 				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
 			}
 

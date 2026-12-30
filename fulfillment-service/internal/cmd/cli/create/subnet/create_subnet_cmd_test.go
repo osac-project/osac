@@ -61,7 +61,7 @@ func (s *fakeSubnetsServer) Create(_ context.Context,
 
 var _ = Describe("Create subnet", func() {
 	DescribeTable("sends the address assignment",
-		func(assignment publicv1.SubnetIPv4AddressAssignment, args ...string) {
+		func(assignment publicv1.SubnetIpv4AddressAssignment, args ...string) {
 			server := testutils.NewServer()
 			DeferCleanup(server.Stop)
 			subnets := &fakeSubnetsServer{}
@@ -93,7 +93,7 @@ var _ = Describe("Create subnet", func() {
 			Expect(spec.GetIpv4AddressAssignment()).To(Equal(assignment))
 		},
 		Entry("left to the server by default",
-			publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED),
-		Entry("static", publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC, "--static"),
+			publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED),
+		Entry("static", publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC, "--static"),
 	)
 })

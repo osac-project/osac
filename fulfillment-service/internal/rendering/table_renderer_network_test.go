@@ -69,7 +69,7 @@ var _ = Describe("Network table rendering", func() {
 				Id: "subnet-1",
 				Spec: publicv1.SubnetSpec_builder{
 					Ipv4Cidr:              new("10.200.5.0/25"),
-					Ipv4AddressAssignment: publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
+					Ipv4AddressAssignment: publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
 				}.Build(),
 			}.Build(),
 		})

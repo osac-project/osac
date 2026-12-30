@@ -86,11 +86,13 @@ var _ = Describe("Create virtual network", func() {
 			"--interface-role", "primary"),
 		Entry("secondary", publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
 			"--interface-role", "secondary"),
+		Entry("in any case", publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+			"--interface-role", "Secondary"),
 	)
 
 	It("rejects an unknown role without sending a request", func() {
 		request, err := run("--interface-role", "management")
-		Expect(err).To(MatchError(`invalid interface role "management": must be one of primary or secondary`))
+		Expect(err).To(MatchError(`invalid interface-role "management", valid values: primary, secondary`))
 		Expect(request).To(BeNil())
 	})
 })

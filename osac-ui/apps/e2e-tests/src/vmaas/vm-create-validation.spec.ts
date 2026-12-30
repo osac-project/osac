@@ -504,21 +504,18 @@ test.describe('VM-10 duplicate name — second create is rejected', () => {
 // Scenario 3 — Missing required fields
 // ---------------------------------------------------------------------------
 //
-// Contract note (probe-verified on the lab deployment): the UI enforces
-// instance_type and boot-disk-size client-side with inline helper errors —
-// the server auto-fills both from the catalog item. There is no "missing
-// project" case: the root project is always selected. Its name is the empty
-// string (displayed as "Root", see ProjectSelect/getProjectName), which the
-// wizard and the server both accept, so a required-project rule would reject
-// a legitimate selection. The server's own required field on Create is
-// boot_disk.storage_tier, which the dedicated server-side test below covers.
+// Contract note (probe-verified on the lab deployment): the server auto-fills
+// instance_type, project and boot-disk-size from the catalog item, so the
+// only server-side required field is boot_disk.storage_tier (covered by the
+// dedicated test below). On the UI side, project is always selected (the
+// root project's name is the empty string) and instance_type is
+// auto-selected — the typeahead re-selects the single visible option even
+// after a manual clear — so neither "missing" state is reachable on this
+// fixture. The boot-disk size is the one required field the UI can actually
+// be left without.
 
 test.describe('VM-10 missing required fields — required field errors', () => {
   const missingFieldCases = [
-    {
-      reason: 'missing instance_type',
-      expectedUiError: /instance type is required|required/i,
-    },
     {
       reason: 'missing boot disk size',
       expectedUiError: /disk size.*required|required/i,
@@ -552,48 +549,21 @@ test.describe('VM-10 missing required fields — required field errors', () => {
 
       await openWizardToGeneral(page, tenantName);
 
-      if (testCase.reason === 'missing instance_type') {
-        await testStep(flow, 'Fill valid name and proceed to configuration', async () => {
-          await page.locator(...VmCreatePage.vmName).fill(vmName);
-          await page.getByRole(...VmCreatePage.next).click();
-        });
+      await testStep(flow, 'Fill general and configuration to reach storage', async () => {
+        await page.locator(...VmCreatePage.vmName).fill(vmName);
+        await page.getByRole(...VmCreatePage.next).click();
+        // The instance type is auto-selected (single option) and the disk
+        // image is locked by the catalog item; both advance on their own.
+        await page.getByRole(...VmCreatePage.next).click();
+      });
 
-        await testStep(flow, 'Clear the auto-selected instance type and try to proceed', async () => {
-          // The fixture tenant sees exactly one instance type and the
-          // typeahead auto-selects it, so the empty state is only reachable
-          // by clearing the selection.
-          const clear = page
-            .locator(...VmCreatePage.instanceType)
-            .getByRole('button', { name: 'Clear input value' });
-          await expect(clear).toBeVisible();
-          await clear.click();
-
-          const next = page.getByRole(...VmCreatePage.next);
-          await next.click().catch(() => {});
-          const helperError = page.locator(...VmCreatePage.vmInstanceTypeHelperError);
-          await expect(helperError).toBeVisible({ timeout: 5_000 });
-          await expect(helperError).toContainText(testCase.expectedUiError);
-        });
-      } else {
-        await testStep(flow, 'Fill general and configuration to reach storage', async () => {
-          await page.locator(...VmCreatePage.vmName).fill(vmName);
-          await page.getByRole(...VmCreatePage.next).click();
-          const diskImage = page.locator(...VmCreatePage.diskImage);
-          if (await diskImage.isVisible().catch(() => false) && (await diskImage.isEnabled().catch(() => false))) {
-            await selectOption(page, VmCreatePage.diskImage, catalogTestData.fields.diskImage.name).catch(() => {});
-          }
-          await selectOption(page, VmCreatePage.instanceType, new RegExp(instanceTypeTestData.name));
-          await page.getByRole(...VmCreatePage.next).click();
-        });
-
-        await testStep(flow, 'Clear boot disk and try to proceed', async () => {
-          await page.locator(...VmCreatePage.bootDisk).fill('');
-          await page.getByRole(...VmCreatePage.next).click().catch(() => {});
-          const helper = page.locator(...VmCreatePage.bootDiskHelperError);
-          await expect(helper).toBeVisible({ timeout: 5_000 });
-          await expect(helper).toContainText(/required/i);
-        });
-      }
+      await testStep(flow, 'Clear boot disk and try to proceed', async () => {
+        await page.locator(...VmCreatePage.bootDisk).fill('');
+        await page.getByRole(...VmCreatePage.next).click().catch(() => {});
+        const helper = page.locator(...VmCreatePage.bootDiskHelperError);
+        await expect(helper).toBeVisible({ timeout: 5_000 });
+        await expect(helper).toContainText(testCase.expectedUiError);
+      });
 
       await testStep(flow, 'Close the create wizard', () => closeCreateWizard(page));
 

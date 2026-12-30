@@ -582,19 +582,23 @@ func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, ten
 	return components, nil
 }
 
-// resolvePricedReference fills the canonical name of an ID-only reference. A name-only selection
-// is already the billing identifier and is left unchanged.
+// resolvePricedReference fills the canonical name of an ID-only reference. A name is already
+// the billing identifier and is not looked up. An explicit tenant must still be the estimate
+// tenant or the shared tenant, whether or not a name is set.
 func resolvePricedReference[O referenceResource](
 	ctx context.Context, resources *dao.GenericDAO[O], owner *privatev1.Metadata, reference resourceReference, kind string,
 ) error {
-	if reference == nil || reference.GetName() != "" || reference.GetId() == "" {
+	if reference == nil {
 		return nil
 	}
-	// An explicit tenant selects the lookup scope. Only the estimate tenant and the shared
-	// tenant are part of this quote; another tenant would be read and then priced under tenant_id.
+	// An explicit tenant selects the lookup scope. Another tenant is not part of this quote,
+	// even when the name is used as the pricing identifier and no lookup is performed.
 	if full, ok := reference.(fullResourceReference); ok && full.GetTenant() != "" &&
 		full.GetTenant() != owner.GetTenant() && full.GetTenant() != auth.SharedTenant {
 		return status.Error(codes.InvalidArgument, "reference tenant must be the estimate tenant or the shared tenant")
+	}
+	if reference.GetName() != "" || reference.GetId() == "" {
+		return nil
 	}
 	_, err := resolveAndCanonicalizeReference(ctx, resources, owner, reference, kind, codes.NotFound)
 	return err

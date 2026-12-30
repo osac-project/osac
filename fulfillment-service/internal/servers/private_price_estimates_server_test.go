@@ -587,7 +587,7 @@ var _ = Describe("Private PriceEstimates server", func() {
 
 		request := privatePriceEstimateRequest(estimateTenant, "", item)
 		request.GetConfiguration().GetComputeInstance().SetInstanceType(
-			privatev1.InstanceTypeReference_builder{Name: "worker"}.Build())
+			privatev1.InstanceTypeReference_builder{Name: "worker", Tenant: estimateTenant}.Build())
 		response, err := billingRPC(priceEstimateRequestContext(estimateTenant), server.Create, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.GetObject().GetComponents()).To(HaveLen(1))
@@ -717,6 +717,16 @@ var _ = Describe("Private PriceEstimates server", func() {
 			User: "estimate-admin", Tenant: estimateTenant, Tenants: auth.AllTenants,
 		})
 		response, err := billingRPC(admin, server.Create, request)
+		Expect(response).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(Equal(
+			"reference tenant must be the estimate tenant or the shared tenant"))
+		Expect(fake.Calls()).To(BeEmpty())
+
+		// A name does not skip the tenant check, and it is not looked up.
+		request.GetConfiguration().GetComputeInstance().SetInstanceType(
+			privatev1.InstanceTypeReference_builder{Name: "foreign-small", Tenant: otherTenant}.Build())
+		response, err = billingRPC(admin, server.Create, request)
 		Expect(response).To(BeNil())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(status.Convert(err).Message()).To(Equal(

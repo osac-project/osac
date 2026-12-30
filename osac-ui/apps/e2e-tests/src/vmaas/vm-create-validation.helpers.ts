@@ -228,7 +228,10 @@ export const parseCliError = (raw: string): ParsedCliError => {
       if (typeof record.message === 'string') {
         return {
           code: typeof record.code === 'number' ? record.code : 0,
-          codeName: typeof record.code === 'number' ? (GRPC_CODE_NAMES[record.code] ?? `Code_${record.code}`) : 'Unknown',
+          codeName:
+            typeof record.code === 'number'
+              ? (GRPC_CODE_NAMES[record.code] ?? `Code_${record.code}`)
+              : 'Unknown',
           message: record.message,
         };
       }
@@ -237,7 +240,12 @@ export const parseCliError = (raw: string): ParsedCliError => {
     // Not JSON — treat as plain text CLI error.
   }
 
-  return { code: 0, codeName: 'Unknown', message: trimmed, field: extractFieldFromMessage(trimmed) };
+  return {
+    code: 0,
+    codeName: 'Unknown',
+    message: trimmed,
+    field: extractFieldFromMessage(trimmed),
+  };
 };
 
 const extractFieldFromDetails = (details: unknown[]): string | undefined => {
@@ -250,7 +258,11 @@ const extractFieldFromDetails = (details: unknown[]): string | undefined => {
       const violations = record.fieldViolations as unknown[] | undefined;
       if (Array.isArray(violations)) {
         for (const v of violations) {
-          if (typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).field === 'string') {
+          if (
+            typeof v === 'object' &&
+            v !== null &&
+            typeof (v as Record<string, unknown>).field === 'string'
+          ) {
             return (v as Record<string, string>).field;
           }
         }
@@ -261,7 +273,9 @@ const extractFieldFromDetails = (details: unknown[]): string | undefined => {
 };
 
 const extractFieldFromMessage = (message: string): string | undefined => {
-  const fieldMatch = /field\s+'([^']+)'/i.exec(message) ?? /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk)\b/.exec(message);
+  const fieldMatch =
+    /field\s+'([^']+)'/i.exec(message) ??
+    /\b(metadata\.name|spec\.instance_type|metadata\.project|spec\.boot_disk)\b/.exec(message);
   return fieldMatch?.[1];
 };
 
@@ -305,8 +319,7 @@ export const pollForPresentVm = async (
 // Quota helpers — opt-in via env; no private API mutation when not configured
 // ---------------------------------------------------------------------------
 
-export const isQuotaTestConfigured = (): boolean =>
-  Boolean(process.env.OSAC_QUOTA_TENANT);
+export const isQuotaTestConfigured = (): boolean => Boolean(process.env.OSAC_QUOTA_TENANT);
 
 /**
  * Build a human-readable parity row for the test report: UI cause vs CLI cause.

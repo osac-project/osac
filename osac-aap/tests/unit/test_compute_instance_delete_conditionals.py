@@ -16,7 +16,7 @@ DELETE_RESOURCES = (
     / "collections/ansible_collections/osac/templates/roles/ocp_virt_vm/tasks/delete_resources.yaml"
 )
 LABEL = "osac.openshift.io/compute-instance-id"
-TASK_NAME = "Find the DataVolumes and Secrets of the ComputeInstance by its API ID label"
+TASK_NAME = "Find the DataVolumes, Secrets and importer pods of the ComputeInstance by its API ID label"
 
 
 def _evaluate(variables: dict) -> object:

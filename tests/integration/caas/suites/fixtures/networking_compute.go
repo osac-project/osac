@@ -99,7 +99,7 @@ func EnsureStandaloneComputeCatalog(
 					Title:    "CaaS IT OpenShift Virtualization VM",
 					SpecDefaults: privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 						InstanceType: privatev1.InstanceTypeReference_builder{
-							Id: instanceType.GetId(), Shared: true,
+							Id: instanceType.GetId(), Tenant: "shared",
 						}.Build(),
 						DiskImage: privatev1.DiskImageReference_builder{
 							Name: standaloneBMIDiskImageName, Shared: true,
@@ -139,7 +139,7 @@ func EnsureStandaloneComputeCatalog(
 					Metadata: catalogMetadata(standaloneComputeCatalogName, tenant),
 					Title:    "CaaS IT standalone ComputeInstance",
 					Template: privatev1.ComputeInstanceTemplateReference_builder{
-						Id: ocpVirtTemplateID,
+						Id: ocpVirtTemplateID, Tenant: "shared",
 					}.Build(),
 					Published: true,
 				}.Build(),
@@ -257,7 +257,7 @@ func CreateComputeInstance(
 			Id: catalog.CatalogItemID,
 		}.Build(),
 		InstanceType: publicv1.InstanceTypeReference_builder{
-			Name: catalog.InstanceTypeName, Shared: true,
+			Name: catalog.InstanceTypeName, Tenant: "shared",
 		}.Build(),
 		DiskImage: publicv1.DiskImageReference_builder{
 			Name: catalog.DiskImageName, Shared: true,

@@ -16,6 +16,14 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_fulfillment_cache(monkeypatch) -> None:
+    """The endpoint resolver caches its result in a module global; clear it
+    so each test probes with its own environment instead of inheriting the
+    outcome of whichever test happened to run first."""
+    monkeypatch.setattr(guard, "_FULFILLMENT_URL", None, raising=False)
+
+
 def settings(**overrides: str) -> dict[str, str]:
     result = {
         "EXTERNAL_ACCESS_BASE_DOMAIN": "clusters.example.test",
@@ -168,7 +176,7 @@ def test_capabilities_probe_fails_closed_when_unreadable(monkeypatch) -> None:
     monkeypatch.setenv("FULFILLMENT_URL", "https://fulfillment-internal-api:8001")
     monkeypatch.setattr(guard.urllib.request, "urlopen", fake_open)
 
-    with pytest.raises(RuntimeError, match="capabilities"):
+    with pytest.raises(RuntimeError, match="no reachable Fulfillment API endpoint"):
         guard.caas_enabled()
 
 

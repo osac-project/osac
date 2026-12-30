@@ -21,6 +21,17 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+// InterfaceRole says which VM interfaces the Subnets of a VirtualNetwork serve (contract §4.1).
+// +kubebuilder:validation:Enum=primary;secondary
+type InterfaceRole string
+
+const (
+	// InterfaceRolePrimary serves the primary interface of VMs, bare-metal servers and Clusters.
+	InterfaceRolePrimary InterfaceRole = "primary"
+	// InterfaceRoleSecondary serves only the secondary interfaces of VMs, without a default route.
+	InterfaceRoleSecondary InterfaceRole = "secondary"
+)
+
 // VirtualNetworkSpec defines the desired state of VirtualNetwork
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable after creation"
 type VirtualNetworkSpec struct {
@@ -32,6 +43,12 @@ type VirtualNetworkSpec struct {
 	// +kubebuilder:validation:XValidation:rule="string(cidr(self).masked()) == self && !self.contains(':')",message="ipv4Cidr must be a canonical IPv4 CIDR"
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="ipv4Cidr is immutable"
 	IPv4CIDR string `json:"ipv4Cidr,omitempty"`
+
+	// InterfaceRole selects the Kubernetes Manager that builds this virtual network.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default=primary
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="interfaceRole is immutable"
+	InterfaceRole InterfaceRole `json:"interfaceRole,omitempty"`
 }
 
 // VirtualNetworkStatus defines the observed state of VirtualNetwork
@@ -40,7 +57,8 @@ type VirtualNetworkStatus struct {
 	// +kubebuilder:validation:Optional
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type" protobuf:"bytes,1,rep,name=conditions"`
 
-	// NetworkManagers records the managers taken from the NetworkClass at create.
+	// NetworkManagers records the managers taken from the NetworkClass at create;
+	// kubernetes is the Kubernetes Manager of spec.interfaceRole.
 	// +kubebuilder:validation:Optional
 	NetworkManagers *NetworkManagers `json:"networkManagers,omitempty"`
 

@@ -189,7 +189,7 @@ func (s *PrivateSecurityGroupsServer) prepareCreate(ctx context.Context, group *
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.virtual_network' is required")
 	}
 	virtualNetwork, err := lockParentVirtualNetwork(ctx, s.guards, s.virtualNetworks,
-		spec.GetVirtualNetwork().GetId(), spec.GetVirtualNetwork().GetName(), group.GetMetadata())
+		spec.GetVirtualNetwork().GetId(), spec.GetVirtualNetwork().GetName(), group.GetMetadata(), "")
 	if err != nil {
 		return err
 	}

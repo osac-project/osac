@@ -26,7 +26,7 @@ PROFILE_VALUES = {
     ),
     "caas-ci": (
         INSTALLER / "values/caas-ci/infra.yaml",
-        ["/dev/sda", "/dev/sdb"],
+        ["/dev/sda", "/dev/sdb", "/dev/vdb"],
     ),
     "full-ci": (INSTALLER / "values/full-ci/infra.yaml", ["/dev/vdb"]),
 }

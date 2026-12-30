@@ -277,6 +277,8 @@ func (t *task) update(ctx context.Context) error {
 			slog.String("name", kubeObj.GetName()))
 	} else {
 		update := object.DeepCopy()
+		// The role is immutable in the CR, and a CR created before the field existed keeps it unset.
+		spec.InterfaceRole = object.Spec.InterfaceRole
 		update.Spec = spec
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 — calling hubClient.Patch",
 			slog.String("id", id), slog.Bool("is_default", isDefault))
@@ -483,7 +485,13 @@ func (t *task) setPending(err error) {
 // buildSpec constructs the spec for the Kubernetes VirtualNetwork object based on the
 // virtual network from the database.
 func (t *task) buildSpec() osacv1alpha1.VirtualNetworkSpec {
-	spec := osacv1alpha1.VirtualNetworkSpec{}
+	spec := osacv1alpha1.VirtualNetworkSpec{
+		InterfaceRole: osacv1alpha1.InterfaceRolePrimary,
+	}
+	if t.virtualNetwork.GetSpec().GetInterfaceRole() ==
+		privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY {
+		spec.InterfaceRole = osacv1alpha1.InterfaceRoleSecondary
+	}
 
 	// Add IPv4 CIDR if present:
 	if t.virtualNetwork.GetSpec().HasIpv4Cidr() {

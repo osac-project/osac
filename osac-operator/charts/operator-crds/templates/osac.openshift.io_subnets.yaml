@@ -90,6 +90,17 @@ spec:
                 x-kubernetes-validations:
                 - message: addressPlan shares must sum to 16 sixteenths
                   rule: self.overlay + self.fabric + self.lbVip == 16
+              ipv4AddressAssignment:
+                default: dhcp
+                description: IPv4AddressAssignment is static only on a Subnet of a
+                  secondary-role VirtualNetwork.
+                enum:
+                - dhcp
+                - static
+                type: string
+                x-kubernetes-validations:
+                - message: ipv4AddressAssignment is immutable
+                  rule: self == oldSelf
               ipv4Cidr:
                 description: IPv4CIDR is the required canonical IPv4 CIDR block for
                   this subnet.
@@ -408,6 +419,25 @@ spec:
                   (contract §4.5).
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              vmServices:
+                description: VMServices are the VM services of the Subnet, recorded
+                  once at create (contract §4.5).
+                properties:
+                  defaultRoute:
+                    description: |-
+                      DefaultRoute is true when DHCP offers the gateway as the router: only on a
+                      Subnet of a primary-role VirtualNetwork.
+                    type: boolean
+                  dhcp:
+                    description: DHCP says who serves DHCP to VM interfaces.
+                    enum:
+                    - kubernetes
+                    - none
+                    type: string
+                required:
+                - defaultRoute
+                - dhcp
+                type: object
             type: object
         required:
         - spec

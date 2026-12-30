@@ -1178,3 +1178,46 @@ var _ = Describe("Transient errors", func() {
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 	})
 })
+
+var _ = Describe("IPv4AddressAssignment projection", func() {
+	reconcile := func(value privatev1.SubnetIPv4AddressAssignment, existing ...clnt.Object) *osacv1alpha1.Subnet {
+		GinkgoHelper()
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing...).Build()
+		f := &function{
+			logger:               logger,
+			networkingHubReader:  readyNetworkingHubReader("hub-1", "hub-ns", client),
+			networkClassesClient: planNetworkClasses{},
+		}
+		record := privatev1.Subnet_builder{
+			Id: "record-1",
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "tenant-a",
+			}.Build(),
+			Spec: privatev1.SubnetSpec_builder{Ipv4AddressAssignment: value}.Build(),
+		}.Build()
+		Expect((&task{r: f, subnet: record}).update(context.Background())).To(Succeed())
+		list := &osacv1alpha1.SubnetList{}
+		Expect(client.List(context.Background(), list)).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		return &list.Items[0]
+	}
+
+	DescribeTable("creates the CR with the value of the record",
+		func(value privatev1.SubnetIPv4AddressAssignment, expected osacv1alpha1.IPv4AddressAssignment) {
+			Expect(reconcile(value).Spec.IPv4AddressAssignment).To(Equal(expected))
+		},
+		Entry("record stored before the field existed", privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED,
+			osacv1alpha1.IPv4AddressAssignmentDHCP),
+		Entry("dhcp", privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP, osacv1alpha1.IPv4AddressAssignmentDHCP),
+		Entry("static", privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC, osacv1alpha1.IPv4AddressAssignmentStatic),
+	)
+
+	It("leaves a CR created before the field existed unchanged", func() {
+		existing := newSubnetCR("record-1", "hub-ns", "existing", nil)
+		result := reconcile(privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP, existing)
+		Expect(result.Spec).To(Equal(existing.Spec))
+	})
+})

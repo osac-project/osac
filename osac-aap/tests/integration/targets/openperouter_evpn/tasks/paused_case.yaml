@@ -1,0 +1,32 @@
+---
+# Run one job and pause it at requests of its own, to run other jobs in between.
+# Input: ope_paused {job: an entry of ope_batch, hold: a fault of the proxy, steps}
+#   steps  one per pause: {meanwhile: the jobs to run to completion, then: proxy
+#          steps before the job goes on, release: an answer to the paused
+#          request, which stops the job there, instead of forwarding it}
+- name: "Pause the job at a request - {{ ope_paused.job.label }}"
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: [{path: faults, body: "{{ ope_paused.hold | combine({'mode': 'hold'}) }}"}]
+
+- name: "Start the job - {{ ope_paused.job.label }}"
+  ansible.builtin.include_tasks: start_batch.yaml
+  vars:
+    ope_batch: ["{{ ope_paused.job }}"]
+
+- name: "Keep the job - {{ ope_paused.job.label }}"
+  ansible.builtin.set_fact:
+    ope_paused_job: "{{ _ope_started.results }}"
+
+- name: "Run the other jobs at each pause - {{ ope_paused.job.label }}"
+  ansible.builtin.include_tasks: paused_step.yaml
+  loop: "{{ ope_paused.steps }}"
+  loop_control:
+    loop_var: ope_pause
+    label: "{{ ope_pause.meanwhile | map(attribute='label') | join(', ') }}"
+
+- name: "Check the job - {{ ope_paused.job.label }}"
+  ansible.builtin.include_tasks: finish_batch.yaml
+  vars:
+    ope_batch: ["{{ ope_paused.job }}"]
+    ope_started: "{{ ope_paused_job }}"

@@ -35,6 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -663,7 +664,10 @@ func windowsUserDataComputeSpec(
 	secret *publicv1.SecretLocalReference,
 ) *publicv1.ComputeInstanceSpec {
 	return publicv1.ComputeInstanceSpec_builder{
-		Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+		Template: publicv1.ComputeInstanceTemplateReference_builder{
+			Id:     templateID,
+			Tenant: auth.SharedTenant,
+		}.Build(),
 		DiskImage: publicv1.DiskImageReference_builder{Id: imageID}.Build(),
 		UserDataSource: publicv1.UserDataSource_builder{
 			Secret: secret,

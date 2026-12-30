@@ -1,0 +1,20 @@
+---
+# One pause of paused_case.yaml. Input: ope_pause.
+- name: Wait until the job is paused
+  ansible.builtin.uri:
+    url: "{{ ce_proxy.url }}/__admin/held"
+    use_proxy: false
+  register: _ope_held
+  until: _ope_held.json | default([]) | length == 1
+  retries: 120
+  delay: 1
+
+- name: Run the other jobs
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: "{{ ope_pause.meanwhile }}"
+
+- name: Let the job go on
+  ansible.builtin.include_tasks: ../../cudn_evpn/tasks/proxy.yaml
+  vars:
+    ce_proxy_steps: "{{ ope_pause.then | default([]) + [{'path': 'release', 'body': ope_pause.release | default({})}] }}"

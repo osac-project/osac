@@ -111,7 +111,8 @@ matching EP amendment):
 - Fabric `create_virtual_network` with `network_type: evpn` returns
   `{l3_vni: <int>, backend_id?}`. OSAC records it in
   `VirtualNetwork.status.l3Vni` and puts it in the stored `virtual_network`
-  snapshot of every Subnet and NetworkAttachment task as `status.l3Vni`.
+  snapshot of every Subnet and NetworkAttachment task as `status.l3Vni`. The
+  Kubernetes VirtualNetwork tasks get it in their `resource` snapshot at launch.
 - Fabric `create_subnet` returns `network_segment: {type: evpn, l2_vni}`,
   recorded in `Subnet.status.networkSegment {type, l2Vni}` and passed to
   Kubernetes tasks as the launch key `network_segment`.
@@ -255,6 +256,25 @@ as follows:
   readiness or DEGRADED state. Netris and AgentlessNet declare it in their
   installer registrations because their physical SecurityGroup tasks are
   documented no-ops.
+- **Interface role and address assignment API:** VirtualNetwork
+  `spec.interface_role` and Subnet `spec.ipv4_address_assignment` are stored as
+  primary and DHCP when unset, also for records older than the fields.
+  Fulfillment accepts a secondary role only with provider networking enabled and
+  a `secondary_k8s_manager`, and static only on such a VirtualNetwork. On one it
+  rejects NATGateways, FabricDomains and BareMetalInstance and Cluster
+  attachments.
+- **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
+  Manager of its `spec.interfaceRole` as its own
+  `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy
+  it, so every task, delete included, runs on that manager. Until a cluster is
+  recorded for the secondary manager (its tasks need `cluster.id`), a
+  secondary-role VirtualNetwork fails before any job. Nothing records one yet.
+- **VM services:** VirtualNetwork, Subnet and SecurityGroup tasks of a resource
+  with a Kubernetes Manager get the launch key `vm_services: {dhcp,
+  default_route}`, never stored in `status.taskInput`. `default_route` is true
+  only for the `primary` role. `dhcp` is `none` on a static Subnet, whose layout
+  is one overlay range, and `kubernetes` otherwise. The Subnet records its
+  values in `status.vmServices`.
 - **Physical attachment concurrency and capacity:** the accepted contract
   serializes physical apply and delete jobs per Fabric Manager with a Kubernetes
   Lease. Before moving a port, `apply_network_attachment` checks DHCP capacity

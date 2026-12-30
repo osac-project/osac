@@ -13,10 +13,12 @@ lvms:
   enabled: true
   # CaaS CI boots the same sno-4-22 cluster flavor as vmaas-ci: an OS disk and
   # an empty disk, and either can be sda or sdb. LVMS skips the partitioned one.
+  # The Netris SNO guest exposes its empty disk as vdb.
   deviceSelector:
     optionalPaths:
       - /dev/sda
       - /dev/sdb
+      - /dev/vdb
 metallb:
   enabled: true
   derivePoolFromNodeIP: true

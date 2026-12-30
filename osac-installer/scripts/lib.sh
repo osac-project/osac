@@ -303,6 +303,149 @@ validate_oidc_idp_ca_file() {
 # instead of losing its quotes to word splitting and arriving as
 # `k="two` plus a stray positional `words"`.
 #
+# Reject EXTRA_HELM_ARGS flags that assign the gatewayapi subtree or
+# its parents as a whole object (--set-json
+# 'service.ingress.gatewayapi={...}', 'service.ingress={...}' or
+# 'service={...}'). Those apply after the installer's driver arguments
+# and can silently enable shared mode, bypassing the fail-closed
+# private-class gate. Runs on the split_argv result: the caller values
+# are data, never evaluated as shell code. Unrelated sub-keys
+# (service.enabled=false) and unrelated global.* settings stay allowed;
+# global.gatewayapi and its descendants are rejected below. The driver
+# itself is installer-owned: service.ingress.driver outright, and a
+# global.ingressDriver value that differs from INGRESS_DRIVER.
+reject_gatewayapi_object_assign() {
+    local arg kind assignments next i j key segment value path
+    for i in "${!ARGV[@]}"; do
+        arg="${ARGV[$i]}"
+        # Both spellings reach Helm: --set=key=value and --set key=value.
+        # --set-json carries one JSON value; the others accept
+        # comma-separated assignments, with backslash pairing as in
+        # Helm's --set parser (\, is a literal comma, \\ a literal
+        # backslash).
+        case "${arg}" in
+            --set=*|--set-string=*|--set-json=*|--set-file=*|--set-literal=*)
+                kind="${arg%%=*}"
+                # Strip through the FIRST equals: the flag names carry no
+                # '=', so what remains is the full key=value (or JSON)
+                # text. Leaving a stray '=' would yield an empty key.
+                assignments="${arg#*=}"
+                ;;
+            --set|--set-string|--set-json|--set-file|--set-literal)
+                kind="${arg}"
+                next=$((i + 1))
+                [[ ${next} -lt ${#ARGV[@]} ]] || continue
+                assignments="${ARGV[$next]}"
+                ;;
+            *)
+                continue
+                ;;
+        esac
+        if [[ "${kind}" == "--set-json" || "${kind}" == "--set-literal" ]]; then
+            # One key, one value, no comma splitting: --set-json takes a
+            # JSON document and --set-literal takes the whole suffix after
+            # the first '=' as a literal value (commas included).
+            set -- "${assignments}"
+        else
+            # Split on commas with Helm's backslash pairing: a backslash
+            # run of odd length before a comma escapes it (one
+            # assignment, literal comma); an even-length run is pairs of
+            # literal backslashes, so the comma still separates
+            # assignments. Empty segments (from a trailing or doubled
+            # comma) are skipped below.
+            local parts=() seg="" k c run
+            assignments="${assignments},"
+            for ((k = 0; k < ${#assignments}; k++)); do
+                c="${assignments:k:1}"
+                if [[ "${c}" == "\\" ]]; then
+                    run=1
+                    while [[ "${assignments:k+run:1}" == "\\" ]]; do
+                        run=$((run + 1))
+                    done
+                    if ((run % 2 == 1)) \
+                       && [[ "${assignments:k+run:1}" == "," ]]; then
+                        # Odd run: the last backslash escapes the comma,
+                        # keeping everything in the current assignment.
+                        seg+="${assignments:k:run}"
+                        k=$((k + run))
+                    else
+                        seg+="${assignments:k:run}"
+                        k=$((k + run - 1))
+                    fi
+                elif [[ "${c}" == "," ]]; then
+                    parts+=("${seg}")
+                    seg=""
+                else
+                    seg+="${c}"
+                fi
+            done
+            set -- "${parts[@]}"
+        fi
+        for j in "${@}"; do
+            segment="${j}"
+            key="${segment%%=*}"
+            # Helm unescapes backslash sequences in --set keys, so a
+            # literal backslash defeats substring checks on raw text:
+            # normalize before matching (gatewayapi\.internalSharedIngress
+            # must land on the same rule as gatewayapi.internalSharedIngress).
+            key="${key//\\/}"
+            case "${key}" in
+                # The ingress driver selects the topology; the Makefile
+                # literal check misses escaped keys, so reject it here
+                # (after the normalization above).
+                service.ingress.driver)
+                    echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including escaped keys): set the ingress driver with INGRESS_DRIVER" >&2
+                    return 1
+                    ;;
+                # The global mirror feeds the hook and AAP dial-URL
+                # template, so an EXTRA value that differs from the
+                # rendered driver dials a topology the chart did not
+                # render. Empty matches the chart's envoy default,
+                # which the metering integration targets rely on.
+                global.ingressDriver)
+                    value="${segment#*=}"
+                    if [[ "${kind}" == "--set-file" ]]; then
+                        # Helm loads the file's contents as the value,
+                        # so compare those, not the path. An unreadable
+                        # file cannot be verified and is rejected.
+                        path="${value}"
+                        if [[ ! -r "${path}" ]]; then
+                            echo "ERROR: EXTRA_HELM_ARGS --set-file ${key}: cannot read ${path}; the global driver mirror must match INGRESS_DRIVER" >&2
+                            return 1
+                        fi
+                        IFS= read -r -d '' value < "${path}" || true
+                    else
+                        # --set-json wraps the value in double quotes;
+                        # --set strips them in its own parser.
+                        value="${value#\"}"
+                        value="${value%\"}"
+                    fi
+                    if [[ "${value:-envoy}" != "${INGRESS_DRIVER:-envoy}" ]]; then
+                        echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}=${value}: the global driver mirror must match INGRESS_DRIVER" >&2
+                        return 1
+                    fi
+                    ;;
+                # The installer owns the whole gatewayapi subtree: assigning
+                # any of these objects or their subkeys through
+                # EXTRA_HELM_ARGS applies after the driver arguments and
+                # silently flips the split/shared selection or identity.
+                service|service.ingress|service.ingress.gatewayapi|service.ingress.gatewayapi.*)
+                    echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key} (including --set-json and escaped keys): use INTERNAL_SHARED_INGRESS / INTERNAL_GATEWAY_CLASS_NAME and the gateway identity variables" >&2
+                    return 1
+                    ;;
+                # The global.gatewayapi mirror must stay in lockstep with
+                # the service subtree; overriding only one side splits the
+                # callers (public dial) from the rendered Gateway.
+                global.gatewayapi|global.gatewayapi.*)
+                    echo "ERROR: EXTRA_HELM_ARGS cannot assign ${key}: the global gatewayapi mirror is owned by the installer (GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME/INTERNAL_*); the service-side selector must stay in lockstep" >&2
+                    return 1
+                    ;;
+            esac
+        done
+    done
+    return 0
+}
+
 # Usage: split_argv NAME STRING
 # NAME labels the variable in diagnostics. Only the quote shape is
 # reported: the value itself may carry caller data.

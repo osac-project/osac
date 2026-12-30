@@ -1,6 +1,6 @@
 ---
 # Check the task input and compute the names, labels and manifests of the task
-# (plugins/filter/cudn_evpn.py). An input OSAC never sends fails as final.
+# (plugins/filter/cudn.py). An input OSAC never sends fails as final.
 - name: Plan the task from its input
   ansible.builtin.set_fact:
     cudn_evpn: "{{ osac_job_vars | osac.templates.cudn_evpn_plan }}"

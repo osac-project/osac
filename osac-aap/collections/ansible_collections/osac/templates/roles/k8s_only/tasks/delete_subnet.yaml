@@ -1,8 +1,33 @@
 ---
-# k8s_only delegates Subnet deletion to cudn_net (Namespace + ClusterUserDefinedNetwork).
-# See README.md for the rationale.
+# Kubernetes delete_subnet: the owner Subnet removes the VirtualNetwork's hub
+# network and waits until it is gone, which releases the claim; the next Subnet
+# created in the VirtualNetwork claims a new one (no handover). Any other
+# Subnet changes nothing. The VirtualNetwork namespace and SecurityGroup
+# policies stay: they belong to the VirtualNetwork and its groups.
+- name: Run k8s_only delete_subnet
+  block:
+    - name: Plan the task
+      ansible.builtin.include_tasks: _plan.yaml
 
-- name: Delegate Subnet deletion to cudn_net role
-  ansible.builtin.include_role:
-    name: osac.templates.cudn_net
-    tasks_from: delete_subnet
+    - name: Read the VirtualNetwork's hub network
+      kubernetes.core.k8s_info:
+        api_version: k8s.ovn.org/v1
+        kind: ClusterUserDefinedNetwork
+        name: "{{ k8s_only.cudn_name }}"
+      register: _k8s_only_live
+
+    - name: Delete the hub network this Subnet owns and wait until it is gone
+      when:
+        - _k8s_only_live.resources | length > 0
+        - (_meta.labels | default({}))[k8s_only.labels.vn] | default('') == k8s_only.vn_id
+        - (_meta.labels | default({}))[k8s_only.labels.tenant] | default('') == k8s_only.tenant
+        - (_meta.annotations | default({}))[k8s_only.owner_subnet_annotation] | default('') == k8s_only.subnet_id
+      ansible.builtin.include_tasks: _delete.yaml
+      vars:
+        _cudn: "{{ _k8s_only_live.resources | first | default({}) }}"
+        _meta: "{{ _cudn.metadata | default({}) }}"
+        k8s_only_object: "{{ _cudn | combine({'apiVersion': 'k8s.ovn.org/v1', 'kind': 'ClusterUserDefinedNetwork'}) }}"
+
+  rescue:
+    - name: Report the failure to OSAC
+      ansible.builtin.include_tasks: _fail.yaml

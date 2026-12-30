@@ -84,13 +84,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	RenderVirtualNetwork(c.console, matched)
-
-	return nil
+	return RenderVirtualNetwork(c.console, matched)
 }
 
 // RenderVirtualNetwork writes a formatted description of vn to w.
-func RenderVirtualNetwork(w io.Writer, vn *publicv1.VirtualNetwork) {
+func RenderVirtualNetwork(w io.Writer, vn *publicv1.VirtualNetwork) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
 	name := "-"
@@ -103,6 +101,13 @@ func RenderVirtualNetwork(w io.Writer, vn *publicv1.VirtualNetwork) {
 		ipv4Cidr = v
 	}
 
+	// A server that doesn't know the role has only primary networks.
+	interfaceRole := "PRIMARY"
+	if vn.GetSpec().GetInterfaceRole() ==
+		publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY {
+		interfaceRole = "SECONDARY"
+	}
+
 	state := "-"
 	message := "-"
 	if vn.GetStatus() != nil {
@@ -112,12 +117,25 @@ func RenderVirtualNetwork(w io.Writer, vn *publicv1.VirtualNetwork) {
 		}
 	}
 
-	fmt.Fprintf(writer, "ID:\t%s\n", vn.GetId())
-	fmt.Fprintf(writer, "Name:\t%s\n", name)
-	fmt.Fprintf(writer, "IPv4 CIDR:\t%s\n", ipv4Cidr)
-	fmt.Fprintf(writer, "State:\t%s\n", state)
-	fmt.Fprintf(writer, "Message:\t%s\n", message)
-	writer.Flush()
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{"ID", vn.GetId()},
+		{"Name", name},
+		{"IPv4 CIDR", ipv4Cidr},
+		{"Interface role", interfaceRole},
+		{"State", state},
+		{"Message", message},
+	} {
+		if _, err := fmt.Fprintf(writer, "%s:\t%s\n", field.name, field.value); err != nil {
+			return fmt.Errorf("failed to render virtual network %s: %w", field.name, err)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("failed to flush virtual network output: %w", err)
+	}
+	return nil
 }
 
 const shortHelp = `Describe a virtual network`

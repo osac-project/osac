@@ -12,6 +12,7 @@ import pytest
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_grpc_subnet_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_nat_gateway_deletion,
     wait_for_security_group_cr,
     wait_for_security_group_deletion,
@@ -46,6 +47,7 @@ def _create_ref_virtual_network(
         vn_id = grpc.create_virtual_network(name=vn_name, ipv4_cidr="172.26.0.0/16")
         vn_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vn_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vn_cr_name)
+        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vn_id)
         yield {"id": vn_id, "name": vn_name, "cr_name": vn_cr_name}
     except Exception:
         if vn_id:

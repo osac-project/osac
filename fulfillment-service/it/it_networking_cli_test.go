@@ -124,6 +124,7 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 			Expect(stdout).To(MatchRegexp(`ID:\s+`+vn.GetId()), "output: %s", stdout)
 			Expect(stdout).To(MatchRegexp(`Name:\s+`+vnName), "output: %s", stdout)
 			Expect(stdout).To(MatchRegexp(`IPv4 CIDR:\s+`+cidr), "output: %s", stdout)
+			Expect(stdout).To(MatchRegexp(`Interface role:\s+PRIMARY`), "output: %s", stdout)
 			Expect(stdout).To(MatchRegexp(`State:\s+PENDING`), "output: %s", stdout)
 			Expect(strings.ToLower(stdout)).ToNot(ContainSubstring("ipv6"))
 
@@ -178,6 +179,37 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 			Expect(stdout).To(MatchRegexp(`all\s+-\s+-\s+0\.0\.0\.0/0`), "output: %s", stdout)
 			Expect(strings.ToLower(stdout)).ToNot(ContainSubstring("ipv6"))
 		})
+
+	It("creates and shows a static Subnet of a secondary-role VirtualNetwork", func(ctx context.Context) {
+		vn := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+		vnName := vn.GetMetadata().GetName()
+		subnetName := ndUniqueName("cli-static")
+		cidr := netip.PrefixFrom(netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr(), 24).String()
+
+		cli(ctx, 0, "create", "subnet", "--name", subnetName, "--virtual-network", vnName, "--ipv4-cidr", cidr, "--static")
+		Expect(storedSubnet(ctx, subnetName).GetSpec().GetIpv4AddressAssignment()).To(Equal(
+			privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC))
+
+		stdout, _ := cli(ctx, 0, "describe", "virtualnetwork", vnName)
+		Expect(stdout).To(MatchRegexp(`Interface role:\s+SECONDARY`))
+		stdout, _ = cli(ctx, 0, "describe", "subnet", subnetName)
+		Expect(stdout).To(MatchRegexp(`Address assignment:\s+STATIC`))
+		stdout, _ = cli(ctx, 0, "get", "virtualnetworks")
+		Expect(stdout).To(MatchRegexp(`INTERFACE-ROLE`))
+		Expect(stdout).To(MatchRegexp(vnName + `\s+` + vn.GetSpec().GetIpv4Cidr() + `\s+SECONDARY`))
+		stdout, _ = cli(ctx, 0, "get", "subnets")
+		Expect(stdout).To(MatchRegexp(`ADDRESS-ASSIGNMENT`))
+		Expect(stdout).To(MatchRegexp(subnetName + `\s+\S+\s+` + cidr + `\s+STATIC`))
+	})
+
+	It("reports that the deployment offers no secondary-role VirtualNetwork", func(ctx context.Context) {
+		name := ndUniqueName("cli-oob")
+		_, stderr := cli(ctx, 1, "create", "virtualnetwork", "--name", name, "--ipv4-cidr", ndVirtualNetworkCIDR(),
+			"--interface-role", "secondary")
+		Expect(stderr).To(ContainSubstring(
+			"this deployment does not support VirtualNetworks with interface role secondary"))
+		expectNoVirtualNetworkNamed(ctx, c.virtualNetworks, name)
+	})
 
 	It("prints in get capabilities that a NetworkClass without a secondary manager offers no secondary interfaces",
 		func(ctx context.Context) {

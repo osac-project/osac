@@ -21,6 +21,40 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+// IPv4AddressAssignment says how VM interfaces on a Subnet get their address.
+// +kubebuilder:validation:Enum=dhcp;static
+type IPv4AddressAssignment string
+
+const (
+	// IPv4AddressAssignmentDHCP assigns addresses by DHCP.
+	IPv4AddressAssignmentDHCP IPv4AddressAssignment = "dhcp"
+	// IPv4AddressAssignmentStatic assigns none: the tenant sets them inside the guest.
+	IPv4AddressAssignmentStatic IPv4AddressAssignment = "static"
+)
+
+// VMDHCP says who serves DHCP to the VM interfaces on a Subnet.
+// +kubebuilder:validation:Enum=kubernetes;none
+type VMDHCP string
+
+const (
+	// VMDHCPKubernetes means the Kubernetes Manager serves it.
+	VMDHCPKubernetes VMDHCP = "kubernetes"
+	// VMDHCPNone means no DHCP runs (a static Subnet).
+	VMDHCPNone VMDHCP = "none"
+)
+
+// VMServices are the services VM interfaces get on a Subnet (contract §4.5).
+type VMServices struct {
+	// DHCP says who serves DHCP to VM interfaces.
+	// +kubebuilder:validation:Required
+	DHCP VMDHCP `json:"dhcp"`
+
+	// DefaultRoute is true when DHCP offers the gateway as the router: only on a
+	// Subnet of a primary-role VirtualNetwork.
+	// +kubebuilder:validation:Required
+	DefaultRoute bool `json:"defaultRoute"`
+}
+
 // SubnetSpec defines the desired state of Subnet
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable after creation"
 type SubnetSpec struct {
@@ -43,6 +77,12 @@ type SubnetSpec struct {
 	// sixteenths. OSAC computes status.ipam from it once.
 	// +kubebuilder:validation:Required
 	AddressPlan SubnetAddressPlan `json:"addressPlan"`
+
+	// IPv4AddressAssignment is static only on a Subnet of a secondary-role VirtualNetwork.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default=dhcp
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="ipv4AddressAssignment is immutable"
+	IPv4AddressAssignment IPv4AddressAssignment `json:"ipv4AddressAssignment,omitempty"`
 }
 
 // SubnetStatus defines the observed state of Subnet
@@ -79,6 +119,10 @@ type SubnetStatus struct {
 	// IPAM is the address layout computed once at create (contract §4.8).
 	// +kubebuilder:validation:Optional
 	IPAM *SubnetIPAM `json:"ipam,omitempty"`
+
+	// VMServices are the VM services of the Subnet, recorded once at create (contract §4.5).
+	// +kubebuilder:validation:Optional
+	VMServices *VMServices `json:"vmServices,omitempty"`
 
 	// NetworkSegment is the accepted segment of the Fabric create_subnet (contract §4.9).
 	// +kubebuilder:validation:Optional

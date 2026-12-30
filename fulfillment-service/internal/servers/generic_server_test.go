@@ -49,6 +49,99 @@ var _ = Describe("Generic server", func() {
 		Expect(server.equivalentMetadata(empty, absent)).To(BeFalse())
 	})
 
+	It("applies key-level metadata label updates without replacing the map", func() {
+		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.BareMetalInstanceTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		createResponse := &privatev1.BareMetalInstanceTemplatesCreateResponse{}
+		err = server.Create(ctx, privatev1.BareMetalInstanceTemplatesCreateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id: "metadata_label_key_update",
+				Metadata: privatev1.Metadata_builder{
+					Name: "metadata-label-key-update",
+					Labels: map[string]string{
+						"keep":    "original",
+						"replace": "original",
+					},
+				}.Build(),
+			}.Build(),
+		}.Build(), &createResponse)
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		updateResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+		err = server.Update(ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id: created.GetId(),
+				Metadata: privatev1.Metadata_builder{
+					Name: created.GetMetadata().GetName(),
+					Labels: map[string]string{
+						"replace": "updated",
+						"added":   "new",
+					},
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+				"metadata.labels.replace",
+				"metadata.labels.added",
+			}},
+		}.Build(), &updateResponse)
+		Expect(err).ToNot(HaveOccurred())
+		labels := updateResponse.GetObject().GetMetadata().GetLabels()
+		Expect(labels).To(HaveKeyWithValue("keep", "original"))
+		Expect(labels).To(HaveKeyWithValue("replace", "updated"))
+		Expect(labels).To(HaveKeyWithValue("added", "new"))
+	})
+
+	It("deletes only the selected metadata label key", func() {
+		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.BareMetalInstanceTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		createResponse := &privatev1.BareMetalInstanceTemplatesCreateResponse{}
+		err = server.Create(ctx, privatev1.BareMetalInstanceTemplatesCreateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id: "metadata_label_key_deletion",
+				Metadata: privatev1.Metadata_builder{
+					Name: "metadata-label-key-deletion",
+					Labels: map[string]string{
+						"keep":   "original",
+						"remove": "original",
+					},
+				}.Build(),
+			}.Build(),
+		}.Build(), &createResponse)
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		updateResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+		err = server.Update(ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id: created.GetId(),
+				Metadata: privatev1.Metadata_builder{
+					Name:   created.GetMetadata().GetName(),
+					Labels: map[string]string{"keep": "original"},
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+				"metadata.labels.remove",
+			}},
+		}.Build(), &updateResponse)
+		Expect(err).ToNot(HaveOccurred())
+		labels := updateResponse.GetObject().GetMetadata().GetLabels()
+		Expect(labels).To(HaveKeyWithValue("keep", "original"))
+		Expect(labels).ToNot(HaveKey("remove"))
+	})
+
 	It("keeps metadata description read-only on API requests", func() {
 		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
 			SetLogger(logger).

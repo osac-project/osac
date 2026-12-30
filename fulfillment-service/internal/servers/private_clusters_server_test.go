@@ -839,7 +839,7 @@ var _ = Describe("Private clusters server", func() {
 				return privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(3),
 					VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Shared: true}.Build(),
+						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build()
 			}
@@ -880,7 +880,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(node.HasVirtualMachine()).To(BeTrue())
 				Expect(node.HasBareMetal()).To(BeFalse())
 				Expect(node.GetVirtualMachine().GetInstanceType().GetId()).To(Equal("vm-small"))
-				Expect(node.GetVirtualMachine().GetInstanceType().GetShared()).To(BeTrue())
+				Expect(node.GetVirtualMachine().GetInstanceType().GetTenant()).To(Equal("shared"))
 				Expect(object.GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
 				// Cluster Create installs the controller finalizer so a Cluster
 				// deleted before its first reconcile still gets its automatic
@@ -977,7 +977,7 @@ var _ = Describe("Private clusters server", func() {
 				ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetVirtualMachine().GetInstanceType()
 				Expect(ref.GetId()).To(Equal("vm-small"))
 				Expect(ref.GetName()).To(Equal("vm-small"))
-				Expect(ref.GetShared()).To(BeTrue())
+				Expect(ref.GetTenant()).To(Equal("shared"))
 			},
 				Entry("locked virtual-machine workers", false, false),
 				Entry("editable virtual-machine defaults", true, false),
@@ -1018,7 +1018,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			},
 				Entry("empty reference", &privatev1.InstanceTypeReference{}),
-				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Shared: true}.Build()),
+				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Tenant: "shared"}.Build()),
 				Entry("mismatched tenant", privatev1.InstanceTypeReference_builder{Id: "vm-small", Tenant: "other-tenant"}.Build()),
 			)
 
@@ -1060,7 +1060,7 @@ var _ = Describe("Private clusters server", func() {
 				}, nil))
 				Expect(err).ToNot(HaveOccurred())
 				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
-				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Shared: true}.Build())
+				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Tenant: "shared"}.Build())
 				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: object}.Build())
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 				Expect(err).To(MatchError(ContainSubstring("instance_type is immutable")))
@@ -10374,6 +10374,35 @@ var _ = Describe("Private clusters server", func() {
 				Expect(nodeSet.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-bmit-id"))
 				Expect(nodeSet.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 			})
+
+			DescribeTable("Rejects a Subnet of a VirtualNetwork with interface role secondary",
+				func(securityGroups ...string) {
+					vn := seedSecondaryVirtualNetwork(testTenant, "10.200.0.0/16",
+						privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+					subnet := seedSubnet(vn, "oob", "10.200.5.0/24", privatev1.SubnetState_SUBNET_STATE_READY, nil)
+					attachment := privatev1.ClusterNetworkAttachment_builder{
+						Subnet: privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+					}.Build()
+					for _, id := range securityGroups {
+						attachment.SetSecurityGroups(append(attachment.GetSecurityGroups(),
+							privatev1.SecurityGroupLocalReference_builder{Id: id}.Build()))
+					}
+					_, err := server.Create(ctx, newCaaSNodeSetCreateRequest("secondary-role",
+						map[string]*privatev1.ClusterNodeSet{
+							"compute": privatev1.ClusterNodeSet_builder{
+								Size: proto.Int32(3),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									Id: "acme-bmit-id", Shared: true,
+								}.Build()}.Build(),
+							}.Build(),
+						}, attachment))
+					expectStatus(err, grpccodes.InvalidArgument, "Subnet "+subnet.GetId()+
+						" belongs to a VirtualNetwork with interface role secondary; "+
+						"only ComputeInstance secondary interfaces can use it")
+				},
+				Entry("with SecurityGroups", "default-sg"),
+				Entry("without SecurityGroups"),
+			)
 
 			It("Rejects an omitted network attachment when tenant defaults are not ready", func() {
 				seedReadyDefaultNetworking(testTenant, 0)

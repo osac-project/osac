@@ -18,6 +18,7 @@ from tests.e2e.core.helpers import (
     wait_for_external_ip_pool_cr,
     wait_for_external_ip_pool_deletion,
     wait_for_external_ip_pool_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
     wait_for_virtual_network_cr,
@@ -206,6 +207,7 @@ def test_network_resources_are_ready_without_provider_work(
         vn_id = grpc.create_virtual_network(name=f"disabled-vnet-{uuid4().hex[:8]}", ipv4_cidr=virtual_network_cidr)
         vn_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vn_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vn_cr_name)
+        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vn_id)
         _assert_ready_without_provider_work(k8s=k8s_hub_client, resource=_VIRTUAL_NETWORK_RESOURCE, name=vn_cr_name)
 
         subnet_id, subnet_cr_name = create_and_wait_for_subnet(

@@ -57,7 +57,12 @@ copies that are always edited together: the `osac-infra` chart bundles the
 deployment copy at `osac-installer/charts/osac-infra/files/realm.json`, and
 the installer prerequisites keep their own copy at
 `osac-installer/prerequisites/keycloak/service/files/realm.json`. Every
-client edit lands in both.
+client edit lands in both. The `osac-aap-secret-reader` client and its
+service-account user are the one sanctioned exception: they ship only in the
+chart copy, because the Helm deployment path provisions the AAP secret
+(`ensure_aap_reader_secret`) while the static prerequisites import does not.
+The `Raw shipped realm equivalence` contract test enforces exactly this
+difference.
 
 ### Keycloak Version Requirement
 

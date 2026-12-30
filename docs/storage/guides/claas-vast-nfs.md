@@ -171,9 +171,13 @@ against the hub's `ca-bundle` ConfigMap. Two things must hold:
   endpoint is an IP address, the certificate needs that address as a subject
   alternative name. The certificate that VAST ships with has none.
 
-Add the CA before the tenant creates a cluster: the cluster storage job copies
+Add the CA before the tenant creates a cluster. The cluster storage job copies
 `ca-bundle` to the controller, and OSAC does not refresh the copy when the
-bundle changes.
+bundle changes. If you add a CA later, relaunch the last
+`<prefix>-create-tenant-cluster-storage` job of a cluster with a VAST NFS tier
+in AAP. The running controller trusts the new CA a minute or two after the job
+finishes, without a restart, and claims that were Pending because of it then
+bind by themselves.
 
 For a test appliance without a usable certificate, you can turn the check off:
 enable `aap.instanceGroups.storageFulfillment` and set
@@ -513,6 +517,7 @@ Common failures:
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
 | Claim Pending, `ProvisioningFailed` with `NotFound: storage tier "<tier>" not found` | The StorageClass names a tier that does not exist in OSAC | Tenant: use a StorageClass that OSAC created. CSP if that one fails too: check that the tier still exists |
 | Claim Pending, `ProvisioningFailed` with `volume provisioning failed` | OSAC refused the volume, for example over quota, or the backend could not create it. The claim event does not say which | CSP: check the Volume on the hub. If there is none, read the log of that cluster's OSAC CSI controller |
+| Claim Pending, `ProvisioningFailed` with `DeadlineExceeded`, and `CERTIFICATE_VERIFY_FAILED` in the `vast-csi-controller-nfs` log | The controller does not trust the VAST management certificate, or it does not name the endpoint's host | CSP: see [VAST management certificate](#vast-management-certificate) |
 | Pod stuck, `FailedMount` with `connection refused` on a `csi.vast.vastdata.com-nfs` socket | The VAST NFS node plugin is not running on that worker | Tenant: `oc -n osac-csi get daemonset`. CSP if it stays down |
 | Pod stuck, `FailedMount` with `Unavailable`, "storage endpoint is not reachable" | The worker cannot reach or resolve the mount address | CSP: fix routing or DNS. See [driver troubleshooting](../../../osac-csi-driver/README.md#troubleshooting) |
 

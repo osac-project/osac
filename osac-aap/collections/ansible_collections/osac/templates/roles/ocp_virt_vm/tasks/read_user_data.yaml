@@ -35,6 +35,17 @@
           }}
       no_log: true
 
+    - name: Report a missing user-data Secret to the operator
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_error:
+            message: "{{ fulfillment_user_data_result.error }}"
+            retryable: false
+          osac_computeinstance_error_code: USER_DATA_SECRET_NOT_FOUND
+      when: fulfillment_user_data_result.error_code | default('') == 'USER_DATA_SECRET_NOT_FOUND'
+
     - name: Report Fulfillment read failure
       ansible.builtin.fail:
         msg: "Unable to read ComputeInstance user data. {{ fulfillment_user_data_result.error }}"

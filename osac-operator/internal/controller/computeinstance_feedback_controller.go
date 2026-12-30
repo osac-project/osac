@@ -391,6 +391,8 @@ func syncCIProvisioningFailure(obj *ckv1alpha1.ComputeInstance, remote *privatev
 		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT
 	case "ProviderError":
 		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR
+	case "UserDataSecretNotFound":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_USER_DATA_SECRET_NOT_FOUND
 	default:
 		message = "Internal error"
 	}

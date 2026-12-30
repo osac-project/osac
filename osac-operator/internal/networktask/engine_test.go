@@ -1287,6 +1287,9 @@ func TestProvisionFailureSourcesPersistSafeCheckpoint(t *testing.T) {
 	}{
 		{"retryable provider result", "failed", `{"osac_error":{"message":"sentinel-token job 101 task provision manager none traceback retry-after 2030-01-01T00:00:00Z","retryable":true}}`, "", "ProviderReported", "Provisioning failed.", v1alpha1.NetworkJobStateRetrying, false, false},
 		{"terminal provider result", "failed", `{"osac_error":{"message":"sentinel-token","retryable":false}}`, "", "ProviderReported", "Provisioning failed.", v1alpha1.NetworkJobStateFailed, false, false},
+		{"missing user-data Secret", "failed", `{"osac_error":{"message":"sentinel-token","retryable":false},"osac_computeinstance_error_code":"USER_DATA_SECRET_NOT_FOUND"}`, "", "UserDataSecretNotFound", "The referenced user-data Secret was not found. To recover, create a new ComputeInstance with a valid user-data Secret.", v1alpha1.NetworkJobStateFailed, false, false},
+		{"unknown ComputeInstance error code", "failed", `{"osac_error":{"message":"sentinel-token","retryable":false},"osac_computeinstance_error_code":"UNKNOWN"}`, "", "ProviderReported", "Provisioning failed.", v1alpha1.NetworkJobStateFailed, false, false},
+		{"ComputeInstance error code without osac_error", "failed", `{"osac_computeinstance_error_code":"USER_DATA_SECRET_NOT_FOUND"}`, "", "InvalidResult", "Internal error", v1alpha1.NetworkJobStateFailed, false, false},
 		{"missing error artifact", "failed", `{}`, "failed", "InvalidResult", "Internal error", v1alpha1.NetworkJobStateFailed, false, false},
 		{"malformed error artifact", "failed", `{"osac_error":{"message":"sentinel-token","retryable":"true"}}`, "failed", "InvalidResult", "Internal error", v1alpha1.NetworkJobStateFailed, false, false},
 		{"unexpected successful result", "successful", `{"osac_result":{"unexpected":"sentinel-token"}}`, "", "ResultRejected", "Internal error", v1alpha1.NetworkJobStateFailed, false, false},

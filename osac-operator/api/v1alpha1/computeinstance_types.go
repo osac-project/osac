@@ -298,7 +298,7 @@ type TenantReferenceType struct {
 // ComputeInstanceProvisioningFailure is the latest tenant-safe provisioning failure.
 type ComputeInstanceProvisioningFailure struct {
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=ProviderReported;ResultRejected;TimedOut;JobLost;JobNotStarted;InvalidResult;ProviderError
+	// +kubebuilder:validation:Enum=ProviderReported;ResultRejected;TimedOut;JobLost;JobNotStarted;InvalidResult;ProviderError;UserDataSecretNotFound
 	Reason string `json:"reason,omitempty"`
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1

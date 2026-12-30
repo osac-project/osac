@@ -194,6 +194,7 @@ spec:
                           - JobNotStarted
                           - InvalidResult
                           - ProviderError
+                          - UserDataSecretNotFound
                           type: string
                       required:
                       - attempt

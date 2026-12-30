@@ -53,10 +53,6 @@ bmaas-clear:
   - '{bare-metal-fulfillment-operator/**,proto/**/*baremetal_instance*,tests/e2e/bmaas/**,tests/e2e/references/test_cluster_baremetal_references.py}'
   - '!tests/e2e/networking/**'
 
-# The manual CaaS Netris suite and its workflow wiring.
-caas-netris:
-  - '{.github/workflows/e2e-caas-netris-full-install.yml,.github/workflows/e2e-caas-netris-full-install-caller.yml,.github/workflows/e2e-pr-caas-netris.yml,tests/e2e/networking/caas/**}'
-
 # osac-operator (all CRD controllers) and fulfillment-service (the gRPC/REST
 # API) each back BOTH VMaaS and CaaS -- a change under either that ISN'T
 # clearly computeinstance/cluster-named (per the *-clear filters above)
@@ -100,24 +96,25 @@ config-yaml-json:
   - '!fulfillment-service/**/*cluster*'
   - '!bare-metal-fulfillment-operator/**'
 
-# Informational only: nothing reads this filter. The VMaaS and BMaaS Netris suites
+# Informational only: nothing reads this filter. The VMaaS, BMaaS and CaaS Netris suites
 # (real EC2/Netris-SDN provisioning) run for the `networking`, `shared`, service and manager filters below instead;
 # stretched connectivity runs only by hand from osac-test-infra. `git grep -il netris` confirms
 # osac-aap/collections/ansible_collections/{netris,agentless_net}/** is the
 # actual Ansible automation those two backends run. tests/e2e/networking/**
-# contains the Netris-specific VMaaS, BMaaS, and stretched E2E tests.
+# contains the Netris-specific VMaaS, BMaaS, CaaS, and stretched E2E tests.
 # fulfillment-service's NetworkClass files are how the platform represents
 # which network backend (Netris vs. others) a tenant/subnet uses.
 netris-relevant:
   - '{osac-aap/collections/ansible_collections/netris/**,osac-aap/collections/ansible_collections/agentless_net/**,tests/e2e/networking/**,fulfillment-service/**/*network_class*,proto/**/*network_class*}'
 
 # Networking suites that need a real lab (.github/e2e-policy.yml). A suite combines
-# `networking`, `shared`, the filter of its service (`vmaas` or `bmaas`) and one filter per network manager of its lab (`netris`,
+# `networking`, `shared`, the filter of its service (`vmaas`, `bmaas` or `caas`) and one filter per network manager of its lab (`netris`,
 # `cudn-evpn`):
 #   bmaas-netris: networking, shared, bmaas, netris
 #   vmaas-netris: networking, shared, vmaas, netris, cudn-evpn
-# A new backend needs only a filter for its manager. No other job uses these filters: the regular `vmaas` and `bmaas`
-# suites run for almost every change (`vmaas-outside-known-safe`, `bmaas-outside-known-safe`).
+#   caas-netris: networking, shared, caas, bmaas, netris, cudn-evpn
+# A new backend needs only a filter for its manager. No other job uses these filters: the regular `vmaas`,
+# `bmaas` and `caas` suites run for almost every change (`vmaas-outside-known-safe` and so on).
 #
 # The lists are kept by hand. A path belongs here when these suites test it in a way no other job does: VM code, say, runs
 # in the regular suite too, but only here on a real EVPN network. Unit, integration and contract tests run in their own
@@ -335,9 +332,50 @@ bmaas:
   - '!**/*.md'
   - '!**/*_test.go'
 
+# The same for clusters on bare metal workers: the ClusterOrder and its workers, the cluster roles and playbooks, how a cluster
+# gets its tenant network and endpoints, and the profile of its lab. The suite also has the `bmaas` filter, for the workers.
+# Not here: what only the regular suite uses, such as catalog items, cluster versions, addons and the CI template.
+caas:
+  - "{fulfillment-service/internal/controllers/cluster/**,\
+    fulfillment-service/internal/servers/cluster_ingress_allocator.go,\
+    fulfillment-service/internal/servers/cluster_version_resolution.go,\
+    fulfillment-service/internal/servers/clusters_server.go,\
+    fulfillment-service/internal/servers/private_cluster_networking.go,\
+    fulfillment-service/internal/servers/private_cluster_node_set_updates.go,\
+    fulfillment-service/internal/servers/private_clusters_server.go,\
+    fulfillment-service/internal/servers/private_hub_clusterorder_namespace.go,\
+    osac-aap/collections/ansible_collections/osac/service/roles/cluster_endpoints/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/cluster_settings/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/cluster_working_namespace/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/extract_template_info/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/hosted_cluster/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/metallb_ingress/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/retrieve_kubeconfig/**,\
+    osac-aap/collections/ansible_collections/osac/service/roles/write_ssh_keys/**,\
+    osac-aap/collections/ansible_collections/osac/templates/roles/ocp_small/**,\
+    osac-aap/collections/ansible_collections/osac/workflows/playbooks/cluster/**,\
+    osac-aap/playbook_osac_*_hosted_cluster*.yml,\
+    osac-aap/playbook_osac_cluster_endpoints.yml,\
+    osac-installer/values/caas-ci/infra.yaml,\
+    osac-installer/values/caas-ci/instance.yaml,\
+    osac-operator/api/v1alpha1/clusterorder*.go,\
+    osac-operator/charts/operator-crds/templates/*clusterorders.yaml,\
+    osac-operator/config/crd/bases/*clusterorders.yaml,\
+    osac-operator/internal/controller/baremetalworker/**,\
+    osac-operator/internal/controller/clusterorder_*.go,\
+    proto/*/osac/*/v1/cluster_common_type.proto,\
+    proto/*/osac/*/v1/cluster_type.proto,\
+    proto/*/osac/*/v1/cluster_worker_type.proto,\
+    proto/*/osac/*/v1/clusters_service.proto,\
+    tests/e2e/caas/conftest.py,\
+    tests/e2e/networking/caas/**}"
+  - '!**/*.md'
+  - '!**/*_test.go'
+
 # The Netris Fabric Manager, its installation, and the workflows and values of the suites that deploy it.
 netris:
   - "{.github/workflows/e2e-bmaas-netris-full-install.yml,\
+    .github/workflows/e2e-caas-netris-full-install.yml,\
     .github/workflows/e2e-vmaas-netris-full-install.yml,\
     osac-aap/collections/ansible_collections/netris/**,\
     osac-aap/collections/ansible_collections/osac/templates/plugins/*/netris_*.py,\
@@ -350,6 +388,7 @@ netris:
     osac-installer/charts/osac/templates/netris-ca-*.yaml,\
     osac-installer/charts/osac/templates/networking/netris-registration.yaml,\
     osac-installer/values/bmaas-ci/netris.yaml,\
+    osac-installer/values/caas-ci/netris.yaml,\
     osac-installer/values/full-ci/netris.yaml,\
     osac-installer/values/vmaas-ci/netris.yaml,\
     osac-operator/config/samples/network-manager-fabric-netris.yaml}"

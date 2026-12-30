@@ -16,6 +16,7 @@ package virtualnetwork
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -195,10 +196,44 @@ var _ = Describe("delete", func() {
 		ctrl.Finish()
 	})
 
-	When("hub is not yet assigned and no hub can hold the CR", func() {
-		It("removes the finalizer", func() {
-			task := newTaskForDelete(virtualNetworkID, "", mockHubCache)
-			task.virtualNetwork.GetStatus().SetHub("")
+	When("hub is not yet assigned and canonical Hub resolution fails", func() {
+		newUnassignedTask := func(reader controllers.NetworkingHubReader) *task {
+			return &task{
+				r: &function{
+					logger:              logger,
+					hubCache:            mockHubCache,
+					networkingHubReader: reader,
+				},
+				virtualNetwork: privatev1.VirtualNetwork_builder{
+					Id: virtualNetworkID,
+					Metadata: privatev1.Metadata_builder{
+						Finalizers: []string{finalizers.Controller},
+					}.Build(),
+					Status: privatev1.VirtualNetworkStatus_builder{}.Build(),
+				}.Build(),
+			}
+		}
+
+		It("keeps the finalizer and retries on transient resolution failures", func() {
+			for _, resolutionErr := range []error{
+				controllers.ErrNoNetworkingHubs,
+				controllers.ErrMultipleNetworkingHubs,
+				controllers.ErrCanonicalHubUnavailable,
+			} {
+				task := newUnassignedTask(&fakeNetworkingHubReader{err: resolutionErr})
+
+				err := task.delete(ctx)
+
+				Expect(errors.Is(err, resolutionErr)).To(BeTrue())
+				Expect(controllers.IsRequeueable(err)).To(BeTrue(), "delete should be retried")
+				Expect(hasFinalizer(task.virtualNetwork)).To(BeTrue(), "finalizer should remain")
+			}
+		})
+
+		It("removes the finalizer when the canonical Hub is not found", func() {
+			task := newUnassignedTask(&fakeNetworkingHubReader{
+				err: fmt.Errorf("canonical networking hub %q: %w", "hub-gone", controllers.ErrCanonicalHubNotFound),
+			})
 
 			err := task.delete(ctx)
 

@@ -120,6 +120,33 @@ describe('buildComputeInstanceCreatePayload', () => {
     expect(payload.spec?.catalogItem).toEqual({ id: vmCatalogItem.id, tenant: 'shared' });
   });
 
+  it('carries the tenant of user-selected shared instance types and disk images', () => {
+    const values = buildValues('');
+    values.spec.instanceType = provisioningFieldValue({
+      id: 'standard-4-8',
+      name: 'standard-4-8',
+      tenant: 'shared',
+    });
+    values.spec.diskImage = provisioningFieldValue({
+      id: 'rhel-9',
+      name: 'rhel-9',
+      tenant: 'shared',
+    });
+    values.spec.bootDisk.storageTier = provisioningFieldValue({
+      id: 'tier-1',
+      name: 'tier-1',
+      tenant: 'shared',
+    });
+
+    const payload = buildComputeInstanceCreatePayload(values, vmCatalogItem);
+
+    expect(payload.spec?.instanceType).toEqual({ id: 'standard-4-8', tenant: 'shared' });
+    expect(payload.spec?.diskImage).toEqual({ id: 'rhel-9', tenant: 'shared' });
+    // Storage tier references are legacy {id, name} shapes with no tenant
+    // field; the server resolves them across tenants.
+    expect(payload.spec?.bootDisk?.storageTier).toEqual({ id: 'tier-1', name: 'tier-1' });
+  });
+
   it.each([
     ['default (no project)', ''],
     ['top-level project', 'my-project'],
@@ -468,7 +495,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small' },
+      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
       locked: false,
     });
   });
@@ -487,7 +514,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small' },
+      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
       locked: true,
     });
   });

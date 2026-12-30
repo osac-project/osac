@@ -47,9 +47,11 @@ export const buildComputeInstanceCreatePayload = (
   }
 
   const instanceTypeId = values.spec.instanceType.value.id.trim();
+  const instanceTypeTenant = values.spec.instanceType.value.tenant?.trim();
   if (!values.spec.instanceType.locked && instanceTypeId) {
     spec.instanceType = {
       id: instanceTypeId,
+      ...(instanceTypeTenant ? { tenant: instanceTypeTenant } : {}),
     };
   }
 
@@ -83,8 +85,12 @@ export const buildComputeInstanceCreatePayload = (
 
   if (!values.spec.diskImage.locked) {
     const diskImageId = values.spec.diskImage.value.id.trim();
+    const diskImageTenant = values.spec.diskImage.value.tenant?.trim();
     if (diskImageId) {
-      spec.diskImage = { id: diskImageId };
+      spec.diskImage = {
+        id: diskImageId,
+        ...(diskImageTenant ? { tenant: diskImageTenant } : {}),
+      };
     }
   }
 

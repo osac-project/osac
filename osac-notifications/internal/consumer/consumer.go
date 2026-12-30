@@ -89,7 +89,7 @@ func (b *HandlerBuilder) Build() (*Handler, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{logger: logger, ingest: b.pipeline, topicPrefix: b.topicPrefix}
+	return &Handler{logger: logger, ingest: b.pipeline, topicPrefix: b.topicPrefix}, nil
 }
 
 // Setup implements sarama.ConsumerGroupHandler.

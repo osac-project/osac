@@ -132,7 +132,7 @@ func (b *Builder) Build() (*Ingest, error) {
 		processor:   b.processor,
 		dlq:         deadLetter,
 		topicPrefix: b.topicPrefix,
-	}
+	}, nil
 }
 
 // Handle validates, stores a durable intent, and best-effort fans out.

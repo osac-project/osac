@@ -177,7 +177,8 @@ func registrationDeadline(
 	if worker.AttemptStartedAt != nil && worker.AttemptStartedAt.After(latest) {
 		latest = worker.AttemptStartedAt.Time
 	}
-	deadline := metav1.NewTime(latest.Add(timeout))
+	// Match the whole-second precision of metav1.Time in ClusterOrder status.
+	deadline := metav1.NewTime(latest.Add(timeout).Truncate(time.Second))
 	if worker.RegistrationDeadline != nil && !deadline.After(worker.RegistrationDeadline.Time) {
 		return worker.RegistrationDeadline
 	}

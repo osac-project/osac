@@ -372,8 +372,15 @@ def test_catalog_vm_stop_start_restart_and_delete(
         resource_id=ci_id,
         kind=Kind.STUCK_STATE,
     )
-    network_config = json.loads(run(*k8s_virt_client.base_args(), "get", "network.config/cluster", "-o", "json"))
-    networks = [ipaddress.ip_network(item["cidr"]) for item in network_config["status"]["clusterNetwork"]]
+    kubectl = k8s_virt_client.base_args()
+    network_resources = run(*kubectl, "api-resources", "--api-group=config.openshift.io", "-o", "name")
+    if any(resource == "networks.config.openshift.io" for resource in network_resources.splitlines()):
+        network_config = json.loads(run(*kubectl, "get", "network.config/cluster", "-o", "json"))
+        pod_cidrs = [item["cidr"] for item in network_config["status"]["clusterNetwork"]]
+    else:
+        nodes = json.loads(run(*kubectl, "get", "nodes", "-o", "json"))
+        pod_cidrs = [cidr for node in nodes["items"] for cidr in node["spec"].get("podCIDRs", [])]
+    networks = [ipaddress.ip_network(cidr) for cidr in pod_cidrs]
     assert any(ipaddress.ip_address(guest_ip) in network for network in networks)
 
     def default_interface_ip() -> str:
@@ -407,6 +414,24 @@ def test_catalog_vm_stop_start_restart_and_delete(
                 resource_id=cr,
                 kind=Kind.STUCK_STATE,
             )
+
+            compute_instance_spec_editor({"restart_requested_at": next_restart_timestamp("")})
+            with pytest.raises(subprocess.CalledProcessError) as rejected_restart:
+                cli.edit_compute_instance(uuid=ci_id)
+            assert rejected_restart.value.returncode == 1
+            assert (
+                "cannot request a restart when the stored or requested run strategy is HALTED"
+                in rejected_restart.value.stderr
+            )
+
+            stopped_instance = grpc.get_compute_instance(ci_id=ci_id)["object"]
+            stopped_status = stopped_instance["status"]
+            assert stopped_status["state"] == "COMPUTE_INSTANCE_STATE_STOPPED"
+            assert stopped_instance["spec"].get("restartRequestedAt") is None
+            assert stopped_status.get("lastRestartedAt") is None
+            for condition in stopped_status.get("conditions", []):
+                if condition["type"] == "COMPUTE_INSTANCE_CONDITION_TYPE_RESTART_IN_PROGRESS":
+                    assert condition["status"] == "CONDITION_STATUS_FALSE"
 
     previous_vmi = k8s_virt_client.get_vmi_creation_timestamp(vmi_namespace=vm_namespace, compute_instance_name=cr)
     assert previous_vmi

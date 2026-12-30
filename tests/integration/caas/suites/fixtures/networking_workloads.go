@@ -80,7 +80,8 @@ func EnsureStandaloneBMICatalog(
 					Metadata: catalogMetadata(standaloneBMICatalogName, tenant),
 					Title:    "CaaS IT standalone BareMetalInstance",
 					Template: privatev1.BareMetalInstanceTemplateReference_builder{
-						Id: bmHostTemplateID,
+						Id:     bmHostTemplateID,
+						Tenant: "shared",
 					}.Build(),
 					Published: true,
 				}.Build(),

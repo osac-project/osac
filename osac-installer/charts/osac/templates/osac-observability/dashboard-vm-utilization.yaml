@@ -313,8 +313,7 @@ spec:
                     \    kubevirt_vm_info{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"$namespace\", status_group=~\"$status\"\
                     } > 0,\n    \"status\", \"Running\",   \"status_group\", \"running\"),\n    \"status\", \"Stopped\",   \"status_group\"\
                     , \"non_running\"),\n    \"status\", \"Starting\",  \"status_group\", \"starting\"),\n    \"status\", \"Migrating\"\
-                    , \"status_group\", \"migrating\"),\n    \"status\", \"Error\",     \"status_group\", \"error\")\n)+on(workload_cluster_id,\
-                    \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                    , \"status_group\", \"migrating\"),\n    \"status\", \"Error\",     \"status_group\", \"error\")\n)+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
                     \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))"
           - kind: TimeSeriesQuery
             spec:
@@ -326,10 +325,10 @@ spec:
                     name: osac-thanos-admin
                   query: 'label_replace(
 
-                    sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~"$cluster", name=~"$name",
-                    namespace=~"$namespace"})+on(workload_cluster_id, name, namespace) group_left()(0*sum by (workload_cluster_id,
-                    name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~".*", name=~"$name",
+                    namespace=~"$namespace"})+on(name, namespace) group_left()(0*sum by (workload_cluster_id,
+                    name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -376,9 +375,7 @@ spec:
                     kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
                     source=~"default|domain"})
 
-                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
+                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -389,10 +386,10 @@ spec:
                     name: osac-thanos-admin
                   query: 'label_replace(
 
-                    (sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~"$cluster", name=~"$name",
+                    (sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~".*", name=~"$name",
                     namespace=~"$namespace"})>0) / (
 
-                    sum by (workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
+                    sum by (name, namespace)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
                     namespace=~"$namespace", resource="cpu", unit="cores", source="guest_effective"})
 
                     or
@@ -425,9 +422,7 @@ spec:
                     kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
                     source=~"default|domain"})
 
-                    )+on(workload_cluster_id, name, namespace) group_left()(0*sum by (workload_cluster_id, name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                    )+on(name, namespace) group_left()(0*sum by (name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
           - kind: TimeSeriesQuery
@@ -440,10 +435,9 @@ spec:
                     name: osac-thanos-admin
                   query: 'label_replace(
 
-                    avg by (workload_cluster_id,namespace,name) (avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~"$cluster",
-                    namespace=~"$namespace", name=~"$name"}[10m]))+on(workload_cluster_id, name, namespace) group_left()(0*sum by
-                    (workload_cluster_id, name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(workload_cluster_id, namespace,
-                    name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    avg by (workload_cluster_id,namespace,name) (avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~".*",
+                    namespace=~"$namespace", name=~"$name"}[10m]))+on(name, namespace) group_left()(0*sum by
+                    (workload_cluster_id, name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -465,9 +459,7 @@ spec:
                     max by (cluster, workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
                     namespace=~"$namespace", resource="memory", source=~"default|domain"})
 
-                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
+                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -478,10 +470,10 @@ spec:
                     name: osac-thanos-admin
                   query: 'label_replace(
 
-                    (avg by (workload_cluster_id,namespace,name) (avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~"$cluster",
+                    (avg by (workload_cluster_id,namespace,name) (avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~".*",
                     namespace=~"$namespace", name=~"$name"}[10m]))) / (
 
-                    sum by (workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
+                    sum by (name, namespace)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
                     namespace=~"$namespace", resource="memory", source="guest_effective"})
 
                     or
@@ -489,9 +481,7 @@ spec:
                     max by (workload_cluster_id, namespace, name)(kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name",
                     namespace=~"$namespace", resource="memory", source=~"default|domain"})
 
-                    )+on(workload_cluster_id, name, namespace) group_left()(0*sum by (workload_cluster_id, name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
+                    )+on(name, namespace) group_left()(0*sum by (name, namespace)(kubevirt_vm_info{status_group=~"$status"}))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
           - kind: TimeSeriesQuery
@@ -504,9 +494,7 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster",
                     name=~"$name", namespace=~"$namespace"}[10m]) + rate(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -517,9 +505,7 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id, namespace, name)(rate(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster",
                     name=~"$name", namespace=~"$namespace"}[10m]) + rate(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -530,9 +516,7 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name) (rate(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster",
                     name=~"$name", namespace=~"$namespace"}[10m]) + rate(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -542,9 +526,7 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name) (rate(kubevirt_vmi_vcpu_delay_seconds_total{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -589,9 +571,7 @@ spec:
                     kubevirt_vm_resource_requests{cluster=~"$cluster", name=~"$name", namespace=~"$namespace", resource="cpu", unit="cores",
                     source=~"default|domain"})
 
-                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
+                    )+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))'
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -601,9 +581,7 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -614,9 +592,7 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name) (avg_over_time(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster",
                     name=~"$name", namespace=~"$namespace"}[10m]) + avg_over_time(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -626,9 +602,7 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: avg by (cluster, workload_cluster_id, namespace, name) (avg_over_time(kubevirt_vmi_filesystem_capacity_bytes{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -638,9 +612,7 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: avg by (cluster, workload_cluster_id, namespace, name) (avg_over_time(kubevirt_vmi_filesystem_used_bytes{cluster=~"$cluster",
-                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", namespace=~"$namespace"}[10m]))+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
           - kind: TimeSeriesQuery
             spec:
               plugin:
@@ -653,8 +625,7 @@ spec:
                     \ name, disk_name) (avg_over_time(kubevirt_vmi_filesystem_used_bytes{cluster=~\"$cluster\", name=~\"$name\", namespace=~\"\
                     $namespace\"}[10m])))\n  /\n  (max by (cluster, workload_cluster_id, namespace, name, disk_name) (avg_over_time(kubevirt_vmi_filesystem_capacity_bytes{cluster=~\"\
                     $cluster\", name=~\"$name\", namespace=~\"$namespace\"}[10m])))\n)+on(cluster,name,namespace) group_left()(0*(sum\
-                    \ by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~\"$status\"})))+on(workload_cluster_id,\
-                    \ namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
+                    \ by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~\"$status\"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,\
                     \ osac_project)(osac:vm_owner:unique{osac_tenant=~\"$osac_tenant\", osac_project=~\"$osac_project\"}))"
           - kind: TimeSeriesQuery
             spec:
@@ -665,9 +636,7 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id, namespace, name)(kubevirt_vmi_info{cluster=~"$cluster", namespace=~"$namespace",
-                    name=~"$name", guest_os_name!=""})+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(workload_cluster_id,
-                    namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant,
-                    osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
+                    name=~"$name", guest_os_name!=""})+on(cluster,name,namespace) group_left()(0*(sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vm_info{status_group=~"$status"})))+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
     layouts:
     - kind: Grid
       spec:

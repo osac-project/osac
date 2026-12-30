@@ -125,8 +125,8 @@ spec:
             expr: 'label_replace(
 
               topk($topn, avg by (workload_cluster_id,namespace,name)(osac:vm_memory_resident_bytes{workload_cluster_id=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"}))),
 
               "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -149,8 +149,8 @@ spec:
             expr: 'label_replace(
 
               topk($topn, sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"}))),
 
               "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -172,8 +172,8 @@ spec:
               name: osac-thanos-admin
             expr: topk($topn, sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster",
               namespace=~"$namespace"}) + sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"})))
             labelName: name
         name: topn_storage_traffic
@@ -193,8 +193,8 @@ spec:
               name: osac-thanos-admin
             expr: topk($topn, sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster",
               namespace=~"$namespace"}) + sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"})))
             labelName: name
         name: topn_storage_iops
@@ -214,8 +214,8 @@ spec:
               name: osac-thanos-admin
             expr: topk($topn, sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster",
               namespace=~"$namespace"}) + sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"})))
             labelName: name
         name: topn_network_traffic
@@ -234,8 +234,8 @@ spec:
               kind: PrometheusDatasource
               name: osac-thanos-admin
             expr: topk($topn, sum by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"})))
             labelName: name
         name: topn_vcpu_wait
@@ -255,8 +255,8 @@ spec:
               name: osac-thanos-admin
             expr: topk($topn, max by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster",
               namespace=~"$namespace"}) + max by (cluster, workload_cluster_id,namespace,name)(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster",
-              namespace=~"$namespace"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum
-              by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+              namespace=~"$namespace"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum
+              by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
               osac_project=~"$osac_project"})))
             labelName: name
         name: topn_memory_swap
@@ -303,8 +303,8 @@ spec:
                   query: 'label_replace(
 
                     avg by (workload_cluster_id,namespace,name)(avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_memory"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_memory"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0,
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -343,8 +343,8 @@ spec:
                   query: 'label_replace(
 
                     avg by (workload_cluster_id,namespace,name)(avg_over_time(osac:vm_memory_resident_bytes{workload_cluster_id=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_memory"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_memory"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -392,7 +392,7 @@ spec:
                   query: 'label_replace(
 
                     sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~"$cluster", namespace=~"$namespace",
-                    name=~"$topn_cpu"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                    name=~"$topn_cpu"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
                     namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"}))
                     > 0,
 
@@ -432,7 +432,7 @@ spec:
                   query: 'label_replace(
 
                     sum by (workload_cluster_id,namespace,name)(osac:vm_cpu_usage_cores:rate5m{workload_cluster_id=~"$cluster", namespace=~"$namespace",
-                    name=~"$topn_cpu"})+on(workload_cluster_id, namespace, name) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
+                    name=~"$topn_cpu"})+on(name, namespace) group_left(osac_tenant, osac_project)(0*sum by (workload_cluster_id,
                     namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant", osac_project=~"$osac_project"})),
 
                     "cluster", "$1", "workload_cluster_id", "(.+)")'
@@ -478,8 +478,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0
       '2_1':
         kind: Panel
@@ -515,8 +515,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_read_traffic_bytes_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_write_traffic_bytes_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_storage_traffic"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"}))
                   seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
       '3_0':
@@ -560,8 +560,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_storage_iops"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_storage_iops"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_storage_iops"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0
       '3_1':
         kind: Panel
@@ -597,8 +597,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_iops_read_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_storage_iops"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_storage_iops_write_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_storage_iops"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_storage_iops"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"}))
                   seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
       '4_0':
@@ -642,8 +642,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_network_traffic"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_network_traffic"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_network_traffic"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0
       '4_1':
         kind: Panel
@@ -679,8 +679,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_network_receive_bytes_total{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_network_traffic"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_network_transmit_bytes_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_network_traffic"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_network_traffic"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"}))
                   seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
       '5_0':
@@ -723,8 +723,8 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_vcpu_wait"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_vcpu_wait"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0
       '5_1':
         kind: Panel
@@ -759,8 +759,8 @@ spec:
                     kind: PrometheusDatasource
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(rate(kubevirt_vmi_vcpu_wait_seconds_total{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_vcpu_wait"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_vcpu_wait"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"}))
                   seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
       '6_0':
@@ -804,8 +804,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_memory_swap"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_memory_swap"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_memory_swap"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"})) > 0
       '6_1':
         kind: Panel
@@ -841,8 +841,8 @@ spec:
                     name: osac-thanos-admin
                   query: sum by (cluster, workload_cluster_id,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_in_traffic_bytes{cluster=~"$cluster",
                     namespace=~"$namespace", name=~"$topn_memory_swap"}[10m])) + sum by (cluster, workload_cluster_id,namespace,name)(avg_over_time(kubevirt_vmi_memory_swap_out_traffic_bytes{cluster=~"$cluster",
-                    namespace=~"$namespace", name=~"$topn_memory_swap"}[10m]))+on(workload_cluster_id, namespace, name) group_left(osac_tenant,
-                    osac_project)(0*sum by (workload_cluster_id, namespace, name, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
+                    namespace=~"$namespace", name=~"$topn_memory_swap"}[10m]))+on(name, namespace) group_left(osac_tenant,
+                    osac_project)(0*sum by (name, namespace, osac_tenant, osac_project)(osac:vm_owner:unique{osac_tenant=~"$osac_tenant",
                     osac_project=~"$osac_project"}))
                   seriesNameFormat: '{{`{{name}}`}} / {{`{{namespace}}`}}'
     layouts:

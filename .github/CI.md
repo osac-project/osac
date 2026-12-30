@@ -34,9 +34,15 @@ The CaaS Netris suite provisions a BMaaS-backed CaaS cluster on an explicit tena
 SecurityGroup, then verifies that each worker receives its primary address in that tenant subnet. It is `manual_only`
 until it has stable lab runs: start it with `/test caas-netris` or its checkbox in the E2E comment. The suite has its own
 line, `E2E / CaaS Netris Full Install`; the decision runs it through `workflows/e2e-pr-caas-netris.yml`, which calls
-`workflows/e2e-caas-netris-full-install.yml`. It can also be started from the Actions page ("E2E CaaS Netris Full
-Install", Run workflow, with the pull request's number, repository, branch and commit). It does not run in the merge
-queue while it is manual-only.
+`workflows/e2e-caas-netris-full-install.yml`. It can also be started from the Actions page: select the
+`e2e-caas-netris-full-install-caller.yml` workflow ("E2E CaaS Netris Full Install", Run workflow, with the pull
+request's number, repository, branch and commit). The `e2e-caas-netris-full-install.yml` workflow has the same display
+name but is the reusable suite itself; use it only to exercise the scheduled path. It does not run in the merge queue
+while it is manual-only.
+
+It also runs on a schedule on `main`, 5x/day at 02:47, 07:47, 12:47, 17:47 and 22:47 UTC, like the other full-install
+suites. Scheduled runs are non-gating and send a Slack alert on failure. The schedule does not change the pull-request
+policy: the suite stays manual-only there until it has stable lab runs.
 
 ## BMaaS AgentlessNet
 

@@ -26,7 +26,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/capabilities_service.proto.
  */
 export const file_osac_public_v1_capabilities_service: GenFile = /*@__PURE__*/
-  fileDesc("Cilvc2FjL3B1YmxpYy92MS9jYXBhYmlsaXRpZXNfc2VydmljZS5wcm90bxIOb3NhYy5wdWJsaWMudjEiGAoWQ2FwYWJpbGl0aWVzR2V0UmVxdWVzdCKCAQoXQ2FwYWJpbGl0aWVzR2V0UmVzcG9uc2USMAoFYXV0aG4YASABKAsyIS5vc2FjLnB1YmxpYy52MS5BdXRobkNhcGFiaWxpdGllcxI1ChBlbmFibGVkX3NlcnZpY2VzGAIgAygOMhsub3NhYy5wdWJsaWMudjEuU2VydmljZVRpZXIqiQEKC1NlcnZpY2VUaWVyEhwKGFNFUlZJQ0VfVElFUl9VTlNQRUNJRklFRBAAEhUKEVNFUlZJQ0VfVElFUl9DQUFTEAESFgoSU0VSVklDRV9USUVSX1ZNQUFTEAISFgoSU0VSVklDRV9USUVSX0JNQUFTEAMSFQoRU0VSVklDRV9USUVSX01BQVMQBDKRAQoMQ2FwYWJpbGl0aWVzEoABCgNHZXQSJi5vc2FjLnB1YmxpYy52MS5DYXBhYmlsaXRpZXNHZXRSZXF1ZXN0Gicub3NhYy5wdWJsaWMudjEuQ2FwYWJpbGl0aWVzR2V0UmVzcG9uc2UiKILT5JMCIhIgL2FwaS9mdWxmaWxsbWVudC92MS9jYXBhYmlsaXRpZXNiBnByb3RvMw", [file_google_api_annotations, file_osac_public_v1_authn_capabilities_type]);
+  fileDesc("Cilvc2FjL3B1YmxpYy92MS9jYXBhYmlsaXRpZXNfc2VydmljZS5wcm90bxIOb3NhYy5wdWJsaWMudjEiGAoWQ2FwYWJpbGl0aWVzR2V0UmVxdWVzdCK+AQoXQ2FwYWJpbGl0aWVzR2V0UmVzcG9uc2USMAoFYXV0aG4YASABKAsyIS5vc2FjLnB1YmxpYy52MS5BdXRobkNhcGFiaWxpdGllcxI1ChBlbmFibGVkX3NlcnZpY2VzGAIgAygOMhsub3NhYy5wdWJsaWMudjEuU2VydmljZVRpZXISOgoKbmV0d29ya2luZxgEIAEoCzImLm9zYWMucHVibGljLnYxLk5ldHdvcmtpbmdDYXBhYmlsaXRpZXMiNgoWTmV0d29ya2luZ0NhcGFiaWxpdGllcxIcChRzZWNvbmRhcnlfaW50ZXJmYWNlcxgBIAEoCCqJAQoLU2VydmljZVRpZXISHAoYU0VSVklDRV9USUVSX1VOU1BFQ0lGSUVEEAASFQoRU0VSVklDRV9USUVSX0NBQVMQARIWChJTRVJWSUNFX1RJRVJfVk1BQVMQAhIWChJTRVJWSUNFX1RJRVJfQk1BQVMQAxIVChFTRVJWSUNFX1RJRVJfTUFBUxAEMpEBCgxDYXBhYmlsaXRpZXMSgAEKA0dldBImLm9zYWMucHVibGljLnYxLkNhcGFiaWxpdGllc0dldFJlcXVlc3QaJy5vc2FjLnB1YmxpYy52MS5DYXBhYmlsaXRpZXNHZXRSZXNwb25zZSIogtPkkwIiEiAvYXBpL2Z1bGZpbGxtZW50L3YxL2NhcGFiaWxpdGllc2IGcHJvdG8z", [file_google_api_annotations, file_osac_public_v1_authn_capabilities_type]);
 
 /**
  * Request message for the `Get` method of the `Capabilities` service.
@@ -62,6 +62,13 @@ export type CapabilitiesGetResponse = Message<"osac.public.v1.CapabilitiesGetRes
    * @generated from field: repeated osac.public.v1.ServiceTier enabled_services = 2;
    */
   enabledServices: ServiceTier[];
+
+  /**
+   * Networking capabilities of this deployment. Unlike the enabled services, they can change while the server runs.
+   *
+   * @generated from field: osac.public.v1.NetworkingCapabilities networking = 4;
+   */
+  networking?: NetworkingCapabilities | undefined;
 };
 
 /**
@@ -70,6 +77,27 @@ export type CapabilitiesGetResponse = Message<"osac.public.v1.CapabilitiesGetRes
  */
 export const CapabilitiesGetResponseSchema: GenMessage<CapabilitiesGetResponse> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_capabilities_service, 1);
+
+/**
+ * Networking capabilities of a deployment.
+ *
+ * @generated from message osac.public.v1.NetworkingCapabilities
+ */
+export type NetworkingCapabilities = Message<"osac.public.v1.NetworkingCapabilities"> & {
+  /**
+   * Whether VirtualNetworks for the secondary interfaces of virtual machines can be created.
+   *
+   * @generated from field: bool secondary_interfaces = 1;
+   */
+  secondaryInterfaces: boolean;
+};
+
+/**
+ * Describes the message osac.public.v1.NetworkingCapabilities.
+ * Use `create(NetworkingCapabilitiesSchema)` to create a new message.
+ */
+export const NetworkingCapabilitiesSchema: GenMessage<NetworkingCapabilities> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_capabilities_service, 2);
 
 /**
  * Service tiers that can be enabled in an OSAC deployment.

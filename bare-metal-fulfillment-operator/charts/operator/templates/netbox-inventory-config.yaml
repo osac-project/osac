@@ -26,13 +26,14 @@
 {{- if and .Values.netbox.caCert (not .Values.secrets.netboxCA) }}
 {{- fail "secrets.netboxCA is required when netbox.caCert is set" }}
 {{- end }}
-{{- if not .Values.secretAPI.url }}
-{{- fail "secretAPI.url is required when netbox.enabled is true" }}
+{{- $secretApiUrl := .Values.secretAPI.url | default (include "bare-metal-fulfillment-operator.secretApiUrl" .) }}
+{{- if not $secretApiUrl }}
+{{- fail "secretAPI.url is required when netbox.enabled is true: set it explicitly or set global.ingressDriver so the dial URL derives" }}
 {{- end }}
 {{- if not .Values.secretAPI.issuerUrl }}
 {{- fail "secretAPI.issuerUrl is required when netbox.enabled is true" }}
 {{- end }}
-{{- if not (hasPrefix "https://" (lower .Values.secretAPI.url)) }}
+{{- if not (hasPrefix "https://" (lower $secretApiUrl)) }}
 {{- fail "secretAPI.url must use HTTPS when NetBox is enabled" }}
 {{- end }}
 {{- $netboxURL := lower .Values.netbox.url }}

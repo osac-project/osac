@@ -1,0 +1,14 @@
+---
+name: k8s-only
+title: Kubernetes-only Manager
+description: >
+  OSAC's fabric-less Kubernetes Manager: one namespace and one plain Layer 2
+  ClusterUserDefinedNetwork per VirtualNetwork on the cluster's default
+  transport, and one NetworkPolicy per SecurityGroup, on the hub where VMs run.
+
+template_type: network
+k8s_manager: k8s_only
+capabilities:
+  supports_ipv4: true
+  supports_ipv6: false
+  supports_dual_stack: false

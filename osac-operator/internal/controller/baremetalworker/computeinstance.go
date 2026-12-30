@@ -122,7 +122,7 @@ func (a computeWorkerAdapter) buildCreateRequest(params workerCreateParams) (*pr
 	}.Build()
 	spec := privatev1.ComputeInstanceSpec_builder{
 		Template: privatev1.ComputeInstanceTemplateReference_builder{
-			Id: "osac.templates.ocp_virt_vm", Tenant: sharedTenant, Shared: true,
+			Id: "osac.templates.ocp_virt_vm", Tenant: sharedTenant,
 		}.Build(),
 		InstanceType:             proto.Clone(instanceType).(*privatev1.InstanceTypeReference),
 		DiskImage:                params.Image,

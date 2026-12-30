@@ -202,11 +202,16 @@ class GRPCClient:
             },
         )
 
-    def update_compute_instance_instance_type(self, *, ci_id: str, instance_type: str) -> dict[str, Any]:
+    def update_compute_instance_instance_type(
+        self, *, ci_id: str, instance_type: str, instance_type_tenant: str = "shared"
+    ) -> dict[str, Any]:
         return self.call(
             service=f"{PUBLIC_API}.ComputeInstances/Update",
             data={
-                "object": {"id": ci_id, "spec": {"instance_type": {"id": instance_type}}},
+                "object": {
+                    "id": ci_id,
+                    "spec": {"instance_type": {"id": instance_type, "tenant": instance_type_tenant}},
+                },
                 "updateMask": {"paths": ["spec.instance_type"]},
             },
         )
@@ -666,7 +671,7 @@ class GRPCClient:
         obj: dict[str, Any] = {
             "metadata": {"name": name},
             "title": name,
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "published": published,
         }
         if fields is not None:
@@ -1124,12 +1129,12 @@ class GRPCClient:
             for attachment in attachments:
                 attachment["security_groups"] = [{"id": sg_id} for sg_id in security_group_ids]
         spec: dict[str, Any] = {
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "disk_image": {"name": disk_image_name},
             "network_attachments": attachments,
         }
         if instance_type is not None:
-            spec["instance_type"] = {"name": instance_type, "shared": True}
+            spec["instance_type"] = {"name": instance_type, "tenant": "shared"}
         if boot_disk_storage_tier is not None:
             spec["boot_disk"] = {"storage_tier": {"name": boot_disk_storage_tier}}
         obj: dict[str, Any] = {"spec": spec}

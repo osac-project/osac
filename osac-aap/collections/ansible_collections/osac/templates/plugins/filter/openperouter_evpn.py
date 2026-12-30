@@ -240,12 +240,21 @@ def _selects(selector: dict | None, labels: dict) -> bool:
     return all(matches[e["operator"]](e) for e in selector.get("matchExpressions") or [])
 
 
-def _underlay_failed(router: dict) -> bool:
-    status = router.get("status") or {}
-    return any(
-        c.get("type") == "Ready" and c.get("status") == "False" and c.get("reason") == "UnderlayFailed"
-        for c in status.get("conditions") or []
-    ) or any(f.get("kind") == "Underlay" for f in status.get("failedResources") or [])
+def _underlay_failure(router: dict) -> dict:
+    """What OpenPERouter reports when a node's underlay does not work, else {}.
+
+    That is a failed ``Underlay``, or a node that is not ready for a reason that
+    belongs to no resource, such as a missing underlay device. The result has
+    ``reason`` and ``message``.
+    """
+    failed = (router.get("status") or {}).get("failedResources") or []
+    for failure in failed:
+        if failure.get("kind") == "Underlay":
+            return failure
+    ready = _condition(router, "Ready")
+    if ready.get("status") == "False" and (not failed or ready.get("reason") == "UnderlayFailed"):
+        return ready
+    return {}
 
 
 def _node_without_underlay(state: dict) -> str:
@@ -254,7 +263,7 @@ def _node_without_underlay(state: dict) -> str:
     for node in sorted(state["nodes"], key=lambda n: n["metadata"]["name"]):
         name, labels = node["metadata"]["name"], node["metadata"].get("labels") or {}
         selected = any(_selects(u["spec"].get("nodeSelector"), labels) for u in state["underlays"])
-        if not selected or name not in routers or _underlay_failed(routers[name]):
+        if not selected or name not in routers or _underlay_failure(routers[name]):
             return name
     return ""
 
@@ -558,17 +567,21 @@ def openperouter_evpn_policy_state(policies: list[dict], wanted: dict, enactment
 
 
 def openperouter_evpn_router_state(statuses: list[dict], nodes: list[dict], wanted: dict) -> dict:
-    """Whether OpenPERouter reports the VNI as failed on a VM-capable node.
+    """Whether OpenPERouter reports the VNI, or the underlay, as failed on a VM-capable node.
 
     It reports failures only, so a node that has not seen the VNI yet looks
     like one that applied it.
     """
-    routers = {r["metadata"]["name"]: r.get("status") or {} for r in statuses}
+    routers = {r["metadata"]["name"]: r for r in statuses}
     waiting = []
     for node in sorted(n["metadata"]["name"] for n in nodes):
         if node not in routers:
             waiting.append(f"node {node} has no RouterNodeConfigurationStatus")
-        for failure in routers.get(node, {}).get("failedResources") or []:
+            continue
+        underlay = _underlay_failure(routers[node])
+        if underlay:
+            waiting.append(f"node {node} reports {underlay.get('reason')}: {_detail(underlay.get('message'))}")
+        for failure in (routers[node].get("status") or {}).get("failedResources") or []:
             if (failure.get("kind"), failure.get("name")) != (wanted["kind"], wanted["metadata"]["name"]):
                 continue
             message = f"node {node} reports {failure.get('reason')}: {_detail(failure.get('message'))}"

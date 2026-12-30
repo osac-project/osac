@@ -209,3 +209,21 @@ def test_get_storage_class_for_tier_fallback_uses_target_tenant(monkeypatch: pyt
         "-o",
         "json",
     ) in calls
+
+
+def test_count_bmhs_counts_only_hosts_with_the_labels(monkeypatch: pytest.MonkeyPatch) -> None:
+    def host(state: str, labels: dict[str, str] | None) -> dict[str, object]:
+        return {"metadata": {"labels": labels}, "status": {"provisioning": {"state": state}}}
+
+    hosts = [host("available", {"type": "a"}), host("provisioned", {"type": "a"}), host("ready", None)]
+    monkeypatch.setattr(k8s_client, "run", lambda *_args, **_kwargs: json.dumps({"items": hosts}))
+    client = K8sClient(namespace="osac", kubeconfig="/tmp/hub-kubeconfig")
+
+    def count(labels: dict[str, str] | None) -> int:
+        return client.count_bmhs_by_provisioning_state(
+            bmh_namespace="hosts", states={"available", "ready"}, labels=labels
+        )
+
+    assert count(None) == 2
+    assert count({"type": "a"}) == 1
+    assert count({"type": "b"}) == 0

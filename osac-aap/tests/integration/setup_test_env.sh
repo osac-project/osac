@@ -77,6 +77,16 @@ apply_release_manifest() {
   rm -f "$manifest"
 }
 
+# Usage: wait_for_crd NAME
+# kubectl wait fails at once on a CRD that has no status yet, so try again.
+wait_for_crd() {
+  local deadline=$((SECONDS + 60))
+  until kubectl wait --for=condition=Established --timeout=60s "crd/$1"; do
+    [ "${SECONDS}" -lt "${deadline}" ] || return 1
+    sleep 1
+  done
+}
+
 echo "=== Setting up test environment ==="
 
 # 0. Delete existing cluster if it exists
@@ -116,7 +126,7 @@ timeout 60 bash -c 'until kubectl get crd virtualmachines.kubevirt.io 2>/dev/nul
   echo "Timeout waiting for VirtualMachine CRD" >&2
   exit 1
 }
-kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
+wait_for_crd virtualmachines.kubevirt.io
 
 echo "Installing CDI operator for DataVolume support..."
 apply_release_manifest "$CDI_OPERATOR_URL"
@@ -132,7 +142,7 @@ timeout 60 bash -c 'until kubectl get crd datavolumes.cdi.kubevirt.io 2>/dev/nul
   echo "Timeout waiting for DataVolume CRD" >&2
   exit 1
 }
-kubectl wait --for=condition=Established --timeout=60s crd/datavolumes.cdi.kubevirt.io
+wait_for_crd datavolumes.cdi.kubevirt.io
 
 # 2.2. Scale down all deployments (keep CRs and CRDs)
 echo "Scaling down all KubeVirt and CDI deployments to save resources..."
@@ -170,7 +180,7 @@ echo "Installing HyperConverged CRD (OpenShift Virtualization / CNV)..."
 apply_release_manifest "$HCO_CRD_URL" --server-side
 
 echo "Waiting for HyperConverged CRD to be established..."
-kubectl wait --for=condition=Established crd/hyperconvergeds.hco.kubevirt.io --timeout=60s
+wait_for_crd hyperconvergeds.hco.kubevirt.io
 
 # 3. Create test namespaces
 echo "Creating test namespaces..."

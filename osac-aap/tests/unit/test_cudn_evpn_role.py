@@ -18,7 +18,7 @@ from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "collections/ansible_collections/osac/templates/roles/cudn_evpn"
-FILTER = ROOT / "collections/ansible_collections/osac/templates/plugins/filter/cudn_evpn.py"
+FILTER = ROOT / "collections/ansible_collections/osac/templates/plugins/filter/cudn.py"
 
 _spec = importlib.util.spec_from_file_location("cudn_evpn_filter", FILTER)
 assert _spec and _spec.loader
@@ -498,7 +498,7 @@ def test_owner_restores_metadata_and_selector() -> None:
 
 
 def test_cudn_ready_needs_all_three_ovn_conditions() -> None:
-    conditions = [{"type": t, "status": "True", "reason": "ok"} for t in ce.CUDN_CONDITIONS]
+    conditions = [{"type": t, "status": "True", "reason": "ok"} for t in ce.CUDN_EVPN_READY_CONDITIONS]
     assert ce.cudn_evpn_cudn_ready({"status": {"conditions": conditions}})["ready"] is True
     partial = conditions[:2] + [{"type": "NetworkAllocationSucceeded", "status": "False", "reason": "Busy"}]
     result = ce.cudn_evpn_cudn_ready({"status": {"conditions": partial}})
@@ -904,5 +904,7 @@ def test_an_attachment_only_learns_who_owns_the_network() -> None:
 def test_the_filter_plugin_publishes_every_helper() -> None:
     assert set(ce.FilterModule().filters()) == {
         "cudn_evpn_plan", "cudn_evpn_vtep_state", "cudn_evpn_cudn_ready", "cudn_evpn_cudn_assess",
-        "cudn_evpn_owned", "cudn_evpn_metadata_patch", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
+         "cudn_evpn_owned", "cudn_evpn_metadata_patch", "cudn_evpn_rules_patch", "cudn_evpn_membership_patch",
+         "k8s_only_plan", "k8s_only_cudn_ready", "k8s_only_cudn_assess", "k8s_only_owned",
+         "k8s_only_rules_patch", "k8s_only_membership_patch",
     }

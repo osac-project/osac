@@ -31,8 +31,8 @@ import (
 
 // VirtualNetworkReconciler runs the VirtualNetwork tasks (contract §4.10):
 // Fabric create_virtual_network, then Kubernetes create_virtual_network when
-// the NetworkClass selects a Kubernetes Manager; delete in reverse order once
-// every child is gone.
+// the NetworkClass selects a Kubernetes Manager for the VirtualNetwork's
+// interface role; delete in reverse order once every child is gone.
 type VirtualNetworkReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
@@ -61,7 +61,20 @@ func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.Virt
 			networktask.SetProgressing(vn, msgWaitingForNetworkClass)
 			return waitResult(), nil
 		}
-		copyManagers(vn, nc.Status.NetworkManagers, false)
+		managers := roleManagers(nc.Status.NetworkManagers, vn.Spec.InterfaceRole)
+		if r.Engine.ProvisioningEnabled() && vn.Spec.InterfaceRole == v1alpha1.InterfaceRoleSecondary {
+			if managers.Kubernetes == nil {
+				networktask.SetFailed(vn, msgNoSecondaryManager)
+				return ctrl.Result{}, nil
+			}
+			// The manager rejects every task without cluster.id, deletes included. A
+			// Fabric create would then leave a VNI that no delete can release.
+			if managers.Kubernetes.Cluster == "" {
+				networktask.SetFailed(vn, msgNoSecondaryCluster)
+				return ctrl.Result{}, nil
+			}
+		}
+		copyManagers(vn, managers, false)
 		vn.Status.NetworkType = nc.Status.NetworkType
 	}
 	input, store, err := inputOf(vn, func() (map[string]any, error) {
@@ -110,7 +123,7 @@ func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.Virt
 			return req, hasFabric(vn)
 		},
 		func() (networktask.Request, bool) {
-			req := taskRequest(vn, kindVirtualNetwork, networktask.CreateVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, input)
+			req := taskRequest(vn, kindVirtualNetwork, networktask.CreateVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, r.kubernetesVars(vn, input))
 			// The Fabric create stores the input before the first status write.
 			// A standalone NetworkClass runs no Fabric create, so this one does.
 			if !hasFabric(vn) {
@@ -139,13 +152,20 @@ func (r *VirtualNetworkReconciler) networkType(vn *v1alpha1.VirtualNetwork) stri
 	return string(vn.Status.NetworkType)
 }
 
-// fabricVars adds network_type to the Fabric tasks when a Kubernetes Manager
-// is recorded (contract §4.9).
+// fabricVars adds network_type and vm_services to the Fabric tasks when a
+// Kubernetes Manager is recorded (contract §4.5, §4.9).
 func (r *VirtualNetworkReconciler) fabricVars(vn *v1alpha1.VirtualNetwork, input map[string]any) map[string]any {
 	if !hasKubernetes(vn) {
 		return input
 	}
-	return networktask.WithLaunchKeys(input, map[string]any{"network_type": string(vn.Status.NetworkType)})
+	vars := networktask.WithLaunchKeys(input, map[string]any{"network_type": string(vn.Status.NetworkType)})
+	return withVMServices(vn, vars, virtualNetworkVMServices(vn))
+}
+
+// kubernetesVars adds the recorded l3Vni to the resource snapshot of the
+// Kubernetes tasks, and vm_services (contract §4.10).
+func (r *VirtualNetworkReconciler) kubernetesVars(vn *v1alpha1.VirtualNetwork, input map[string]any) map[string]any {
+	return withVMServices(vn, networktask.WithResourceStatus(input, virtualNetworkStatus(vn)), virtualNetworkVMServices(vn))
 }
 
 func (r *VirtualNetworkReconciler) remove(ctx context.Context, vn *v1alpha1.VirtualNetwork) (bool, ctrl.Result, error) {
@@ -159,7 +179,7 @@ func (r *VirtualNetworkReconciler) remove(ctx context.Context, vn *v1alpha1.Virt
 	return runCleanup(ctx, r.Engine, vn, kindVirtualNetwork,
 		cleanupTask{create: networktask.CreateVirtualNetwork, manager: v1alpha1.NetworkJobManagerKubernetes,
 			request: func() networktask.Request {
-				return taskRequest(vn, kindVirtualNetwork, networktask.DeleteVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, input)
+				return taskRequest(vn, kindVirtualNetwork, networktask.DeleteVirtualNetwork, v1alpha1.NetworkJobManagerKubernetes, r.kubernetesVars(vn, input))
 			}},
 		cleanupTask{create: networktask.CreateVirtualNetwork, manager: v1alpha1.NetworkJobManagerFabric,
 			request: func() networktask.Request {

@@ -1,0 +1,9 @@
+---
+# Stop the task with a known error. Input: k8s_only_stop {message, retryable}.
+- name: Record the error
+  ansible.builtin.set_fact:
+    k8s_only_error: "{{ k8s_only_stop }}"
+
+- name: Fail
+  ansible.builtin.fail:
+    msg: "{{ k8s_only_error.message }}"

@@ -1,0 +1,17 @@
+---
+# Check the task input and compute the names, labels and manifests of the task
+# (plugins/filter/cudn.py). An input OSAC never sends fails as final.
+- name: Plan the task from its input
+  ansible.builtin.set_fact:
+    k8s_only: "{{ osac_job_vars | osac.templates.k8s_only_plan }}"
+
+- name: Stop on an invalid task input or an implementation limit
+  when: k8s_only.error is not none
+  block:
+    - name: Record the final error
+      ansible.builtin.set_fact:
+        k8s_only_error: "{{ k8s_only.error }}"
+
+    - name: Fail
+      ansible.builtin.fail:
+        msg: "{{ k8s_only_error.message }}"

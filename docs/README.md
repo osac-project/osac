@@ -30,6 +30,8 @@ To upgrade a CaaS cluster to a new whole-cluster target, see
   inventory onboarding, membership changes, cleanup, and troubleshooting.
 - [Labels and annotations](guides/admin/metadata.md): reserved metadata,
   private/public API behavior, permissions, filters, and compatibility.
+- [Audit logging](guides/admin/audit-logging.md): deployment settings, reader
+  permissions, and querying API activity.
 - [Metering and billing](guides/admin/metering-and-billing.md): what metering
   publishes, granting a billing reader, the reading rule, and billing
   integration.

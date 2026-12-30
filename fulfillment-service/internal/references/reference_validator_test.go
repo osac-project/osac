@@ -319,7 +319,7 @@ var _ = Describe("Reference validator", func() {
 					if name == "running-type" {
 						Expect(tenant).To(Equal("tenant-a"))
 						Expect(project).To(Equal("catalog"))
-						return &ResolvedRef{ID: "running-type-id", Name: name}, nil
+						return &ResolvedRef{ID: "running-type-id", Name: name, Tenant: tenant}, nil
 					}
 					return nil, &errRefNotFound{identifier: name}
 				})

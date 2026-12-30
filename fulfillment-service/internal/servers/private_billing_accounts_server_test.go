@@ -948,6 +948,15 @@ var _ = Describe("Private billing accounts server", func() {
 		Expect(blocker.QueryRow(ctx, `select data->'status'->>'display_name' from billing_accounts where data->'status'->>'provider_account_reference' = 'locked'`).Scan(&label)).To(Succeed())
 		Expect(label).To(Equal("Before"))
 		Expect(blocker.Rollback(ctx)).To(Succeed())
+
+		// The server ends the transaction of the interrupted discovery a moment later. Until then it holds the lock that
+		// allows only one discovery at a time.
+		Eventually(func() (int, error) {
+			var locks int
+			err := testPool.QueryRow(ctx, `select count(*) from pg_locks where locktype = 'advisory'
+				and database = (select oid from pg_database where datname = current_database())`).Scan(&locks)
+			return locks, err
+		}, 5*time.Second).Should(BeZero())
 		server.discoverDeadline = defaultDiscoverDeadline
 		response, err := list(server, nil)
 		Expect(err).NotTo(HaveOccurred())

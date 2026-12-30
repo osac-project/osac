@@ -36,7 +36,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/workload_cluster_type.proto.
  */
 export const file_osac_private_v1_workload_cluster_type: GenFile = /*@__PURE__*/
-  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvd29ya2xvYWRfY2x1c3Rlcl90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEizAEKD1dvcmtsb2FkQ2x1c3RlchIKCgJpZBgBIAEoCRIzCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YUIGukgDyAEBEjoKBHNwZWMYAyABKAsyJC5vc2FjLnByaXZhdGUudjEuV29ya2xvYWRDbHVzdGVyU3BlY0IGukgDyAEBEjwKBnN0YXR1cxgEIAEoCzImLm9zYWMucHJpdmF0ZS52MS5Xb3JrbG9hZENsdXN0ZXJTdGF0dXNCBOJBAQMi+QoKE1dvcmtsb2FkQ2x1c3RlclNwZWMSQgoKc291cmNlX2h1YhgBIAEoCzIiLm9zYWMucHJpdmF0ZS52MS5IdWJMb2NhbFJlZmVyZW5jZUIK4kEBBbpIA8gBARI7CgZzZWNyZXQYAiABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2VCBOJBAQUSUgoNY2x1c3Rlcl90eXBlcxgDIAMoDjIcLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyVHlwZUId4kEBBbpIFpIBEwgBGAEiDYIBChABGAEYAhgDGAQSQAoRbWFhc19zcG9rZV9jb25maWcYBCABKAsyIC5vc2FjLnByaXZhdGUudjEuTWFhc1Nwb2tlQ29uZmlnSACIAQESPAoPbWFhc19odWJfY29uZmlnGAUgASgLMh4ub3NhYy5wcml2YXRlLnYxLk1hYXNIdWJDb25maWdIAYgBATriB7pI3gcaqgEKIndvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9jb25maWcSSm1hYXNfc3Bva2VfY29uZmlnIGlzIHJlcXVpcmVkIGV4YWN0bHkgd2hlbiB0aGUgTWFhUyBzcG9rZSB0eXBlIGlzIGRlY2xhcmVkGjhoYXModGhpcy5tYWFzX3Nwb2tlX2NvbmZpZykgPT0gKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqiAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9jb25maWcSRm1hYXNfaHViX2NvbmZpZyBpcyByZXF1aXJlZCBleGFjdGx5IHdoZW4gdGhlIE1hYVMgSHViIHR5cGUgaXMgZGVjbGFyZWQaNmhhcyh0aGlzLm1hYXNfaHViX2NvbmZpZykgPT0gKDEgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqMAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9zZWNyZXQSOWEgU2VjcmV0IHJlZmVyZW5jZSBpcyByZXF1aXJlZCBvbmx5IGZvciB0aGUgTWFhUyBIdWIgdHlwZRotaGFzKHRoaXMuc2VjcmV0KSA9PSAoMSBpbiB0aGlzLmNsdXN0ZXJfdHlwZXMpGpwBCiF3b3JrbG9hZF9jbHVzdGVyX3NlY3JldF9yZWZlcmVuY2USMmEgc3VwcGxpZWQgU2VjcmV0IHJlZmVyZW5jZSByZXF1aXJlcyBhbiBJRCBvciBuYW1lGkMhaGFzKHRoaXMuc2VjcmV0KSB8fCB0aGlzLnNlY3JldC5pZCAhPSAnJyB8fCB0aGlzLnNlY3JldC5uYW1lICE9ICcnGpgBCiF3b3JrbG9hZF9jbHVzdGVyX3NpbmdsZV9tYWFzX3JvbGUSPGEgV29ya2xvYWRDbHVzdGVyIGNhbm5vdCBiZSBib3RoIGEgTWFhUyBIdWIgYW5kIGEgTWFhUyBzcG9rZRo1ISgxIGluIHRoaXMuY2x1c3Rlcl90eXBlcyAmJiAyIGluIHRoaXMuY2x1c3Rlcl90eXBlcykawAEKH3dvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9odWISOGEgTWFhUyBzcG9rZSBtdXN0IHJlZmVyZW5jZSBpdHMgTWFhUyBIdWIgV29ya2xvYWRDbHVzdGVyGmMhKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKSB8fCAoaGFzKHRoaXMubWFhc19zcG9rZV9jb25maWcpICYmIGhhcyh0aGlzLm1hYXNfc3Bva2VfY29uZmlnLm1hYXNfaHViKSlCFAoSX21hYXNfc3Bva2VfY29uZmlnQhIKEF9tYWFzX2h1Yl9jb25maWciswEKFVdvcmtsb2FkQ2x1c3RlclN0YXR1cxI9Cgpjb25kaXRpb25zGAEgAygLMikub3NhYy5wcml2YXRlLnYxLldvcmtsb2FkQ2x1c3RlckNvbmRpdGlvbhI7ChFtYWFzX3Nwb2tlX3N0YXR1cxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5NYWFzU3Bva2VTdGF0dXNKBAgCEANSGG1hbmFnZWRfY2x1c3Rlcl9pZGVudGl0eSK1AwoYV29ya2xvYWRDbHVzdGVyQ29uZGl0aW9uEhUKBHR5cGUYASABKAlCB7pIBHICEAESKwoGc3RhdHVzGAIgASgJQhu6SBhyFlIEVHJ1ZVIFRmFsc2VSB1Vua25vd24SDgoGcmVhc29uGAMgASgJEg8KB21lc3NhZ2UYBCABKAkSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjYKEmxhc3Rfb2JzZXJ2ZWRfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXA6wQG6SL0BGroBCip3b3JrbG9hZF9jbHVzdGVyX2NhcGFiaWxpdHlfbWlzc2luZ19yZWFzb24SPENhcGFiaWxpdHlNaXNzaW5nPVRydWUgcmVxdWlyZXMgYSBjYXBhYmlsaXR5LXNwZWNpZmljIHJlYXNvbhpOdGhpcy50eXBlICE9ICdDYXBhYmlsaXR5TWlzc2luZycgfHwgdGhpcy5zdGF0dXMgIT0gJ1RydWUnIHx8IHRoaXMucmVhc29uICE9ICcnKpMBCgtDbHVzdGVyVHlwZRIcChhDTFVTVEVSX1RZUEVfVU5TUEVDSUZJRUQQABIZChVDTFVTVEVSX1RZUEVfTUFBU19IVUIQARIbChdDTFVTVEVSX1RZUEVfTUFBU19TUE9LRRACEhYKEkNMVVNURVJfVFlQRV9WTUFBUxADEhYKEkNMVVNURVJfVFlQRV9DTEFBUxAEQgaKtRgCCAFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_hub_type, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type, file_osac_private_v1_workload_cluster_maas_type]);
+  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvd29ya2xvYWRfY2x1c3Rlcl90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEizAEKD1dvcmtsb2FkQ2x1c3RlchIKCgJpZBgBIAEoCRIzCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YUIGukgDyAEBEjoKBHNwZWMYAyABKAsyJC5vc2FjLnByaXZhdGUudjEuV29ya2xvYWRDbHVzdGVyU3BlY0IGukgDyAEBEjwKBnN0YXR1cxgEIAEoCzImLm9zYWMucHJpdmF0ZS52MS5Xb3JrbG9hZENsdXN0ZXJTdGF0dXNCBOJBAQMi+QoKE1dvcmtsb2FkQ2x1c3RlclNwZWMSQgoKc291cmNlX2h1YhgBIAEoCzIiLm9zYWMucHJpdmF0ZS52MS5IdWJMb2NhbFJlZmVyZW5jZUIK4kEBBbpIA8gBARI7CgZzZWNyZXQYAiABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2VCBOJBAQUSUgoNY2x1c3Rlcl90eXBlcxgDIAMoDjIcLm9zYWMucHJpdmF0ZS52MS5DbHVzdGVyVHlwZUId4kEBBbpIFpIBEwgBGAEiDYIBChABGAEYAhgDGAQSQAoRbWFhc19zcG9rZV9jb25maWcYBCABKAsyIC5vc2FjLnByaXZhdGUudjEuTWFhc1Nwb2tlQ29uZmlnSACIAQESPAoPbWFhc19odWJfY29uZmlnGAUgASgLMh4ub3NhYy5wcml2YXRlLnYxLk1hYXNIdWJDb25maWdIAYgBATriB7pI3gcaqgEKIndvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9jb25maWcSSm1hYXNfc3Bva2VfY29uZmlnIGlzIHJlcXVpcmVkIGV4YWN0bHkgd2hlbiB0aGUgTWFhUyBzcG9rZSB0eXBlIGlzIGRlY2xhcmVkGjhoYXModGhpcy5tYWFzX3Nwb2tlX2NvbmZpZykgPT0gKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqiAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9jb25maWcSRm1hYXNfaHViX2NvbmZpZyBpcyByZXF1aXJlZCBleGFjdGx5IHdoZW4gdGhlIE1hYVMgSHViIHR5cGUgaXMgZGVjbGFyZWQaNmhhcyh0aGlzLm1hYXNfaHViX2NvbmZpZykgPT0gKDEgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKRqMAQogd29ya2xvYWRfY2x1c3Rlcl9tYWFzX2h1Yl9zZWNyZXQSOWEgU2VjcmV0IHJlZmVyZW5jZSBpcyByZXF1aXJlZCBvbmx5IGZvciB0aGUgTWFhUyBIdWIgdHlwZRotaGFzKHRoaXMuc2VjcmV0KSA9PSAoMSBpbiB0aGlzLmNsdXN0ZXJfdHlwZXMpGpwBCiF3b3JrbG9hZF9jbHVzdGVyX3NlY3JldF9yZWZlcmVuY2USMmEgc3VwcGxpZWQgU2VjcmV0IHJlZmVyZW5jZSByZXF1aXJlcyBhbiBJRCBvciBuYW1lGkMhaGFzKHRoaXMuc2VjcmV0KSB8fCB0aGlzLnNlY3JldC5pZCAhPSAnJyB8fCB0aGlzLnNlY3JldC5uYW1lICE9ICcnGpgBCiF3b3JrbG9hZF9jbHVzdGVyX3NpbmdsZV9tYWFzX3JvbGUSPGEgV29ya2xvYWRDbHVzdGVyIGNhbm5vdCBiZSBib3RoIGEgTWFhUyBIdWIgYW5kIGEgTWFhUyBzcG9rZRo1ISgxIGluIHRoaXMuY2x1c3Rlcl90eXBlcyAmJiAyIGluIHRoaXMuY2x1c3Rlcl90eXBlcykawAEKH3dvcmtsb2FkX2NsdXN0ZXJfbWFhc19zcG9rZV9odWISOGEgTWFhUyBzcG9rZSBtdXN0IHJlZmVyZW5jZSBpdHMgTWFhUyBIdWIgV29ya2xvYWRDbHVzdGVyGmMhKDIgaW4gdGhpcy5jbHVzdGVyX3R5cGVzKSB8fCAoaGFzKHRoaXMubWFhc19zcG9rZV9jb25maWcpICYmIGhhcyh0aGlzLm1hYXNfc3Bva2VfY29uZmlnLm1hYXNfaHViKSlCFAoSX21hYXNfc3Bva2VfY29uZmlnQhIKEF9tYWFzX2h1Yl9jb25maWciggIKFVdvcmtsb2FkQ2x1c3RlclN0YXR1cxI9Cgpjb25kaXRpb25zGAEgAygLMikub3NhYy5wcml2YXRlLnYxLldvcmtsb2FkQ2x1c3RlckNvbmRpdGlvbhI7ChFtYWFzX3Nwb2tlX3N0YXR1cxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5NYWFzU3Bva2VTdGF0dXMSTQoUY2F0YWxvZ19hcHBsaWNhdGlvbnMYBCABKAsyLy5vc2FjLnByaXZhdGUudjEuQ2F0YWxvZ0FwcGxpY2F0aW9uc09ic2VydmF0aW9uSgQIAhADUhhtYW5hZ2VkX2NsdXN0ZXJfaWRlbnRpdHkilwEKHkNhdGFsb2dBcHBsaWNhdGlvbnNPYnNlcnZhdGlvbhIvCgtvYnNlcnZlZF9hdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASRAoMYXBwbGljYXRpb25zGAIgAygLMi4ub3NhYy5wcml2YXRlLnYxLkNhdGFsb2dBcHBsaWNhdGlvbk9ic2VydmF0aW9uIsgCCh1DYXRhbG9nQXBwbGljYXRpb25PYnNlcnZhdGlvbhIMCgRuYW1lGAEgASgJEhcKD2FwcGxpY2F0aW9uX3NldBgCIAEoCRIPCgdjbHVzdGVyGAMgASgJEkkKD29wZXJhdGlvbl9waGFzZRgEIAEoDjImLm9zYWMucHJpdmF0ZS52MS5DYXRhbG9nT3BlcmF0aW9uUGhhc2VCCLpIBYIBAhABEhkKEW9wZXJhdGlvbl9tZXNzYWdlGAUgASgJEhMKC3JldHJ5X2NvdW50GAYgASgDEhoKEm9wZXJhdGlvbl9yZXZpc2lvbhgHIAEoCRIYChBkZXNpcmVkX3JldmlzaW9uGAggASgJEj4KCXJlc291cmNlcxgJIAMoCzIrLm9zYWMucHJpdmF0ZS52MS5DYXRhbG9nUmVzb3VyY2VPYnNlcnZhdGlvbiKHAgoaQ2F0YWxvZ1Jlc291cmNlT2JzZXJ2YXRpb24SDAoEa2luZBgBIAEoCRIRCgluYW1lc3BhY2UYAiABKAkSDAoEbmFtZRgDIAEoCRJBCgtzeW5jX3N0YXR1cxgEIAEoDjIiLm9zYWMucHJpdmF0ZS52MS5DYXRhbG9nU3luY1N0YXR1c0IIukgFggECEAESRQoNaGVhbHRoX3N0YXR1cxgFIAEoDjIkLm9zYWMucHJpdmF0ZS52MS5DYXRhbG9nSGVhbHRoU3RhdHVzQgi6SAWCAQIQARIWCg5oZWFsdGhfbWVzc2FnZRgGIAEoCRIYChByZXF1aXJlc19wcnVuaW5nGAcgASgIIrUDChhXb3JrbG9hZENsdXN0ZXJDb25kaXRpb24SFQoEdHlwZRgBIAEoCUIHukgEcgIQARIrCgZzdGF0dXMYAiABKAlCG7pIGHIWUgRUcnVlUgVGYWxzZVIHVW5rbm93bhIOCgZyZWFzb24YAyABKAkSDwoHbWVzc2FnZRgEIAEoCRI4ChRsYXN0X3RyYW5zaXRpb25fdGltZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASNgoSbGFzdF9vYnNlcnZlZF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcDrBAbpIvQEaugEKKndvcmtsb2FkX2NsdXN0ZXJfY2FwYWJpbGl0eV9taXNzaW5nX3JlYXNvbhI8Q2FwYWJpbGl0eU1pc3Npbmc9VHJ1ZSByZXF1aXJlcyBhIGNhcGFiaWxpdHktc3BlY2lmaWMgcmVhc29uGk50aGlzLnR5cGUgIT0gJ0NhcGFiaWxpdHlNaXNzaW5nJyB8fCB0aGlzLnN0YXR1cyAhPSAnVHJ1ZScgfHwgdGhpcy5yZWFzb24gIT0gJycqkwEKC0NsdXN0ZXJUeXBlEhwKGENMVVNURVJfVFlQRV9VTlNQRUNJRklFRBAAEhkKFUNMVVNURVJfVFlQRV9NQUFTX0hVQhABEhsKF0NMVVNURVJfVFlQRV9NQUFTX1NQT0tFEAISFgoSQ0xVU1RFUl9UWVBFX1ZNQUFTEAMSFgoSQ0xVU1RFUl9UWVBFX0NMQUFTEAQq/AEKFUNhdGFsb2dPcGVyYXRpb25QaGFzZRInCiNDQVRBTE9HX09QRVJBVElPTl9QSEFTRV9VTlNQRUNJRklFRBAAEiMKH0NBVEFMT0dfT1BFUkFUSU9OX1BIQVNFX1JVTk5JTkcQARInCiNDQVRBTE9HX09QRVJBVElPTl9QSEFTRV9URVJNSU5BVElORxACEiIKHkNBVEFMT0dfT1BFUkFUSU9OX1BIQVNFX0ZBSUxFRBADEiEKHUNBVEFMT0dfT1BFUkFUSU9OX1BIQVNFX0VSUk9SEAQSJQohQ0FUQUxPR19PUEVSQVRJT05fUEhBU0VfU1VDQ0VFREVEEAUqngEKEUNhdGFsb2dTeW5jU3RhdHVzEiMKH0NBVEFMT0dfU1lOQ19TVEFUVVNfVU5TUEVDSUZJRUQQABIeChpDQVRBTE9HX1NZTkNfU1RBVFVTX1NZTkNFRBABEiMKH0NBVEFMT0dfU1lOQ19TVEFUVVNfT1VUX09GX1NZTkMQAhIfChtDQVRBTE9HX1NZTkNfU1RBVFVTX1VOS05PV04QAyqVAgoTQ2F0YWxvZ0hlYWx0aFN0YXR1cxIlCiFDQVRBTE9HX0hFQUxUSF9TVEFUVVNfVU5TUEVDSUZJRUQQABIhCh1DQVRBTE9HX0hFQUxUSF9TVEFUVVNfSEVBTFRIWRABEiUKIUNBVEFMT0dfSEVBTFRIX1NUQVRVU19QUk9HUkVTU0lORxACEiIKHkNBVEFMT0dfSEVBTFRIX1NUQVRVU19ERUdSQURFRBADEiMKH0NBVEFMT0dfSEVBTFRIX1NUQVRVU19TVVNQRU5ERUQQBBIhCh1DQVRBTE9HX0hFQUxUSF9TVEFUVVNfTUlTU0lORxAFEiEKHUNBVEFMT0dfSEVBTFRIX1NUQVRVU19VTktOT1dOEAZCBoq1GAIIAWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_hub_type, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type, file_osac_private_v1_workload_cluster_maas_type]);
 
 /**
  * Registers a provider-managed WorkloadCluster in the shared tenant.
@@ -144,6 +144,13 @@ export type WorkloadClusterStatus = Message<"osac.private.v1.WorkloadClusterStat
    * @generated from field: osac.private.v1.MaasSpokeStatus maas_spoke_status = 3;
    */
   maasSpokeStatus?: MaasSpokeStatus | undefined;
+
+  /**
+   * Latest health of the AI Grid catalog applications, reported for a MaaS hub.
+   *
+   * @generated from field: osac.private.v1.CatalogApplicationsObservation catalog_applications = 4;
+   */
+  catalogApplications?: CatalogApplicationsObservation | undefined;
 };
 
 /**
@@ -152,6 +159,174 @@ export type WorkloadClusterStatus = Message<"osac.private.v1.WorkloadClusterStat
  */
 export const WorkloadClusterStatusSchema: GenMessage<WorkloadClusterStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_workload_cluster_type, 2);
+
+/**
+ * Snapshot of the health of the AI Grid catalog applications of a MaaS hub.
+ *
+ * @generated from message osac.private.v1.CatalogApplicationsObservation
+ */
+export type CatalogApplicationsObservation = Message<"osac.private.v1.CatalogApplicationsObservation"> & {
+  /**
+   * Time when the applications were observed.
+   *
+   * @generated from field: google.protobuf.Timestamp observed_at = 1;
+   */
+  observedAt?: Timestamp | undefined;
+
+  /**
+   * Applications of the AI Grid catalog.
+   *
+   * @generated from field: repeated osac.private.v1.CatalogApplicationObservation applications = 2;
+   */
+  applications: CatalogApplicationObservation[];
+};
+
+/**
+ * Describes the message osac.private.v1.CatalogApplicationsObservation.
+ * Use `create(CatalogApplicationsObservationSchema)` to create a new message.
+ */
+export const CatalogApplicationsObservationSchema: GenMessage<CatalogApplicationsObservation> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_workload_cluster_type, 3);
+
+/**
+ * Sync and health of one AI Grid catalog application.
+ *
+ * @generated from message osac.private.v1.CatalogApplicationObservation
+ */
+export type CatalogApplicationObservation = Message<"osac.private.v1.CatalogApplicationObservation"> & {
+  /**
+   * Name of the application.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * Name of the application set that generated the application.
+   *
+   * @generated from field: string application_set = 2;
+   */
+  applicationSet: string;
+
+  /**
+   * Name of the cluster the application deploys to.
+   *
+   * @generated from field: string cluster = 3;
+   */
+  cluster: string;
+
+  /**
+   * Phase of the last sync operation.
+   *
+   * @generated from field: osac.private.v1.CatalogOperationPhase operation_phase = 4;
+   */
+  operationPhase: CatalogOperationPhase;
+
+  /**
+   * Message of the last sync operation.
+   *
+   * @generated from field: string operation_message = 5;
+   */
+  operationMessage: string;
+
+  /**
+   * Number of times the last sync operation was retried.
+   *
+   * @generated from field: int64 retry_count = 6;
+   */
+  retryCount: bigint;
+
+  /**
+   * Revision that the last sync operation applied.
+   *
+   * @generated from field: string operation_revision = 7;
+   */
+  operationRevision: string;
+
+  /**
+   * Revision that the application wants to apply.
+   *
+   * @generated from field: string desired_revision = 8;
+   */
+  desiredRevision: string;
+
+  /**
+   * Relevant resources of the application.
+   *
+   * @generated from field: repeated osac.private.v1.CatalogResourceObservation resources = 9;
+   */
+  resources: CatalogResourceObservation[];
+};
+
+/**
+ * Describes the message osac.private.v1.CatalogApplicationObservation.
+ * Use `create(CatalogApplicationObservationSchema)` to create a new message.
+ */
+export const CatalogApplicationObservationSchema: GenMessage<CatalogApplicationObservation> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_workload_cluster_type, 4);
+
+/**
+ * Sync and health of one resource of an AI Grid catalog application.
+ *
+ * @generated from message osac.private.v1.CatalogResourceObservation
+ */
+export type CatalogResourceObservation = Message<"osac.private.v1.CatalogResourceObservation"> & {
+  /**
+   * Kind of the resource.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * Namespace of the resource.
+   *
+   * @generated from field: string namespace = 2;
+   */
+  namespace: string;
+
+  /**
+   * Name of the resource.
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * Whether the live resource matches the desired state.
+   *
+   * @generated from field: osac.private.v1.CatalogSyncStatus sync_status = 4;
+   */
+  syncStatus: CatalogSyncStatus;
+
+  /**
+   * Health of the live resource.
+   *
+   * @generated from field: osac.private.v1.CatalogHealthStatus health_status = 5;
+   */
+  healthStatus: CatalogHealthStatus;
+
+  /**
+   * Message explaining the health of the resource.
+   *
+   * @generated from field: string health_message = 6;
+   */
+  healthMessage: string;
+
+  /**
+   * Whether the resource is no longer desired and waits to be removed.
+   *
+   * @generated from field: bool requires_pruning = 7;
+   */
+  requiresPruning: boolean;
+};
+
+/**
+ * Describes the message osac.private.v1.CatalogResourceObservation.
+ * Use `create(CatalogResourceObservationSchema)` to create a new message.
+ */
+export const CatalogResourceObservationSchema: GenMessage<CatalogResourceObservation> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_workload_cluster_type, 5);
 
 /**
  * Describes one aspect of WorkloadCluster status.
@@ -207,7 +382,7 @@ export type WorkloadClusterCondition = Message<"osac.private.v1.WorkloadClusterC
  * Use `create(WorkloadClusterConditionSchema)` to create a new message.
  */
 export const WorkloadClusterConditionSchema: GenMessage<WorkloadClusterCondition> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_workload_cluster_type, 3);
+  messageDesc(file_osac_private_v1_workload_cluster_type, 6);
 
 /**
  * WorkloadCluster types.
@@ -256,4 +431,162 @@ export enum ClusterType {
  */
 export const ClusterTypeSchema: GenEnum<ClusterType> = /*@__PURE__*/
   enumDesc(file_osac_private_v1_workload_cluster_type, 0);
+
+/**
+ * Phase of a catalog application sync operation.
+ *
+ * @generated from enum osac.private.v1.CatalogOperationPhase
+ */
+export enum CatalogOperationPhase {
+  /**
+   * No sync operation was reported.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The operation is running.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_RUNNING = 1;
+   */
+  RUNNING = 1,
+
+  /**
+   * The operation is being terminated.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_TERMINATING = 2;
+   */
+  TERMINATING = 2,
+
+  /**
+   * The operation failed.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * The operation could not be performed because of an error.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_ERROR = 4;
+   */
+  ERROR = 4,
+
+  /**
+   * The operation succeeded.
+   *
+   * @generated from enum value: CATALOG_OPERATION_PHASE_SUCCEEDED = 5;
+   */
+  SUCCEEDED = 5,
+}
+
+/**
+ * Describes the enum osac.private.v1.CatalogOperationPhase.
+ */
+export const CatalogOperationPhaseSchema: GenEnum<CatalogOperationPhase> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_workload_cluster_type, 1);
+
+/**
+ * Sync status of a catalog application resource.
+ *
+ * @generated from enum osac.private.v1.CatalogSyncStatus
+ */
+export enum CatalogSyncStatus {
+  /**
+   * No sync status was reported.
+   *
+   * @generated from enum value: CATALOG_SYNC_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The live resource matches the desired state.
+   *
+   * @generated from enum value: CATALOG_SYNC_STATUS_SYNCED = 1;
+   */
+  SYNCED = 1,
+
+  /**
+   * The live resource doesn't match the desired state.
+   *
+   * @generated from enum value: CATALOG_SYNC_STATUS_OUT_OF_SYNC = 2;
+   */
+  OUT_OF_SYNC = 2,
+
+  /**
+   * The sync status can't be determined.
+   *
+   * @generated from enum value: CATALOG_SYNC_STATUS_UNKNOWN = 3;
+   */
+  UNKNOWN = 3,
+}
+
+/**
+ * Describes the enum osac.private.v1.CatalogSyncStatus.
+ */
+export const CatalogSyncStatusSchema: GenEnum<CatalogSyncStatus> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_workload_cluster_type, 2);
+
+/**
+ * Health status of a catalog application resource.
+ *
+ * @generated from enum osac.private.v1.CatalogHealthStatus
+ */
+export enum CatalogHealthStatus {
+  /**
+   * No health status was reported.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The resource is healthy.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_HEALTHY = 1;
+   */
+  HEALTHY = 1,
+
+  /**
+   * The resource is not healthy yet, but may become healthy.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_PROGRESSING = 2;
+   */
+  PROGRESSING = 2,
+
+  /**
+   * The resource is degraded.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_DEGRADED = 3;
+   */
+  DEGRADED = 3,
+
+  /**
+   * The resource is suspended.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_SUSPENDED = 4;
+   */
+  SUSPENDED = 4,
+
+  /**
+   * The resource doesn't exist.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_MISSING = 5;
+   */
+  MISSING = 5,
+
+  /**
+   * The health of the resource can't be determined.
+   *
+   * @generated from enum value: CATALOG_HEALTH_STATUS_UNKNOWN = 6;
+   */
+  UNKNOWN = 6,
+}
+
+/**
+ * Describes the enum osac.private.v1.CatalogHealthStatus.
+ */
+export const CatalogHealthStatusSchema: GenEnum<CatalogHealthStatus> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_workload_cluster_type, 3);
 

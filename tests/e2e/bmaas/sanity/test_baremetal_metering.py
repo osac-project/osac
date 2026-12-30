@@ -65,6 +65,7 @@ def test_baremetal_instance_bills_allocation_and_consumption(
     bmi_disk_image: str,
     ssh_key_secret: str,
     test_run_id: str,
+    inventory_hosts: None,
 ) -> None:
     """Both meters bill a running instance and stop after its deletion, each
     ending at the recorded deletion with its final partial interval billed."""

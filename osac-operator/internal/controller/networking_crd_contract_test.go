@@ -80,6 +80,20 @@ var _ = Describe("Networking CRD contracts", func() {
 			expectRejected(k8sClient.Create(ctx, newCRDSubnet(v1alpha1.SubnetAddressPlan{Overlay: 17})), "")
 		})
 
+		It("defaults ipv4AddressAssignment to dhcp, keeps it immutable and accepts only dhcp and static", func() {
+			subnet := newCRDSubnet(evenPlan())
+			Expect(k8sClient.Create(ctx, subnet)).To(Succeed())
+			Expect(subnet.Spec.IPv4AddressAssignment).To(Equal(v1alpha1.IPv4AddressAssignmentDHCP))
+			subnet.Spec.IPv4AddressAssignment = v1alpha1.IPv4AddressAssignmentStatic
+			expectRejected(k8sClient.Update(ctx, subnet), "ipv4AddressAssignment is immutable")
+			static := newCRDSubnet(evenPlan())
+			static.Spec.IPv4AddressAssignment = v1alpha1.IPv4AddressAssignmentStatic
+			Expect(k8sClient.Create(ctx, static)).To(Succeed())
+			other := newCRDSubnet(evenPlan())
+			other.Spec.IPv4AddressAssignment = "slaac"
+			expectRejected(k8sClient.Create(ctx, other), "ipv4AddressAssignment")
+		})
+
 		It("validates the network segment in status", func() {
 			subnet := newCRDSubnet(evenPlan())
 			Expect(k8sClient.Create(ctx, subnet)).To(Succeed())
@@ -93,6 +107,20 @@ var _ = Describe("Networking CRD contracts", func() {
 	})
 
 	Describe("VirtualNetwork", func() {
+		It("defaults interfaceRole to primary, keeps it immutable and accepts only primary and secondary", func() {
+			newVN := func(role v1alpha1.InterfaceRole) *v1alpha1.VirtualNetwork {
+				return &v1alpha1.VirtualNetwork{ObjectMeta: crdMeta("vn"),
+					Spec: v1alpha1.VirtualNetworkSpec{IPv4CIDR: "10.0.0.0/16", InterfaceRole: role}}
+			}
+			vn := newVN("")
+			Expect(k8sClient.Create(ctx, vn)).To(Succeed())
+			Expect(vn.Spec.InterfaceRole).To(Equal(v1alpha1.InterfaceRolePrimary))
+			vn.Spec.InterfaceRole = v1alpha1.InterfaceRoleSecondary
+			expectRejected(k8sClient.Update(ctx, vn), "interfaceRole is immutable")
+			Expect(k8sClient.Create(ctx, newVN(v1alpha1.InterfaceRoleSecondary))).To(Succeed())
+			expectRejected(k8sClient.Create(ctx, newVN("management")), "interfaceRole")
+		})
+
 		It("validates the L3 VNI in status", func() {
 			vn := &v1alpha1.VirtualNetwork{ObjectMeta: crdMeta("vn"), Spec: v1alpha1.VirtualNetworkSpec{IPv4CIDR: "10.0.0.0/16"}}
 			Expect(k8sClient.Create(ctx, vn)).To(Succeed())

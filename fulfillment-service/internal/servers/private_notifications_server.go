@@ -277,29 +277,51 @@ func (s *PrivateNotificationsServer) notificationScopeSegment(
 }
 
 // notificationResource converts a notification object reference into the
-// CloudEvent data.resource shape. The wire carries object ids only; the
-// pipeline restores the reference from the event's tenant.
+// CloudEvent data.resource shape, keeping the tenant the master's typed
+// reference carries. The pipeline restores that tenant on each copy, so a
+// copy of a platform announcement — an event riding the shared tenant —
+// still points at the tenant the master's reference named. Lifecycle
+// producers emit id-only references; their copies fall back to the event
+// tenant.
 func (s *PrivateNotificationsServer) notificationResource(
 	object *privatev1.NotificationObjectReference) *NotificationResource {
 	switch {
 	case object.GetCluster() != nil:
-		return &NotificationResource{Cluster: &NotificationLocalRef{ID: object.GetCluster().GetId()}}
+		return &NotificationResource{
+			Cluster: &NotificationLocalRef{
+				ID: object.GetCluster().GetId(), Tenant: object.GetCluster().GetTenant(),
+			},
+		}
 	case object.GetComputeInstance() != nil:
 		return &NotificationResource{
-			ComputeInstance: &NotificationLocalRef{ID: object.GetComputeInstance().GetId()},
+			ComputeInstance: &NotificationLocalRef{
+				ID: object.GetComputeInstance().GetId(), Tenant: object.GetComputeInstance().GetTenant(),
+			},
 		}
 	case object.GetBareMetalInstance() != nil:
 		return &NotificationResource{
-			BareMetalInstance: &NotificationLocalRef{ID: object.GetBareMetalInstance().GetId()},
+			BareMetalInstance: &NotificationLocalRef{
+				ID: object.GetBareMetalInstance().GetId(), Tenant: object.GetBareMetalInstance().GetTenant(),
+			},
 		}
 	case object.GetSubnet() != nil:
-		return &NotificationResource{Subnet: &NotificationLocalRef{ID: object.GetSubnet().GetId()}}
+		return &NotificationResource{
+			Subnet: &NotificationLocalRef{
+				ID: object.GetSubnet().GetId(), Tenant: object.GetSubnet().GetTenant(),
+			},
+		}
 	case object.GetVirtualNetwork() != nil:
 		return &NotificationResource{
-			VirtualNetwork: &NotificationLocalRef{ID: object.GetVirtualNetwork().GetId()},
+			VirtualNetwork: &NotificationLocalRef{
+				ID: object.GetVirtualNetwork().GetId(), Tenant: object.GetVirtualNetwork().GetTenant(),
+			},
 		}
 	case object.GetExternalIp() != nil:
-		return &NotificationResource{ExternalIP: &NotificationLocalRef{ID: object.GetExternalIp().GetId()}}
+		return &NotificationResource{
+			ExternalIP: &NotificationLocalRef{
+				ID: object.GetExternalIp().GetId(), Tenant: object.GetExternalIp().GetTenant(),
+			},
+		}
 	default:
 		return nil
 	}

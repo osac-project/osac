@@ -84,9 +84,12 @@ type Resource struct {
 	BareMetal       *LocalRef `json:"bare_metal_instance,omitempty"`
 }
 
-// LocalRef is a local object id reference.
+// LocalRef is a local object reference: the object id and, when the wire
+// carried it, the tenant of the referenced object. An empty tenant means the
+// accepted event's tenant owns the referenced object.
 type LocalRef struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // Announcement is the envelope an announcement-kind CloudEvent carries in its

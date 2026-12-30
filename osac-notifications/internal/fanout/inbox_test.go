@@ -356,6 +356,27 @@ var _ = Describe("Announcement fan-out", func() {
 		Expect(spec.GetSource()).To(BeEmpty())
 	})
 
+	It("keeps the master's reference tenant on a platform copy", func() {
+		// A platform announcement rides the shared tenant, so the event's
+		// tenant must not become the reference's tenant: the copy keeps the
+		// tenant the master's reference carried, or the reference would
+		// resolve nowhere.
+		client := &fakeClient{}
+		users := &fakeUsersClient{users: []*privatev1.User{userOf("carol", "other")}}
+		inbox := newAnnouncementInbox(client, users)
+		accepted := announcementAccepted()
+		accepted.Tenant = "shared"
+		accepted.Data.Announcement.Scope = cevent.ScopePlatform
+		accepted.Data.Resource = &cevent.Resource{Cluster: &cevent.LocalRef{ID: "cluster-1", Tenant: "acme"}}
+
+		Expect(inbox.FanOut(context.Background(), accepted)).To(Succeed())
+		Expect(client.calls).To(HaveLen(1))
+		Expect(client.calls[0].GetObject().GetMetadata().GetTenant()).To(Equal("other"))
+		ref := client.calls[0].GetObject().GetSpec().GetObject()
+		Expect(ref.GetCluster().GetId()).To(Equal("cluster-1"))
+		Expect(ref.GetCluster().GetTenant()).To(Equal("acme"))
+	})
+
 	It("treats AlreadyExists on a copy as success", func() {
 		client := &fakeClient{errOnce: grpcstatus.Error(grpccodes.AlreadyExists, "exists")}
 		users := &fakeUsersClient{users: []*privatev1.User{userOf("alice", "acme")}}

@@ -174,9 +174,13 @@ type NotificationResource struct {
 	ExternalIP        *NotificationLocalRef `json:"external_ip,omitempty"`
 }
 
-// NotificationLocalRef is a local object id reference.
+// NotificationLocalRef is a local object reference: the object id and, when
+// the reference carries it, the tenant of the referenced object. The tenant
+// is empty when the event's tenant owns the referenced object, which is the
+// case for every lifecycle producer.
 type NotificationLocalRef struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // notificationCloudEvent is the Kafka CloudEvent JSON body for notification ingest.

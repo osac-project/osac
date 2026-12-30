@@ -508,6 +508,37 @@ var _ = Describe("Private notifications server", func() {
 				}))
 			})
 
+			It("Enqueues a platform announcement keeping the master's reference tenant", func() {
+				// A platform master rides the shared tenant, but its reference
+				// can name an object of any tenant: the wire must carry that
+				// tenant, or every copy's reference would resolve nowhere.
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: "platform-object"}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
+							Title:    "Maintenance",
+							Object: privatev1.NotificationObjectReference_builder{
+								Cluster: privatev1.ClusterReference_builder{
+									Id:     "cluster-1",
+									Tenant: testTenant,
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				payloads := outboxPayloads(auth.SharedTenant)
+				Expect(payloads).To(HaveLen(1))
+				Expect(payloads[0].Resource).To(Equal(&NotificationResource{
+					Cluster: &NotificationLocalRef{ID: "cluster-1", Tenant: testTenant},
+				}))
+			})
+
 			It("Enqueues an announcement carrying the master's object reference and details", func() {
 				created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
 					Object: privatev1.Notification_builder{

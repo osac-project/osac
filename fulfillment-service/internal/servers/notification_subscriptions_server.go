@@ -144,6 +144,17 @@ func (b *NotificationSubscriptionsServerBuilder) Build() (
 	return
 }
 
+
+// redactSubscriptionSigningSecret clears the signing-secret reference from the
+// public view of a subscription. The plaintext is returned once on Create and
+// never on List, Get, or Update; the reference must not be readable either.
+func redactSubscriptionSigningSecret(obj *publicv1.NotificationSubscription) {
+	status := obj.GetStatus()
+	if status != nil {
+		status.ClearSigningSecret()
+	}
+}
+
 // List returns subscriptions visible under tenancy rules.
 func (s *NotificationSubscriptionsServer) List(ctx context.Context,
 	request *publicv1.NotificationSubscriptionsListRequest) (
@@ -169,6 +180,7 @@ func (s *NotificationSubscriptionsServer) List(ctx context.Context,
 			s.logger.ErrorContext(ctx, "Failed to map private subscription to public", slog.Any("error", err))
 			return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process notification subscriptions")
 		}
+		redactSubscriptionSigningSecret(publicItem)
 		publicItems[i] = publicItem
 	}
 
@@ -196,6 +208,7 @@ func (s *NotificationSubscriptionsServer) Get(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private subscription to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process notification subscription")
 	}
+	redactSubscriptionSigningSecret(publicObject)
 
 	response = &publicv1.NotificationSubscriptionsGetResponse{}
 	response.SetObject(publicObject)
@@ -292,6 +305,7 @@ func (s *NotificationSubscriptionsServer) Update(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private subscription to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process notification subscription")
 	}
+	redactSubscriptionSigningSecret(updatedPublic)
 
 	response = &publicv1.NotificationSubscriptionsUpdateResponse{}
 	response.SetObject(updatedPublic)

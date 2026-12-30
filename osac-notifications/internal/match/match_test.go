@@ -14,10 +14,16 @@ language governing permissions and limitations under the License.
 package match
 
 import (
+	"context"
+
+	cloudevents "github.com/cloudevents/sdk-go/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
 
+	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/fanout"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 var _ = Describe("deliveryName", func() {
@@ -41,5 +47,58 @@ var _ = Describe("deliveryName", func() {
 		_, err := deliveryName("", "src", "evt-1")
 		Expect(err).To(HaveOccurred())
 		Expect(fanout.Permanent(err)).To(BeTrue())
+	})
+})
+
+type filterCapturingSubs struct {
+	got []string
+}
+
+func (s *filterCapturingSubs) List(_ context.Context, req *privatev1.NotificationSubscriptionsListRequest,
+	_ ...grpc.CallOption) (*privatev1.NotificationSubscriptionsListResponse, error) {
+	s.got = append(s.got, req.GetFilter())
+	item := privatev1.NotificationSubscription_builder{
+		Metadata: privatev1.Metadata_builder{Name: "sub-1"}.Build(),
+		Spec: privatev1.NotificationSubscriptionSpec_builder{
+			Filter: `true`,
+			Channel: privatev1.NotificationSubscriptionChannel_builder{
+				Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+				Target: "https://8.8.8.8/osac-hooks/test",
+			}.Build(),
+		}.Build(),
+	}.Build()
+	return privatev1.NotificationSubscriptionsListResponse_builder{
+		Items: []*privatev1.NotificationSubscription{item},
+		Size:  1,
+		Total: 1,
+	}.Build(), nil
+}
+
+type recordingDeliveries struct {
+	creates int
+}
+
+func (d *recordingDeliveries) Create(_ context.Context, req *privatev1.NotificationSubscriptionDeliveriesCreateRequest,
+	_ ...grpc.CallOption) (*privatev1.NotificationSubscriptionDeliveriesCreateResponse, error) {
+	d.creates++
+	return privatev1.NotificationSubscriptionDeliveriesCreateResponse_builder{
+		Object: req.GetObject(),
+	}.Build(), nil
+}
+
+var _ = Describe("Match tenant scoping", func() {
+	It("lists only subscriptions scoped to the event's tenant", func() {
+		subs := &filterCapturingSubs{}
+		deliveries := &recordingDeliveries{}
+		matcher := New(nil, subs, deliveries)
+		accepted := &cevent.Accepted{
+			Tenant:    "acme",
+			MatchSubs: true,
+			Event:     cloudevents.NewEvent(),
+			Data:      cevent.Data{},
+		}
+		Expect(matcher.Match(context.Background(), accepted)).To(Succeed())
+		Expect(subs.got).To(Equal([]string{`this.metadata.tenant == "acme"`}))
+		Expect(deliveries.creates).To(Equal(1))
 	})
 })

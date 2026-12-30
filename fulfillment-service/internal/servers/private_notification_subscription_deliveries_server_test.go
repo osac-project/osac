@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -23,19 +24,36 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 var _ = Describe("Private notification subscription deliveries server", func() {
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
+			subscriptionsDAO, err := dao.NewGenericDAO[*privatev1.NotificationSubscription]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			server, err := NewPrivateNotificationSubscriptionDeliveriesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetSubscriptionsDAO(subscriptionsDAO).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(server).ToNot(BeNil())
+		})
+
+		It("Fails if subscriptions DAO is not set", func() {
 			server, err := NewPrivateNotificationSubscriptionDeliveriesServer().
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
 				Build()
-			Expect(err).ToNot(HaveOccurred())
-			Expect(server).ToNot(BeNil())
+			Expect(err).To(MatchError("subscriptions DAO is mandatory"))
+			Expect(server).To(BeNil())
 		})
 
 		It("Fails if logger is not set", func() {
@@ -58,24 +76,70 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 	})
 
 	Describe("Behaviour", func() {
-		var server *PrivateNotificationSubscriptionDeliveriesServer
+		var (
+			server         *PrivateNotificationSubscriptionDeliveriesServer
+			subscriptionID string
+		)
 
 		BeforeEach(func() {
-			var err error
+			subscriptionsDAO, err := dao.NewGenericDAO[*privatev1.NotificationSubscription]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
 			server, err = NewPrivateNotificationSubscriptionDeliveriesServer().
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
+				SetSubscriptionsDAO(subscriptionsDAO).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
+
+			// The private subscriptions server assigns the suite tenant on create. Seed
+			// one subscription so every delivery can reference it.
+			subscriptionsServer, err := NewPrivateNotificationSubscriptionsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetSecretsServer(&mockPrivateSecretsServer{
+					createFunc: func(_ context.Context, req *privatev1.SecretsCreateRequest) (
+						*privatev1.SecretsCreateResponse, error) {
+						obj := req.GetObject()
+						if obj.GetId() == "" {
+							obj.SetId(uuid.NewString())
+						}
+						return privatev1.SecretsCreateResponse_builder{Object: obj}.Build(), nil
+					},
+					deleteFunc: func(_ context.Context, _ *privatev1.SecretsDeleteRequest) (
+						*privatev1.SecretsDeleteResponse, error) {
+						return &privatev1.SecretsDeleteResponse{}, nil
+					},
+				}).Build()
+			Expect(err).ToNot(HaveOccurred())
+			created, err := subscriptionsServer.Create(ctx,
+				privatev1.NotificationSubscriptionsCreateRequest_builder{
+					Object: privatev1.NotificationSubscription_builder{
+						Metadata: privatev1.Metadata_builder{Name: "deliveries-suite-subscription"}.Build(),
+						Spec: privatev1.NotificationSubscriptionSpec_builder{
+							Channel: privatev1.NotificationSubscriptionChannel_builder{
+								Type: privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+								Target: "https://8.8.8.8/osac-hooks/suite",
+							}.Build(),
+							Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
+						}.Build(),
+					}.Build(),
+				}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			subscriptionID = created.GetObject().GetId()
 		})
 
 		deliveryObject := func(name, eventID string) *privatev1.NotificationSubscriptionDelivery {
 			return privatev1.NotificationSubscriptionDelivery_builder{
-				Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
 				Spec: privatev1.NotificationSubscriptionDeliverySpec_builder{
 					Subscription: privatev1.NotificationSubscriptionLocalReference_builder{
-						Id:   uuid.NewString(),
+						Id:   subscriptionID,
 						Name: "subscription",
 					}.Build(),
 					Event: privatev1.NotificationSubscriptionDeliveryEvent_builder{
@@ -175,6 +239,26 @@ var _ = Describe("Private notification subscription deliveries server", func() {
 			Expect(descending).To(Equal([]string{
 				createdIDs[1], createdIDs[0], createdIDs[2],
 			}))
+		})
+
+		It("Rejects a delivery whose tenant does not match the subscription", func() {
+			object := deliveryObject("delivery-mismatch", "evt-mismatch")
+			object.GetMetadata().SetTenant("some-other-tenant")
+			_, err := server.Create(ctx, privatev1.NotificationSubscriptionDeliveriesCreateRequest_builder{
+				Object: object,
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		})
+
+		It("Rejects a delivery referencing a subscription that does not exist", func() {
+			object := deliveryObject("delivery-no-subscription", "evt-no-subscription")
+			object.GetSpec().GetSubscription().SetId(uuid.NewString())
+			_, err := server.Create(ctx, privatev1.NotificationSubscriptionDeliveriesCreateRequest_builder{
+				Object: object,
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})
 
 		It("Rejects an invalid List order", func() {

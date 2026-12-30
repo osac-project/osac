@@ -35,6 +35,7 @@ type PrivateNotificationSubscriptionDeliveriesServerBuilder struct {
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	subscriptionsDao  *dao.GenericDAO[*privatev1.NotificationSubscription]
 }
 
 var _ privatev1.NotificationSubscriptionDeliveriesServer = (*PrivateNotificationSubscriptionDeliveriesServer)(nil)
@@ -43,7 +44,8 @@ var _ privatev1.NotificationSubscriptionDeliveriesServer = (*PrivateNotification
 type PrivateNotificationSubscriptionDeliveriesServer struct {
 	privatev1.UnimplementedNotificationSubscriptionDeliveriesServer
 
-	generic *GenericServer[*privatev1.NotificationSubscriptionDelivery]
+	generic          *GenericServer[*privatev1.NotificationSubscriptionDelivery]
+	subscriptionsDao *dao.GenericDAO[*privatev1.NotificationSubscription]
 }
 
 // NewPrivateNotificationSubscriptionDeliveriesServer creates a builder.
@@ -86,6 +88,14 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) SetFilterDesc(
 	return b
 }
 
+// SetSubscriptionsDAO sets the DAO used to resolve the referenced subscription.
+// Mandatory: Create rejects deliveries whose tenant does not match it.
+func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) SetSubscriptionsDAO(
+	value *dao.GenericDAO[*privatev1.NotificationSubscription]) *PrivateNotificationSubscriptionDeliveriesServerBuilder {
+	b.subscriptionsDao = value
+	return b
+}
+
 // Build creates the private deliveries server.
 func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 	result *PrivateNotificationSubscriptionDeliveriesServer, err error) {
@@ -95,6 +105,10 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 	}
 	if b.tenancyLogic == nil {
 		err = errors.New("tenancy logic is mandatory")
+		return
+	}
+	if b.subscriptionsDao == nil {
+		err = errors.New("subscriptions DAO is mandatory")
 		return
 	}
 
@@ -120,7 +134,10 @@ func (b *PrivateNotificationSubscriptionDeliveriesServerBuilder) Build() (
 	if err != nil {
 		return
 	}
-	result = &PrivateNotificationSubscriptionDeliveriesServer{generic: generic}
+	result = &PrivateNotificationSubscriptionDeliveriesServer{
+		generic:          generic,
+		subscriptionsDao: b.subscriptionsDao,
+	}
 	return
 }
 
@@ -149,6 +166,9 @@ func (s *PrivateNotificationSubscriptionDeliveriesServer) Create(ctx context.Con
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
 	if err = validateDeliveryCreate(object); err != nil {
+		return nil, err
+	}
+	if err = s.validateSubscriptionTenant(ctx, object); err != nil {
 		return nil, err
 	}
 	err = s.generic.Create(ctx, request, &response)
@@ -199,6 +219,29 @@ func validateDeliveryCreate(object *privatev1.NotificationSubscriptionDelivery) 
 	}
 	if status.GetState() == privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_UNSPECIFIED {
 		status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
+	}
+	return nil
+}
+
+// validateSubscriptionTenant rejects deliveries whose tenant does not match
+// the referenced subscription. The worker writes on behalf of every tenant,
+// so visibility cannot stand in for this check.
+func (s *PrivateNotificationSubscriptionDeliveriesServer) validateSubscriptionTenant(
+	ctx context.Context, object *privatev1.NotificationSubscriptionDelivery) error {
+	subscriptionID := object.GetSpec().GetSubscription().GetId()
+	found, err := s.subscriptionsDao.Get().SetId(subscriptionID).Do(ctx)
+	if err != nil {
+		var notFound interface{ IsNotFound() bool }
+		if errors.As(err, &notFound) && notFound.IsNotFound() {
+			return grpcstatus.Error(grpccodes.NotFound, "subscription not found")
+		}
+		return grpcstatus.Errorf(grpccodes.Internal, "failed to resolve the subscription")
+	}
+	subscriptionTenant := found.GetObject().GetMetadata().GetTenant()
+	deliveryTenant := object.GetMetadata().GetTenant()
+	if subscriptionTenant != deliveryTenant {
+		return grpcstatus.Error(grpccodes.PermissionDenied,
+			"delivery tenant does not match the subscription's tenant")
 	}
 	return nil
 }

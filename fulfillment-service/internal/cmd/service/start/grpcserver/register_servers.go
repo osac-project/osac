@@ -1028,12 +1028,23 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterNotificationSubscriptionDeliveriesServer(registrar, notificationSubscriptionDeliveriesServer)
 
+	deps.Logger.InfoContext(ctx, "Creating notification subscriptions DAO")
+	notificationSubscriptionsDAO, err := dao.NewGenericDAO[*privatev1.NotificationSubscription]().
+		SetLogger(deps.Logger).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create notification subscriptions DAO: %w", err)
+	}
+
 	deps.Logger.InfoContext(ctx, "Creating private notification subscription deliveries server")
 	privateNotificationSubscriptionDeliveriesServer, err := servers.NewPrivateNotificationSubscriptionDeliveriesServer().
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetSubscriptionsDAO(notificationSubscriptionsDAO).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private notification subscription deliveries server: %w", err)

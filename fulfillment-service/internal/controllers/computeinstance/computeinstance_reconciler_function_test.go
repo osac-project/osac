@@ -1279,14 +1279,16 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			stored.object.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
 				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
 			})
+			replica := task{computeInstance: stored.object}
+			replica.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, waitingForVMReason, "Waiting for VM")
 			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
 		}
 		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-		// The concurrent progress is preserved and never regressed to the
-		// held condition.
+		// The concurrent progress survives both the held write and the final save.
 		Expect(stored.object.GetStatus().GetVolumes()).To(HaveLen(1))
-		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
 		Expect(volumesClient.createRequests).To(BeEmpty())
 	})
 
@@ -1304,7 +1306,13 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		f.registrationHold = hold
 		// Progress moves the stored version ahead between the held write's
 		// fresh read and its versioned update, so the locked write aborts.
-		stored.beforeUpdate = func(int) {
+		stored.beforeUpdate = func(call int) {
+			if call != 1 {
+				return
+			}
+			replica := task{computeInstance: stored.object}
+			replica.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
+				privatev1.ConditionStatus_CONDITION_STATUS_FALSE, waitingForVMReason, "Waiting for VM")
 			stored.object.GetMetadata().SetVersion(stored.object.GetMetadata().GetVersion() + 1)
 		}
 		err := f.run(context.Background(), proto.Clone(stored.object).(*privatev1.ComputeInstance))
@@ -1313,7 +1321,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		Expect(stored.updateRequests).NotTo(BeEmpty())
 		Expect(stored.updateRequests[0].GetLock()).To(BeTrue())
 		Expect(stored.updateRequests[0].GetUpdateMask().GetPaths()).To(ContainElement("status.conditions"))
-		Expect(provisioned(stored.object).GetReason()).NotTo(Equal(registrationPendingReason))
+		Expect(provisioned(stored.object).GetReason()).To(Equal(waitingForVMReason))
 	})
 
 	Describe("routing disk registration by storage backend", func() {

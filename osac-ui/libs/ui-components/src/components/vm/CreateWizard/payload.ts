@@ -30,9 +30,15 @@ export const buildComputeInstanceCreatePayload = (
   values: ComputeInstanceWizardValues,
   catalogItem?: ComputeInstanceCatalogItem,
 ): MessageInitShape<typeof ComputeInstanceSchema> => {
+  // The server resolves a tenant-omitted reference in the owner's tenant, so
+  // launching a shared (global public) catalog item must carry the item's
+  // tenant explicitly or the create is rejected with "reference must belong
+  // to the selected tenant".
+  const catalogItemTenant = catalogItem?.metadata?.tenant?.trim();
   const spec: MessageInitShape<typeof ComputeInstanceSchema>['spec'] = {
     catalogItem: {
       id: values.catalogItemReference.id,
+      ...(catalogItemTenant ? { tenant: catalogItemTenant } : {}),
     },
   };
 

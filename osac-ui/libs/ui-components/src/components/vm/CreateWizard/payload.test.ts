@@ -86,7 +86,7 @@ describe('buildComputeInstanceCreatePayload', () => {
     expect(buildComputeInstanceCreatePayload(buildValues(''), vmCatalogItem)).toEqual({
       metadata: { name: 'my-vm', project: '' },
       spec: {
-        catalogItem: { id: vmCatalogItem.id },
+        catalogItem: { id: vmCatalogItem.id, tenant: 'foo' },
         instanceType: { id: 'standard-4-8' },
         runStrategy: ComputeInstanceRunStrategy.COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
         networkAttachments: [
@@ -101,6 +101,23 @@ describe('buildComputeInstanceCreatePayload', () => {
         },
       },
     });
+  });
+
+  it('carries the catalog item tenant so shared catalog items stay resolvable', () => {
+    // A tenant-omitted reference resolves in the owner tenant and the server
+    // rejects a global-public item with "reference must belong to the
+    // selected tenant", so the payload must repeat the item's tenant.
+    const sharedCatalogItem: ComputeInstanceCatalogItem = create(
+      ComputeInstanceCatalogItemSchema,
+      {
+        ...vmCatalogItem,
+        metadata: { ...vmCatalogItem.metadata!, tenant: 'shared' },
+      },
+    );
+
+    const payload = buildComputeInstanceCreatePayload(buildValues(''), sharedCatalogItem);
+
+    expect(payload.spec?.catalogItem).toEqual({ id: vmCatalogItem.id, tenant: 'shared' });
   });
 
   it.each([

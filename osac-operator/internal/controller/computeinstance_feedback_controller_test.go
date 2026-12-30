@@ -145,7 +145,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Entry("not started", "JobNotStarted", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED, "Internal error"),
 			Entry("invalid", "InvalidResult", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT, "Internal error"),
 			Entry("infrastructure", "ProviderError", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR, "Internal error"),
-			Entry("missing user-data Secret", "UserDataSecretNotFound", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_USER_DATA_SECRET_NOT_FOUND, "The referenced user-data Secret was not found. To recover, create a new ComputeInstance with a valid user-data Secret."),
+			Entry("missing user-data Secret", "ProviderReported", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED, "The referenced user-data Secret was not found. To recover, create a new ComputeInstance with a valid user-data Secret."),
 		)
 	})
 	const (

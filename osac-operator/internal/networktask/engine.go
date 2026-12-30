@@ -976,7 +976,11 @@ func (e *Engine) succeed(ctx context.Context, obj v1alpha1.NetworkTaskObject, re
 func (e *Engine) fail(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, retryable bool, message string, source failureSource) (Outcome, error) {
 	if isProvisionFailureTarget(obj, req) {
 		now := e.clock.Now().UTC().Truncate(time.Second)
-		entry.LastFailure = &v1alpha1.NetworkJobFailure{Reason: string(source), Message: source.message(), Attempt: entry.Attempt, ObservedAt: metav1.NewTime(now)}
+		reason := source
+		if source == failureUserDataSecretNotFound {
+			reason = failureProviderReported
+		}
+		entry.LastFailure = &v1alpha1.NetworkJobFailure{Reason: string(reason), Message: source.message(), Attempt: entry.Attempt, ObservedAt: metav1.NewTime(now)}
 	}
 	if !retryable && !IsCleanupTask(req.Task) {
 		entry.State = v1alpha1.NetworkJobStateFailed

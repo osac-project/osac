@@ -556,9 +556,9 @@ also immutable. Inline Windows XML is validated when submitted to the instance;
 Secret XML is validated when the Secret is created.
 
 If the referenced Secret is deleted before provisioning reads it,
-`osac describe computeinstance` reports `USER_DATA_SECRET_NOT_FOUND`. No retry
-is scheduled. To recover, create a new ComputeInstance with a valid user-data
-Secret.
+`osac describe computeinstance` reports that the referenced user-data Secret
+was not found. No retry is scheduled. To recover, create a new ComputeInstance
+with a valid user-data Secret.
 
 Compute catalog items enforce this pairing when the image is locked and declares
 an OS. Otherwise, they allow either user-data Secret type; CI creation validates

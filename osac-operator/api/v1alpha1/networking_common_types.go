@@ -60,7 +60,7 @@ const (
 type NetworkJobFailure struct {
 	// Reason classifies the failure without exposing provider details.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=ProviderReported;ResultRejected;TimedOut;JobLost;JobNotStarted;InvalidResult;ProviderError;UserDataSecretNotFound
+	// +kubebuilder:validation:Enum=ProviderReported;ResultRejected;TimedOut;JobLost;JobNotStarted;InvalidResult;ProviderError
 	Reason string `json:"reason"`
 
 	// Message is a fixed, tenant-safe description of the failure.

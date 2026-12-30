@@ -19,6 +19,9 @@ controller_projects: # noqa: var-naming[no-role-prefix]
     # the project; the hourly config-as-code run does not.
     update_project: "{{ aap_bootstrap | default(false) | bool }}"
     wait: true
+    # AAP stops a sync that takes longer (seconds). Without a limit a stalled
+    # clone runs forever, and every bootstrap retry waits for that same sync.
+    timeout: 300
 
 # The dispatcher registers credential types and credentials before job templates.
 aap_fulfillment_reader_enabled: "{{ aap_fulfillment_reader_issuer_url | default('') | length > 0 }}"

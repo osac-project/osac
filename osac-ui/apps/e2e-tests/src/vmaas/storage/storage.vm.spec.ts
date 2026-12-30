@@ -164,8 +164,12 @@ test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
  * and through direct API calls — while its own keeps working.
  */
 test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page, browser }) => {
-  // 1200s: 2 × (VM start 300s + volume registration 180s) + two tenant provisions.
-  test.setTimeout(lifecycleTimeout * 2);
+  // 5 × lifecycleTimeout = 3000s: 1200s of provisioning (2 × (VM start
+  // 300s + volume registration 180s) + two tenant provisions) plus the
+  // afterEach teardown, which runs inside this test's budget: two tenant
+  // cleanups (600s each, storage_tenant_fixture's cleanupTimeout) and two
+  // VM cleanups (180s each, confirmVmAbsent's poll) = 1560s, with margin.
+  test.setTimeout(lifecycleTimeout * 5);
   const baseURL = process.env.OSAC_UI_BASE_URL;
   if (!baseURL) {
     throw new Error('The UI base URL is required for the second browser context.');

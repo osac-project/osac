@@ -41,9 +41,9 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import DeleteAllDialog from './DeleteAllDialog';
+import { useDeleteAll } from './useDeleteAll';
 import MarkAllAsReadDialog, { useMarkAllAsRead } from '../inbox/MarkAllAsReadDialog';
 import { useNotificationRowActions } from '../inbox/useNotificationRowActions';
-import { useDeleteAll } from './useDeleteAll';
 
 const SECTION_LIMIT = 10;
 

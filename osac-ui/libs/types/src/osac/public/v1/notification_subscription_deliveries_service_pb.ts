@@ -49,7 +49,7 @@ export type NotificationSubscriptionDeliveriesListRequest = Message<"osac.public
 
   /**
    * Ordering of results. Supported fields are `id`,
-   * `metadata.creation_timestamp`, and `status.next_attempt_time`, with an
+   * `metadata.creation_timestamp`, and `status.next_attempt_timestamp`, with an
    * optional `asc` or `desc` direction. The default is `id asc`.
    *
    * @generated from field: optional string order = 4;

@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/subnet_type.proto.
  */
 export const file_osac_private_v1_subnet_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc3VibmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKhAQoGU3VibmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuU3VibmV0U3BlYxIzCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdHVzQgTiQQEDIvMBCgpTdWJuZXRTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAMQBFIJaXB2Nl9jaWRyIqoCCgxTdWJuZXRTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEi0KGmNvbXB1dGVfaW5zdGFuY2Vfc3VwcG9ydGVkGAQgASgIQgTiQQEDSAGIAQESMQojY29tcHV0ZV9pbnN0YW5jZV91bnN1cHBvcnRlZF9yZWFzb24YBSABKAlCBOJBAQMSEwoDaHViGAMgASgJQgaKtRgCCAESNQoEaXBhbRgGIAEoCzIbLm9zYWMucHJpdmF0ZS52MS5TdWJuZXRJUEFNQgriQQEDirUYAggBQgoKCF9tZXNzYWdlQh0KG19jb21wdXRlX2luc3RhbmNlX3N1cHBvcnRlZCJ+CgpTdWJuZXRJUEFNEhQKDGdhdGV3YXlfaXB2NBgBIAEoCRIaChJvdmVybGF5X2lwdjRfY2lkcnMYAiADKAkSGwoTcGh5c2ljYWxfaXB2NF9jaWRycxgDIAMoCRIZChFsYl92aXBfaXB2NF9jaWRycxgEIAMoCToGirUYAggBIlwKD1N1Ym5ldFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSIwChRTdWJuZXRMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKrMBCgtTdWJuZXRTdGF0ZRIcChhTVUJORVRfU1RBVEVfVU5TUEVDSUZJRUQQABIYChRTVUJORVRfU1RBVEVfUEVORElORxABEhYKElNVQk5FVF9TVEFURV9SRUFEWRACEhcKE1NVQk5FVF9TVEFURV9GQUlMRUQQAxIZChVTVUJORVRfU1RBVEVfREVMRVRJTkcQBCIECAUQBSoaU1VCTkVUX1NUQVRFX0RFTEVURV9GQUlMRURCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_virtual_network_type]);
+  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc3VibmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKhAQoGU3VibmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuU3VibmV0U3BlYxIzCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdHVzQgTiQQEDItACCgpTdWJuZXRTcGVjEk0KD3ZpcnR1YWxfbmV0d29yaxgBIAEoCzItLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQESWwoXaXB2NF9hZGRyZXNzX2Fzc2lnbm1lbnQYBCABKA4yLC5vc2FjLnByaXZhdGUudjEuU3VibmV0SVB2NEFkZHJlc3NBc3NpZ25tZW50QgziQQEFukgFggECEAFCDAoKX2lwdjRfY2lkckoECAMQBFIJaXB2Nl9jaWRyIqoCCgxTdWJuZXRTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnByaXZhdGUudjEuU3VibmV0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEi0KGmNvbXB1dGVfaW5zdGFuY2Vfc3VwcG9ydGVkGAQgASgIQgTiQQEDSAGIAQESMQojY29tcHV0ZV9pbnN0YW5jZV91bnN1cHBvcnRlZF9yZWFzb24YBSABKAlCBOJBAQMSEwoDaHViGAMgASgJQgaKtRgCCAESNQoEaXBhbRgGIAEoCzIbLm9zYWMucHJpdmF0ZS52MS5TdWJuZXRJUEFNQgriQQEDirUYAggBQgoKCF9tZXNzYWdlQh0KG19jb21wdXRlX2luc3RhbmNlX3N1cHBvcnRlZCJ+CgpTdWJuZXRJUEFNEhQKDGdhdGV3YXlfaXB2NBgBIAEoCRIaChJvdmVybGF5X2lwdjRfY2lkcnMYAiADKAkSGwoTcGh5c2ljYWxfaXB2NF9jaWRycxgDIAMoCRIZChFsYl92aXBfaXB2NF9jaWRycxgEIAMoCToGirUYAggBIlwKD1N1Ym5ldFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSIwChRTdWJuZXRMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKqEBChtTdWJuZXRJUHY0QWRkcmVzc0Fzc2lnbm1lbnQSLgoqU1VCTkVUX0lQVjRfQUREUkVTU19BU1NJR05NRU5UX1VOU1BFQ0lGSUVEEAASJwojU1VCTkVUX0lQVjRfQUREUkVTU19BU1NJR05NRU5UX0RIQ1AQARIpCiVTVUJORVRfSVBWNF9BRERSRVNTX0FTU0lHTk1FTlRfU1RBVElDEAIqswEKC1N1Ym5ldFN0YXRlEhwKGFNVQk5FVF9TVEFURV9VTlNQRUNJRklFRBAAEhgKFFNVQk5FVF9TVEFURV9QRU5ESU5HEAESFgoSU1VCTkVUX1NUQVRFX1JFQURZEAISFwoTU1VCTkVUX1NUQVRFX0ZBSUxFRBADEhkKFVNVQk5FVF9TVEFURV9ERUxFVElORxAEIgQIBRAFKhpTVUJORVRfU1RBVEVfREVMRVRFX0ZBSUxFREIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_virtual_network_type]);
 
 /**
  * Represents a subdivision of a VirtualNetwork for organizing compute instances.
@@ -129,6 +129,14 @@ export type SubnetSpec = Message<"osac.private.v1.SubnetSpec"> & {
    * @generated from field: optional string ipv4_cidr = 2;
    */
   ipv4Cidr?: string | undefined;
+
+  /**
+   * How virtual machine interfaces on this subnet get their IPv4 address. Immutable after creation. When unspecified,
+   * it is stored as DHCP. Static is accepted only when the parent VirtualNetwork has interface role secondary.
+   *
+   * @generated from field: osac.private.v1.SubnetIPv4AddressAssignment ipv4_address_assignment = 4;
+   */
+  ipv4AddressAssignment: SubnetIPv4AddressAssignment;
 };
 
 /**
@@ -317,6 +325,45 @@ export const SubnetLocalReferenceSchema: GenMessage<SubnetLocalReference> = /*@_
   messageDesc(file_osac_private_v1_subnet_type, 5);
 
 /**
+ * How virtual machine interfaces on a Subnet get their IPv4 address.
+ *
+ * Buf derives the value prefix SUBNET_I_PV4_ from the enum name; the values keep the readable IPV4 spelling.
+ *
+ * @generated from enum osac.private.v1.SubnetIPv4AddressAssignment
+ */
+export enum SubnetIPv4AddressAssignment {
+  /**
+   * Not specified; stored as DHCP.
+   * buf:lint:ignore ENUM_VALUE_PREFIX
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED = 0;
+   */
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED = 0,
+
+  /**
+   * The interface gets its address by DHCP.
+   * buf:lint:ignore ENUM_VALUE_PREFIX
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP = 1;
+   */
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP = 1,
+
+  /**
+   * Nothing assigns addresses: the tenant sets the address of each interface inside the guest.
+   * buf:lint:ignore ENUM_VALUE_PREFIX
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC = 2;
+   */
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC = 2,
+}
+
+/**
+ * Describes the enum osac.private.v1.SubnetIPv4AddressAssignment.
+ */
+export const SubnetIPv4AddressAssignmentSchema: GenEnum<SubnetIPv4AddressAssignment> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_subnet_type, 0);
+
+/**
  * Lifecycle states for Subnet resources.
  *
  * State transitions typically follow: UNSPECIFIED -> PENDING -> READY, with FAILED as a terminal error state
@@ -398,5 +445,5 @@ export enum SubnetState {
  * Describes the enum osac.private.v1.SubnetState.
  */
 export const SubnetStateSchema: GenEnum<SubnetState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_subnet_type, 0);
+  enumDesc(file_osac_private_v1_subnet_type, 1);
 

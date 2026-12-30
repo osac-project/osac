@@ -1,0 +1,12 @@
+'@type': type.googleapis.com/osac.public.v1.PriceEstimate
+components:
+  - description: small
+    hourly_amount: "0.4428"
+    monthly_amount: "323.244"
+    rate_amount: "0.000123"
+    rate_unit: second
+    service: compute_instance
+currency_code: USD
+hourly_amount: "0.4428"
+monthly_amount: "323.244"
+status: PRICE_ESTIMATE_STATUS_CURRENT

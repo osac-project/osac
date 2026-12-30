@@ -1,0 +1,63 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/api/annotations.proto";
+import "osac/private/v1/price_estimate_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
+
+message PriceEstimatesCreateRequest {
+  // Tenant whose connected billing account and rates price the estimate. Tenant callers on the public API may omit
+  // it to use their own tenant; naming any other tenant fails with PERMISSION_DENIED. On the public API, Cloud
+  // Provider Admins must set it, and an empty value fails with INVALID_ARGUMENT. On the private API every caller must
+  // set it, and an empty value fails with INVALID_ARGUMENT.
+  string tenant_id = 1;
+
+  // Selected configuration to estimate.
+  PriceEstimateConfiguration configuration = 2 [(buf.validate.field).required = true];
+}
+
+message PriceEstimatesCreateResponse {
+  // The prospective recurring estimate for the selected configuration.
+  PriceEstimate object = 1;
+}
+
+service PriceEstimates {
+  // Returns a fresh estimate for one selected VMaaS or CaaS configuration, using rates read for this request.
+  //
+  // Expected application-level errors. Billing reasons and UNSUPPORTED_SERVICE are returned in ErrorInfo:
+  //   - FAILED_PRECONDITION: BILLING_NOT_CONFIGURED (billing disabled); BILLING_COVERAGE_UNAVAILABLE (provider or
+  //     lookup failure); BILLING_ACCOUNT_UNAVAILABLE (no active connected account); BILLING_COVERAGE_GAP (missing rate
+  //     or no billable components); BILLING_RATE_AMBIGUOUS (multiple matching services, attributes, or rates);
+  //     BILLING_CURRENCY_MISMATCH (rate currency differs from account); BILLING_CURRENCY_UNRESOLVED (no unique
+  //     currency); BILLING_RATE_SHAPE_UNSUPPORTED (unsupported method or missing/invalid unit rate).
+  //   - INVALID_ARGUMENT: UNSUPPORTED_SERVICE (bare-metal or unsupported selection), or malformed/inconsistent input.
+  //   - NOT_FOUND: catalog item missing or not visible.
+  //   - PERMISSION_DENIED: tenant or project not authorized.
+  //   - INTERNAL: internal lookup or response-mapping failure.
+  // Authentication, cancellation, deadline, or transport errors may also occur.
+  rpc Create(PriceEstimatesCreateRequest) returns (PriceEstimatesCreateResponse) {
+    option (google.api.http) = {
+      post: "/api/private/v1/billing/price_estimates"
+      body: "*"
+      response_body: "object"
+    };
+  }
+}

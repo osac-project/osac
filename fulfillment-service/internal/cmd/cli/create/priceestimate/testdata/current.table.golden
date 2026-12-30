@@ -1,0 +1,4 @@
+CURRENCY          USD
+SERVICE           COMPONENT  RATE      UNIT    HOURLY  MONTHLY
+compute_instance  small      0.000123  second  0.4428  323.244
+TOTAL             -          -         -       0.4428  323.244

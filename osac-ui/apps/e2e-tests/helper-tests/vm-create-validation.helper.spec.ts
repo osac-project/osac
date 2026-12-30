@@ -120,20 +120,16 @@ test('buildParityRow formats UI and CLI causes for report', () => {
 
 test('isQuotaTestConfigured respects env vars', () => {
   const originalTenant = process.env.OSAC_QUOTA_TENANT;
-  const originalKubeconfig = process.env.KUBECONFIG;
   try {
     delete process.env.OSAC_QUOTA_TENANT;
-    delete process.env.KUBECONFIG;
+    // The quota path drives the private API through the browser session, so
+    // only the tenant opt-in variable is required.
     expect(isQuotaTestConfigured()).toBe(false);
     process.env.OSAC_QUOTA_TENANT = 'test-tenant';
-    expect(isQuotaTestConfigured()).toBe(false);
-    process.env.KUBECONFIG = '/tmp/kubeconfig';
     expect(isQuotaTestConfigured()).toBe(true);
   } finally {
     if (originalTenant === undefined) delete process.env.OSAC_QUOTA_TENANT;
     else process.env.OSAC_QUOTA_TENANT = originalTenant;
-    if (originalKubeconfig === undefined) delete process.env.KUBECONFIG;
-    else process.env.KUBECONFIG = originalKubeconfig;
   }
 });
 

@@ -420,6 +420,7 @@ base profile:
 | --- | --- | --- | --- |
 | VMaaS | `vmaas-ci` | `values/vmaas-ci/netris.yaml` | `cudn_evpn` |
 | BMaaS | `bmaas-ci` | `values/bmaas-ci/netris.yaml` | none |
+| CaaS | `caas-ci` | `values/caas-ci/netris.yaml` | `cudn_evpn` |
 | Full and stretched | `full-ci` | `values/full-ci/netris.yaml` | `cudn_evpn` |
 
 The overlay enables provider networking and selects the managers. Supply the

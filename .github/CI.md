@@ -31,18 +31,16 @@ starts it. A new commit does not cancel a run that is already going.
 ## CaaS Netris
 
 The CaaS Netris suite provisions a BMaaS-backed CaaS cluster on an explicit tenant VirtualNetwork, Subnet and
-SecurityGroup, then verifies that each worker receives its primary address in that tenant subnet. It is `manual_only`
-until it has stable lab runs: start it with `/test caas-netris` or its checkbox in the E2E comment. The suite has its own
-line, `E2E / CaaS Netris Full Install`; the decision runs it through `workflows/e2e-pr-caas-netris.yml`, which calls
-`workflows/e2e-caas-netris-full-install.yml`. It can also be started from the Actions page: select the
-`e2e-caas-netris-full-install-caller.yml` workflow ("E2E CaaS Netris Full Install", Run workflow, with the pull
-request's number, repository, branch and commit). The `e2e-caas-netris-full-install.yml` workflow has the same display
-name but is the reusable suite itself; use it only to exercise the scheduled path. It does not run in the merge queue
-while it is manual-only.
+SecurityGroup, then verifies that each worker receives its primary address in that tenant subnet. It uses the `caas-ci`
+profile with `values/caas-ci/netris.yaml` (which sets the AAP poll intervals of the operators to 5s). Like the other
+Netris suites it runs only for changes that can affect it (the `networking`, `shared`, `caas`, `bmaas`, `netris`
+and `cudn-evpn` filters), counts in `E2E` and runs in the merge queue; start it by hand with `/test caas-netris` or its checkbox in the E2E
+comment. It has its own line, `E2E / CaaS Netris Full Install`; the decision runs it through
+`workflows/e2e-pr-caas-netris.yml`, which calls `workflows/e2e-caas-netris-full-install.yml`. It can also be started from
+the Actions page (`e2e-caas-netris-full-install-caller.yml`, Run workflow, with the pull request's number).
 
-It also runs on a schedule on `main`, 5x/day at 02:47, 07:47, 12:47, 17:47 and 22:47 UTC, like the other full-install
-suites. Scheduled runs are non-gating and send a Slack alert on failure. The schedule does not change the pull-request
-policy: the suite stays manual-only there until it has stable lab runs.
+The schedules of the three Netris suites on `main` are in osac-test-infra (`e2e-<service>-netris-full-install-caller.yml`):
+CaaS runs ten times a day, VMaaS and BMaaS five times. They are non-gating and send a Slack alert on failure.
 
 ## BMaaS AgentlessNet
 
@@ -370,7 +368,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
   `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
   `/test vmaas-netris-vast` starts that suite with the lab VAST appliance;
-  `/test caas-netris` starts the manual CaaS Netris suite.
+  `/test caas-netris` starts the CaaS Netris suite.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group

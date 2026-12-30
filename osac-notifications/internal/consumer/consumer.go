@@ -42,16 +42,54 @@ const (
 
 // Handler processes Kafka messages through the notification ingest pipeline.
 type Handler struct {
-	logger *slog.Logger
-	ingest *ingest.Ingest
+	logger      *slog.Logger
+	ingest      *ingest.Ingest
+	topicPrefix string
 }
 
-// NewHandler builds a consumer group handler.
-func NewHandler(logger *slog.Logger, pipeline *ingest.Ingest) *Handler {
+// HandlerBuilder builds a consumer group handler.
+type HandlerBuilder struct {
+	logger      *slog.Logger
+	pipeline    *ingest.Ingest
+	topicPrefix string
+}
+
+// NewHandler creates a handler builder.
+func NewHandler() *HandlerBuilder {
+	return &HandlerBuilder{}
+}
+
+// SetLogger sets the logger used by the handler. Optional; defaults to slog.Default.
+func (b *HandlerBuilder) SetLogger(value *slog.Logger) *HandlerBuilder {
+	b.logger = value
+	return b
+}
+
+// SetPipeline sets the ingest pipeline that processes each message. This is mandatory.
+func (b *HandlerBuilder) SetPipeline(value *ingest.Ingest) *HandlerBuilder {
+	b.pipeline = value
+	return b
+}
+
+// SetTopicPrefix sets the ingest topic prefix used to skip non-ingest topics. This is mandatory and must end with a dot.
+func (b *HandlerBuilder) SetTopicPrefix(value string) *HandlerBuilder {
+	b.topicPrefix = value
+	return b
+}
+
+// Build creates a consumer group handler.
+func (b *HandlerBuilder) Build() (*Handler, error) {
+	if b.pipeline == nil {
+		return nil, errors.New("ingest pipeline is mandatory")
+	}
+	if err := cevent.ValidateTopicPrefix(b.topicPrefix); err != nil {
+		return nil, err
+	}
+	logger := b.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{logger: logger, ingest: pipeline}
+	return &Handler{logger: logger, ingest: b.pipeline, topicPrefix: b.topicPrefix}
 }
 
 // Setup implements sarama.ConsumerGroupHandler.
@@ -66,7 +104,7 @@ func (h *Handler) ConsumeClaim(session sarama.ConsumerGroupSession, claim sarama
 		if message == nil {
 			continue
 		}
-		if !cevent.TopicMatches(message.Topic) {
+		if !cevent.TopicMatches(h.topicPrefix, message.Topic) {
 			h.logger.InfoContext(session.Context(), "Skipping non-ingest topic",
 				slog.String("topic", message.Topic),
 			)
@@ -115,7 +153,7 @@ type TopicClient interface {
 }
 
 // DiscoverIngestTopics refreshes metadata then returns ingest topics (excludes DLQ).
-func DiscoverIngestTopics(client TopicClient) ([]string, error) {
+func DiscoverIngestTopics(topicPrefix string, client TopicClient) ([]string, error) {
 	if err := client.RefreshMetadata(); err != nil {
 		return nil, fmt.Errorf("refreshing kafka metadata: %w", err)
 	}
@@ -123,7 +161,7 @@ func DiscoverIngestTopics(client TopicClient) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing kafka topics: %w", err)
 	}
-	return FilterTopics(names), nil
+	return FilterTopics(topicPrefix, names), nil
 }
 
 // RunSessions consumes until ctx is cancelled, rediscovering topics each session (metering pattern).
@@ -193,11 +231,11 @@ func RunSessions(
 	}
 }
 
-// FilterTopics returns ingest topics from a broker topic list.
-func FilterTopics(all []string) []string {
+// FilterTopics returns the ingest topics under topicPrefix from a broker topic list.
+func FilterTopics(topicPrefix string, all []string) []string {
 	out := make([]string, 0, len(all))
 	for _, topic := range all {
-		if cevent.TopicMatches(topic) {
+		if cevent.TopicMatches(topicPrefix, topic) {
 			out = append(out, topic)
 		}
 	}

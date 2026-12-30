@@ -40,7 +40,6 @@ const (
 	// osac.notification.<kind>.<name>.
 	notificationKindEvent   = "event"
 	notificationKindQuota   = "quota"
-	notificationKindMeter   = "meter"
 	notificationKindBilling = "billing"
 )
 
@@ -49,7 +48,6 @@ const (
 var notificationProducerKinds = map[string]struct{}{
 	notificationKindEvent:   {},
 	notificationKindQuota:   {},
-	notificationKindMeter:   {},
 	notificationKindBilling: {},
 }
 
@@ -141,7 +139,7 @@ func (b *NotificationPublisherBuilder) Build() (*NotificationPublisher, error) {
 type NotificationEvent struct {
 	ID                 string
 	Tenant             string
-	Kind               string // event | quota | meter | billing; empty defaults to event
+	Kind               string // event | quota | billing; empty defaults to event
 	TypeName           string // <name> in osac.notification.<kind>.<name>
 	Severity           string // info | warning | critical
 	Time               time.Time

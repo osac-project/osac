@@ -58,6 +58,7 @@ func (s *filterCapturingSubs) List(_ context.Context, req *privatev1.Notificatio
 	_ ...grpc.CallOption) (*privatev1.NotificationSubscriptionsListResponse, error) {
 	s.got = append(s.got, req.GetFilter())
 	item := privatev1.NotificationSubscription_builder{
+		Id:       "sub-1",
 		Metadata: privatev1.Metadata_builder{Name: "sub-1"}.Build(),
 		Spec: privatev1.NotificationSubscriptionSpec_builder{
 			Filter: `true`,
@@ -94,6 +95,7 @@ var _ = Describe("Match tenant scoping", func() {
 		accepted := &cevent.Accepted{
 			Tenant:    "acme",
 			Source:    "osac-fulfillment",
+			ID:        "evt-1",
 			Kind:      "event",
 			Type:      "osac.notification.event.compute_instance",
 			Severity:  "warning",

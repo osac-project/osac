@@ -11,9 +11,9 @@
 -- specific language governing permissions and limitations under the License.
 --
 
--- Quota warnings now travel only through notification_outbox, whose rows the
--- notification publisher drains to Kafka. quota_outbox had no reader since that
--- switch, so its table, constraints, and indexes go. The constraints, indexes,
+-- Quota warnings now enqueue to notification_outbox, whose rows the
+-- notification publisher drains to Kafka. No release ever shipped a reader
+-- for quota_outbox, so its table is dropped unused. The constraints, indexes,
 -- and triggers created in 20261124114839_create_quota_tables drop with it.
 -- +goose Up
 drop table if exists quota_outbox;

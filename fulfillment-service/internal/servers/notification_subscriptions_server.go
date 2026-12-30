@@ -245,6 +245,7 @@ func (s *NotificationSubscriptionsServer) Create(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private subscription to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process notification subscription")
 	}
+	redactSubscriptionSigningSecret(createdPublic)
 
 	response = &publicv1.NotificationSubscriptionsCreateResponse{}
 	response.SetObject(createdPublic)

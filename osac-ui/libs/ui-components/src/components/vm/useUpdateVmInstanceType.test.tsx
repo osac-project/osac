@@ -103,7 +103,6 @@ describe('useUpdateVmInstanceType', () => {
       vm(ComputeInstanceState.RUNNING),
       'standard-8-16',
       'Large',
-      '  ',
     );
 
     expect(lastUpdate?.object?.spec?.instanceType?.tenant).toBe('');

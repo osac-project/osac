@@ -25,14 +25,13 @@ export const useUpdateVmInstanceType = () => {
     instanceTypeLabel: string,
     instanceTypeTenant?: string,
   ): Promise<void> => {
-    const tenant = instanceTypeTenant?.trim();
     const response = await updateVm.mutateAsync({
       object: {
         id: vm.id,
         spec: {
           instanceType: {
             id: instanceTypeId,
-            ...(tenant ? { tenant } : {}),
+            ...(instanceTypeTenant ? { tenant: instanceTypeTenant } : {}),
           },
         },
       },

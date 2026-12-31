@@ -8,6 +8,7 @@ import type { PluginDescriptor } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
 import { AddOnOperatorSchema } from '@osac/types/private';
 import type { UserRole } from '@osac/ui-components/shellTypes';
+import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 vi.mock('./StorageRoutes', () => ({
@@ -52,6 +53,7 @@ const renderAppShell = (
   role: UserRole = 'admin',
   enabledServices: ServiceTier[] = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
   descriptors: PluginDescriptor[] = [],
+  transportOverrides: MockTransportOverrides = {},
 ) =>
   renderWithProviders(
     <TestPluginDescriptors descriptors={descriptors}>
@@ -68,6 +70,7 @@ const renderAppShell = (
       },
       routerEntries: [entry],
       session: { role, tenantId: 'tenant-1' },
+      transportOverrides,
     },
   );
 
@@ -141,6 +144,7 @@ describe('AppShell', () => {
     renderAppShell('/admin/billing');
 
     expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
+    screen.debug(undefined, 100000);
     expect(await screen.findByText('Billing is not configured')).toBeInTheDocument();
   });
 
@@ -431,6 +435,35 @@ describe('AppShell', () => {
         screen.getByText(`The ${label} service is not enabled on this server.`),
       ).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Go to catalog' })).toBeInTheDocument();
+    },
+  );
+
+  it('shows the notification bell to the provider admin', async () => {
+    renderAppShell('/admin/tenants');
+
+    expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+  });
+
+  it('registers the notifications route for the provider admin', async () => {
+    renderAppShell('/notifications');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notifications', level: 1 }),
+    ).toBeInTheDocument();
+  });
+
+  it('does not show the notification bell to the tenant-idp-manager', () => {
+    renderAppShell('/admin/tenants', 'tenant-idp-manager');
+
+    expect(screen.queryByRole('button', { name: /Notifications/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['tenant-admin', 'tenant-user'] as const)(
+    'shows the notification bell to %s',
+    async (role) => {
+      renderAppShell('/notifications', role);
+
+      expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     },
   );
 });

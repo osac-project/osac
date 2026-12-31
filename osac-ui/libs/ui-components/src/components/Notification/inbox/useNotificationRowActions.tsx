@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 
 import { type Notification, NotificationKind, NotificationState, Notifications } from '@osac/types';
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
+import { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
@@ -9,6 +10,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface NotificationRowActionsOptions {
+  onViewDetails?: () => void;
   /** Called after a delete succeeded. */
   onDeleted?: () => void;
 }
@@ -17,7 +19,7 @@ interface NotificationRowActionsOptions {
  * every surface offers the same actions for the same row by construction. */
 export const useNotificationRowActions = (
   notification: Notification,
-  { onDeleted }: NotificationRowActionsOptions = {},
+  { onViewDetails, onDeleted }: NotificationRowActionsOptions = {},
 ) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
@@ -54,6 +56,28 @@ export const useNotificationRowActions = (
     );
   };
 
+  const requestDelete = () => setConfirmDelete(true);
+
+  const actions: Action[] = [];
+  if (onViewDetails) {
+    actions.push({ label: t('View details'), onClick: onViewDetails });
+    if (canMarkRead) {
+      actions.push({
+        label: t('Mark as read'),
+        onClick: () => markState(NotificationState.READ),
+      });
+    }
+    if (canMarkUnread) {
+      actions.push({
+        label: t('Mark as unread'),
+        onClick: () => markState(NotificationState.UNREAD),
+      });
+    }
+    if (canDelete) {
+      actions.push({ label: t('Delete'), onClick: requestDelete });
+    }
+  }
+
   const deleteModal: ReactNode = confirmDelete ? (
     <DeleteResourceModal
       title={t('Delete notification?')}
@@ -80,7 +104,8 @@ export const useNotificationRowActions = (
     canMarkRead,
     canMarkUnread,
     markState,
-    requestDelete: () => setConfirmDelete(true),
+    requestDelete,
     deleteModal,
+    actions,
   };
 };

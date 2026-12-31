@@ -1,15 +1,4 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  ModalVariant,
-  Stack,
-  StackItem,
-} from '@patternfly/react-core';
 
 import { type Notification, NotificationState, Notifications } from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
@@ -17,9 +6,11 @@ import { useListResource, useUpdateResource } from '@osac/ui-components/api/use-
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import BulkConfirmDialog from '../BulkConfirmDialog';
+
 /** Mark-all-as-read flow: the caller passes the complete bulk predicate
- * (markAllAsReadFilter), one bulk Update carries it, and the toast reports the
- * server's count. The unread count query shares the filter, so the counts agree. */
+ * (markAllAsReadFilter), one bulk Update carries it. The unread count query
+ * shares the filter, so the count the dialog shows is the one the bulk op uses. */
 export const useMarkAllAsRead = (filter: CelFilter<Notification>) => {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -78,43 +69,20 @@ const MarkAllAsReadDialog = ({
   const { t } = useTranslation();
 
   return (
-    <Modal
-      variant={ModalVariant.small}
-      isOpen
-      onClose={isPending ? undefined : onClose}
-      aria-labelledby="mark-all-as-read-dialog-title"
-    >
-      <ModalHeader title={t('Mark all as read?')} labelId="mark-all-as-read-dialog-title" />
-      <ModalBody>
-        <Stack hasGutter>
-          <StackItem>
-            <p>
-              {t('Mark {{count}} matching unread notifications as read?', { count: unreadCount })}
-            </p>
-          </StackItem>
-          {error ? (
-            <StackItem>
-              <Alert variant="danger" isInline title={t('Failed to mark all as read')}>
-                {error}
-              </Alert>
-            </StackItem>
-          ) : null}
-        </Stack>
-      </ModalBody>
-      <ModalFooter>
-        <Button
-          variant="primary"
-          onClick={onConfirm}
-          isDisabled={isPending || unreadCount === 0}
-          isLoading={isPending}
-        >
-          {t('Mark all as read')}
-        </Button>
-        <Button variant="link" onClick={onClose} isDisabled={isPending}>
-          {t('Cancel')}
-        </Button>
-      </ModalFooter>
-    </Modal>
+    <BulkConfirmDialog
+      count={unreadCount}
+      isPending={isPending}
+      error={error}
+      idPrefix="mark-all-as-read-dialog"
+      title={t('Mark all as read?')}
+      body={
+        <p>{t('Mark {{count}} matching unread notifications as read?', { count: unreadCount })}</p>
+      }
+      confirmLabel={t('Mark all as read')}
+      failureTitle={t('Failed to mark all as read')}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   );
 };
 

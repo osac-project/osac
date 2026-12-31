@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
@@ -17,6 +17,7 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationCenter from '@osac/ui-components/components/Notification/drawer/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
@@ -68,13 +69,32 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const { role } = useSession();
   const { t } = useTranslation();
   const [federatedRoutes, federatedRoutesLoading] = useExtensions(isRoute);
+  const [isNotificationsOpen, setNotificationsOpen] = useState(false);
 
   const defaultRoute = defaultRouteForRole(role);
+  const hasNotificationsRoute =
+    role === 'tenant-admin' || role === 'tenant-user' || role === 'admin';
 
   return (
     <Page
-      masthead={<ShellMasthead onLogout={logout} />}
+      masthead={
+        <ShellMasthead
+          onLogout={logout}
+          isNotificationsOpen={isNotificationsOpen}
+          onNotificationsToggle={() => setNotificationsOpen((current) => !current)}
+          showNotifications={hasNotificationsRoute}
+        />
+      }
       sidebar={<ShellSidebar />}
+      notificationDrawer={
+        hasNotificationsRoute ? (
+          <NotificationCenter
+            onClose={() => setNotificationsOpen(false)}
+            open={isNotificationsOpen}
+          />
+        ) : undefined
+      }
+      isNotificationDrawerExpanded={isNotificationsOpen}
       isManagedSidebar
       mainContainerId={MAIN_CONTENT_ID}
       skipToContent={
@@ -500,7 +520,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
-        {(role === 'tenant-admin' || role === 'tenant-user') && (
+        {hasNotificationsRoute && (
           <Route
             path="/notifications"
             element={
@@ -510,7 +530,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         )}
-        {(role === 'tenant-admin' || role === 'tenant-user') && (
+        {hasNotificationsRoute && (
           <Route
             path="/notifications/:id"
             element={

@@ -38,6 +38,11 @@ import {
   recordObservedVolumeIds,
 } from '../src/vmaas/storage/storage_hold_lifecycle';
 import { verifyNoOwnedWorkloads } from '../src/vmaas/storage/storage_prerequisites';
+import {
+  type StorageVmConfig,
+  waitForRegisteredVolumes,
+} from '../src/vmaas/storage/storage_vm_flow';
+import { computeApi } from '../src/vmaas/storage/storage_vm_ownership';
 
 const volumeApi = '/api/fulfillment/osac.public.v1.Volumes';
 const vmName = 'vm-a';
@@ -77,6 +82,7 @@ const startVolumeApiServer = async (
     status: 404,
     body: notFoundBody(id),
   }),
+  vmResponse?: ScriptedResponse,
 ): Promise<{
   url: string;
   close: () => Promise<void>;
@@ -102,6 +108,8 @@ const startVolumeApiServer = async (
         getIds.push(id);
         const scripted = getResponse(id);
         respond(response, scripted.status ?? 200, scripted.body);
+      } else if (vmResponse && pathname === `${computeApi}/Get`) {
+        respond(response, vmResponse.status ?? 200, vmResponse.body);
       } else {
         response.writeHead(200, { 'Content-Type': 'text/html' });
         response.end('<html></html>');
@@ -306,6 +314,85 @@ test('fails closed while a recorded Volume is still present', async ({ browser }
         absenceTimeoutMs: 100,
       }),
     ).rejects.toThrow(/Timed out|Volume/);
+  } finally {
+    await session.context.close();
+    await server.close();
+  }
+});
+
+test('journals the observed Volume IDs before a size-validation failure', async ({ browser }) => {
+  // The Volume reports 19 GiB instead of the 20 GiB boot disk the wizard
+  // requested: the registered-storage oracle must fail on the size check,
+  // and because the recorder runs the moment the IDs are observed — before
+  // any validation — the failure still leaves a journaled cleanup trail.
+  const server = await startVolumeApiServer(
+    [],
+    (id) => ({
+      status: 200,
+      body: JSON.stringify({
+        object: { id, spec: { sizeGib: '19', storageTier: 'tier-a' } },
+      }),
+    }),
+    {
+      status: 200,
+      body: JSON.stringify({
+        object: {
+          id: 'vm-1',
+          status: { volumes: [{ diskKey: 'boot', volumeId: 'vol-boot' }] },
+        },
+      }),
+    },
+  );
+  const session = await runOnServer(browser, server.url);
+  try {
+    const config = { tier: 'tier-a' } as StorageVmConfig;
+    const failure = await waitForRegisteredVolumes(session.page, 'vm-1', 0, config, 5_000, (ids) =>
+      recordObservedVolumeIds(session.run, vmName, ids),
+    ).then(
+      () => {
+        throw new Error('the oracle unexpectedly accepted a wrong-sized Volume');
+      },
+      (error: Error) => error,
+    );
+    // The oracle failed on the size check, not on something else.
+    expect(failure.message).toContain('19');
+    // The observed ID was journaled despite the failure, both durably and
+    // in the run state the per-ID absence check reads.
+    const journal = JSON.parse(
+      await readFile(join(journalDirectory, `${vmName}-volumes.json`), 'utf8'),
+    ) as { vmName: string; volumeIds: string[] };
+    expect(journal).toEqual({ vmName, volumeIds: ['vol-boot'] });
+    expect(session.run.observedVolumeIds).toEqual(['vol-boot']);
+  } finally {
+    await session.context.close();
+    await server.close();
+  }
+});
+
+test('a journal-write failure is not retried away by a later empty inventory', async ({
+  browser,
+}) => {
+  // The first List discovers a Volume, but the durable journal write fails
+  // (the journal file already exists, so the first write refuses it), and
+  // the next List is empty. The oracle must reject: swallowing the write
+  // failure would let an empty later List resolve cleanup without a record
+  // or the per-ID absence check.
+  await writeFile(join(journalDirectory, `${vmName}-volumes.json`), 'stale journal', {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  const server = await startVolumeApiServer([listBody([{ id: 'vol-1' }]), listBody([])]);
+  const session = await runOnServer(browser, server.url);
+  try {
+    await expect(
+      confirmTenantVolumesAbsent(session.run, scope, {
+        pollTimeoutMs: 2_000,
+        intervalMs: 10,
+        absenceTimeoutMs: 100,
+      }),
+    ).rejects.toThrow('EEXIST');
+    // Cleanup never resolved, so the per-ID confirmation never ran.
+    expect(server.getIds()).toEqual([]);
   } finally {
     await session.context.close();
     await server.close();

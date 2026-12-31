@@ -382,6 +382,7 @@ export const waitForRegisteredVolumes = async (
   additionalDisks: number,
   config: StorageVmConfig,
   timeoutMs = 180_000,
+  onObservedVolumeIds?: (ids: string[]) => Promise<void>,
 ) => {
   // Volume registration lags the VM's Running state; poll until every disk
   // the wizard requested has a Volume ID behind it.
@@ -393,6 +394,9 @@ export const waitForRegisteredVolumes = async (
     .toBe(additionalDisks + 1);
   const vm = await readVm(page, vmId);
   const entries = vm.status?.volumes ?? [];
+  // Journal the observed IDs before any validation can fail, so a size,
+  // tier or read failure still leaves a verifiable cleanup trail.
+  await onObservedVolumeIds?.(entries.flatMap(({ volumeId }) => (volumeId ? [volumeId] : [])));
   // The disk keys must be exactly boot + disk-1..disk-N, each with its own
   // Volume ID — a duplicate or missing key means registration is broken.
   expect(entries.map((entry) => entry.diskKey).sort()).toEqual([

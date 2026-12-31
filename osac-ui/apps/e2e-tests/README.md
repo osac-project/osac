@@ -523,6 +523,7 @@ target cluster.
 
 ```bash
 pnpm --filter @osac/playwright exec playwright test \
+  --config=playwright.registration-hold.config.ts \
   --project=vmaas-storage-registration-hold --list
 ```
 

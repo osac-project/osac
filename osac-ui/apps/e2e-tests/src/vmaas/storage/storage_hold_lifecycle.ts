@@ -293,11 +293,13 @@ export const recordObservedVolumeIds = async (
 
 /**
  * Release the hold and verify through the public API that the real
- * controller registered the boot Volume, as two reported steps, then journal
- * the observed ID(s). The registration must complete through the deployed
- * controller, not a mock; waitForRegisteredVolumes is the
- * registered-storage oracle, so the size and tier checks match the wizard's
- * choices exactly.
+ * controller registered the boot Volume, as two reported steps. The
+ * registration must complete through the deployed controller, not a mock;
+ * waitForRegisteredVolumes is the registered-storage oracle, so the size and
+ * tier checks match the wizard's choices exactly. The observed ID(s) are
+ * journaled inside the oracle, the moment they are read and before any
+ * validation can fail, so a later size or tier assertion failure still
+ * leaves a verifiable cleanup trail.
  */
 export const releaseHoldAndRecordBootVolume = async (
   run: RegistrationHoldRun,
@@ -315,14 +317,9 @@ export const releaseHoldAndRecordBootVolume = async (
   const volumes = await testStep(flow, 'Verify the boot Volume registers', () =>
     // The merged fixture gates before workload creation, not just the Volume
     // write: allow the normal 300s VM startup plus 180s registration budget.
-    waitForRegisteredVolumes(page, vmId, 0, config, 480_000),
-  );
-  // Journal the observed IDs before any UI assertion can fail, so a later
-  // failure still leaves a verifiable cleanup trail.
-  await recordObservedVolumeIds(
-    run,
-    vmName,
-    volumes.map(({ entry }) => entry.volumeId ?? ''),
+    waitForRegisteredVolumes(page, vmId, 0, config, 480_000, (ids) =>
+      recordObservedVolumeIds(run, vmName, ids),
+    ),
   );
   return volumes;
 };
@@ -428,8 +425,21 @@ export const confirmTenantVolumesAbsent = async (
   // Volumes, so a lingering entry is transient until the budget expires.
   let lastFailure: Error | undefined;
   for (;;) {
+    // Only the inventory read is retried. A journal-write failure must
+    // propagate to finishRegistrationHoldRun, which retains the fixture
+    // and tenant — swallowing it here would let an empty later List
+    // resolve cleanup without a durable record or the per-ID absence
+    // check.
+    let inventory: string[] | undefined;
     try {
-      const inventory = await readTenantVolumeInventory(page, scope);
+      inventory = await readTenantVolumeInventory(page, scope);
+    } catch (error) {
+      // A payload or read failure is not progress either; remember it and
+      // retry until the budget is spent, then fail closed.
+      lastFailure = error as Error;
+    }
+
+    if (inventory) {
       if (inventory.length === 0) {
         break;
       }
@@ -437,11 +447,8 @@ export const confirmTenantVolumesAbsent = async (
       // recovery trail if this wait never completes.
       await recordObservedVolumeIds(run, scope.journalVmName, inventory);
       lastFailure = new Error(`The run-owned tenant still holds ${inventory.length} Volume(s).`);
-    } catch (error) {
-      // A payload or read failure is not progress either; remember it and
-      // retry until the budget is spent, then fail closed.
-      lastFailure = error as Error;
     }
+
     if (Date.now() >= deadline) {
       throw lastFailure ?? new Error('The run-owned Volume inventory could not be verified.');
     }

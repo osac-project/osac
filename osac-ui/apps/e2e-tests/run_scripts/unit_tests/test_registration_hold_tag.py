@@ -86,6 +86,9 @@ class RegistrationHoldTagTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         args = self.output.read_text().splitlines()
         self.assertIn("--project=vmaas-storage-registration-hold", args)
+        # The disruptive journey lives only in its dedicated config; the
+        # default config must never be able to arm the hold.
+        self.assertIn("--config=playwright.registration-hold.config.ts", args)
         self.assertNotIn("--no-deps", args)
         self.assertIn("--list", args)
 

@@ -594,6 +594,11 @@ if [[ "$RUN_SMOKE" == true && "$PW_LIST" == false && -z "$PW_PROJECT" &&
 fi
 
 PW_ARGS=()
+# The disruptive registration-hold journey lives only in its dedicated
+# config; the default config must never be able to arm the hold.
+if [[ "$FLOW_TAG" == full_vm_registration_hold ]]; then
+  PW_ARGS+=(--config=playwright.registration-hold.config.ts)
+fi
 [[ "$NO_DEPS" == true ]] && PW_ARGS+=(--no-deps)
 [[ -n "$PW_TEST_PATH" ]] && PW_ARGS+=("$PW_TEST_PATH")
 [[ -n "$PW_PROJECT" ]] && PW_ARGS+=(--project="$PW_PROJECT")

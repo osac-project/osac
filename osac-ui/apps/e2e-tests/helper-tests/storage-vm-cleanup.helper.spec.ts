@@ -91,6 +91,7 @@ const ownedVm = async (page: Page): Promise<VmOwnership> => {
     project: '',
     path: path.join(journalDirectory, `${vmName}-ownership.json`),
     submitted: true,
+    state: 'create-pending',
   };
   await recordVm(record, 'created', true);
   return record;
@@ -122,6 +123,7 @@ test.describe('findVm', () => {
       /absence could not be verified/,
     ],
     ['a 404 with a null body', { status: 404, body: 'null' }, /unexpected response body/],
+    ['a 404 with a non-JSON body', { status: 404, body: '<html>' }, /unexpected response body/],
     ['an HTTP 200 with a null body', { status: 200, body: 'null' }, /unexpected response body/],
     ['an HTTP 200 with an array body', { status: 200, body: '[]' }, /unexpected response body/],
     [

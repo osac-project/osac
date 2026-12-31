@@ -564,9 +564,13 @@ is unchanged.
 Tenant Admins and Tenant Users can read their own Tenant through the public
 `Tenants` API and receive only `status.onboarded`. Cloud Provider Admins
 receive the four sanitized onboarding conditions and approved reason/message
-pairs through the private `Tenants` API. Create, Get, List, Update, and Delete
-all use the same caller-aware private response projection. The fulfillment
-controller service account retains the raw stored status.
+pairs through the private `Tenants` API. When a stored
+`COMPUTE_INFRASTRUCTURE_READY` condition exists, Cloud Provider Admins also
+receive that condition as a separate sanitized compute-readiness signal; it
+does not participate in `status.onboarded` and is omitted when no stored
+compute condition exists. Create, Get, List, Update, and Delete all use the
+same caller-aware private response projection. The fulfillment controller
+service account retains the raw stored status.
 
 Tenant events are notification-only. A client that receives a Tenant event
 must re-read the Tenant to obtain its current status.
@@ -791,6 +795,33 @@ the filter capability with a CEL expression like `this.spec.virtual_network.name
 For `Get`, `Create`, `Update`, and `Delete`, the `response_body` option is set to `"object"` so the
 REST gateway unwraps the response and returns the object directly. For `List`, the full response
 (including `size`, `total`, and `items`) is returned as-is.
+
+### Collection bindings for bulk operations
+
+When `Update` or `Delete` applies to a whole filtered collection instead of one object — notifications
+are the example today — the method adds a collection-level binding with `additional_bindings`. The
+member path keeps the single-object form; the collection path is the bulk form.
+
+- Bulk `Update`: `PATCH /api/.../things` with `body: "*"` and no `response_body` override. The body
+  carries the `filter`, the `update_mask`, and the change, and the response is returned as-is, so it
+  reports the affected `count` and carries no object.
+- Bulk `Delete`: `DELETE /api/.../things` with the `filter` as a query parameter, the same way `List`
+  carries its filter. The response reports the deleted `count`.
+
+```protobuf
+rpc Update(NotificationsUpdateRequest) returns (NotificationsUpdateResponse) {
+  option (google.api.http) = {
+    patch: "/api/private/v1/notifications/{object.id}"
+    body: "object"
+    response_body: "object"
+    // The collection path is the bulk form.
+    additional_bindings {
+      patch: "/api/private/v1/notifications"
+      body: "*"
+    }
+  };
+}
+```
 
 ## Enums
 

@@ -31,6 +31,7 @@ SG = "33333333-3333-4333-8333-333333333333"
 VM1 = "44444444-4444-4444-8444-000000000001"
 VM2 = "44444444-4444-4444-8444-000000000002"
 TENANT = "55555555-5555-4555-8555-555555555555"
+NS = "osac-vn-66666666-6666-4666-8666-666666666666"
 MAX_VNI = 16777215
 
 TASKS = {
@@ -68,6 +69,10 @@ def job(task: str, /, **overrides) -> dict:
     if kind == "Subnet":
         out["network_segment"] = {"type": "evpn", "l2_vni": 10100}
         out["ipam"] = {"gateway_ipv4": "10.0.1.1", "overlay_ipv4_cidrs": ["10.0.1.0/25", "10.0.1.128/26"]}
+    if kind == "NetworkAttachment":
+        out["target"] = {"kind": "ComputeInstance", "id": VM1}
+        out["network_attachment"] = {"subnet": SUBNET_A, "interface": {"type": "overlay", "name": "net1"},
+                                     "security_group_ids": [SG], "vm_namespace": NS}
     out.update(overrides)
     return {k: v for k, v in out.items() if v is not None}
 
@@ -937,6 +942,276 @@ def test_a_final_error_is_reported_before_a_retryable_one() -> None:
     assert F["first_error"]([ready, retry, final]) == final["error"]
     assert F["first_error"]([ready, retry]) == retry["error"]
     assert F["first_error"]([ready]) is None
+
+
+# ---------------------------------------------------------------- attachments
+
+APPLY, DETACH = "apply_network_attachment", "delete_network_attachment"
+ATTACHED, POLICY_FOR = "osac.openshift.io/attached-compute-instances", "k8s.v1.cni.cncf.io/policy-for"
+OWNER_REF = "osac.openshift.io/owner-reference"
+BASELINE, COPY = f"osac-baseline-deny-{SUBNET_A}", f"osac-sg-{SG}"
+EXPOSE = f"subnet.osac.openshift.io/{SUBNET_A}"
+CUDN = {"metadata": {"annotations": {OWNER_REF: "Subnet/subnet", "other": "x"}}}
+LIMITS = {"conflict_retries": 5, "gone_retries": 60, "gone_delay": 10}
+
+
+def attachment(**changes) -> dict:
+    return {**job(APPLY)["network_attachment"], **changes}
+
+
+def attach_plan(task: str = APPLY, vm: str = VM1, **overrides) -> dict:
+    plan = F["plan"](job(task, target={"kind": "ComputeInstance", "id": vm}, **overrides))
+    assert plan["error"] is None
+    return plan
+
+
+def rules_source() -> dict:
+    return on_cluster(rules_map())
+
+
+def change(policies: list, task: str = APPLY, vm: str = VM1, group: str = "", source: dict | None = None) -> dict:
+    if source is None and task == APPLY:
+        source = rules_source() if group else CUDN
+    return F["policy_change"](policies, attach_plan(task, vm), group, source)
+
+
+def shared(*vms: str) -> list[dict]:
+    """The baseline deny and the copy after these VMs were bound."""
+    policies: list[dict] = []
+    for group in ("", SG):
+        for vm in vms:
+            written = change(policies, vm=vm, group=group)
+            live = policies.pop() if written["step"] == "patch" else None
+            policies.append(patched(live, written["patch"]) if live else on_cluster(written["policy"]))
+    return policies
+
+
+def patched(live: dict, patch: list[dict]) -> dict:
+    live = copy.deepcopy(live)
+    for op in patch:
+        *parents, key = [k.replace("~1", "/") for k in op["path"].split("/")[1:]]
+        target = live
+        for parent in parents:
+            target = target[parent]
+        target[key] = op["value"]
+    return live
+
+
+@pytest.mark.parametrize("changes", [{"interface": {"type": "physical", "name": "eth1"}}, {"interface": None},
+                                     {"vm_namespace": None}, {"vm_namespace": ""}])
+def test_only_a_secondary_vm_interface_is_attached(changes: dict) -> None:
+    assert "attaches only secondary VM interfaces" in plan_error(APPLY, network_attachment=attachment(**changes))
+
+
+@pytest.mark.parametrize("overrides,word", [
+    ({"network_attachment": attachment(subnet="a")}, "network_attachment.subnet"),
+    ({"network_attachment": attachment(security_group_ids=[])}, "security_group_ids"),
+    ({"network_attachment": attachment(security_group_ids=SG)}, "security_group_ids"),
+    ({"network_attachment": attachment(security_group_ids=[SG, "x"])}, "security_group_ids"),
+    ({"network_attachment": attachment(vm_namespace="../a")}, "vm_namespace"),
+    ({"target": {"kind": "BareMetalInstance", "id": VM1}}, "target.kind"),
+    ({"target": None}, "target"),
+])
+@pytest.mark.parametrize("task", [APPLY, DETACH])
+def test_an_invalid_attachment_is_final(task: str, overrides: dict, word: str) -> None:
+    assert word in plan_error(task, **overrides)
+
+
+@pytest.mark.parametrize("network_attachment", [None, attachment(vm_namespace=None)])
+def test_the_delete_of_a_refused_attachment_has_nothing_to_remove(network_attachment: dict | None) -> None:
+    plan = F["plan"](job(DETACH, network_attachment=network_attachment, target=None))
+    assert (plan["error"], plan["vm_namespace"]) == (None, "")
+    assert "objects" not in plan
+
+
+def test_an_attachment_needs_the_three_objects_of_its_subnet() -> None:
+    needed = attach_plan()["objects"]
+    assert {kind: o["metadata"]["name"] for kind, o in needed.items()} == dict.fromkeys((L2VNI, POLICY, NETWORK), NAME)
+    assert all(F["owned"](on_cluster(o), needed[kind]) for kind, o in objects().items())
+
+
+@pytest.mark.parametrize("namespaces,retryable", [
+    ([], True),
+    ([{"metadata": {"labels": {"osac.openshift.io/tenant": TENANT}, "deletionTimestamp": "t"}}], True),
+    ([{"metadata": {"labels": {"osac.openshift.io/tenant": VN}}}], False),
+    ([{"metadata": {"name": NS}}], False),
+])
+def test_the_namespace_must_exist_and_be_the_tenants(namespaces: list, retryable: bool) -> None:
+    error = F["namespace_error"](namespaces, attach_plan())
+    assert error["retryable"] is retryable and NS in error["message"]
+    assert F["namespace_error"]([{"metadata": {"labels": {"osac.openshift.io/tenant": TENANT}}}], attach_plan()) is None
+
+
+def test_the_first_vm_creates_a_baseline_that_denies_everything() -> None:
+    created = change([])
+    assert (created["error"], created["step"]) == (None, "create")
+    policy = created["policy"]
+    assert (policy["metadata"]["name"], policy["metadata"]["namespace"]) == (BASELINE, NS)
+    assert policy["metadata"]["labels"] == {
+        "osac.openshift.io/owner-kind": "subnet", "osac.openshift.io/owner-id": SUBNET_A, "osac.openshift.io/tenant": TENANT,
+        "osac.openshift.io/virtualnetwork-id": VN, "osac.openshift.io/k8s-manager": "openperouter_evpn"}
+    assert policy["metadata"]["annotations"] == {
+        "osac.openshift.io/tenant": TENANT, OWNER_REF: "Subnet/subnet", POLICY_FOR: f"{NS}/{NAME}", ATTACHED: VM1}
+    assert policy["spec"] == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": []}
+
+
+def test_the_first_vm_of_a_group_creates_its_copy() -> None:
+    created = change([on_cluster(change([])["policy"])], group=SG)
+    policy = created["policy"]
+    assert (created["step"], policy["metadata"]["name"]) == ("create", COPY)
+    assert policy["metadata"]["annotations"] == {
+        "osac.openshift.io/tenant": TENANT, OWNER_REF: "SecurityGroup/securitygroup", POLICY_FOR: f"{NS}/{NAME}",
+        RULES_HASH: rules_map()["data"]["hash"]}
+    assert policy["spec"] == {
+        "podSelector": {"matchExpressions": [{"key": "osac.openshift.io/compute-instance-id", "operator": "In", "values": [VM1]}]},
+        "policyTypes": ["Ingress", "Egress"], "ingress": F["rules"](WEB)["ingress"], "egress": []}
+
+
+def test_another_vm_is_added_to_the_version_that_was_read() -> None:
+    baseline_deny, group = shared(VM1)
+    added = change([baseline_deny, group], vm=VM2)
+    assert added["step"] == "patch"
+    assert added["patch"][0] == {"op": "replace", "path": "/metadata/resourceVersion", "value": "7"}
+    assert patched(baseline_deny, added["patch"])["metadata"]["annotations"][ATTACHED] == f"{VM1},{VM2}"
+    [_, group] = shared(VM1, VM2)
+    assert group["spec"]["podSelector"]["matchExpressions"][0]["values"] == [VM1, VM2]
+
+
+@pytest.mark.parametrize("group", ["", SG])
+def test_a_bind_that_is_in_place_writes_nothing(group: str) -> None:
+    assert change(shared(VM1, VM2), group=group)["step"] == "none"
+
+
+@pytest.mark.parametrize("group,spec", [("", {"egress": [{}]}), ("", {"podSelector": {"matchLabels": {"a": "b"}}}),
+                                        (SG, {"ingress": [{}]}), (SG, {"policyTypes": ["Ingress"]})])
+def test_a_bind_repairs_a_policy_that_allows_something_else(group: str, spec: dict) -> None:
+    policies = shared(VM1)
+    live = policies[bool(group)]
+    wanted = copy.deepcopy(live["spec"])
+    live["spec"].update(spec)
+    assert patched(live, change(policies, group=group)["patch"])["spec"] == wanted
+
+
+def test_a_copy_gets_rules_that_changed_after_it_was_made() -> None:
+    policies = shared(VM1)
+    source = on_cluster(rules_map({"egressRules": [{"protocol": "all", "destinationCidr": "0.0.0.0/0"}]}))
+    copied = patched(policies[1], change(policies, group=SG, source=source)["patch"])
+    assert (copied["spec"]["ingress"], copied["spec"]["egress"]) == ([], [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}])
+    assert copied["metadata"]["annotations"][RULES_HASH] == source["data"]["hash"]
+
+
+@pytest.mark.parametrize("source,retryable,word", [
+    ({}, True, "is missing"), ({"metadata": {}, "data": {}}, True, "is missing"),
+    ({"metadata": {"labels": {}}, "data": {"rules": "{}", "hash": "h"}}, False, "is not owned by"),
+])
+def test_a_group_needs_its_own_rules(source: dict, retryable: bool, word: str) -> None:
+    error = change([], group=SG, source=source)["error"]
+    assert error["retryable"] is retryable and word in error["message"] and f"SecurityGroup {SG}" in error["message"]
+
+
+def test_the_rules_of_a_group_in_another_network_are_not_used() -> None:
+    source = rules_source()
+    source["metadata"]["labels"]["osac.openshift.io/virtualnetwork-id"] = VN2
+    assert change([], group=SG, source=source)["error"]["retryable"] is False
+
+
+@pytest.mark.parametrize("task", [APPLY, DETACH])
+@pytest.mark.parametrize("group,name,owner", [("", BASELINE, f"Subnet {SUBNET_A}"), (SG, COPY, f"SecurityGroup {SG}")])
+def test_a_policy_of_someone_else_is_final(task: str, group: str, name: str, owner: str) -> None:
+    stranger = {"metadata": {"name": name, "namespace": NS}}
+    assert change([stranger], task, group=group)["error"] == {
+        "message": f"MultiNetworkPolicy {NS}/{name} exists and is not owned by {owner}", "retryable": False}
+
+
+def test_a_vm_is_not_added_to_a_policy_being_deleted_but_removed_from_it() -> None:
+    policies = shared(VM1)
+    policies[0]["metadata"]["deletionTimestamp"] = "t"
+    assert change(policies, vm=VM2)["error"]["retryable"] is True
+    assert change(policies, DETACH)["step"] == "patch"
+
+
+def test_an_unbind_keeps_the_rules_and_the_other_vms() -> None:
+    policies = shared(VM1, VM2)
+    policies[0] = patched(policies[0], change(policies, DETACH)["patch"])
+    assert policies[0]["metadata"]["annotations"][ATTACHED] == VM2
+    left = change(policies, DETACH, group=SG)
+    assert {op["path"] for op in left["patch"]} == {"/metadata/resourceVersion", "/spec/podSelector"}
+    assert patched(policies[1], left["patch"])["spec"]["podSelector"]["matchExpressions"][0]["values"] == [VM2]
+
+
+def test_the_last_unbind_empties_the_baseline_and_deletes_the_copy() -> None:
+    policies = shared(VM1)
+    policies[0] = patched(policies[0], change(policies, DETACH)["patch"])
+    assert policies[0]["metadata"]["annotations"][ATTACHED] == ""
+    left = change(policies, DETACH, group=SG)
+    assert (left["step"], left["version"]) == ("delete", "7")
+
+
+@pytest.mark.parametrize("group", ["", SG])
+def test_an_unbind_of_a_vm_that_is_not_bound_writes_nothing(group: str) -> None:
+    assert change([], DETACH, group=group)["step"] == "none"
+    assert change(shared(VM2), DETACH, group=group)["step"] == "none"
+
+
+def test_a_vm_is_unbound_from_every_own_copy_of_the_network() -> None:
+    [_, group] = shared(VM1)
+    def variant(name: str, **labels) -> dict:
+        labels = {**group["metadata"]["labels"], "osac.openshift.io/owner-id": name.removeprefix("osac-sg-"), **labels}
+        return {**group, "metadata": {**group["metadata"], "name": name, "labels": labels}}
+    policies = [group, variant(f"osac-sg-{SUBNET_B}"), variant(f"osac-sg-{VN}", **{"osac.openshift.io/virtualnetwork-id": VN2}),
+                variant(f"osac-sg-{VN2}", **{"osac.openshift.io/k8s-manager": "cudn_evpn"}), {"metadata": {"name": "x"}},
+                {"metadata": {"name": "y"}, "spec": group["spec"]}]
+    assert F["bound_groups"](policies, attach_plan(DETACH)) == [SUBNET_B, SG]
+    assert F["bound_groups"](policies, attach_plan(DETACH, VM2)) == []
+
+
+def test_the_label_is_removed_whether_or_not_it_is_still_there() -> None:
+    path = f"/metadata/labels/subnet.osac.openshift.io~1{SUBNET_A}"
+    assert F["expose_patch"](SUBNET_A) == [{"op": "add", "path": path, "value": "true"}]
+    assert F["expose_patch"](SUBNET_A, False) == [{"op": "add", "path": path, "value": "true"}, {"op": "remove", "path": path}]
+
+
+EMPTY = {"annotations": {ATTACHED: ""}}
+NAD = {"kind": "NetworkAttachmentDefinition", "metadata": {"name": NAME}}
+
+
+def withdraw(baseline_metadata: dict | None, labels: dict | None, nad: dict | None, history: list | None = None) -> dict:
+    deny = None if baseline_metadata is None else {
+        "kind": "MultiNetworkPolicy", "metadata": {**shared(VM1)[0]["metadata"], **baseline_metadata}}
+    found_objects = (deny, None if labels is None else {"metadata": {"labels": labels}}, nad)
+    results = [{"resources": [o] if o else []} for o in found_objects]
+    return F["withdrawal"](results, attach_plan(DETACH), history or [], LIMITS)
+
+
+@pytest.mark.parametrize("baseline_metadata,labels,nad,step", [
+    ({}, {EXPOSE: "true"}, NAD, "done"),
+    ({}, {}, None, "label"),
+    ({}, {EXPOSE: "false"}, None, "label"),
+    ({}, {}, NAD, "label"),
+    (EMPTY, {EXPOSE: "true"}, NAD, "unlabel"),
+    (None, {EXPOSE: "true"}, None, "unlabel"),
+    (EMPTY, {}, NAD, "wait"),
+    (None, {}, NAD, "wait"),
+    (EMPTY, {}, None, "delete"),
+    ({**EMPTY, "deletionTimestamp": "t"}, {}, None, "wait"),
+    (None, {}, None, "done"),
+    ({"labels": {}}, {}, None, "done"),
+    (EMPTY, None, None, "done"),
+])
+def test_the_network_is_withdrawn_step_by_step_and_kept_for_another_vm(baseline_metadata, labels, nad, step: str) -> None:
+    result = withdraw(baseline_metadata, labels, nad)
+    assert (result["error"], result["step"], result["version"]) == (None, step, "7" if step == "delete" else "")
+
+
+def test_the_withdrawal_ends_with_a_retryable_error() -> None:
+    assert withdraw(EMPTY, {}, NAD, ["wait"] * 59)["error"] is None
+    assert withdraw(EMPTY, {}, NAD, ["wait"] * 60)["error"] == {
+        "message": f"NetworkAttachmentDefinition {NAME} is not gone after 600 seconds", "retryable": True}
+    held = {**EMPTY, "deletionTimestamp": "t"}
+    assert withdraw(held, {}, None, ["wait"] * 60)["error"]["message"] == f"MultiNetworkPolicy {BASELINE} is not gone after 600 seconds"
+    assert withdraw(EMPTY, {}, None, ["delete"] * 5)["error"] is None
+    error = withdraw(EMPTY, {}, None, ["unlabel", *["delete"] * 6])["error"]
+    assert error["retryable"] is True and "at each of 6 attempts" in error["message"]
 
 
 # ----------------------------------------------------------------- role files

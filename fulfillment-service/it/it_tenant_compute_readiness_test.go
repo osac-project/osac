@@ -59,6 +59,25 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 		_, err := adminTenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
+		computeMessage := func(reason string) string {
+			switch reason {
+			case "InfrastructureReady":
+				return "Tenant compute infrastructure is ready on all participating hubs"
+			case "InfrastructurePending":
+				return "Tenant compute infrastructure is still being prepared"
+			case "InfrastructureFailed":
+				return "Tenant compute infrastructure preparation failed"
+			case "InfrastructureDeleting":
+				return "Tenant compute infrastructure is being removed"
+			case "InfrastructureStatusUnknown":
+				return "Tenant compute infrastructure readiness could not be determined"
+			case "InfrastructureNotProvisioned":
+				return "Tenant compute infrastructure has not been provisioned"
+			default:
+				return "Tenant compute infrastructure readiness could not be determined"
+			}
+		}
+
 		expectComputeCondition := func(want privatev1.ConditionStatus, reason string, timeout time.Duration) {
 			Eventually(func(g Gomega) {
 				response, err := controllerTenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
@@ -77,6 +96,20 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 
 				network := findTenantCondition(object.GetStatus().GetConditions(), privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY)
 				g.Expect(network).NotTo(BeNil())
+
+				adminResponse, err := adminTenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+				g.Expect(err).NotTo(HaveOccurred())
+				adminObject := adminResponse.GetObject()
+				g.Expect(adminObject.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+				g.Expect(adminObject.GetStatus().GetConditions()).To(HaveLen(5))
+				adminCompute := findTenantCondition(
+					adminObject.GetStatus().GetConditions(),
+					privatev1.TenantConditionType_TENANT_CONDITION_TYPE_COMPUTE_INFRASTRUCTURE_READY,
+				)
+				g.Expect(adminCompute).NotTo(BeNil())
+				g.Expect(adminCompute.GetStatus()).To(Equal(want))
+				g.Expect(adminCompute.GetReason()).To(Equal(reason))
+				g.Expect(adminCompute.GetMessage()).To(Equal(computeMessage(reason)))
 			}, timeout, time.Second).Should(Succeed())
 		}
 

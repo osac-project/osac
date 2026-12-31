@@ -16,6 +16,8 @@ package it
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/decorators"
@@ -484,12 +486,13 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 		Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
 	})
 
-	It("rejects multiple ComputeInstance network attachments without persisting the instance", func() {
-		computeInstanceId = fmt.Sprintf("test-ci-%s", uuid.New())
-		_, err := computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+	// createPublic creates a ComputeInstance of the fixture's template, instance type, disk and image through the public
+	// API, with the given network attachments, and returns its name.
+	createPublic := func(attachments ...*publicv1.ComputeNetworkAttachment) (string, *publicv1.ComputeInstance, error) {
+		name := fmt.Sprintf("test-ci-%s", uuid.New()[24:32])
+		response, err := computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
 			Object: publicv1.ComputeInstance_builder{
-				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-ci-%s", uuid.New()[24:32])}.Build(),
-				Id:       computeInstanceId,
+				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 				Spec: publicv1.ComputeInstanceSpec_builder{
 					Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: computeInstanceTemplateId, Tenant: "shared"}.Build(),
 					InstanceType: publicv1.InstanceTypeReference_builder{Name: instanceTypeId, Tenant: "shared"}.Build(),
@@ -498,18 +501,93 @@ var _ = Describe("ComputeInstance with Subnet attachment", Label("area:networkin
 						SizeGib:     proto.Int32(20),
 						StorageTier: publicv1.StorageTierReference_builder{Id: storageTierId}.Build(),
 					}.Build(),
-					DiskImage: &publicv1.DiskImageReference{Id: diskImageId, Tenant: "shared"},
-					NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
-						publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build()}.Build(),
-						publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build()}.Build(),
-					},
+					DiskImage:          &publicv1.DiskImageReference{Id: diskImageId, Tenant: "shared"},
+					NetworkAttachments: attachments,
 				}.Build(),
 			}.Build(),
 		}.Build())
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		return name, response.GetObject(), err
+	}
+	publicAttachment := func(subnetID, securityGroupID string) *publicv1.ComputeNetworkAttachment {
+		return publicv1.ComputeNetworkAttachment_builder{
+			Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+			SecurityGroups: []*publicv1.SecurityGroupLocalReference{
+				publicv1.SecurityGroupLocalReference_builder{Id: securityGroupID}.Build(),
+			},
+		}.Build()
+	}
+	// secondaryAttachment creates a secondary-role VirtualNetwork with a READY Subnet and SecurityGroup and returns an
+	// attachment on them.
+	secondaryAttachment := func(c ndClients) *publicv1.ComputeNetworkAttachment {
+		GinkgoHelper()
+		vn := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+		cidr := netip.PrefixFrom(netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr(), 24).String()
+		return publicAttachment(
+			ndReadySubnet(ctx, c, usersGroup, vn.GetId(), cidr).GetId(),
+			ndReadySecurityGroup(ctx, c, usersGroup, vn.GetId(), nil, nil).GetId())
+	}
 
-		_, getErr := computeInstancesClient.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: computeInstanceId}.Build())
-		Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
+	It("rejects a network attachment list that breaks a rule and stores nothing", func() {
+		primary := publicAttachment(subnetId, securityGroupId)
+		secondary := secondaryAttachment(newNDClients())
+		for _, rejected := range []struct {
+			message     string
+			attachments []*publicv1.ComputeNetworkAttachment
+		}{
+			{"exactly one network attachment must use a VirtualNetwork with interface role primary",
+				[]*publicv1.ComputeNetworkAttachment{primary, primary, secondary}},
+			{"at most one network attachment per VirtualNetwork",
+				[]*publicv1.ComputeNetworkAttachment{primary, secondary, secondary}},
+			{"at most 8 network attachments are supported",
+				slices.Repeat([]*publicv1.ComputeNetworkAttachment{secondary}, 9)},
+		} {
+			By("expecting: " + rejected.message)
+			name, _, err := createPublic(rejected.attachments...)
+			ndExpectCode(err, grpccodes.InvalidArgument, rejected.message)
+			expectNoInstanceNamed(usersGroup, name)
+		}
+	})
+
+	It("stores a secondary attachment after the tenant default one and guards what it references", func() {
+		c := newNDClients()
+		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
+		defaults := getTenantDefaultNetworkFixture(ctx, usersGroup, "")
+		secondary := secondaryAttachment(c)
+
+		By("creating a ComputeInstance with only the secondary attachment")
+		_, object, err := createPublic(secondary)
+		Expect(err).ToNot(HaveOccurred())
+		computeInstanceId = object.GetId()
+
+		By("reading the stored list through the public and the private API")
+		expected := []string{defaults.subnetID, secondary.GetSubnet().GetId()}
+		public, err := computeInstancesClient.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{
+			Id: computeInstanceId,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		var stored []string
+		for _, attachment := range public.GetObject().GetSpec().GetNetworkAttachments() {
+			stored = append(stored, attachment.GetSubnet().GetId())
+		}
+		Expect(stored).To(Equal(expected))
+		private, err := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn()).Get(ctx,
+			privatev1.ComputeInstancesGetRequest_builder{Id: computeInstanceId}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		stored = nil
+		for _, attachment := range private.GetObject().GetSpec().GetNetworkAttachments() {
+			stored = append(stored, attachment.GetSubnet().GetId())
+		}
+		Expect(stored).To(Equal(expected))
+
+		By("deleting the Subnet and the SecurityGroup that only the secondary attachment references")
+		_, err = c.publicSubnets.Delete(ctx, publicv1.SubnetsDeleteRequest_builder{
+			Id: secondary.GetSubnet().GetId(),
+		}.Build())
+		ndExpectCode(err, grpccodes.FailedPrecondition, "still reference it", computeInstanceId)
+		_, err = c.publicSecurityGroups.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{
+			Id: secondary.GetSecurityGroups()[0].GetId(),
+		}.Build())
+		ndExpectCode(err, grpccodes.FailedPrecondition, "still reference it", computeInstanceId)
 	})
 
 	It("rejects ComputeInstance with non-existent subnet in network attachments", func() {

@@ -15,13 +15,15 @@ package grpcserver
 
 import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// billingAssignmentMethods returns the provider-dependent assignment methods whose request carries a
-// BillingAccountReference. They report a disabled deployment before that reference is resolved.
-func billingAssignmentMethods() []string {
+// billingAvailabilityMethods returns provider-dependent billing methods that fail before handler work when billing is off.
+func billingAvailabilityMethods() []string {
 	return []string{
 		privatev1.TenantBillingAssignments_Create_FullMethodName,
 		privatev1.TenantBillingAssignments_Update_FullMethodName,
+		privatev1.PriceEstimates_Create_FullMethodName,
+		publicv1.PriceEstimates_Create_FullMethodName,
 	}
 }

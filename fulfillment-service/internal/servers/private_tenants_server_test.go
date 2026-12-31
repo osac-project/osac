@@ -248,6 +248,50 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(listResp.Items[0].Metadata.Name).To(Equal("my-tenant"))
 	})
 
+	It("Restricts non-controller List filters to public Tenant fields", func() {
+		privateMessage := "private detail"
+		createReq := privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: "filter-visibility-tenant",
+				}.Build(),
+				Status: privatev1.TenantStatus_builder{
+					Message: &privateMessage,
+				}.Build(),
+			}.Build(),
+		}.Build()
+		_, err := tenantsServer.Create(ctx, createReq)
+		Expect(err).ToNot(HaveOccurred())
+
+		providerAdminCtx := auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
+			User:               "provider-admin",
+			CloudProviderAdmin: true,
+		}), "jwt")
+		privateFilter := `this.status.message == "private detail"`
+		_, err = tenantsServer.List(ctx, &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+		_, err = tenantsServer.List(providerAdminCtx, &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+		controllerList, err := tenantsServer.List(controllerContext(ctx), &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(controllerList.Total).To(Equal(int32(1)))
+
+		publicFilter := `this.metadata.name == "filter-visibility-tenant" && this.status.onboarded == false`
+		publicList, err := tenantsServer.List(ctx, &privatev1.TenantsListRequest{
+			Filter: new(publicFilter),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(publicList.Total).To(Equal(int32(1)))
+	})
+
 	It("Gets a tenant by ID", func() {
 		createReq := privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
@@ -480,10 +524,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(ordinaryGet.Object.Status.State).
 			To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
 
-		controllerCtx := auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
-			User: "service-account-osac-controller",
-		}), "serviceaccount")
-		controllerGet, err := tenantsServer.Get(controllerCtx, privatev1.TenantsGetRequest_builder{
+		controllerGet, err := tenantsServer.Get(controllerContext(ctx), privatev1.TenantsGetRequest_builder{
 			Id: createResp.Object.Id,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -2212,14 +2253,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		// An unsent quota warning, which has no API of its own:
-		tx, err := database.TxFromContext(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		_, err = tx.Exec(ctx,
-			`insert into quota_outbox (tenant, project, dimension, data) values ($1, '', 'compute.vcpus', '{}')`,
-			"quota-tenant")
-		Expect(err).ToNot(HaveOccurred())
-
 		// Accept the tenant deletion:
 		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: tenantID,
@@ -2229,13 +2262,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(deleted).ToNot(BeNil())
 		Expect(deleted.GetId()).To(Equal(tenantID))
 		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
-
-		// The unsent warnings are gone with the accepted delete:
-		var outboxCount int
-		err = tx.QueryRow(ctx,
-			`select count(*) from quota_outbox where tenant = $1`, "quota-tenant").Scan(&outboxCount)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(outboxCount).To(Equal(0))
 
 		// The tenant reconciler deletes the tenant's quota rows through the
 		// quota API before the projects are archived:

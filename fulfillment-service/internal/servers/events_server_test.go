@@ -343,29 +343,13 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		collector.Collect(watchStream)
 		Eventually(server.Subscriptions, 10*time.Second).Should(BeNumerically(">=", 1))
 
-		privateMessage := "private failure detail"
-		conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 		eventID := uuid.New()
 		sendEvent(privatev1.Event_builder{
 			Id:   eventID,
 			Type: privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
 			Tenant: privatev1.Tenant_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
-				Status: privatev1.TenantStatus_builder{
-					Onboarded:        true,
-					State:            privatev1.TenantState_TENANT_STATE_SYNCED,
-					Message:          &privateMessage,
-					IdpTenantName:    "idp-tenant",
-					BreakGlassUserId: "breakglass-user",
-					Conditions: []*privatev1.TenantCondition{
-						privatev1.TenantCondition_builder{
-							Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
-							Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason:  new("UnrecognizedReason"),
-							Message: &conditionMessage,
-						}.Build(),
-					},
-				}.Build(),
+				Status:   unsafeTenantStatus(),
 			}.Build(),
 		}.Build())
 

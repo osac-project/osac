@@ -31,7 +31,7 @@ import (
 
 func formatVirtualNetwork(vn *publicv1.VirtualNetwork) string {
 	var buf bytes.Buffer
-	RenderVirtualNetwork(&buf, vn)
+	Expect(RenderVirtualNetwork(&buf, vn)).To(Succeed())
 	return buf.String()
 }
 
@@ -71,6 +71,16 @@ var _ = Describe("Describe Virtual Network", func() {
 			Expect(output).To(MatchRegexp(`Name:\s+-`))
 			Expect(output).To(MatchRegexp(`State:\s+-`))
 			Expect(output).To(MatchRegexp(`Message:\s+-`))
+		})
+
+		It("should show the interface role, primary when unset", func() {
+			Expect(formatVirtualNetwork(&publicv1.VirtualNetwork{})).To(MatchRegexp(`Interface role:\s+PRIMARY`))
+			vn := publicv1.VirtualNetwork_builder{
+				Spec: publicv1.VirtualNetworkSpec_builder{
+					InterfaceRole: publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+				}.Build(),
+			}.Build()
+			Expect(formatVirtualNetwork(vn)).To(MatchRegexp(`Interface role:\s+SECONDARY`))
 		})
 
 		It("should show '-' for IPv4 CIDR when not set", func() {

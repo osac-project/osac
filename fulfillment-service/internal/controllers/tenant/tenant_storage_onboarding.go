@@ -57,11 +57,12 @@ func (t *task) projectStorageOnboardingCondition(sources []*metav1.Condition, in
 	}
 	definition := approvedOnboardingReason(conditionType, status, source.Reason)
 	condition := privatev1.TenantCondition_builder{
-		Type: conditionType, Status: status, Reason: new(string), Message: new(string),
+		Type:               conditionType,
+		Status:             status,
+		Reason:             &definition.Reason,
+		Message:            &definition.Message,
 		LastTransitionTime: transition,
 	}.Build()
-	*condition.Reason = definition.Reason
-	*condition.Message = definition.Message
 	conditions := t.tenant.GetStatus().GetConditions()
 	for i, previous := range conditions {
 		if previous.GetType() == conditionType {

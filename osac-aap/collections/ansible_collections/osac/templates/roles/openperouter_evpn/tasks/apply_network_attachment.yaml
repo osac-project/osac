@@ -1,5 +1,7 @@
 ---
-# Kubernetes apply_network_attachment: checks the input and the cluster; it creates nothing yet.
+# Kubernetes apply_network_attachment, before the VM exists: give the VM's
+# namespace the baseline deny of the Subnet and the policies of the VM's
+# SecurityGroups, and only then expose the Subnet's network in it.
 - name: Run openperouter_evpn apply_network_attachment
   block:
     - name: Check the input and connect to the cluster
@@ -9,6 +11,91 @@
       ansible.builtin.include_tasks: _prerequisites.yaml
       vars:
         openperouter_evpn_checks: all
+
+    - name: Read the namespace of the VM
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Namespace
+        name: "{{ openperouter_evpn.vm_namespace }}"
+      register: _openperouter_evpn_vm_namespace
+
+    - name: Stop on a namespace that cannot be used
+      vars:
+        openperouter_evpn_stop: "{{ _openperouter_evpn_vm_namespace.resources | osac.templates.openperouter_evpn_namespace_error(openperouter_evpn) }}"
+      when: openperouter_evpn_stop is not none
+      ansible.builtin.include_tasks: _stop.yaml
+
+    - name: Read the objects of the Subnet
+      ansible.builtin.include_tasks: _read.yaml
+
+    # No later task creates them again, so a retry cannot succeed.
+    - name: Stop without the network of the Subnet
+      when: openperouter_evpn_live.found.values() | select('none') | length > 0
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop:
+          message: the network of Subnet {{ openperouter_evpn.subnet_id }} is missing on cluster {{ openperouter_evpn.cluster_id }}
+          retryable: false
+
+    # Before the copies: policy-for of a copy follows the VMs of the baselines.
+    - name: List the VM in the baseline deny
+      ansible.builtin.include_tasks: _policy.yaml
+      vars:
+        openperouter_evpn_group: ""
+        openperouter_evpn_source: "{{ openperouter_evpn_live.found.ClusterUserDefinedNetwork }}"
+
+    - name: Bind the VM to its SecurityGroups
+      ansible.builtin.include_tasks: _policy.yaml
+      vars:
+        openperouter_evpn_source: "{{ _openperouter_evpn_rules.resources | first | default(none) }}"
+      loop: "{{ openperouter_evpn.group_ids }}"
+      loop_control:
+        loop_var: openperouter_evpn_group
+
+    - name: Expose the network in the namespace
+      kubernetes.core.k8s_json_patch:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Namespace
+        name: "{{ openperouter_evpn.vm_namespace }}"
+        patch: "{{ openperouter_evpn.subnet_id | osac.templates.openperouter_evpn_expose_patch }}"
+
+    # One that is being deleted belongs to an earlier exposure.
+    - name: Wait until OVN-Kubernetes made it attachable there
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: k8s.cni.cncf.io/v1
+        kind: NetworkAttachmentDefinition
+        namespace: "{{ openperouter_evpn.vm_namespace }}"
+        name: "{{ openperouter_evpn.network }}"
+      register: _openperouter_evpn_attachable
+      until: >-
+        _openperouter_evpn_attachable is success and
+        _openperouter_evpn_attachable.resources | rejectattr('metadata.deletionTimestamp', 'defined') | length > 0
+      retries: "{{ openperouter_evpn_ready_retries }}"
+      delay: "{{ openperouter_evpn_ready_delay }}"
+      ignore_errors: true
+
+    - name: Stop when it is not attachable
+      when: _openperouter_evpn_attachable is failed
+      ansible.builtin.include_tasks: _stop.yaml
+      vars:
+        openperouter_evpn_stop:
+          message: >-
+            NetworkAttachmentDefinition {{ openperouter_evpn.network }} does not exist in namespace {{ openperouter_evpn.vm_namespace }}
+            after {{ openperouter_evpn_ready_retries * openperouter_evpn_ready_delay }} seconds
+          retryable: true
+
+    - name: Return the namespace and the network to OSAC
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_result:
+            vm_attachment:
+              namespace: "{{ openperouter_evpn.vm_namespace }}"
+              network: "{{ openperouter_evpn.network }}"
 
   rescue:
     - name: Report the failure to OSAC

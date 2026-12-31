@@ -1,0 +1,47 @@
+{{- /* Strimzi KafkaUser — creates SCRAM-SHA-512 credentials and a Secret
+      with the same name as the user in the Kafka cluster namespace. The
+      service mounts this Secret for Kafka authentication. It reads every
+      tenant's ingest topic under the notification topic prefix (the same
+      value the fulfillment publisher creates and produces to), writes the
+      per-tenant dead-letter topics under that same prefix, and consumes
+      as the group osac-notifications, which is also the name of the
+      user. */}}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ include "osac-notifications.kafkaSaslUsername" . }}
+  namespace: {{ include "osac-notifications.kafkaClusterNamespace" . }}
+  labels:
+    strimzi.io/cluster: {{ include "osac-notifications.kafkaClusterName" . }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: {{ .Values.global.notificationTopicPrefix | default "osac.notifications." | quote }}
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      - resource:
+          type: topic
+          name: {{ printf "%sdlq." (.Values.global.notificationTopicPrefix | default "osac.notifications.") | quote }}
+          patternType: prefix
+        operations:
+          - Create
+          - Write
+          - Describe
+          - DescribeConfigs
+        host: "*"
+      - resource:
+          type: group
+          name: {{ include "osac-notifications.kafkaSaslUsername" . }}
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+        host: "*"

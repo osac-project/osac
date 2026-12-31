@@ -360,9 +360,9 @@ type RoleBindingStatus struct {
 	// Human-readable message providing additional details about the current state. For example, if the state is
 	// FAILED, this field may explain why the synchronization with the authorization system failed.
 	Message *string `protobuf:"bytes,2,opt,name=message,proto3,oneof" json:"message,omitempty"`
-	// List of users that have been successfully synced to the authorization system. This tracks which users
-	// currently have the role assigned in Keycloak, allowing the controller to detect when users are added or
-	// removed from the binding.
+	// List of users that may have the role in Keycloak. The controller adds users here before it assigns the role, and
+	// takes them out after it removes the role, so that it can always remove the role again. Only when the state is READY do
+	// all of them have the role.
 	Users         []*UserReference `protobuf:"bytes,3,rep,name=users,proto3" json:"users,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -445,9 +445,9 @@ type RoleBindingStatus_builder struct {
 	// Human-readable message providing additional details about the current state. For example, if the state is
 	// FAILED, this field may explain why the synchronization with the authorization system failed.
 	Message *string
-	// List of users that have been successfully synced to the authorization system. This tracks which users
-	// currently have the role assigned in Keycloak, allowing the controller to detect when users are added or
-	// removed from the binding.
+	// List of users that may have the role in Keycloak. The controller adds users here before it assigns the role, and
+	// takes them out after it removes the role, so that it can always remove the role again. Only when the state is READY do
+	// all of them have the role.
 	Users []*UserReference
 }
 

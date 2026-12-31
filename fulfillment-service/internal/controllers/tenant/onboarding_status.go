@@ -122,17 +122,51 @@ func (p *TenantOnboardingStatusProjector) Project(
 	attempts map[OnboardingComponent]OnboardingAttemptEvidence,
 	now time.Time,
 ) TenantOnboardingStatus {
-	var conditions []*privatev1.TenantCondition
+	status, _ := p.projectOnboarding(tenant, attempts, now)
+	return status
+}
+
+// ProjectConditions returns the four approved private onboarding conditions.
+func (p *TenantOnboardingStatusProjector) ProjectConditions(
+	tenant *privatev1.Tenant,
+	now time.Time,
+) []*privatev1.TenantCondition {
+	status, sources := p.projectOnboarding(tenant, nil, now)
+
+	projected := make([]*privatev1.TenantCondition, 0, len(onboardingComponents))
+	for i, definition := range onboardingComponents {
+		source := sources[i]
+		component := status.Components[i]
+		conditionStatus := projectedConditionStatus(source, component.State)
+		transition := projectedTransitionTime(source, conditionStatus)
+		projected = append(projected, privatev1.TenantCondition_builder{
+			Type:               definition.conditionType,
+			Status:             conditionStatus,
+			Reason:             &component.Reason,
+			Message:            &component.Message,
+			LastTransitionTime: transition,
+		}.Build())
+	}
+	return projected
+}
+
+func (p *TenantOnboardingStatusProjector) projectOnboarding(
+	tenant *privatev1.Tenant,
+	attempts map[OnboardingComponent]OnboardingAttemptEvidence,
+	now time.Time,
+) (TenantOnboardingStatus, []*privatev1.TenantCondition) {
+	var sourceConditions []*privatev1.TenantCondition
 	if tenant != nil {
-		conditions = tenant.GetStatus().GetConditions()
+		sourceConditions = tenant.GetStatus().GetConditions()
 	}
 
 	components := make([]OnboardingComponentStatus, 0, len(onboardingComponents))
+	sources := make([]*privatev1.TenantCondition, 0, len(onboardingComponents))
 	for _, definition := range onboardingComponents {
-		condition := findOnboardingCondition(conditions, definition.conditionType)
+		source := findOnboardingCondition(sourceConditions, definition.conditionType)
 		state, reason, message := projectOnboardingComponent(
 			definition,
-			condition,
+			source,
 			attempts[definition.component],
 			now,
 		)
@@ -142,48 +176,27 @@ func (p *TenantOnboardingStatusProjector) Project(
 			Reason:    reason,
 			Message:   message,
 		})
+		sources = append(sources, source)
 	}
 	applyBreakglassPrerequisite(components)
 
 	onboarded, aggregate := aggregateOnboardingComponents(components)
-	return TenantOnboardingStatus{
+	status := TenantOnboardingStatus{
 		Onboarded:  onboarded,
 		State:      aggregate,
 		Components: components,
 	}
+	return status, sources
 }
 
-// ProjectConditions returns the four approved private onboarding conditions.
-func (p *TenantOnboardingStatusProjector) ProjectConditions(
-	tenant *privatev1.Tenant,
-	now time.Time,
-) []*privatev1.TenantCondition {
-	status := p.Project(tenant, nil, now)
-	var sourceConditions []*privatev1.TenantCondition
-	if tenant != nil {
-		sourceConditions = tenant.GetStatus().GetConditions()
+func projectedTransitionTime(
+	source *privatev1.TenantCondition,
+	status privatev1.ConditionStatus,
+) *timestamppb.Timestamp {
+	if source == nil || source.GetStatus() != status {
+		return nil
 	}
-
-	projected := make([]*privatev1.TenantCondition, 0, len(onboardingComponents))
-	for i, definition := range onboardingComponents {
-		source := findOnboardingCondition(sourceConditions, definition.conditionType)
-		component := status.Components[i]
-		conditionStatus := projectedConditionStatus(source, component.State)
-		transition := source.GetLastTransitionTime()
-		if source == nil {
-			transition = timestamppb.New(now)
-		}
-		projected = append(projected, privatev1.TenantCondition_builder{
-			Type:               definition.conditionType,
-			Status:             conditionStatus,
-			Reason:             new(string),
-			Message:            new(string),
-			LastTransitionTime: transition,
-		}.Build())
-		*projected[i].Reason = component.Reason
-		*projected[i].Message = component.Message
-	}
-	return projected
+	return source.GetLastTransitionTime()
 }
 
 func projectedConditionStatus(

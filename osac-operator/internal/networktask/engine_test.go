@@ -316,6 +316,36 @@ func TestLaunchWritesRunningThenJobID(t *testing.T) {
 	}
 }
 
+// The attachments of one VM share the target's API ID, so only the interface
+// name keeps their jobs apart in AAP (contract §4.7).
+func TestAttachmentJobLabelNamesTheSecondaryInterface(t *testing.T) {
+	const target = "ci-1"
+	for _, tc := range []struct {
+		name  string
+		iface v1alpha1.NetworkAttachmentInterface
+		want  string
+	}{
+		{"primary", v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay}, "osac-apply_network_attachment-fabric-ci-1-1"},
+		{"secondary", v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay, Name: "net1"}, "osac-apply_network_attachment-fabric-ci-1-net1-1"},
+		{"physical", v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfacePhysical, Name: "data-0"}, "osac-apply_network_attachment-fabric-ci-1-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			na := &v1alpha1.NetworkAttachment{Name: tc.name, Namespace: "osac-networking", UID: "uid-na",
+				Spec: v1alpha1.NetworkAttachmentSpec{Target: v1alpha1.NetworkAttachmentTarget{ID: target}, Interface: tc.iface}}
+			h := newHarness(t, na)
+			if err := h.client.Get(h.ctx, client.ObjectKeyFromObject(na), na); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.engine.Run(h.ctx, na, fabricReq(ApplyNetworkAttachment)); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.aap.labelName(h.aap.last().Labels[0]); got != tc.want {
+				t.Fatalf("label %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRejectsTaskOutsideFixedSet(t *testing.T) {
 	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
 	req := fabricReq(QueryDHCPLease)

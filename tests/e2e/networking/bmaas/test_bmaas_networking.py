@@ -23,6 +23,7 @@ from tests.e2e.core.helpers import (
     wait_for_external_ip_cr,
     wait_for_external_ip_pool_deletion,
     wait_for_grpc_subnet_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
     wait_for_subnet_cr,
@@ -221,15 +222,17 @@ class TestBmaasNetworking:
         vnet_id = grpc.create_virtual_network(name=name, ipv4_cidr="172.20.0.0/16")
         if child_cleaner() is not None:
             self.state.update(vnet_id=vnet_id, vnet_name=name)
+        self.__class__.state["vnet_id"] = vnet_id
         vnet_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vnet_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vnet_cr)
+        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vnet_id)
 
-        self.__class__.state["vnet_id"] = vnet_id
         self.__class__.state["vnet_cr"] = vnet_cr
         self.__class__.state["vnet_name"] = name
 
     def test_02_create_subnets(self, grpc: GRPCClient, k8s_hub_client: K8sClient, net_test_run_id: str) -> None:
-        _require(self.state, "vnet_id")
+        # vnet_cr is stored only after the network is ready.
+        _require(self.state, "vnet_id", "vnet_cr")
 
         subnet_a_name = f"sub-a-{net_test_run_id}"
         subnet_a_id = grpc.create_subnet(
@@ -256,7 +259,8 @@ class TestBmaasNetworking:
         )
 
     def test_03_create_security_group(self, grpc: GRPCClient, k8s_hub_client: K8sClient, net_test_run_id: str) -> None:
-        _require(self.state, "vnet_id")
+        # vnet_cr is stored only after the network is ready.
+        _require(self.state, "vnet_id", "vnet_cr")
 
         sg_name = f"sg-{net_test_run_id}"
         sg_id = grpc.create_security_group_with_rules(

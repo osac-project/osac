@@ -116,6 +116,8 @@ func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 			key.ID = tenantAutomationRoleID
 		case "osac-csi-driver":
 			key = authz.RoleKey{ID: csiRoleID, Tenant: SystemTenant}
+		case "osac-notifications":
+			key = authz.RoleKey{ID: notificationsRoleID, Tenant: SystemTenant}
 		}
 		roles = append(roles, serviceaccounts.BoundRole{Key: key, Name: name})
 	}

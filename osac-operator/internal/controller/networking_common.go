@@ -82,6 +82,7 @@ const (
 	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
 	msgWaitingForVMAddress    = "waiting for the VM address"
+	msgWaitingForVMNamespace  = "waiting for the namespace of the VM's primary interface"
 	msgWaitingForL3VNI        = "waiting for the VirtualNetwork's l3_vni"
 	msgNoSecondaryManager     = "the NetworkClass has no secondary Kubernetes Manager for a VirtualNetwork with interface role secondary"
 	msgNoSecondaryCluster     = "the secondary Kubernetes Manager has no recorded cluster to run its tasks on"

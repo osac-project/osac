@@ -28,10 +28,9 @@ For the Keycloak client and OIDC settings needed by Vault or OpenBao, see the
   - [Admin Credentials](#admin-credentials)
   - [Realm Import (Helm)](#realm-import-helm)
   - [Upgrade (Helm)](#upgrade-helm)
-- [Deployment via OLM](#deployment-via-olm)
-  - [Operator Installation](#operator-installation)
-  - [Keycloak Instance](#keycloak-instance)
-  - [Realm Import (OLM)](#realm-import-olm)
+- [Deployment via the Installer Prerequisites](#deployment-via-the-installer-prerequisites)
+  - [Installation](#installation)
+  - [Realm Import (Prerequisites)](#realm-import-prerequisites)
 - [BYO Keycloak](#byo-keycloak)
 
 ---
@@ -52,11 +51,18 @@ The `osac` realm sets `allowedProtocolMapperTypesForClientAdministrators` to
 service-account registration flow to use only the reviewed mapper types; it
 does not enable unrestricted mapper creation.
 
-The authoritative realm definition lives in the
-[fulfillment-service](https://github.com/osac-project/osac)
-repository at `fulfillment-service/it/charts/keycloak/files/realm.json`. The
-[osac-installer](https://github.com/osac-project/osac) maintains a
-deployment-ready copy at `osac-installer/charts/osac-prereqs/files/realm.json`.
+The realm definition lives in the
+[osac-installer](https://github.com/osac-project/osac) repository in two
+copies that are always edited together: the `osac-infra` chart bundles the
+deployment copy at `osac-installer/charts/osac-infra/files/realm.json`, and
+the installer prerequisites keep their own copy at
+`osac-installer/prerequisites/keycloak/service/files/realm.json`. Every
+client edit lands in both. The `osac-aap-secret-reader` client and its
+service-account user are the one sanctioned exception: they ship only in the
+chart copy, because the Helm deployment path provisions the AAP secret
+(`ensure_aap_reader_secret`) while the static prerequisites import does not.
+The `Raw shipped realm equivalence` contract test enforces exactly this
+difference.
 
 ### Keycloak Version Requirement
 
@@ -99,14 +105,19 @@ Realm name: **`osac`**
 
 ### Clients
 
-OSAC defines three application-specific clients. Standard Keycloak clients
+OSAC defines the application-specific clients below. Standard Keycloak clients
 (`account`, `admin-cli`, `broker`, etc.) are also present with default settings.
 
 | Client ID | Type | Auth Method | Purpose |
 |-----------|------|-------------|---------|
 | `osac-cli` | Public | Direct access grants (password flow) | CLI tool authentication for end users |
+| `osac-ui` | Public | Standard flow (authorization code with PKCE) | Browser login for the OSAC web console |
+| `osac-aap-secret-reader` | Confidential | Client credentials (service account) | AAP automation reading private Fulfillment Secrets |
 | `osac-controller` | Confidential | Client credentials (service account) | Fulfillment controller → fulfillment API |
+| `osac-notifications` | Confidential | Client credentials (service account) | Notifications service → fulfillment internal API |
 | `osac-admin` | Confidential | Client credentials (service account) | Administrative operations |
+| `osac-ui-backend` | Confidential | Client credentials (service account) | OSAC UI proxy (gRPC reflection and internal calls) |
+| `osac-csi-driver` | Confidential | Client credentials (service account) | OSAC CSI driver → fulfillment service |
 
 #### osac-cli
 
@@ -125,8 +136,9 @@ OSAC defines three application-specific clients. Standard Keycloak clients
   `view-users`, `manage-identity-providers`, `view-identity-providers`
 - **Default scopes:** standard Keycloak scopes plus `kc-admin-api` and `osac-api`
 
-The controller's client secret is extracted from `realm.json` and stored in a
-Kubernetes Secret (`fulfillment-controller-credentials`). The OPA authorization
+The controller's client secret is read from the `keycloak-client-secrets`
+Secret in the `keycloak` namespace and stored in a Kubernetes Secret
+(`fulfillment-controller-credentials`). The OPA authorization
 policy expects the JWT `preferred_username` to be `service-account-osac-controller`.
 
 #### osac-admin
@@ -205,10 +217,14 @@ The fulfillment controller authenticates to the fulfillment API using the
 `osac-controller` client's credentials:
 
 ```bash
-# Extract the client secret from realm.json
-FC_CLIENT_SECRET=$(jq -r \
-  '.clients[] | select(.clientId == "osac-controller") | .secret' \
-  prerequisites/keycloak/files/realm.json)
+# Read the client secret from the keycloak-client-secrets Secret
+FC_CLIENT_SECRET=$(oc get secret keycloak-client-secrets -n keycloak \
+  -o jsonpath='{.data.osac-controller}' | base64 -d)
+
+[[ -n "${FC_CLIENT_SECRET}" ]] || {
+  echo "ERROR: Could not read osac-controller from keycloak-client-secrets in keycloak" >&2
+  exit 1
+}
 
 # Create the Kubernetes secret
 oc create secret generic fulfillment-controller-credentials \
@@ -277,7 +293,7 @@ curl -sk -H "Authorization: Bearer $TOKEN" \
 
 ## Deployment via Helm (default)
 
-Keycloak is deployed as part of the `osac-prereqs` Helm chart and is enabled by
+Keycloak is deployed as part of the `osac-infra` Helm chart and is enabled by
 default (`keycloak.enabled: true`). No OLM or operator is involved — Keycloak
 runs as a standard Kubernetes `Deployment`.
 
@@ -292,7 +308,6 @@ keycloak:
   adminUsername: admin
   adminPassword: ""          # Generated randomly by init container (OSAC-2115)
   defaultUserPassword: ""    # Set on all test/demo users
-  realmOverwrite: false      # Set to true to force-overwrite realm on restart
   images:
     keycloak: quay.io/keycloak/keycloak:26.8.4
     postgres: quay.io/sclorg/postgresql-18-c10s:c10s
@@ -325,23 +340,30 @@ oc get secret keycloak-admin-credentials -n keycloak \
 
 The realm is imported at startup via `--import-realm`. An init container
 (`resolve-realm-secrets.sh`) runs first to inject randomized client secrets
-into the realm.json before Keycloak starts.
+into the realm.json before Keycloak starts. Keycloak skips the import when
+the `osac` realm already exists, so upgrades never overwrite a live realm's
+configuration.
 
 The realm source is bundled in the chart at
-`osac-installer/charts/osac-prereqs/files/realm.json`.
+`osac-installer/charts/osac-infra/files/realm.json`.
 
-To force a re-import of the realm (e.g. after config changes), set
-`keycloak.realmOverwrite: true` and run `helm upgrade`, then set it back to
-`false`.
+Bundled-realm changes that must reach existing installs are applied by
+`osac-infra` reconcile hooks on every install and upgrade, not by
+re-importing the realm — for example the `osac-api` client scope and the
+`osac-notifications` client. Keycloak stays invisible to the OSAC
+administrator: never edit a live realm through the Keycloak administration
+console or CLI. Any other realm change goes through the chart — change both
+bundled `realm.json` copies and add or extend a reconcile hook so existing
+installs converge on the new state.
 
 ### Upgrade (Helm)
 
 ```bash
-# Update keycloak.images.keycloak in values.yaml, then:
-helm upgrade osac-prereqs charts/osac-prereqs/ -f values/<env>/values.yaml -n osac
+# Update keycloak.images.keycloak in the infra values file, then:
+helm upgrade osac-infra charts/osac-infra/ -f values/<env>/infra.yaml -n osac-infra
 
 # Rollback if needed
-helm rollback osac-prereqs -n osac
+helm rollback osac-infra -n osac-infra
 ```
 
 > **Note**: Keycloak uses Liquibase for database migrations — these run
@@ -350,71 +372,83 @@ helm rollback osac-prereqs -n osac
 
 ---
 
-## Deployment via OLM
+## Deployment via the Installer Prerequisites
 
-> **Note**: This section covers the OLM-based (carrier-grade) Keycloak deployment.
-> The default `osac-installer` deployment uses a Helm-managed Keycloak Deployment —
-> if that is your setup, refer to the osac-installer chart documentation instead.
+> **Note**: This section covers the manifest-based Keycloak deployment in
+> `osac-installer/prerequisites/keycloak/` — example manifests for development
+> and testing environments. The default `osac-installer` deployment uses the
+> Helm-managed Keycloak Deployment described above; if that is your setup,
+> refer to the osac-installer chart documentation instead.
 
-OSAC deploys Keycloak using the upstream Keycloak Operator via OLM (Operator
-Lifecycle Manager). This section summarizes the deployment; for full details
+OSAC deploys Keycloak here as a plain Kubernetes `Deployment`
+(`keycloak-service`) backed by a PostgreSQL `StatefulSet` — no operator and
+no OLM are involved. This section summarizes the deployment; for full details
 see the [osac-installer prerequisites](https://github.com/osac-project/osac/tree/main/osac-installer/prerequisites/keycloak).
 
-### Operator Installation
+### Installation
+
+The database and service manifests issue their certificates with cert-manager
+(the `keycloak-database-client`, `keycloak-database-server` and `keycloak-tls`
+`Certificate`s reference the `default-ca` ClusterIssuer), so install
+cert-manager, trust-manager and the CA Issuer first — steps 1–3 of the
+[prerequisites README](https://github.com/osac-project/osac/blob/main/osac-installer/prerequisites/README.md).
+
+Two inputs are yours to provide before applying. First, `OSAC_UI_URL` in
+`prerequisites/keycloak/service/deployment.yaml`: it ships empty and the
+realm resolver rejects an empty value, so the Deployment will not start
+until you fill it in. The value is substituted into the `osac-ui` client's
+`rootUrl`, `redirectUris` and `webOrigins`, must use `https` (except for the
+local-development hosts `localhost`, `*.localhost` and `127.0.0.1`), and must
+match the URL the browser actually uses — a mismatch fails login with
+`Invalid parameter: redirect_uri`. Second, the `keycloak-admin-credentials`
+Secret:
 
 ```bash
-# Apply the OLM manifests (Namespace + OperatorGroup + Subscription)
-oc apply -f prerequisites/keycloak/operator.yaml
-
-# Wait for the operator CSV to succeed
-until KC_CSV=$(oc get csv --no-headers -n keycloak 2>/dev/null \
-  | awk '/keycloak/ { print $1 }' | tail -1) && [[ -n "${KC_CSV}" ]]; do
-  sleep 10
-done
-oc wait csv/${KC_CSV} -n keycloak \
-  --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s
+oc create secret generic keycloak-admin-credentials -n keycloak \
+  --from-literal=admin-username=<your-admin-username> \
+  --from-literal=admin-password=<your-admin-password> \
+  --from-literal=default-user-password=<your-default-user-password>
 ```
 
-The Subscription pins to a specific operator version via `startingCSV`
-(e.g. `keycloak-operator.v26.8.4`, matching Keycloak server `26.8.4`) with
-`installPlanApproval: Manual` for controlled upgrades.
+The `keycloak-set-passwords` Job applied with `service/` later sets the
+`default-user-password` on the realm's demo/test users once Keycloak is up.
 
-### Keycloak Instance
+Then apply the namespace, the ConfigMaps the manifests mount, the database
+and the service, and wait for the rollout:
 
 ```bash
-# Deploy the PostgreSQL database
-oc apply -k prerequisites/keycloak/database/
-
-# Deploy the Keycloak CR, TLS certificate, and Route
-oc apply -f prerequisites/keycloak/keycloak-instance.yaml
-
-# Wait for the Keycloak CR to be ready
-oc wait keycloak/osac-keycloak -n keycloak \
-  --for=jsonpath='{.status.conditions[?(@.type=="Ready")].status}'=True \
-  --timeout=600s
+oc apply -f prerequisites/keycloak/namespace.yaml
+oc create configmap keycloak-db-server-config \
+    --from-file=server.conf=prerequisites/keycloak/database/files/server.conf \
+    -n keycloak --dry-run=client -o yaml | oc apply -f -
+oc create configmap keycloak-db-access-config \
+    --from-file=access.conf=prerequisites/keycloak/database/files/access.conf \
+    -n keycloak --dry-run=client -o yaml | oc apply -f -
+oc create configmap keycloak-realm \
+    --from-file=realm.json=prerequisites/keycloak/service/files/realm.json \
+    -n keycloak --dry-run=client -o yaml | oc apply -f -
+oc apply -f prerequisites/keycloak/database/ -n keycloak
+oc apply -f prerequisites/keycloak/service/ -n keycloak
+oc wait --for=condition=Available deployment/keycloak-service -n keycloak --timeout=600s
 ```
 
-The operator creates a Service named `osac-keycloak-service` (derived from the
-CR name `osac-keycloak`) on port 8443 (HTTPS).
+Keycloak listens on HTTPS port `8001`; the `keycloak` Service maps port
+`443 → 8001` and the `keycloak` Route (TLS passthrough) exposes it, so
+in-cluster callers use `https://keycloak.keycloak.svc.cluster.local` — the
+same address as the Helm deployment. The Deployment pins the server image
+(`quay.io/keycloak/keycloak:26.8.4`).
 
-### Realm Import (OLM)
+### Realm Import (Prerequisites)
 
-The OSAC realm is imported via a `KeycloakRealmImport` CR generated dynamically
-from `realm.json`:
-
-```bash
-jq -n --arg realm "$(cat prerequisites/keycloak/files/realm.json)" '{
-    apiVersion: "k8s.keycloak.org/v2beta1",
-    kind: "KeycloakRealmImport",
-    metadata: {name: "osac-realm-import", namespace: "keycloak"},
-    spec: {keycloakCRName: "osac-keycloak", realm: ($realm | fromjson)}
-}' | oc apply -f -
-
-# Wait for the import to complete
-oc wait keycloakrealmimport/osac-realm-import -n keycloak \
-  --for=jsonpath='{.status.conditions[?(@.type=="Done")].status}'=True \
-  --timeout=300s
-```
+The realm is imported at startup via `--import-realm`, exactly as in the
+Helm deployment: the `resolve-realm-secrets` initContainer resolves the
+`__OSAC_*__` placeholders in the `keycloak-realm` ConfigMap's `realm.json`,
+creating the `keycloak-client-secrets` Secret with generated
+`osac-controller`, `osac-admin`, `osac-csi-driver` and `osac-notifications`
+client secrets on first run, and writes the resolved realm to the volume
+Keycloak imports. Keycloak skips the import when the `osac` realm already
+exists, so re-applying the manifests never overwrites a live realm's
+configuration.
 
 ---
 
@@ -432,16 +466,46 @@ service:
   idp:
     provider: keycloak
     url: https://your-keycloak.example.com
+notifications:
+  fulfillment:
+    issuerUrl: https://your-keycloak.example.com/realms/osac
 ```
 
 3. **Create the controller credentials secret** with the `osac-controller` client
    ID and secret from your realm
-4. **Ensure the `osac-api` audience scope** is configured on your clients — the
+4. **Create the notifications client and its credentials secret.** The
+   notifications service is always deployed, and with an external realm
+   (`keycloak.enabled: false`) no `osac-infra` hook creates either. In your
+   realm, create a confidential `osac-notifications` client with service
+   accounts enabled — standard flow, implicit flow, direct access grants,
+   and redirect URIs disabled — plus a client-level audience mapper that
+   adds `osac-api` to access tokens; the bundled definition in
+   `osac-installer/charts/osac-infra/files/realm.json` is the reference
+   shape. No realm role is involved: fulfillment binds the client by its
+   verified token identity — the issuer, the `osac-api` audience, the
+   client ID, and the `service-account-osac-notifications` username.
+   Create the `osac-notifications-credentials` Secret (the name and the
+   `client-id`/`client-secret` keys the chart's
+   `notifications.fulfillment.credentials` values read) before installing
+   the `osac` chart; the notifications Deployment mounts it at startup:
+
+   ```bash
+   : "${NOTIFICATIONS_CLIENT_SECRET:?Set it to the osac-notifications client secret}"
+   oc create secret generic osac-notifications-credentials \
+     --from-literal=client-id=osac-notifications \
+     --from-literal=client-secret="${NOTIFICATIONS_CLIENT_SECRET}" \
+     -n "${NAMESPACE}" --dry-run=client -o yaml | oc apply -f -
+   ```
+
+5. **Ensure the `osac-api` audience scope** is configured on your clients — the
    fulfillment service validates this audience in tokens
 
 For the realm itself, either create it manually or import the `realm.json` from
 the osac-installer repository as a starting point and customize for your
-environment:
+environment. The file carries `__OSAC_*__` client-secret placeholders that
+must be resolved with your own secrets before import — see
+[Seed the realm](installation/external-services-support-guide.md#53-seed-the-realm)
+in the external services guide:
 
 ```bash
 # Import realm.json via the Keycloak Admin API
@@ -449,5 +513,5 @@ curl -k -sf -X POST \
   "https://your-keycloak.example.com/admin/realms" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d @osac-installer/charts/osac-prereqs/files/realm.json
+  -d @osac-installer/charts/osac-infra/files/realm.json
 ```

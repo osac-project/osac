@@ -28,6 +28,8 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		userSecurityGroupID := uuid.NewString()
 		autoSecurityGroupID := uuid.NewString()
 		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
+		vnID := seedVirtualNetwork(testTenant, "10.44.0.0/16",
+			privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY, nil).GetId()
 		_, err = server.subnetsDao.Create().SetObject(privatev1.Subnet_builder{
 			Id: subnetID,
 			Metadata: privatev1.Metadata_builder{
@@ -35,7 +37,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 			}.Build(),
 			Spec: privatev1.SubnetSpec_builder{
 				Ipv4Cidr:       new("10.44.0.0/24"),
-				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "worker-vnet"}.Build(),
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
 			}.Build(),
 			Status: privatev1.SubnetStatus_builder{
 				State: privatev1.SubnetState_SUBNET_STATE_READY,
@@ -50,7 +52,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 				Name: fmt.Sprintf("worker-sg-%s", uuid.NewString()[:8]), Tenant: testTenant,
 			}.Build(),
 			Spec: privatev1.SecurityGroupSpec_builder{
-				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "worker-vnet"}.Build(),
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
 			}.Build(),
 			Status: privatev1.SecurityGroupStatus_builder{
 				State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY,
@@ -73,7 +75,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 				Annotations: map[string]string{tenantAnnotation: testTenant, ownerReferenceAnnotation: clusterID},
 			}.Build(),
 			Spec: privatev1.SecurityGroupSpec_builder{
-				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "worker-vnet"}.Build(),
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
 			}.Build(),
 			Status: privatev1.SecurityGroupStatus_builder{
 				State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY,
@@ -283,6 +285,8 @@ var _ = Describe("CaaS worker Create authorization", func() {
 		subnetID := uuid.NewString()
 		autoSecurityGroupID := uuid.NewString()
 		seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
+		vnID := seedVirtualNetwork(testTenant, "10.45.0.0/16",
+			privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY, nil).GetId()
 		_, err = server.subnetsDao.Create().SetObject(privatev1.Subnet_builder{
 			Id: subnetID,
 			Metadata: privatev1.Metadata_builder{
@@ -290,7 +294,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 			}.Build(),
 			Spec: privatev1.SubnetSpec_builder{
 				Ipv4Cidr:       new("10.45.0.0/24"),
-				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "standalone-vnet"}.Build(),
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
 			}.Build(),
 			Status: privatev1.SubnetStatus_builder{
 				State: privatev1.SubnetState_SUBNET_STATE_READY,
@@ -312,7 +316,7 @@ var _ = Describe("CaaS worker Create authorization", func() {
 				Annotations: map[string]string{tenantAnnotation: testTenant, ownerReferenceAnnotation: clusterID},
 			}.Build(),
 			Spec: privatev1.SecurityGroupSpec_builder{
-				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "standalone-vnet"}.Build(),
+				VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
 			}.Build(),
 			Status: privatev1.SecurityGroupStatus_builder{
 				State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY,

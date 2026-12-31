@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/virtual_network_type.proto.
  */
 export const file_osac_public_v1_virtual_network_type: GenFile = /*@__PURE__*/
-  fileDesc("Cilvc2FjL3B1YmxpYy92MS92aXJ0dWFsX25ldHdvcmtfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEitgEKDlZpcnR1YWxOZXR3b3JrEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMAoEc3BlYxgDIAEoCzIiLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3BlYxI6CgZzdGF0dXMYBCABKAsyJC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1N0YXR1c0IE4kEBAyLPAQoSVmlydHVhbE5ldHdvcmtTcGVjEncKCWlwdjRfY2lkchgBIAEoCUJf4kEBBbpIWLoBTgoTY2Fub25pY2FsX2lwdjRfY2lkchIdbXVzdCBiZSBhIGNhbm9uaWNhbCBJUHY0IENJRFIaGHRoaXMuaXNJcFByZWZpeCg0LCB0cnVlKcgBAXICEAFIAIgBAUIMCgpfaXB2NF9jaWRySgQIAhADSgQIAxAESgQIBBAFUglpcHY2X2NpZHJSBnJlZ2lvblINbmV0d29ya19jbGFzcyJsChRWaXJ0dWFsTmV0d29ya1N0YXR1cxIyCgVzdGF0ZRgBIAEoDjIjLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlImQKF1ZpcnR1YWxOZXR3b3JrUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjgKHFZpcnR1YWxOZXR3b3JrTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrMAQoTVmlydHVhbE5ldHdvcmtTdGF0ZRIlCiFWSVJUVUFMX05FVFdPUktfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1WSVJUVUFMX05FVFdPUktfU1RBVEVfUEVORElORxABEh8KG1ZJUlRVQUxfTkVUV09SS19TVEFURV9SRUFEWRACEiAKHFZJUlRVQUxfTkVUV09SS19TVEFURV9GQUlMRUQQAxIiCh5WSVJUVUFMX05FVFdPUktfU1RBVEVfREVMRVRJTkcQBCIECAUQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("Cilvc2FjL3B1YmxpYy92MS92aXJ0dWFsX25ldHdvcmtfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEitgEKDlZpcnR1YWxOZXR3b3JrEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMAoEc3BlYxgDIAEoCzIiLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3BlYxI6CgZzdGF0dXMYBCABKAsyJC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1N0YXR1c0IE4kEBAyKiAgoSVmlydHVhbE5ldHdvcmtTcGVjEncKCWlwdjRfY2lkchgBIAEoCUJf4kEBBbpIWLoBTgoTY2Fub25pY2FsX2lwdjRfY2lkchIdbXVzdCBiZSBhIGNhbm9uaWNhbCBJUHY0IENJRFIaGHRoaXMuaXNJcFByZWZpeCg0LCB0cnVlKcgBAXICEAFIAIgBARJRCg5pbnRlcmZhY2Vfcm9sZRgFIAEoDjIrLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrSW50ZXJmYWNlUm9sZUIM4kEBBbpIBYIBAhABQgwKCl9pcHY0X2NpZHJKBAgCEANKBAgDEARKBAgEEAVSCWlwdjZfY2lkclIGcmVnaW9uUg1uZXR3b3JrX2NsYXNzImwKFFZpcnR1YWxOZXR3b3JrU3RhdHVzEjIKBXN0YXRlGAEgASgOMiMub3NhYy5wdWJsaWMudjEuVmlydHVhbE5ldHdvcmtTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2UiZAoXVmlydHVhbE5ldHdvcmtSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkiOAocVmlydHVhbE5ldHdvcmtMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKqcBChtWaXJ0dWFsTmV0d29ya0ludGVyZmFjZVJvbGUSLgoqVklSVFVBTF9ORVRXT1JLX0lOVEVSRkFDRV9ST0xFX1VOU1BFQ0lGSUVEEAASKgomVklSVFVBTF9ORVRXT1JLX0lOVEVSRkFDRV9ST0xFX1BSSU1BUlkQARIsCihWSVJUVUFMX05FVFdPUktfSU5URVJGQUNFX1JPTEVfU0VDT05EQVJZEAIqzAEKE1ZpcnR1YWxOZXR3b3JrU3RhdGUSJQohVklSVFVBTF9ORVRXT1JLX1NUQVRFX1VOU1BFQ0lGSUVEEAASIQodVklSVFVBTF9ORVRXT1JLX1NUQVRFX1BFTkRJTkcQARIfChtWSVJUVUFMX05FVFdPUktfU1RBVEVfUkVBRFkQAhIgChxWSVJUVUFMX05FVFdPUktfU1RBVEVfRkFJTEVEEAMSIgoeVklSVFVBTF9ORVRXT1JLX1NUQVRFX0RFTEVUSU5HEAQiBAgFEAViBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a tenant-isolated virtual network.
@@ -97,6 +97,18 @@ export type VirtualNetworkSpec = Message<"osac.public.v1.VirtualNetworkSpec"> & 
    * @generated from field: optional string ipv4_cidr = 1;
    */
   ipv4Cidr?: string | undefined;
+
+  /**
+   * Which virtual machine interfaces the Subnets of this network serve. Immutable after creation. When unspecified,
+   * it is stored as primary.
+   *
+   * A network with interface role secondary serves only the secondary interfaces of ComputeInstances: no default
+   * route, NATGateway or ExternalIP. It can be created only when the deployment offers secondary interfaces, which
+   * the Capabilities service reports.
+   *
+   * @generated from field: osac.public.v1.VirtualNetworkInterfaceRole interface_role = 5;
+   */
+  interfaceRole: VirtualNetworkInterfaceRole;
 };
 
 /**
@@ -212,6 +224,40 @@ export const VirtualNetworkLocalReferenceSchema: GenMessage<VirtualNetworkLocalR
   messageDesc(file_osac_public_v1_virtual_network_type, 4);
 
 /**
+ * The virtual machine interfaces that the Subnets of a VirtualNetwork serve.
+ *
+ * @generated from enum osac.public.v1.VirtualNetworkInterfaceRole
+ */
+export enum VirtualNetworkInterfaceRole {
+  /**
+   * Not specified; stored as primary.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The primary interface, which carries the default route. BareMetalInstances and Clusters use only this role.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY = 1;
+   */
+  PRIMARY = 1,
+
+  /**
+   * Secondary interfaces of ComputeInstances, without a default route.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY = 2;
+   */
+  SECONDARY = 2,
+}
+
+/**
+ * Describes the enum osac.public.v1.VirtualNetworkInterfaceRole.
+ */
+export const VirtualNetworkInterfaceRoleSchema: GenEnum<VirtualNetworkInterfaceRole> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_virtual_network_type, 0);
+
+/**
  * Lifecycle states for VirtualNetwork resources.
  *
  * State transitions typically follow: UNSPECIFIED -> PENDING -> READY, with FAILED as a terminal error state
@@ -283,5 +329,5 @@ export enum VirtualNetworkState {
  * Describes the enum osac.public.v1.VirtualNetworkState.
  */
 export const VirtualNetworkStateSchema: GenEnum<VirtualNetworkState> = /*@__PURE__*/
-  enumDesc(file_osac_public_v1_virtual_network_type, 0);
+  enumDesc(file_osac_public_v1_virtual_network_type, 1);
 

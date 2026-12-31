@@ -17,6 +17,43 @@ import yaml
 VERSION = "0.6.0"
 REPO = "osac-project/osac"
 ROOT = Path(__file__).resolve().parents[2]
+CONFORMANCE_IMAGE = "ghcr.io/osac-project/osac-conformance"
+FINAL_REF = f"docker://{CONFORMANCE_IMAGE}:{VERSION}"
+SOURCE_SHA = "1" * 40
+CAPTURED_DIGEST = "sha256:" + "b" * 64
+EXISTING_DIGEST = "sha256:" + "a" * 64
+WORKFLOW_REF = "refs/heads/main"
+IDENTITY = f"https://github.com/{REPO}/.github/workflows/osac-build-and-publish.yaml@{WORKFLOW_REF}"
+
+PROMOTION_MOCKS = r"""
+skopeo() {
+    printf 'skopeo %s\n' "$*" >> "$OPERATIONS"
+    case "$1" in
+        list-tags) printf '%s\n' "$TAGS_JSON" ;;
+        copy) return 0 ;;
+        inspect)
+            if [[ "$*" == "inspect --no-creds --no-tags --format {{.Digest}} $FINAL_REF" ]]; then
+                printf '%s\n' "$TAG_DIGEST"
+            elif [[ "$#" == 2 && "$2" == docker://*:"$SUB_VERSION" ]]; then
+                echo '{}'
+            else
+                return 1
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+cosign() {
+    printf 'cosign %s\n' "$*" >> "$OPERATIONS"
+    [[ "$*" == "${EXPECTED_VERIFY}" ]]
+}
+"""
+
+
+def verify_args(source_sha: str, digest: str) -> str:
+    return (
+        f"verify --certificate-identity {IDENTITY} --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+        f" --certificate-github-workflow-sha {source_sha} {CONFORMANCE_IMAGE}@{digest}"
+    )
 
 
 def add_file(archive: tarfile.TarFile, name: str, content: str) -> None:
@@ -108,6 +145,180 @@ class PinDigestTests(unittest.TestCase):
     def test_rejects_invalid_resolver_digest(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid digest"):
             umbrella_release.pin_image_digests(["quay.io/team/image:v1"], lambda reference: "not-a-digest")
+
+
+class ConformancePromotionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        (self.directory / "osac-installer").symlink_to(ROOT / "osac-installer", target_is_directory=True)
+        self.workflow = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
+        self.promote = self.workflow["jobs"]["promote-and-publish"]
+
+    def run_promotion(self, script: str, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        operations = self.directory / "operations"
+        operations.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-c", PROMOTION_MOCKS + script],
+            cwd=self.directory,
+            env={
+                "OPERATIONS": str(operations),
+                "RUNNER_TEMP": str(self.directory),
+                "SUB_VERSION": VERSION,
+                "GITHUB_SHA": SOURCE_SHA,
+                "GITHUB_REPOSITORY": REPO,
+                "GITHUB_REF": WORKFLOW_REF,
+                "TAGS_JSON": '{"Tags":[]}',
+                "TAG_DIGEST": CAPTURED_DIGEST,
+                "FINAL_REF": FINAL_REF,
+                "EXPECTED_VERIFY": verify_args(SOURCE_SHA, EXISTING_DIGEST),
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return result, operations.read_text().splitlines() if operations.exists() else []
+
+    def run_workflow_promotion(self, component: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        row = next(row for row in self.promote["strategy"]["matrix"]["include"] if row["component"] == component)
+        step = next(step for step in self.promote["steps"] if step.get("name") == "Promote image(s) to final version")
+        return self.run_promotion(
+            step["run"],
+            IMAGE_REPOS=row["image_repos"],
+            REQUIRES_IMAGE_DIGEST=str(row.get("requires_image_digest", False)).lower(),
+        )
+
+    def test_promote_signed_image_lifecycle(self) -> None:
+        script = """
+source osac-installer/scripts/nightly-charts.sh
+promote_signed_image "$IMAGE_REPO" "$NEW_DIGEST" "$SUB_VERSION" "$GITHUB_SHA" "$IDENTITY"
+"""
+        list_tags = f"skopeo list-tags docker://{CONFORMANCE_IMAGE}"
+        copy = f"skopeo copy --all --preserve-digests docker://{CONFORMANCE_IMAGE}@{CAPTURED_DIGEST} {FINAL_REF}"
+        inspect = f"skopeo inspect --no-creds --no-tags --format {{{{.Digest}}}} {FINAL_REF}"
+        other_sha = "2" * 40
+        scenarios = (
+            # label, existing tag, release-tag digest, source SHA, exit status, ordered operations
+            (
+                "absent tag copies the captured digest",
+                False,
+                CAPTURED_DIGEST,
+                SOURCE_SHA,
+                0,
+                [list_tags, copy, inspect],
+            ),
+            ("same digest is a no-op", True, CAPTURED_DIGEST, SOURCE_SHA, 0, [list_tags, inspect, inspect]),
+            (
+                "different signed digest is reused",
+                True,
+                EXISTING_DIGEST,
+                SOURCE_SHA,
+                0,
+                [list_tags, inspect, f"cosign {verify_args(SOURCE_SHA, EXISTING_DIGEST)}", inspect],
+            ),
+            (
+                "digest signed from another source is rejected",
+                True,
+                EXISTING_DIGEST,
+                other_sha,
+                1,
+                [list_tags, inspect, f"cosign {verify_args(other_sha, EXISTING_DIGEST)}"],
+            ),
+            ("missing source commit is rejected", True, EXISTING_DIGEST, "", 1, []),
+            ("malformed digest is rejected", True, EXISTING_DIGEST, SOURCE_SHA, 1, []),
+        )
+        for label, tag_exists, tag_digest, source_sha, expected_rc, expected_ops in scenarios:
+            with self.subTest(label):
+                result, operations = self.run_promotion(
+                    script,
+                    TAGS_JSON=json.dumps({"Tags": [VERSION] if tag_exists else []}),
+                    TAG_DIGEST=tag_digest,
+                    NEW_DIGEST="not-a-digest" if "malformed" in label else CAPTURED_DIGEST,
+                    GITHUB_SHA=source_sha,
+                    IMAGE_REPO=CONFORMANCE_IMAGE,
+                    IDENTITY=IDENTITY,
+                )
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                self.assertEqual(operations, expected_ops)
+
+    def test_workflow_requires_valid_digest_before_promotion(self) -> None:
+        digest_file = self.directory / "image-digest/image.digest"
+        digest_file.parent.mkdir()
+        scenarios = (
+            (None, "Missing required image digest file"),
+            ("", "Invalid digest"),
+            ("sha256:1234\n", "Invalid digest"),
+        )
+        for data, error in scenarios:
+            with self.subTest(data=data):
+                if data is not None:
+                    digest_file.write_text(data)
+                result, operations = self.run_workflow_promotion("conformance")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(operations, [])
+
+    def test_workflow_promotes_captured_digest(self) -> None:
+        digest_file = self.directory / "image-digest/image.digest"
+        digest_file.parent.mkdir()
+        digest_file.write_text(f"{CAPTURED_DIGEST}\n")
+        result, operations = self.run_workflow_promotion("conformance")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            operations,
+            [
+                f"skopeo list-tags docker://{CONFORMANCE_IMAGE}",
+                f"skopeo copy --all --preserve-digests docker://{CONFORMANCE_IMAGE}@{CAPTURED_DIGEST} {FINAL_REF}",
+                f"skopeo inspect --no-creds --no-tags --format {{{{.Digest}}}} {FINAL_REF}",
+            ],
+        )
+
+    def test_workflow_chart_rows_retag_all_component_images(self) -> None:
+        build_rows = self.workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
+        for row in self.promote["strategy"]["matrix"]["include"]:
+            if not row["publish_charts"]:
+                continue
+            component = row["component"]
+            with self.subTest(component=component):
+                expected = []
+                for build_row in build_rows:
+                    if build_row["component"] == component:
+                        reference = f"docker://{build_row['image']}"
+                        expected.extend(
+                            [
+                                f"skopeo copy --all {reference}:sha-{SOURCE_SHA[:7]} {reference}:{VERSION}",
+                                f"skopeo inspect {reference}:{VERSION}",
+                            ]
+                        )
+                self.assertTrue(expected)
+                result, operations = self.run_workflow_promotion(component)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(operations, expected)
+
+    def test_workflow_wires_the_captured_digest(self) -> None:
+        promote_steps = self.promote["steps"]
+        download = next(step for step in promote_steps if step.get("name") == "Download captured image digest")
+        self.assertEqual(download["if"], "steps.check.outputs.needs-build == 'true' && matrix.requires_image_digest")
+        self.assertEqual(download["with"]["run-id"], "${{ github.run_id }}")
+        self.assertEqual(download["with"]["github-token"], "${{ github.token }}")
+        build_steps = self.workflow["jobs"]["build"]["steps"]
+        upload = next(step for step in build_steps if step.get("name") == "Upload image digest")
+        self.assertEqual(upload["if"], "steps.resolve.outputs.skip != 'true' && matrix.requires_image_digest")
+        self.assertEqual(upload["with"]["name"], download["with"]["name"])
+        self.assertNotIn("run_attempt", upload["with"]["name"])
+        self.assertGreaterEqual(upload["with"]["retention-days"], 30)
+        self.assertTrue(upload["with"]["overwrite"])
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        package = next(step for step in promote_steps if step.get("name") == "Package, push, and sign chart(s)")
+        self.assertEqual(package["if"], "steps.check.outputs.needs-build == 'true' && matrix.publish_charts")
+        self.assertIn("stamp_component_image_refs", package["run"])
+        rows = self.promote["strategy"]["matrix"]["include"]
+        self.assertEqual([row["component"] for row in rows if not row["publish_charts"]], ["conformance"])
+        makefile = (ROOT / "tests/conformance/Makefile").read_text()
+        self.assertIn("--build-arg OSAC_RELEASE=$(VERSION)", makefile)
+        self.assertIn("--digestfile image.digest", makefile)
 
 
 class CommandLineTests(unittest.TestCase):

@@ -316,6 +316,165 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 		Expect(list.Items[0].Spec.SecondaryK8sManager).To(Equal("openperouter_evpn"))
 	})
 
+	It("rejects a secondary-role VirtualNetwork through the public API while the deployment does not offer one",
+		func(ctx context.Context) {
+			name := ndUniqueName("nd-oob")
+			_, err := c.publicVirtualNetworks.Create(ctx, publicv1.VirtualNetworksCreateRequest_builder{
+				Object: publicv1.VirtualNetwork_builder{
+					Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+					Spec: publicv1.VirtualNetworkSpec_builder{
+						Ipv4Cidr:      new(ndVirtualNetworkCIDR()),
+						InterfaceRole: publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			ndExpectCode(err, grpccodes.InvalidArgument,
+				"this deployment does not support VirtualNetworks with interface role secondary")
+			expectNoVirtualNetworkNamed(ctx, c.virtualNetworks, name)
+		})
+
+	It("carries a secondary-role VirtualNetwork and a static Subnet through the public API to the hub",
+		func(ctx context.Context) {
+			vn := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+			base := netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr()
+
+			By("reading the interface role through the public API, also with a filter")
+			secondary := publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY
+			got, err := c.publicVirtualNetworks.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{
+				Id: vn.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got.GetObject().GetSpec().GetInterfaceRole()).To(Equal(secondary))
+			filter := fmt.Sprintf("this.id == %q && this.spec.interface_role == %d", vn.GetId(), secondary)
+			list, err := c.publicVirtualNetworks.List(ctx, publicv1.VirtualNetworksListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(list.GetItems()).To(HaveLen(1))
+
+			By("creating a static and a DHCP Subnet through the public API")
+			createSubnet := func(parent, cidr string, assignment publicv1.SubnetIpv4AddressAssignment) (
+				*publicv1.Subnet, error) {
+				response, err := c.publicSubnets.Create(ctx, publicv1.SubnetsCreateRequest_builder{
+					Object: publicv1.Subnet_builder{
+						Metadata: publicv1.Metadata_builder{Name: ndUniqueName("nd-oob")}.Build(),
+						Spec: publicv1.SubnetSpec_builder{
+							VirtualNetwork:        publicv1.VirtualNetworkLocalReference_builder{Id: parent}.Build(),
+							Ipv4Cidr:              new(cidr),
+							Ipv4AddressAssignment: assignment,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				if err != nil {
+					return nil, err
+				}
+				id := response.GetObject().GetId()
+				DeferCleanup(func(cleanupCtx context.Context) {
+					Expect(cleanupSubnetFixture(cleanupCtx, c.subnets, id)).To(Succeed())
+				})
+				return response.GetObject(), nil
+			}
+			static := publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+			half := base.As4()
+			half[2]++
+			for _, expected := range []struct {
+				cidr              string
+				requested, stored publicv1.SubnetIpv4AddressAssignment
+				hub               osacv1alpha1.IPv4AddressAssignment
+			}{
+				{netip.PrefixFrom(base, 24).String(), static, static, osacv1alpha1.IPv4AddressAssignmentStatic},
+				{netip.PrefixFrom(netip.AddrFrom4(half), 24).String(),
+					publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED,
+					publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP,
+					osacv1alpha1.IPv4AddressAssignmentDHCP},
+			} {
+				subnet, err := createSubnet(vn.GetId(), expected.cidr, expected.requested)
+				Expect(err).ToNot(HaveOccurred())
+				read, err := c.publicSubnets.Get(ctx, publicv1.SubnetsGetRequest_builder{Id: subnet.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(read.GetObject().GetSpec().GetIpv4AddressAssignment()).To(Equal(expected.stored))
+				Eventually(func(g Gomega) {
+					crs := &osacv1alpha1.SubnetList{}
+					g.Expect(tool.KubeClient().List(ctx, crs, crclient.InNamespace(hubNamespace),
+						crclient.MatchingLabels{labels.SubnetUuid: subnet.GetId()})).To(Succeed())
+					g.Expect(crs.Items).To(HaveLen(1))
+					g.Expect(crs.Items[0].Spec.IPv4AddressAssignment).To(Equal(expected.hub))
+				}, ndTimeout, ndPoll).Should(Succeed())
+			}
+
+			By("rejecting a static Subnet of a primary-role VirtualNetwork")
+			primary := ndReadyVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+			Expect(primary.GetSpec().GetInterfaceRole()).To(Equal(
+				privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY))
+			_, err = createSubnet(primary.GetId(),
+				netip.PrefixFrom(netip.MustParsePrefix(primary.GetSpec().GetIpv4Cidr()).Addr(), 24).String(), static)
+			ndExpectCode(err, grpccodes.InvalidArgument,
+				"static addressing is only for Subnets of a VirtualNetwork with interface role secondary")
+
+			By("checking the interface role of both hub CRs")
+			for id, role := range map[string]osacv1alpha1.InterfaceRole{
+				vn.GetId():      osacv1alpha1.InterfaceRoleSecondary,
+				primary.GetId(): osacv1alpha1.InterfaceRolePrimary,
+			} {
+				crs := &osacv1alpha1.VirtualNetworkList{}
+				Expect(tool.KubeClient().List(ctx, crs, crclient.InNamespace(hubNamespace),
+					crclient.MatchingLabels{labels.VirtualNetworkUuid: id})).To(Succeed())
+				Expect(crs.Items).To(HaveLen(1))
+				Expect(crs.Items[0].Spec.InterfaceRole).To(Equal(role))
+			}
+		})
+
+	It("rejects what a secondary-role VirtualNetwork cannot have through the public API", func(ctx context.Context) {
+		vn := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
+		subnet := ndReadySubnet(ctx, c, usersGroup, vn.GetId(),
+			netip.PrefixFrom(netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr(), 24).String())
+
+		By("creating a NATGateway")
+		_, err := c.publicNATGateways.Create(ctx, publicv1.NATGatewaysCreateRequest_builder{
+			Object: publicv1.NATGateway_builder{
+				Metadata: publicv1.Metadata_builder{Name: ndUniqueName("nd-nat")}.Build(),
+				Spec: publicv1.NATGatewaySpec_builder{
+					VirtualNetwork: publicv1.VirtualNetworkLocalReference_builder{Id: vn.GetId()}.Build(),
+					ExternalIp:     publicv1.ExternalIPLocalReference_builder{Id: "nd-missing-eip"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument, "a NATGateway needs a VirtualNetwork with interface role primary")
+
+		By("creating a FabricDomain as the administrator, because regular users can only read them")
+		_, err = publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn()).Create(ctx,
+			publicv1.FabricDomainsCreateRequest_builder{
+				Object: publicv1.FabricDomain_builder{
+					Metadata: publicv1.Metadata_builder{Name: ndUniqueName("nd-domain"), Tenant: usersGroup}.Build(),
+					Spec: publicv1.FabricDomainSpec_builder{
+						Type:           publicv1.FabricDomainType_FABRIC_DOMAIN_TYPE_ETHERNET_EW,
+						VirtualNetwork: vn.GetId(),
+						Servers:        []string{"server-a"},
+					}.Build(),
+				}.Build(),
+			}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument,
+			"a FabricDomain needs a VirtualNetwork with interface role primary")
+
+		By("attaching a BareMetalInstance")
+		template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil,
+			createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup))
+		image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+		_, err = createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(),
+			publicv1.BareMetalInstanceSpec_builder{
+				Template:       publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
+				DiskImage:      publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
+				UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config\n")}.Build(),
+				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{
+					publicv1.BareMetalNetworkAttachment_builder{
+						Subnet: publicv1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+					}.Build(),
+				},
+			}.Build())
+		ndExpectCode(err, grpccodes.InvalidArgument, fmt.Sprintf("Subnet %s belongs to a VirtualNetwork with "+
+			"interface role secondary; only ComputeInstance secondary interfaces can use it", subnet.GetId()))
+	})
+
 	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
 		func(ctx context.Context) {
 			DeferCleanup(func(cleanupCtx context.Context) {

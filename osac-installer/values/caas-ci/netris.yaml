@@ -1,0 +1,27 @@
+# Netris + CUDN EVPN overlay for the CaaS CI profile, layered after
+# instance.yaml. The Netris backend of osac-test-infra generates the lab values
+# (controller, site, excluded ranges, secrets) in netris-runtime.yaml. The EVPN
+# underlay is provisioned separately.
+global:
+  networking:
+    provisioningEnabled: true
+    fabricManager: netris
+    k8sManager: cudn_evpn
+
+aap:
+  instanceGroups:
+    networkFulfillment:
+      enabled: true
+      config:
+        NETRIS_USERNAME: "netris"
+        NETRIS_VALIDATE_CERTS: "false"
+
+# As in values/bmaas-ci/netris.yaml: the operators read AAP job status once per interval, so the 30s
+# default adds up to that much to every step of the tenant network, the cluster and its workers.
+# Both fall back to 30s if unparsable.
+operator:
+  aap:
+    statusPollInterval: "5s"
+bmf:
+  env:
+    provisionPollInterval: "5s"

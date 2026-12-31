@@ -83,7 +83,8 @@ var _ = Describe("Create cluster flag registration", func() {
 		cmd.SetErr(GinkgoWriter)
 		flag := cmd.Flags().Lookup("node-set")
 		Expect(flag).NotTo(BeNil())
-		Expect(flag.Usage).To(ContainSubstring("Node set configuration"))
+		Expect(flag.Usage).To(ContainSubstring("baremetal-instance-type"))
+		Expect(flag.Usage).To(ContainSubstring("vm-instance-type"))
 	})
 
 	It("should register --add-on-operator flag", func() {
@@ -104,6 +105,21 @@ var _ = Describe("Parse cluster node set flag", func() {
 		Expect(ns.GetSize()).To(Equal(int32(4)))
 		Expect(ns.GetBareMetal().GetInstanceType().GetName()).To(Equal("ci-worker-bm"))
 		Expect(ns.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
+	})
+
+	It("parses a virtual machine worker instance type", func() {
+		name, nodeSet, err := parseClusterNodeSetFlag("name=workers,size=2,vm-instance-type=ci-worker-vm")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("workers"))
+		Expect(nodeSet.GetSize()).To(Equal(int32(2)))
+		Expect(nodeSet.HasBareMetal()).To(BeFalse())
+		Expect(nodeSet.GetVirtualMachine().GetInstanceType().GetName()).To(Equal("ci-worker-vm"))
+		Expect(nodeSet.GetVirtualMachine().GetInstanceType().GetTenant()).To(Equal("shared"))
+	})
+
+	It("rejects both worker selectors in one node set", func() {
+		_, _, err := parseClusterNodeSetFlag("name=workers,size=2,baremetal-instance-type=ci-worker-bm,vm-instance-type=ci-worker-vm")
+		Expect(err).To(MatchError("--node-set cannot combine baremetal-instance-type and vm-instance-type"))
 	})
 
 	It("should require an explicit node set name", func() {
@@ -362,7 +378,8 @@ var _ = Describe("Create cluster metadata propagation", func() {
 })
 
 var _ = Describe("Create cluster node sets", func() {
-	It("creates a cluster with multiple explicitly named node sets", func() {
+	createCluster := func(nodeSets ...string) map[string]*publicv1.ClusterNodeSet {
+		GinkgoHelper()
 		logger := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 		console, err := terminal.NewConsole().
 			SetLogger(logger).
@@ -400,12 +417,11 @@ var _ = Describe("Create cluster node sets", func() {
 		ctx = config.TenantIntoContext(ctx, settings.Tenant())
 
 		cmd := Cmd()
-		cmd.SetArgs([]string{
-			"--catalog-item", "catalog-item-id",
-			"--name", "test-cluster",
-			"--node-set", "name=compute,size=2,baremetal-instance-type=compute-bm",
-			"--node-set", "name=accelerator,size=1,baremetal-instance-type=accelerator-bm",
-		})
+		args := []string{"--catalog-item", "catalog-item-id", "--name", "test-cluster"}
+		for _, nodeSet := range nodeSets {
+			args = append(args, "--node-set", nodeSet)
+		}
+		cmd.SetArgs(args)
 		cmd.SetOut(GinkgoWriter)
 		cmd.SetErr(GinkgoWriter)
 		Expect(cmd.ExecuteContext(ctx)).To(Succeed())
@@ -416,7 +432,24 @@ var _ = Describe("Create cluster node sets", func() {
 		Expect(cluster.GetMetadata().GetTenant()).To(Equal("tenant-a"))
 		Expect(cluster.GetSpec().GetCatalogItem().GetId()).To(Equal("catalog-item-id"))
 
-		nodeSets := cluster.GetSpec().GetNodeSets()
+		return cluster.GetSpec().GetNodeSets()
+	}
+
+	It("creates a cluster with VM workers", func() {
+		nodeSets := createCluster("name=workers,size=2,vm-instance-type=ci-worker-vm")
+		Expect(nodeSets).To(HaveLen(1))
+		workers := nodeSets["workers"]
+		Expect(workers.GetSize()).To(Equal(int32(2)))
+		instanceType := workers.GetVirtualMachine().GetInstanceType()
+		Expect(instanceType.GetName()).To(Equal("ci-worker-vm"))
+		Expect(instanceType.GetTenant()).To(Equal("shared"))
+	})
+
+	It("creates a cluster with multiple explicitly named node sets", func() {
+		nodeSets := createCluster(
+			"name=compute,size=2,baremetal-instance-type=compute-bm",
+			"name=accelerator,size=1,baremetal-instance-type=accelerator-bm",
+		)
 		Expect(nodeSets).To(HaveLen(2))
 		Expect(nodeSets).To(HaveKey("compute"))
 		Expect(nodeSets).To(HaveKey("accelerator"))

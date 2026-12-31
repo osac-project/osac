@@ -391,6 +391,122 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(decision.Allowed).To(BeFalse())
 		})
 
+		It("classifies the notifications client as a service account even with administrator claims", func(ctx context.Context) {
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			// The administrator group does not change the verified notifications client identity.
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				Audiences:       []string{Audience},
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err := evaluateAs(evaluator, ctx, identity, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
+			Expect(decision.SubjectTenants).To(ContainElement("*"))
+
+			// The grants bind to the verified client identity, not the JWT
+			// realm role: with no realm role at all the client is granted.
+			roleFree := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				Audiences:       []string{Audience},
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+			}
+			decision, err = evaluateAs(evaluator, ctx, roleFree, "/osac.private.v1.Notifications/Create")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeTrue())
+		})
+
+		It("grants the notifications client the runtime and signing-secret permissions it calls", func(ctx context.Context) {
+			const issuer = "https://keycloak.example/realms/osac"
+			evaluator, err := newTestEvaluator().SetNotificationsIssuer(issuer).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			identity := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				Audiences:       []string{Audience},
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+
+			// Every private method the runtime calls: inbox fan-out, the
+			// matcher's subscription listing and delivery creation, and the
+			// worker's status writes (the subscription update through the
+			// dedicated status-writer role).
+			for _, method := range []string{
+				privatev1.Notifications_Create_FullMethodName,
+				privatev1.NotificationSubscriptions_List_FullMethodName,
+				privatev1.NotificationSubscriptions_Get_FullMethodName,
+				privatev1.NotificationSubscriptions_Update_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Create_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_List_FullMethodName,
+				privatev1.NotificationSubscriptionDeliveries_Update_FullMethodName,
+				privatev1.Secrets_Get_FullMethodName,
+			} {
+				decision, err := evaluateAs(evaluator, ctx, identity, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
+
+			// The signing-secret read is method-scoped: the dedicated reader
+			// role adds no other Secrets access.
+			decision, err := evaluateAs(evaluator, ctx, identity, privatev1.Secrets_List_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// The ingest role carries no delivery read either: the worker
+			// never calls Deliveries/Get, so no seeded role grants it.
+			decision, err = evaluateAs(evaluator, ctx, identity, privatev1.NotificationSubscriptionDeliveries_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+
+			// Both dedicated grants bind to the verified client identity,
+			// not the JWT realm role: with no realm role at all the client
+			// still reads signing Secrets and writes subscription status.
+			roleFree := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          issuer,
+				Audiences:       []string{Audience},
+			}
+			for _, method := range []string{
+				privatev1.Secrets_Get_FullMethodName,
+				privatev1.NotificationSubscriptions_Update_FullMethodName,
+			} {
+				decision, err = evaluateAs(evaluator, ctx, roleFree, method)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), method)
+			}
+
+			// A token from another trusted issuer never receives the grants
+			// or the platform scope, even with matching client claims.
+			foreign := &AuthContext{
+				Username:        "service-account-osac-notifications",
+				AuthorizedParty: "osac-notifications",
+				AuthMethod:      "jwt",
+				Issuer:          "https://another-keycloak.example/realms/osac",
+				RealmAccess:     map[string]any{"roles": []any{"osac-notifications"}},
+			}
+			decision, err = evaluateAs(evaluator, ctx, foreign, privatev1.Secrets_Get_FullMethodName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.Allowed).To(BeFalse())
+			Expect(decision.SubjectTenants).NotTo(ContainElement("*"))
+		})
+
 		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
 			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
@@ -1343,6 +1459,37 @@ var _ = Describe("Role authorization evaluator", func() {
 			Entry("Update: cloud-provider-admin binding", privateAssignmentsUpdate, "billing-test",
 				[]any{"cloud-provider-admin"}, []any{}, true),
 			Entry("Update: tenant user", privateAssignmentsUpdate, "billing-test", []any{"user"}, []any{}, false),
+		)
+	})
+
+	Describe("price estimate authorization", func() {
+		const (
+			publicEstimateCreate  = "/osac.public.v1.PriceEstimates/Create"
+			privateEstimateCreate = "/osac.private.v1.PriceEstimates/Create"
+		)
+		DescribeTable("allows the public estimate to tenant callers and admins only",
+			func(ctx context.Context, method string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     "estimate-test",
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				testRoleIdentity(authContext, roles)
+				decision, err := evaluateAs(evaluator, ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("public: tenant user", publicEstimateCreate, []any{TenantUser}, []any{}, true),
+			Entry("public: tenant admin", publicEstimateCreate, []any{TenantAdminRole}, []any{}, true),
+			Entry("public: platform admin", publicEstimateCreate, []any{CloudProviderAdminRole}, []any{}, true),
+			Entry("public: tenant reader", publicEstimateCreate, []any{"tenant-reader"}, []any{}, false),
+			Entry("private: tenant user", privateEstimateCreate, []any{"user"}, []any{}, false),
+			Entry("private: platform admin", privateEstimateCreate, []any{CloudProviderAdminRole}, []any{}, true),
 		)
 	})
 

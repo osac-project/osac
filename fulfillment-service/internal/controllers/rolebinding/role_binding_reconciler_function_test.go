@@ -15,18 +15,27 @@ package rolebinding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
-
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -42,6 +51,33 @@ type mockRoleBindingsClient struct {
 	updateCalled bool
 	updateReq    *privatev1.RoleBindingsUpdateRequest
 	updateErr    error
+
+	// updates has a copy of the object of each update that worked, and nextVersion is the version that they return.
+	updates     []*privatev1.RoleBinding
+	nextVersion int32
+
+	// live maps the identifiers of users to the bindings that aren't being deleted and reference them.
+	live    map[string]*privatev1.RoleBinding
+	listErr error
+}
+
+func (m *mockRoleBindingsClient) List(
+	_ context.Context,
+	req *privatev1.RoleBindingsListRequest,
+	_ ...grpc.CallOption,
+) (*privatev1.RoleBindingsListResponse, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	Expect(req.GetFilter()).To(ContainSubstring("this.metadata.deletion_timestamp == null"))
+	var items []*privatev1.RoleBinding
+	for userID, binding := range m.live {
+		if strings.Contains(req.GetFilter(), fmt.Sprintf("u.id == %q", userID)) {
+			items = append(items, binding)
+		}
+	}
+	total := int32(len(items))
+	return privatev1.RoleBindingsListResponse_builder{Items: items, Size: total, Total: total}.Build(), nil
 }
 
 func (m *mockRoleBindingsClient) Update(
@@ -57,7 +93,12 @@ func (m *mockRoleBindingsClient) Update(
 	if m.updateErr != nil {
 		return nil, m.updateErr
 	}
-	return &privatev1.RoleBindingsUpdateResponse{Object: req.GetObject()}, nil
+	m.updates = append(m.updates, proto.Clone(req.GetObject()).(*privatev1.RoleBinding))
+	object := proto.Clone(req.GetObject()).(*privatev1.RoleBinding)
+	if m.nextVersion != 0 {
+		object.GetMetadata().SetVersion(m.nextVersion)
+	}
+	return &privatev1.RoleBindingsUpdateResponse{Object: object}, nil
 }
 
 // mockRolesClient implements the minimal RolesClient interface for testing.
@@ -109,7 +150,26 @@ func (m *mockUsersClient) Get(
 			return &privatev1.UsersGetResponse{Object: user}, nil
 		}
 	}
-	return nil, fmt.Errorf("user %q not found", req.GetId())
+	return nil, grpcstatus.Errorf(grpccodes.NotFound, "user %q not found", req.GetId())
+}
+
+func (m *mockUsersClient) List(
+	_ context.Context,
+	req *privatev1.UsersListRequest,
+	_ ...grpc.CallOption,
+) (*privatev1.UsersListResponse, error) {
+	var matches []*privatev1.User
+	for _, id := range slices.Sorted(maps.Keys(m.users)) {
+		user := m.users[id]
+		if req.GetFilter() == fmt.Sprintf("this.status.keycloak_user_id == %q", user.GetStatus().GetKeycloakUserId()) {
+			matches = append(matches, user)
+		}
+	}
+	start := min(int(req.GetOffset()), len(matches))
+	end := min(start+int(req.GetLimit()), len(matches))
+	return privatev1.UsersListResponse_builder{
+		Items: matches[start:end], Size: int32(end - start), Total: int32(len(matches)),
+	}.Build(), nil
 }
 
 // mockTenantsClient records Tenant lookup and signal calls without requiring a
@@ -721,7 +781,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}.Build()
 
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{role},
 				},
@@ -742,7 +802,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 		It("should return error when role not found by ID or name", func() {
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{},
 				},
@@ -771,7 +831,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}.Build()
 
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{role1, role2},
 				},
@@ -867,13 +927,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-2")))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("user-1", "user-2"))
 
 			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("assigned to 2 user(s)"))
 		})
@@ -915,13 +977,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1")))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("user-1"))
 		})
 
 		It("should set FAILED state when role assignment fails", func() {
@@ -936,7 +1000,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			idpClient := idp.NewMockClientInterface(ctrl)
 			idpClient.EXPECT().
 				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Any()).
-				Return(fmt.Errorf("IDP error"))
+				Return(&apiclient.APIError{StatusCode: http.StatusForbidden})
 
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-sync-fail",
@@ -958,18 +1022,20 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to assign role"))
+			Expect(binding.GetStatus().GetMessage()).To(Equal("Failed to apply the role: the identity provider answered with status 403"))
 		})
 
 		It("should set FAILED state when role not found", func() {
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("role not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "role not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{},
 				},
@@ -989,17 +1055,19 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				logger:      logger,
 				rolesClient: rolesClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to fetch role"))
+			Expect(binding.GetStatus().GetMessage()).To(HavePrefix("Failed to apply the role: it doesn't exist"))
 		})
 	})
 
-	Describe("handleUserListChange", func() {
+	Describe("syncRoleAssignments with changed users", func() {
 		It("should add new users when users are added to spec", func() {
 			role := seededTestRole(auth.TenantReaderRole)
 
@@ -1035,14 +1103,16 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-2", "user-3")))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("added 1 user(s)"))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("user-1", "user-2", "user-3"))
+			Expect(binding.GetStatus().GetMessage()).To(Equal("Role tenant-reader assigned to 3 user(s)"))
 		})
 
 		It("should remove users when users are removed from spec", func() {
@@ -1080,15 +1150,17 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-2")))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("user-1", "user-2"))
 
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("removed 1 user(s)"))
+			Expect(binding.GetStatus().GetMessage()).To(Equal("Role tenant-reader assigned to 2 user(s)"))
 		})
 
 		It("should handle both additions and removals", func() {
@@ -1129,13 +1201,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-3")))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("user-1", "user-3"))
 		})
 
 		It("should do nothing when user list unchanged", func() {
@@ -1151,16 +1225,18 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}.Build()
 
 			f := &function{logger: logger}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 		})
 
 		It("should set FAILED state when role fetch fails", func() {
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("role not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "role not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{},
 				},
@@ -1182,13 +1258,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				logger:      logger,
 				rolesClient: rolesClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to fetch role"))
+			Expect(binding.GetStatus().GetMessage()).To(HavePrefix("Failed to apply the role: it doesn't exist"))
 		})
 
 		It("should set FAILED state when assignment fails during update", func() {
@@ -1203,7 +1281,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			idpClient := idp.NewMockClientInterface(ctrl)
 			idpClient.EXPECT().
 				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).
-				Return(fmt.Errorf("IDP error"))
+				Return(&apiclient.APIError{StatusCode: http.StatusForbidden})
 
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-fail-add",
@@ -1226,13 +1304,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to assign role"))
+			Expect(binding.GetStatus().GetMessage()).To(Equal("Failed to apply the role: the identity provider answered with status 403"))
 		})
 
 		It("should set FAILED state when removal fails during update", func() {
@@ -1247,7 +1327,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			idpClient := idp.NewMockClientInterface(ctrl)
 			idpClient.EXPECT().
 				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).
-				Return(fmt.Errorf("IDP error"))
+				Return(&apiclient.APIError{StatusCode: http.StatusForbidden})
 
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-fail-remove",
@@ -1270,13 +1350,15 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
-			err := t.handleUserListChange(ctx)
+			err := t.syncRoleAssignments(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED))
-			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to remove role"))
+			Expect(binding.GetStatus().GetMessage()).To(Equal("Failed to apply the role: the identity provider answered with status 403"))
 		})
 	})
 
@@ -1325,27 +1407,9 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				usersClient: usersClient,
 				idpClient:   idpClient,
 			}
-			t := &task{r: f, binding: binding}
-
-			err := t.delete(ctx)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(hasFinalizer(binding)).To(BeFalse())
-		})
-
-		It("should remove finalizer immediately if state is not READY", func() {
-			binding := privatev1.RoleBinding_builder{
-				Id: "rb-delete-pending",
-				Metadata: privatev1.Metadata_builder{
-					Finalizers: []string{finalizers.Controller},
-				}.Build(),
-				Status: privatev1.RoleBindingStatus_builder{
-					State: privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING,
-				}.Build(),
-			}.Build()
-
-			f := &function{logger: logger}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.delete(ctx)
 
@@ -1355,7 +1419,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 		It("should continue deletion even if role fetch fails", func() {
 			rolesClient := &mockRolesClient{
-				getErr: fmt.Errorf("role not found"),
+				getErr: grpcstatus.Error(grpccodes.NotFound, "role not found"),
 				listResponse: &privatev1.RolesListResponse{
 					Items: []*privatev1.Role{},
 				},
@@ -1378,58 +1442,477 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				logger:      logger,
 				rolesClient: rolesClient,
 			}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.delete(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(hasFinalizer(binding)).To(BeFalse())
 		})
+	})
 
-		It("should continue removing from other users if one fails", func() {
-			role := seededTestRole(auth.TenantReaderRole)
+	Describe("Failures", func() {
+		const (
+			pending = privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING
+			ready   = privatev1.RoleBindingState_ROLE_BINDING_STATE_READY
+			failed  = privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED
+		)
 
-			rolesClient := &mockRolesClient{
-				getResponse: &privatev1.RolesGetResponse{Object: role},
+		var (
+			bindingsClient *mockRoleBindingsClient
+			rolesClient    *mockRolesClient
+			usersClient    *mockUsersClient
+			tenantsClient  *mockTenantsClient
+			f              *function
+
+			// assigned has the Keycloak users that have the role, and errs the errors of their requests.
+			assigned map[string]bool
+			errs     map[string]error
+
+			// binding is the object in the server.
+			binding *privatev1.RoleBinding
+		)
+
+		BeforeEach(func() {
+			bindingsClient = &mockRoleBindingsClient{}
+			rolesClient = &mockRolesClient{
+				getResponse: &privatev1.RolesGetResponse{Object: seededTestRole(auth.TenantReaderRole)},
 			}
-
-			usersClient := newMockUsersClient("user-1", "user-2")
-
+			usersClient = newMockUsersClient("a", "b", "c")
+			tenantsClient = &mockTenantsClient{}
+			assigned = map[string]bool{}
+			errs = map[string]error{}
 			idpClient := idp.NewMockClientInterface(ctrl)
-			idpClient.EXPECT().
-				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-1", gomock.Any()).
-				Return(fmt.Errorf("IDP error"))
-			idpClient.EXPECT().
-				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).
-				Return(nil)
+			idpClient.EXPECT().AssignTenantRolesToUser(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().
+				DoAndReturn(func(_ context.Context, _, userID string, _ []*idp.Role) error {
+					if errs[userID] == nil {
+						assigned[userID] = true
+					}
+					return errs[userID]
+				})
+			idpClient.EXPECT().RemoveTenantRolesFromUser(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().
+				DoAndReturn(func(_ context.Context, _, userID string, _ []*idp.Role) error {
+					if errs[userID] == nil {
+						delete(assigned, userID)
+					}
+					return errs[userID]
+				})
+			f = &function{
+				logger:             logger,
+				roleBindingsClient: bindingsClient,
+				rolesClient:        rolesClient,
+				usersClient:        usersClient,
+				tenantsClient:      tenantsClient,
+				idpClient:          idpClient,
+				maskCalculator:     masks.NewCalculator().Build(),
+			}
+		})
 
-			binding := privatev1.RoleBinding_builder{
-				Id: "rb-delete-partial",
+		setup := func(state privatev1.RoleBindingState, desired, synced []string) {
+			binding = privatev1.RoleBinding_builder{
+				Id: "rb",
 				Metadata: privatev1.Metadata_builder{
 					Tenant:     "test-org",
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
-					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
+					Role:  privatev1.RoleReference_builder{Name: auth.TenantReaderRole}.Build(),
+					Users: userRefs(desired...),
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
-					State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
+					State: state,
+					Users: userRefs(synced...),
 				}.Build(),
 			}.Build()
-
-			f := &function{
-				logger:      logger,
-				rolesClient: rolesClient,
-				usersClient: usersClient,
-				idpClient:   idpClient,
+			for _, id := range synced {
+				assigned["keycloak-"+id] = true
 			}
-			t := &task{r: f, binding: binding}
+		}
 
-			err := t.delete(ctx)
+		// run does one attempt with a copy of the object in the server, and returns how often it was updated.
+		run := func() (int, error) {
+			bindingsClient.updates = nil
+			err := f.Run(ctx, proto.Clone(binding).(*privatev1.RoleBinding))
+			if count := len(bindingsClient.updates); count > 0 {
+				binding = bindingsClient.updates[count-1]
+			}
+			return len(bindingsClient.updates), err
+		}
 
+		remove := func() {
+			binding.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+		}
+
+		delay := func(err error) time.Duration {
+			GinkgoHelper()
+			retry, ok := errors.AsType[interface {
+				error
+				RequeueAfter() time.Duration
+			}](err)
+			Expect(ok).To(BeTrue(), "not retried: %v", err)
+			return retry.RequeueAfter()
+		}
+
+		// The text of these errors is different each time, and has an address, a user and the body of a response:
+		attempts := 0
+		detailed := func(status int) error {
+			attempts++
+			return fmt.Errorf("Post \"https://keycloak.example.com/users/a?attempt=%d\": %w", attempts,
+				&apiclient.APIError{StatusCode: status, Body: fmt.Sprintf("internal details %d", attempts)})
+		}
+
+		DescribeTable("applies the role after a transient error, and updates the status only once meanwhile",
+			func(cause error) {
+				setup(ready, []string{"a", "b"}, []string{"b", "c"})
+				errs["keycloak-a"] = cause
+				updates := 0
+				for range 5 {
+					count, err := run()
+					updates += count
+					Expect(err).To(MatchError(cause))
+					Expect(delay(err)).To(Equal(retryDelay))
+					Expect(binding.GetStatus().GetState()).To(Equal(pending))
+					Expect(binding.GetStatus().GetMessage()).To(Equal(applyingMessage))
+				}
+				// One before the first request to Keycloak, and one because the role was removed from c:
+				Expect(updates).To(Equal(2))
+				Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("a", "b"))
+
+				errs = map[string]error{}
+				_, err := run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(binding.GetStatus().GetState()).To(Equal(ready))
+				Expect(assigned).To(HaveLen(2))
+			},
+			Entry("connection closed", &apiclient.RequestError{Cause: errors.New("http2: server sent GOAWAY")}),
+			Entry("timeout", &apiclient.RequestError{Cause: context.DeadlineExceeded}),
+			Entry("server error", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}),
+			Entry("too many requests", &apiclient.APIError{StatusCode: http.StatusTooManyRequests}),
+			Entry("expired token", &apiclient.APIError{StatusCode: http.StatusUnauthorized}),
+			Entry("not found, but not from Keycloak", &apiclient.APIError{StatusCode: http.StatusNotFound}),
+		)
+
+		DescribeTable("tries again when the fulfillment API fails",
+			func(state privatev1.RoleBindingState, prepare func()) {
+				setup(state, []string{"a"}, []string{"b"})
+				prepare()
+				for range 3 {
+					_, err := run()
+					Expect(delay(err)).To(Equal(retryDelay))
+					Expect(binding.GetStatus().GetState()).To(Equal(pending))
+					Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("a", "b"))
+				}
+				count, _ := run()
+				Expect(count).To(BeZero())
+			},
+			Entry("getting the role of a PENDING binding", pending, func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("getting the role of a READY binding", ready, func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("listing the roles", ready, func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.NotFound, "not found")
+				rolesClient.listErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("getting the users", ready, func() {
+				usersClient.getErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("listing the role bindings", ready, func() {
+				bindingsClient.listErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+		)
+
+		It("doesn't assign the role before the users are saved", func() {
+			setup(ready, []string{"a"}, nil)
+			bindingsClient.updateErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			_, err := run()
+			Expect(delay(err)).To(Equal(retryDelay))
+			Expect(assigned).To(BeEmpty())
+
+			// Conflicts are left to the shared reconciler, which reads the object again:
+			bindingsClient.updateErr = grpcstatus.Error(grpccodes.Aborted, "conflict")
+			_, err = run()
+			Expect(controllers.IsConflict(err)).To(BeTrue())
+			Expect(controllers.IsRequeueable(err)).To(BeFalse())
+			Expect(assigned).To(BeEmpty())
+		})
+
+		It("uses the new version for the second update of an attempt", func() {
+			setup(ready, []string{"a"}, nil)
+			binding.GetMetadata().SetVersion(7)
+			bindingsClient.nextVersion = 8
+			count, err := run()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(count).To(Equal(2))
+			Expect(bindingsClient.updates[0].GetMetadata().GetVersion()).To(Equal(int32(7)))
+			Expect(bindingsClient.updates[1].GetMetadata().GetVersion()).To(Equal(int32(8)))
+		})
+
+		DescribeTable("saves a permanent error once, with a fixed text",
+			func(state privatev1.RoleBindingState, prepare func(), message string) {
+				setup(state, []string{"a"}, []string{"b"})
+				updates := 0
+				for range 5 {
+					prepare()
+					count, err := run()
+					Expect(err).ToNot(HaveOccurred())
+					updates += count
+				}
+				Expect(updates).To(BeNumerically("<=", 2))
+				Expect(binding.GetStatus().GetState()).To(Equal(failed))
+				Expect(binding.GetStatus().GetMessage()).To(Equal(message))
+			},
+			Entry("rejected assignment", ready, func() { errs["keycloak-a"] = detailed(http.StatusForbidden) },
+				"Failed to apply the role: the identity provider answered with status 403"),
+			Entry("rejected removal", ready, func() { errs["keycloak-b"] = detailed(http.StatusBadRequest) },
+				"Failed to apply the role: the identity provider answered with status 400"),
+			Entry("user or role missing in Keycloak", pending, func() {
+				errs["keycloak-a"] = fmt.Errorf("%w: %w", &idp.ErrNotFound{Kind: "user or role"}, detailed(http.StatusNotFound))
+			}, "Failed to apply the role: the user or the role doesn't exist in the identity provider"),
+			Entry("missing user", pending, func() { delete(usersClient.users, "a") },
+				"Failed to apply the role: the request was rejected with code NotFound"),
+			Entry("missing role", failed, func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.NotFound, "internal details")
+				rolesClient.listResponse = &privatev1.RolesListResponse{}
+			}, "Failed to apply the role: it doesn't exist or can't be identified"),
+		)
+
+		It("keeps the FAILED state while permanent and transient errors alternate", func() {
+			setup(pending, []string{"a"}, nil)
+			errs["keycloak-a"] = detailed(http.StatusForbidden)
+			_, err := run()
+			Expect(err).ToNot(HaveOccurred())
+			for range 3 {
+				errs["keycloak-a"] = detailed(http.StatusServiceUnavailable)
+				count, err := run()
+				Expect(delay(err)).To(Equal(retryDelay))
+				Expect(count).To(BeZero())
+				errs["keycloak-a"] = detailed(http.StatusForbidden)
+				count, err = run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(count).To(BeZero())
+			}
+			Expect(binding.GetStatus().GetState()).To(Equal(failed))
+		})
+
+		It("replaces the message of a binding that failed with another text", func() {
+			setup(failed, []string{"a"}, nil)
+			binding.GetStatus().SetMessage("Another text")
+			errs["keycloak-a"] = detailed(http.StatusServiceUnavailable)
+			_, err := run()
+			Expect(delay(err)).To(Equal(retryDelay))
+			Expect(binding.GetStatus().GetMessage()).To(Equal(applyingMessage))
+		})
+
+		It("recovers a FAILED binding, also from users that aren't in the spec any more", func() {
+			setup(failed, []string{"a"}, []string{"a", "b"})
+			_, err := run()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(binding.GetStatus().GetState()).To(Equal(ready))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("a"))
+			Expect(assigned).To(Equal(map[string]bool{"keycloak-a": true}))
+		})
+
+		DescribeTable("removes the role from a user that got it in an attempt that failed",
+			func(desired []string, deleted bool) {
+				setup(pending, []string{"a", "b"}, nil)
+				errs["keycloak-b"] = &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}
+				_, err := run()
+				Expect(err).To(HaveOccurred())
+				Expect(assigned).To(HaveKey("keycloak-a"))
+
+				errs = map[string]error{}
+				binding.GetSpec().SetUsers(userRefs(desired...))
+				if deleted {
+					remove()
+				}
+				_, err = run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(assigned).ToNot(HaveKey("keycloak-a"))
+				Expect(hasFinalizer(binding)).To(Equal(!deleted))
+			},
+			Entry("when the users change", []string{"b"}, false),
+			Entry("when the binding is deleted", []string{"b"}, true),
+		)
+
+		It("waits longer for a user without a Keycloak ID, and assigns the role to the others", func() {
+			setup(pending, []string{"a", "b"}, nil)
+			usersClient.users["b"].GetStatus().SetKeycloakUserId("")
+			_, err := run()
+			Expect(delay(err)).To(Equal(identityDelay))
+			Expect(binding.GetStatus().GetState()).To(Equal(pending))
+			Expect(assigned).To(HaveKey("keycloak-a"))
+
+			// A transient error doesn't have to wait that long:
+			errs["keycloak-a"] = &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}
+			_, err = run()
+			Expect(delay(err)).To(Equal(retryDelay))
+		})
+
+		It("isn't blocked by a removed user without a Keycloak ID", func() {
+			setup(ready, []string{"a"}, []string{"a", "b"})
+			usersClient.users["b"].GetStatus().SetKeycloakUserId("")
+			_, err := run()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(binding.GetStatus().GetState()).To(Equal(ready))
+			Expect(userIDs(binding.GetStatus().GetUsers())).To(ConsistOf("a"))
+		})
+
+		DescribeTable("keeps the finalizer until the role is removed, and updates the status once",
+			func(status int, message string) {
+				setup(ready, []string{"a", "b", "c"}, []string{"a", "b", "c"})
+				remove()
+				updates := 0
+				for i := range 6 {
+					errs = map[string]error{"keycloak-a": detailed(status)}
+					if i%2 == 0 {
+						errs["keycloak-b"] = detailed(http.StatusServiceUnavailable)
+					}
+					count, err := run()
+					updates += count
+					Expect(delay(err)).To(Equal(retryDelay))
+					Expect(hasFinalizer(binding)).To(BeTrue())
+					Expect(binding.GetStatus().GetState()).To(Equal(pending))
+					Expect(binding.GetStatus().GetMessage()).To(Equal(message))
+				}
+				Expect(updates).To(Equal(1))
+				Expect(assigned).To(HaveKey("keycloak-a"))
+				Expect(assigned).ToNot(HaveKey("keycloak-c"))
+
+				errs = map[string]error{}
+				_, err := run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(hasFinalizer(binding)).To(BeFalse())
+				Expect(assigned).To(BeEmpty())
+			},
+			Entry("transient", http.StatusServiceUnavailable, deletingMessage),
+			Entry("permanent", http.StatusForbidden, deletingMessage+": the identity provider answered with status 403"),
+			Entry("not found, but not from Keycloak", http.StatusNotFound, deletingMessage),
+		)
+
+		It("keeps the reason of the deletion while permanent and transient errors alternate", func() {
+			setup(ready, []string{"a"}, []string{"a"})
+			remove()
+			updates := 0
+			for i := range 6 {
+				errs["keycloak-a"] = detailed([]int{http.StatusForbidden, http.StatusServiceUnavailable}[i%2])
+				count, err := run()
+				Expect(delay(err)).To(Equal(retryDelay))
+				updates += count
+			}
+			Expect(updates).To(Equal(1))
+		})
+
+		DescribeTable("tries to delete again when the fulfillment API fails",
+			func(prepare func()) {
+				setup(ready, []string{"a"}, []string{"a"})
+				remove()
+				prepare()
+				_, err := run()
+				Expect(delay(err)).To(Equal(retryDelay))
+				Expect(hasFinalizer(binding)).To(BeTrue())
+				Expect(binding.GetStatus().GetMessage()).To(Equal(deletingMessage))
+			},
+			Entry("getting the role", func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("getting the user", func() {
+				usersClient.getErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+			Entry("listing the role bindings", func() {
+				bindingsClient.listErr = grpcstatus.Error(grpccodes.Unavailable, "unavailable")
+			}),
+		)
+
+		DescribeTable("removes the role on deletion in any state, also from users that aren't in the spec any more",
+			func(state privatev1.RoleBindingState, desired, synced []string) {
+				setup(state, desired, synced)
+				assigned = map[string]bool{"keycloak-a": true, "keycloak-b": true}
+				remove()
+				_, err := run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(hasFinalizer(binding)).To(BeFalse())
+				Expect(assigned).To(BeEmpty())
+			},
+			Entry("PENDING", pending, []string{"a", "b"}, nil),
+			Entry("FAILED", failed, []string{"a"}, []string{"a", "b"}),
+			Entry("READY", ready, []string{"a"}, []string{"b"}),
+		)
+
+		DescribeTable("finishes the deletion when there is nothing to remove",
+			func(prepare func()) {
+				setup(ready, []string{"a"}, []string{"a"})
+				remove()
+				prepare()
+				_, err := run()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(hasFinalizer(binding)).To(BeFalse())
+			},
+			Entry("the role doesn't exist", func() {
+				rolesClient.getErr = grpcstatus.Error(grpccodes.NotFound, "not found")
+				rolesClient.listResponse = &privatev1.RolesListResponse{}
+			}),
+			Entry("the user doesn't exist", func() { delete(usersClient.users, "a") }),
+			Entry("the user has no Keycloak ID", func() { usersClient.users["a"].GetStatus().SetKeycloakUserId("") }),
+		)
+
+		DescribeTable("checks if another role binding needs the role",
+			func(roleName, otherTenant string, deleted, kept bool) {
+				// The user "z" is the same person in another tenant, among many others:
+				for i := range 250 {
+					id := fmt.Sprintf("same-%03d", i)
+					usersClient.users[id] = proto.Clone(usersClient.users["a"]).(*privatev1.User)
+					usersClient.users[id].SetId(id)
+				}
+				usersClient.users["z"] = proto.Clone(usersClient.users["a"]).(*privatev1.User)
+				usersClient.users["z"].SetId("z")
+				role := seededTestRole(roleName)
+				if roleName == auth.CloudProviderAdminRole {
+					role.SetId(auth.CloudProviderAdminRoleID)
+				}
+				rolesClient.getResponse = &privatev1.RolesGetResponse{Object: role}
+				bindingsClient.live = map[string]*privatev1.RoleBinding{"z": privatev1.RoleBinding_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: otherTenant}.Build(),
+				}.Build()}
+
+				setup(ready, []string{"b"}, []string{"a", "b"})
+				binding.GetMetadata().SetTenant(auth.SystemTenant)
+				if deleted {
+					remove()
+				}
+				_, err := run()
+				Expect(err).ToNot(HaveOccurred())
+				if kept {
+					Expect(assigned).To(HaveKey("keycloak-a"))
+				} else {
+					Expect(assigned).ToNot(HaveKey("keycloak-a"))
+				}
+			},
+			Entry("on deletion", auth.TenantReaderRole, "other-org", true, true),
+			Entry("when a user is removed", auth.TenantReaderRole, "other-org", false, true),
+			Entry("on deletion, for a provider role in the system tenant",
+				auth.CloudProviderAdminRole, auth.SystemTenant, true, true),
+			Entry("on deletion, for a provider role in a tenant where it has no effect",
+				auth.CloudProviderAdminRole, "other-org", true, false),
+		)
+
+		It("doesn't block the deletion of a tenant whose users are already gone", func() {
+			setup(ready, []string{"a", "b"}, []string{"a", "b"})
+			remove()
+			usersClient.users = nil
+			tenantsClient.listResp = privatev1.TenantsListResponse_builder{
+				Items: []*privatev1.Tenant{privatev1.Tenant_builder{
+					Id:       "tenant-1",
+					Metadata: privatev1.Metadata_builder{Name: "test-org", DeletionTimestamp: timestamppb.Now()}.Build(),
+				}.Build()},
+			}.Build()
+			_, err := run()
 			Expect(err).ToNot(HaveOccurred())
 			Expect(hasFinalizer(binding)).To(BeFalse())
+			Expect(tenantsClient.signalReq.GetId()).To(Equal("tenant-1"))
 		})
 	})
 
@@ -1443,14 +1926,16 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}.Build()
 
 			f := &function{logger: logger}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.update(ctx)
 
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("should call handleUserListChange for READY state", func() {
+		It("should do nothing for a READY binding without changes state", func() {
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-ready",
 				Metadata: privatev1.Metadata_builder{
@@ -1466,7 +1951,9 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}.Build()
 
 			f := &function{logger: logger}
-			t := &task{r: f, binding: binding}
+			f.roleBindingsClient = &mockRoleBindingsClient{}
+			f.maskCalculator = masks.NewCalculator().Build()
+			t := &task{r: f, binding: binding, saved: proto.Clone(binding).(*privatev1.RoleBinding)}
 
 			err := t.update(ctx)
 

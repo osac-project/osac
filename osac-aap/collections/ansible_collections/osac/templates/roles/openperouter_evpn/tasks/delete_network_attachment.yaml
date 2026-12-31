@@ -1,9 +1,45 @@
 ---
-# Kubernetes delete_network_attachment: checks the input and the cluster identity; it removes nothing yet.
+# Kubernetes delete_network_attachment, after the VM is gone: unbind the VM, and
+# when it was the Subnet's last one in the namespace, stop exposing the network
+# and remove the baseline deny. The namespace belongs to the primary interface's
+# manager; when it is gone, everything of the attachment went with it.
 - name: Run openperouter_evpn delete_network_attachment
   block:
     - name: Check the input and connect to the cluster
       ansible.builtin.include_tasks: _start.yaml
+
+    # An apply without a namespace was refused and left nothing.
+    - name: Read the namespace of the VM
+      when: openperouter_evpn.vm_namespace | length > 0
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ openperouter_evpn_kubeconfig }}"
+        api_version: v1
+        kind: Namespace
+        name: "{{ openperouter_evpn.vm_namespace }}"
+      register: _openperouter_evpn_vm_namespace
+
+    - name: Remove the attachment
+      when: _openperouter_evpn_vm_namespace.resources | default([]) | length > 0
+      block:
+        # Before the copies: policy-for of a copy follows the VMs of the baselines.
+        - name: Remove the VM from the baseline deny
+          ansible.builtin.include_tasks: _policy.yaml
+          vars:
+            openperouter_evpn_group: ""
+            openperouter_evpn_source: null
+
+        # Every group that has it, not those of the input: a VM has one interface
+        # in a VirtualNetwork, and an apply can have stopped partway.
+        - name: Unbind the VM from the SecurityGroups of the VirtualNetwork
+          ansible.builtin.include_tasks: _policy.yaml
+          vars:
+            openperouter_evpn_source: null
+          loop: "{{ _openperouter_evpn_shared.resources | osac.templates.openperouter_evpn_bound_groups(openperouter_evpn) }}"
+          loop_control:
+            loop_var: openperouter_evpn_group
+
+        - name: Withdraw the network when no VM uses it
+          ansible.builtin.include_tasks: _withdraw.yaml
 
   rescue:
     - name: Report the failure to OSAC

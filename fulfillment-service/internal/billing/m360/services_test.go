@@ -440,6 +440,21 @@ var _ = Describe("M360 services", func() {
 	})
 
 	Describe("ListServiceRateCardCurrencies", func() {
+		It("returns sorted currencies from current cards and skips historical cards", func() {
+			build(func(w http.ResponseWriter, r *http.Request) {
+				Expect(r.URL.Path).To(ContainSubstring("/services/s1/rate-cards"))
+				Expect(r.URL.Query().Get("size")).To(Equal("20"))
+				_, _ = w.Write([]byte(`{"content":[
+					{"currency":"USD","isCurrent":true},
+					{"currency":"EUR","isCurrent":false},
+					{"currency":"GBP","isCurrent":true}],
+					"page":0,"size":20,"totalElements":3,"totalPages":1}`))
+			})
+			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(currencies).To(Equal([]string{"GBP", "USD"}))
+		})
+
 		It("pages over the unwrapped response and returns only current card currencies", func() {
 			build(func(w http.ResponseWriter, r *http.Request) {
 				Expect(r.URL.Query().Get("size")).To(Equal("20"))

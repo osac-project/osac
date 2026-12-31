@@ -24,7 +24,7 @@ import (
 
 func formatSubnet(s *publicv1.Subnet) string {
 	var buf bytes.Buffer
-	RenderSubnet(&buf, s)
+	Expect(RenderSubnet(&buf, s)).To(Succeed())
 	return buf.String()
 }
 
@@ -78,6 +78,16 @@ var _ = Describe("Describe Subnet", func() {
 			Expect(output).To(MatchRegexp(`Name:\s+-`))
 			Expect(output).To(MatchRegexp(`State:\s+-`))
 			Expect(output).To(MatchRegexp(`Message:\s+-`))
+		})
+
+		It("should show the address assignment, DHCP when unset", func() {
+			Expect(formatSubnet(&publicv1.Subnet{})).To(MatchRegexp(`Address assignment:\s+DHCP`))
+			s := publicv1.Subnet_builder{
+				Spec: publicv1.SubnetSpec_builder{
+					Ipv4AddressAssignment: publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
+				}.Build(),
+			}.Build()
+			Expect(formatSubnet(s)).To(MatchRegexp(`Address assignment:\s+STATIC`))
 		})
 
 		It("should show '-' for IPv4 CIDR when not set", func() {

@@ -25,7 +25,8 @@ Engine, created in cmd/main.go with New, is shared by every controller.
     resourceVersion-conditional status update (a conflict or a stale cached
     object launches nothing and is returned as an error: requeue and do not
     write the object again), ensures the label
-    osac-<task>-<manager>-<API ID>-<attempt> in the AAP organization, launches
+    osac-<task>-<manager>-<API ID>-<attempt> (the API ID of a VM's secondary
+    interface is followed by its name) in the AAP organization, launches
     the job template <prefix>-<task with dashes> with
     {osac_job_vars: Vars + {task, manager: {name, type, ansible_role}}} and
     writes the jobID. A Kubernetes Manager task whose reference records a
@@ -126,6 +127,7 @@ Results: AcceptNoOutput (default), ParseBackendID, ParseVirtualNetworkResult,
 ParseNetworkSegment and AcceptSegment, ParseDHCPLease, ParseExternalIP,
 ParseClusterIngress and ParseVMAttachment validate the typed outputs of
 contract §4.10; each returns a RejectError naming only the broken rule.
+ParseVMAttachment returns a RetryError while an object it checks is being deleted.
 
 EVPN (EP #427): the Fabric create_virtual_network returns the L3 VNI
 (ParseVirtualNetworkResult, recorded in VirtualNetwork status.l3Vni) and the
@@ -135,10 +137,11 @@ status.l3Vni; network_segment is a launch key and never stored. The Kubernetes
 VirtualNetwork tasks get status.l3Vni in their resource snapshot at launch
 (WithResourceStatus).
 
-VM services (contract §4.5): VirtualNetwork, Subnet and SecurityGroup tasks of
-a resource with a Kubernetes Manager get the launch key vm_services {dhcp,
-default_route}. It follows the VirtualNetwork's interface role and, on a
-Subnet, status.vmServices; it is never stored in the input.
+VM services (contract §4.5): VirtualNetwork, Subnet, SecurityGroup and
+NetworkAttachment tasks of a resource with a Kubernetes Manager get the launch
+key vm_services {dhcp, default_route}. It follows the VirtualNetwork's interface
+role and, on a Subnet and its NetworkAttachments, status.vmServices; it is never
+stored in the input.
 
 A SecurityGroup rule update stores the new input with StoreInput and calls
 MarkForRerun for each recorded manager in the same status write that sets the

@@ -34,6 +34,7 @@ from test_cudn_evpn_role import ce  # noqa: E402
 import test_netris_vn_subnet as vs  # noqa: E402
 from test_netris_role import ROOT  # noqa: E402
 from test_netris_vn_subnet import err, netris, ok, run  # noqa: E402,F401
+from test_openperouter_evpn_role import F as openperouter_evpn  # noqa: E402
 
 MODULE_UTILS = ROOT / "collections/ansible_collections/osac/templates/plugins/module_utils"
 sys.path.insert(0, str(MODULE_UTILS))
@@ -94,6 +95,8 @@ def test_every_golden_is_used_by_a_test() -> None:
         "apply_network_attachment.fabric.json",
         "apply_network_attachment.kubernetes.json",
         "apply_network_attachment.physical.fabric.json",
+        "apply_network_attachment.secondary.fabric.json",
+        "apply_network_attachment.secondary.kubernetes.json",
         "attach_external_ip.fabric.json",
         "create_external_ip.fabric.json",
         "create_external_ip_pool.fabric.json",
@@ -111,6 +114,7 @@ def test_every_golden_is_used_by_a_test() -> None:
     results = sorted(p.name for p in (GOLDEN / "results").glob("*.json"))
     assert results == [
         "apply_network_attachment.kubernetes.json",
+        "apply_network_attachment.secondary.kubernetes.json",
         "create_external_ip.fabric.json",
         "create_subnet.fabric.json",
         "create_virtual_network.fabric.json",
@@ -139,6 +143,7 @@ def test_vm_services_of_the_secondary_role_leave_the_fabric_without_dhcp(tmp_pat
         f"osac-sn-{golden_input('create_subnet', 'fabric', variant)['resource']['id']}": [{"prefix": prefix}]
         for variant, prefix in (("secondary", "10.200.1.1/24"), ("static", "10.200.5.1/24"))
     }
+    assert fabric(tmp_path, netris, "apply_network_attachment", "secondary") == {}
 
 
 def test_the_vm_services_goldens_are_the_contract_values() -> None:
@@ -151,8 +156,10 @@ def test_the_vm_services_goldens_are_the_contract_values() -> None:
         same(golden_input("create_subnet", "fabric", variant)["vm_services"], services)
         if variant != "static":
             same(golden_input("create_virtual_network", "fabric", variant)["vm_services"], services)
-    for task in ("create_virtual_network", "create_subnet"):
+    for task in ("create_virtual_network", "create_subnet", "apply_network_attachment"):
         same(golden_input(task, "kubernetes")["vm_services"], roles[None])
+    for manager in ("fabric", "kubernetes"):
+        same(golden_input("apply_network_attachment", manager, "secondary")["vm_services"], roles["secondary"])
 
 
 def test_physical_network_attachment_goldens_produce_the_dhcp_lease_result(tmp_path, netris) -> None:
@@ -201,6 +208,16 @@ def test_the_cudn_evpn_apply_result_equals_its_golden() -> None:
     plan = ce.cudn_evpn_plan(golden_input("apply_network_attachment", "kubernetes"))
     assert plan["error"] is None
     same(plan["result"], golden_result("apply_network_attachment", "kubernetes"))
+
+
+def test_the_secondary_interface_golden_is_a_valid_openperouter_evpn_input() -> None:
+    job = golden_input("apply_network_attachment", "kubernetes", "secondary")
+    plan = openperouter_evpn["plan"](job)
+    assert plan["error"] is None
+    assert plan["vm_id"] == job["target"]["id"]
+    # The role returns these two values after it exposed the network.
+    same({"vm_attachment": {"namespace": plan["vm_namespace"], "network": plan["network"]}},
+         golden_result("apply_network_attachment", "kubernetes", "secondary"))
 
 
 @pytest.mark.parametrize("manager", ["fabric", "kubernetes"])

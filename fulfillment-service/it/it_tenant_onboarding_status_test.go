@@ -326,37 +326,20 @@ var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 			"StorageReady", "Workload storage onboarding completed successfully", true)
 		idpTenantName, breakGlassUserID := tenantPrivateDetails(ctx, adminIdentity.TenantID)
 
-		watchCtx, events, watchErrors := startPublicEventsWatch(
+		_, events, watchErrors := startPublicEventsWatch(
 			ctx, publicv1.NewEventsClient(tenantUserIdentity.Conn))
 
-		// Let the deployed subscription establish before the metadata-only update.
-		select {
-		case watchErr := <-watchErrors:
-			Fail(fmt.Sprintf("Watch ended before the Tenant metadata update: %v", watchErr))
-		case <-watchCtx.Done():
-			Fail("Watch context ended before the Tenant metadata update")
-		case <-time.After(time.Second):
-		}
-
-		_, err := privateClient.Update(ctx, privatev1.TenantsUpdateRequest_builder{
-			Object: privatev1.Tenant_builder{
-				Id: adminIdentity.TenantID,
-				Metadata: privatev1.Metadata_builder{
-					Name: tenantName,
-					Labels: map[string]string{
-						"onboarding-event": "notification-only",
-					},
-				}.Build(),
-			}.Build(),
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-
 		var matchingEvent *publicv1.Event
+		attempt := 0
+		lastUpdate := time.Time{}
+		updateInterval := 250 * time.Millisecond
+
 		Eventually(ctx, func(g Gomega) bool {
 			select {
 			case event := <-events:
-				if event.GetTenant().GetId() == adminIdentity.TenantID {
+				labels := event.GetTenant().GetMetadata().GetLabels()
+				if event.GetTenant().GetId() == adminIdentity.TenantID &&
+					strings.HasPrefix(labels["onboarding-event"], "notification-only-") {
 					matchingEvent = event
 					return true
 				}
@@ -370,6 +353,26 @@ var _ = Describe("Tenant onboarding status", Label("area:core"), func() {
 					Wrap(watchErr).Now()
 				return false
 			default:
+			}
+
+			if time.Since(lastUpdate) >= updateInterval {
+				attempt++
+				_, err := privateClient.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+					Object: privatev1.Tenant_builder{
+						Id: adminIdentity.TenantID,
+						Metadata: privatev1.Metadata_builder{
+							Name: tenantName,
+							Labels: map[string]string{
+								"onboarding-event": fmt.Sprintf("notification-only-%d", attempt),
+							},
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+				}.Build())
+				if err != nil {
+					StopTrying("Tenant metadata update failed").Wrap(err).Now()
+				}
+				lastUpdate = time.Now()
 			}
 			return false
 		}).WithTimeout(2 * time.Minute).WithPolling(100 * time.Millisecond).Should(BeTrue())

@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 language governing permissions and limitations under the License.
 */
 
-package servers_test
+package servers
 
 import (
 	"context"
@@ -30,7 +30,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
-	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -65,7 +64,7 @@ var _ = Describe("Private events server", Ordered, func() {
 	}
 
 	startServer := func() privatev1.EventsClient {
-		server, err := servers.NewPrivateEventsServer().
+		server, err := NewPrivateEventsServer().
 			SetLogger(testLogger).
 			SetKafkaConfig(newKafkaConfig()).
 			SetKafkaBrokers(broker.Brokers()).
@@ -128,7 +127,7 @@ var _ = Describe("Private events server", Ordered, func() {
 	}
 
 	It("requires Kafka configuration", func() {
-		server, err := servers.NewPrivateEventsServer().
+		server, err := NewPrivateEventsServer().
 			SetLogger(testLogger).
 			Build()
 		Expect(err).To(MatchError("kafka configuration is mandatory"))
@@ -141,7 +140,7 @@ var _ = Describe("Private events server", Ordered, func() {
 		producer, err := sarama.NewSyncProducerFromClient(client)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(producer.Close)
-		topic := servers.DefaultEventTopicPrefix + "private-watch-" + uuid.New()
+		topic := DefaultEventTopicPrefix + "private-watch-" + uuid.New()
 		createTopic(client, topic)
 
 		// Existing topics begin at the newest offset, so this seed event must not be replayed to the new subscription.
@@ -215,7 +214,7 @@ var _ = Describe("Private events server", Ordered, func() {
 			producer, err := sarama.NewSyncProducerFromClient(client)
 			Expect(err).ToNot(HaveOccurred())
 			DeferCleanup(producer.Close)
-			topic := servers.DefaultEventTopicPrefix + "private-watch-actor-" + uuid.New()
+			topic := DefaultEventTopicPrefix + "private-watch-actor-" + uuid.New()
 			createTopic(client, topic)
 
 			sendEvent(producer, topic, privatev1.Event_builder{
@@ -309,7 +308,7 @@ var _ = Describe("Private events server", Ordered, func() {
 			producer, err := sarama.NewSyncProducerFromClient(client)
 			Expect(err).ToNot(HaveOccurred())
 			DeferCleanup(producer.Close)
-			topic := servers.DefaultEventTopicPrefix + "private-watch-actor-filter-" + uuid.New()
+			topic := DefaultEventTopicPrefix + "private-watch-actor-filter-" + uuid.New()
 			createTopic(client, topic)
 
 			sendEvent(producer, topic, privatev1.Event_builder{
@@ -447,26 +446,37 @@ var _ = Describe("Private events server", Ordered, func() {
 		producer, err := sarama.NewSyncProducerFromClient(client)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(producer.Close)
-		topic := servers.DefaultEventTopicPrefix + "private-watch-tenant-redaction-" + uuid.New()
+		topic := DefaultEventTopicPrefix + "private-watch-tenant-redaction-" + uuid.New()
 		createTopic(client, topic)
 
 		watchCtx, cancel := context.WithCancel(context.Background())
-		DeferCleanup(cancel)
 		filter := "event.tenant.status.onboarded == false"
 		stream, err := eventsClient.Watch(watchCtx, &privatev1.EventsWatchRequest{Filter: &filter})
 		Expect(err).ToNot(HaveOccurred())
 		responses := make(chan *privatev1.EventsWatchResponse, 2)
 		receiveErrors := make(chan error, 1)
+		watchDone := make(chan struct{})
 		go func() {
+			defer close(watchDone)
 			for {
 				response, receiveErr := stream.Recv()
 				if receiveErr != nil {
-					receiveErrors <- receiveErr
+					if watchCtx.Err() == nil {
+						receiveErrors <- receiveErr
+					}
 					return
 				}
-				responses <- response
+				select {
+				case responses <- response:
+				case <-watchCtx.Done():
+					return
+				}
 			}
 		}()
+		DeferCleanup(func() {
+			cancel()
+			<-watchDone
+		})
 
 		warmup := privatev1.Event_builder{
 			Id: "tenant-redaction-warmup",
@@ -489,27 +499,11 @@ var _ = Describe("Private events server", Ordered, func() {
 			}
 		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
 
-		privateMessage := "private failure detail"
-		conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
 		retained := privatev1.Event_builder{
 			Id: "tenant-redaction-retained",
 			Tenant: privatev1.Tenant_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
-				Status: privatev1.TenantStatus_builder{
-					Onboarded:        true,
-					State:            privatev1.TenantState_TENANT_STATE_SYNCED,
-					Message:          &privateMessage,
-					IdpTenantName:    "idp-tenant",
-					BreakGlassUserId: "breakglass-user",
-					Conditions: []*privatev1.TenantCondition{
-						privatev1.TenantCondition_builder{
-							Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
-							Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-							Reason:  new("UnrecognizedReason"),
-							Message: &conditionMessage,
-						}.Build(),
-					},
-				}.Build(),
+				Status:   unsafeTenantStatus(),
 			}.Build(),
 		}.Build()
 		sendEvent(producer, topic, retained)
@@ -535,7 +529,7 @@ var _ = Describe("Private events server", Ordered, func() {
 		producer, err := sarama.NewSyncProducerFromClient(client)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(producer.Close)
-		topic := servers.DefaultEventTopicPrefix + "private-watch-actorless-" + uuid.New()
+		topic := DefaultEventTopicPrefix + "private-watch-actorless-" + uuid.New()
 		createTopic(client, topic)
 
 		sendEvent(producer, topic, privatev1.Event_builder{
@@ -642,7 +636,7 @@ var _ = Describe("Private events server", Ordered, func() {
 			responses <- response
 		}()
 
-		topic := servers.DefaultEventTopicPrefix + "private-watch-new-" + uuid.New()
+		topic := DefaultEventTopicPrefix + "private-watch-new-" + uuid.New()
 		// Keep topic creation and production separate from the server client so its watcher must discover the topic.
 		createTopic(producerAdminClient, topic)
 
@@ -671,7 +665,7 @@ var _ = Describe("Private events server", Ordered, func() {
 		producer, err := sarama.NewSyncProducerFromClient(client)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(producer.Close)
-		topic := servers.DefaultEventTopicPrefix + "private-watch-shared-" + uuid.New()
+		topic := DefaultEventTopicPrefix + "private-watch-shared-" + uuid.New()
 
 		// Ensure that the topic and a pre-existing event exist before the subscriptions start.
 		createTopic(client, topic)

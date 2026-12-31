@@ -29,6 +29,28 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// unsafeTenantStatus returns a Tenant status that contains every private field that event
+// redaction must remove. Tests wrap it in different event envelopes while keeping one fixture.
+func unsafeTenantStatus() *privatev1.TenantStatus {
+	privateMessage := "private failure detail"
+	conditionMessage := "https://backend.example.test/response?token=fixtureUnsafeMessage"
+	return privatev1.TenantStatus_builder{
+		Onboarded:        true,
+		State:            privatev1.TenantState_TENANT_STATE_SYNCED,
+		Message:          &privateMessage,
+		IdpTenantName:    "idp-tenant",
+		BreakGlassUserId: "breakglass-user",
+		Conditions: []*privatev1.TenantCondition{
+			privatev1.TenantCondition_builder{
+				Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+				Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+				Reason:  new("UnrecognizedReason"),
+				Message: &conditionMessage,
+			}.Build(),
+		},
+	}.Build()
+}
+
 // commitSuiteTxFixtures commits the suite transaction — including the testTenant row it created — and
 // replaces ctx with a transaction-less context that still carries the transaction manager. The suite
 // installs a fresh database per spec, so committing cannot leak rows across specs. Catalog inventory

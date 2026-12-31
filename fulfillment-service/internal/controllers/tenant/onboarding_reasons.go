@@ -17,15 +17,15 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// OnboardingReasonKey identifies an onboarding condition status/reason pair.
-type OnboardingReasonKey struct {
+// onboardingReasonKey identifies an onboarding condition status/reason pair.
+type onboardingReasonKey struct {
 	ConditionType privatev1.TenantConditionType
 	Status        privatev1.ConditionStatus
 	Reason        string
 }
 
-// OnboardingReasonDefinition is the approved projection for a reason key.
-type OnboardingReasonDefinition struct {
+// onboardingReasonDefinition is the approved projection for a reason key.
+type onboardingReasonDefinition struct {
 	Reason  string
 	State   OnboardingComponentState
 	Message string
@@ -35,15 +35,15 @@ func newOnboardingReason(
 	reason string,
 	state OnboardingComponentState,
 	message string,
-) OnboardingReasonDefinition {
-	return OnboardingReasonDefinition{
+) onboardingReasonDefinition {
+	return onboardingReasonDefinition{
 		Reason:  reason,
 		State:   state,
 		Message: message,
 	}
 }
 
-var onboardingReasons = map[OnboardingReasonKey]OnboardingReasonDefinition{
+var onboardingReasons = map[onboardingReasonKey]onboardingReasonDefinition{
 	{
 		ConditionType: privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 		Status:        privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
@@ -181,7 +181,7 @@ var onboardingReasons = map[OnboardingReasonKey]OnboardingReasonDefinition{
 	}: newOnboardingReason("VaultPrerequisiteFailed", OnboardingComponentStateFailed, "Secret Storage did not succeed"),
 }
 
-var syntheticOnboardingReasons = map[string]OnboardingReasonDefinition{
+var syntheticOnboardingReasons = map[string]onboardingReasonDefinition{
 	"EvidenceMissing": {
 		Reason:  "EvidenceMissing",
 		State:   OnboardingComponentStateFailed,
@@ -205,21 +205,21 @@ func approvedOnboardingReason(
 	conditionType privatev1.TenantConditionType,
 	status privatev1.ConditionStatus,
 	reason string,
-) OnboardingReasonDefinition {
-	if definition, ok := onboardingReasons[OnboardingReasonKey{
+) onboardingReasonDefinition {
+	if definition, ok := onboardingReasons[onboardingReasonKey{
 		ConditionType: conditionType,
 		Status:        status,
 		Reason:        reason,
 	}]; ok {
 		return definition
 	}
-	return OnboardingReasonDefinition{
+	return onboardingReasonDefinition{
 		Reason:  genericOnboardingFailureReason,
 		State:   OnboardingComponentStateFailed,
 		Message: "Onboarding failed for an unrecognized reason",
 	}
 }
 
-func syntheticOnboardingReason(reason string) OnboardingReasonDefinition {
+func syntheticOnboardingReason(reason string) onboardingReasonDefinition {
 	return syntheticOnboardingReasons[reason]
 }

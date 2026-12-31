@@ -532,8 +532,8 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 			"Select disk_image_id from list_resources(disk_image) when the catalog or template does not supply an image, and " +
 			"project_id from list_resources(project) when the VM should not use the caller's default Project. " +
 			"For a disk override, boot_disk uses size_gib and/or storage_tier_id (a string ID), not a nested storageTier object. " +
-			"If overriding networking, network_attachments must contain maximum one object with subnet_id and " +
-			"optional security_group_ids, not an array of subnet ID strings. Creates a compute instance asynchronously; " +
+			"If overriding networking, network_attachments must contain at most 8 objects, one per network interface, each with " +
+			"subnet_id and optional security_group_ids, not an array of subnet ID strings. Creates a compute instance asynchronously; " +
 			"acceptance does not mean the VM is ready.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC compute instance",

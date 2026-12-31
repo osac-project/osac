@@ -106,7 +106,8 @@ func (e *RoleEvaluator) ResolveSubject(ctx context.Context, identity *AuthContex
 	case identity.AuthMethod == "jwt":
 		roles, _ := identity.RealmAccess["roles"].([]any)
 		platform = matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) ||
-			(matchesClient(identity, csiClientID) && slices.Contains(roles, any(csiClientID)))
+			(matchesClient(identity, csiClientID) && slices.Contains(roles, any(csiClientID))) ||
+			e.isNotificationsClient(identity)
 	}
 	if platform {
 		subject.PlatformScoped = true

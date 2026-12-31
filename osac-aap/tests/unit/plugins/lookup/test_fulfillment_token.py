@@ -304,7 +304,11 @@ def test_rejects_invalid_secret_api_urls_before_network_requests(monkeypatch, se
             {"error": "The AAP credential does not have permission to read the Fulfillment Secret."},
             ["access-token-1"],
         ),
-        ([404], {"error": "The Fulfillment Secret is unavailable."}, ["access-token-1"]),
+        (
+            [404],
+            {"error": "The Fulfillment Secret is unavailable.", "not_found": True},
+            ["access-token-1"],
+        ),
         ([502], {"error": "Fulfillment Secret read request failed with HTTP 502."}, ["access-token-1"]),
         (
             [{}],

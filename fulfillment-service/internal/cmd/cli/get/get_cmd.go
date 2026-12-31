@@ -197,7 +197,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 //  2. The output format is specified as yaml or json
 //  3. The resource type is configured to use Get for structured output
 //
-// We fetch the objects individually via Get to obtain the full representation.
+// We fetch each matching List result via Get to obtain its full representation.
 //
 // Otherwise, we fetch the objects via List.
 // This can result in partial data for resources like secrets where the data field is redacted
@@ -214,46 +214,6 @@ func (c *runnerContext) getByKeys(ctx context.Context, keys []string) ([]proto.M
 	if err != nil {
 		return nil, err
 	}
-	// A protected Secret can be absent from a tenant's public List even when
-	// its ID is valid. Preserve explicit CEL filters and fetch only keys that
-	// were not matched by the List result.
-	if c.objectHelper.FullName() == "osac.public.v1.Secret" && c.args.filter == "" {
-		matchedKeys := make(map[string]struct{}, len(listResults)*2)
-		results := make([]proto.Message, 0, len(listResults)+len(keys))
-		for _, obj := range listResults {
-			if id := c.objectHelper.GetId(obj); id != "" {
-				matchedKeys[id] = struct{}{}
-			}
-			if name := c.objectHelper.GetName(obj); name != "" {
-				matchedKeys[name] = struct{}{}
-			}
-
-			result, err := c.objectHelper.Get(ctx, c.objectHelper.GetId(obj))
-			if err != nil {
-				return nil, fmt.Errorf("failed to get object: %w", err)
-			}
-			results = append(results, result)
-		}
-
-		tenant := config.TenantFromContext(ctx)
-		project := config.ProjectFromContext(ctx)
-		for _, key := range keys {
-			if _, found := matchedKeys[key]; found {
-				continue
-			}
-			result, err := c.objectHelper.Get(ctx, key)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get object: %w", err)
-			}
-			if (tenant != "" && c.objectHelper.GetTenant(result) != tenant) ||
-				(project != "" && c.objectHelper.GetProject(result) != project) {
-				continue
-			}
-			results = append(results, result)
-		}
-		return results, nil
-	}
-
 	results := make([]proto.Message, len(listResults))
 	for i, obj := range listResults {
 		id := c.objectHelper.GetId(obj)

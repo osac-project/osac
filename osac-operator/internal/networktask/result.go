@@ -28,10 +28,17 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
+
+// networkAttachmentDefinitionGVK is the network a VM's secondary interface plugs into.
+var networkAttachmentDefinitionGVK = schema.GroupVersionKind{Group: "k8s.cni.cncf.io", Version: "v1", Kind: "NetworkAttachmentDefinition"}
 
 // Result is the osac_result object of a successful job: its keys and their raw values.
 type Result map[string]json.RawMessage
@@ -390,22 +397,34 @@ func ParseExternalIP(result Result, poolCIDR string) (string, error) {
 }
 
 // ParseVMAttachment reads the vm_attachment of the Kubernetes
-// apply_network_attachment: only namespace, and the namespace exists (read from
-// the API server, not a cache) with osac.openshift.io/tenant equal to tenant.
-func ParseVMAttachment(ctx context.Context, apiReader client.Reader, result Result, tenant string) (*v1alpha1.NetworkAttachmentVMAttachment, error) {
+// apply_network_attachment. The namespace exists with osac.openshift.io/tenant
+// equal to tenant. vmNamespace is the vm_namespace of the input, "" for a VM's
+// primary interface, whose result has only the namespace. A secondary
+// interface's namespace equals vmNamespace, and network names a
+// NetworkAttachmentDefinition there. While either object is being deleted, a
+// RetryError defers the result, as the managers do: it can come back.
+// apiReader reads the VM's cluster from its API server, not a cache.
+func ParseVMAttachment(ctx context.Context, apiReader client.Reader, result Result, tenant, vmNamespace string) (*v1alpha1.NetworkAttachmentVMAttachment, error) {
 	if tenant == "" {
 		return nil, Reject("the NetworkAttachment has no tenant")
 	}
 	if err := result.checkKeys([]string{"vm_attachment"}, "vm_attachment"); err != nil {
 		return nil, err
 	}
-	fields, err := object(result["vm_attachment"], "vm_attachment", "namespace")
+	keys := []string{"namespace"}
+	if vmNamespace != "" {
+		keys = append(keys, "network")
+	}
+	fields, err := object(result["vm_attachment"], "vm_attachment", keys...)
 	if err != nil {
 		return nil, err
 	}
 	namespace, err := stringField(fields["namespace"], "vm_attachment.namespace")
 	if err != nil || namespace == "" {
 		return nil, Reject("vm_attachment.namespace must be a non-empty string")
+	}
+	if vmNamespace != "" && namespace != vmNamespace {
+		return nil, Reject("vm_attachment.namespace %s is not the namespace of the VM's primary interface", namespace)
 	}
 	ns := &corev1.Namespace{}
 	if err := apiReader.Get(ctx, client.ObjectKey{Name: namespace}, ns); err != nil {
@@ -417,5 +436,28 @@ func ParseVMAttachment(ctx context.Context, apiReader client.Reader, result Resu
 	if value, ok := ns.Labels[TenantAnnotation]; !ok || value != tenant {
 		return nil, Reject("vm_attachment namespace %s is not labelled %s with the tenant", namespace, TenantAnnotation)
 	}
-	return &v1alpha1.NetworkAttachmentVMAttachment{Namespace: namespace}, nil
+	if ns.DeletionTimestamp != nil {
+		return nil, &RetryError{Reason: fmt.Sprintf("vm_attachment namespace %s is being deleted", namespace)}
+	}
+	attachment := &v1alpha1.NetworkAttachmentVMAttachment{Namespace: namespace}
+	if vmNamespace == "" {
+		return attachment, nil
+	}
+	// Only a plain name: Multus reads <namespace>/<name> as a network of that namespace.
+	attachment.Network, err = stringField(fields["network"], "vm_attachment.network")
+	if err != nil || len(validation.IsDNS1123Subdomain(attachment.Network)) > 0 {
+		return nil, Reject("vm_attachment.network must be the name of a NetworkAttachmentDefinition")
+	}
+	nad := &metav1.PartialObjectMetadata{}
+	nad.SetGroupVersionKind(networkAttachmentDefinitionGVK)
+	if err := apiReader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: attachment.Network}, nad); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil, Reject("vm_attachment network %s does not exist in namespace %s", attachment.Network, namespace)
+		}
+		return nil, err
+	}
+	if nad.DeletionTimestamp != nil {
+		return nil, &RetryError{Reason: fmt.Sprintf("vm_attachment network %s in namespace %s is being deleted", attachment.Network, namespace)}
+	}
+	return attachment, nil
 }

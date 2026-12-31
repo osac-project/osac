@@ -449,7 +449,12 @@ func (t *task) addressPlan(ctx context.Context) (result osacv1alpha1.SubnetAddre
 
 func (t *task) buildSpec() osacv1alpha1.SubnetSpec {
 	spec := osacv1alpha1.SubnetSpec{
-		VirtualNetwork: controllers.RefKeyStr(t.subnet.GetSpec().GetVirtualNetwork()),
+		VirtualNetwork:        controllers.RefKeyStr(t.subnet.GetSpec().GetVirtualNetwork()),
+		IPv4AddressAssignment: osacv1alpha1.IPv4AddressAssignmentDHCP,
+	}
+	if t.subnet.GetSpec().GetIpv4AddressAssignment() ==
+		privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+		spec.IPv4AddressAssignment = osacv1alpha1.IPv4AddressAssignmentStatic
 	}
 
 	// Add IPv4 CIDR if present:

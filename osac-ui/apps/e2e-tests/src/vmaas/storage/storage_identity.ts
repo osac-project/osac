@@ -1,3 +1,18 @@
+/**
+ * Keycloak identity provisioning for the storage suite's tenant users.
+ *
+ * OSAC's Users API does not create Keycloak accounts: it writes the OSAC
+ * record only, and the user reconciler links an account that already exists.
+ * A regular tenant member therefore has to be made the way OSAC makes its own
+ * users — a Keycloak user in the osac realm with a password, added as a
+ * member of the Keycloak organization named after the tenant. Logging in once
+ * then creates the OSAC user record just in time, as for any tenant member.
+ *
+ * Every operation goes through the master-realm admin-cli credentials (see
+ * storage_env.ts for where they come from) and verifies the run-owned tenant
+ * before acting, so this class can never touch another run's identities.
+ */
+
 import { type APIRequestContext, type APIResponse, expect, request } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 
@@ -6,6 +21,7 @@ import type { TenantIdentity } from '../../../../../libs/test-utils/src/tenants.
 const requestTimeout = 30_000;
 const identityTimeout = 120_000;
 
+/** The journal record for the tenant user this run created, and its state. */
 export interface OwnedStorageUser {
   tenant: TenantIdentity;
   username: string;
@@ -14,6 +30,7 @@ export interface OwnedStorageUser {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
+/** The login of the run-owned tenant user; the password is never journaled. */
 export interface StorageUserCredentials {
   username: string;
   password: string;

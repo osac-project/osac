@@ -33,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 const defaultRoleField = "spec.default_role"
@@ -51,6 +52,7 @@ type PrivateTenantsServer struct {
 	privatev1.UnimplementedTenantsServer
 	logger              *slog.Logger
 	generic             *GenericServer[*privatev1.Tenant]
+	projectedGeneric    *GenericServer[*privatev1.Tenant]
 	dao                 *dao.GenericDAO[*privatev1.Tenant]
 	secretsDao          *dao.GenericDAO[*privatev1.Secret]
 	rolesDao            *dao.GenericDAO[*privatev1.Role]
@@ -116,6 +118,22 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		return
 	}
 
+	// Human callers filter against the public Tenant surface even when they call
+	// the private API directly. This prevents List totals from revealing status
+	// fields that response projection removes.
+	projectedGeneric, err := NewGenericServer[*privatev1.Tenant]().
+		SetLogger(b.logger).
+		SetService(privatev1.Tenants_ServiceDesc.ServiceName).
+		SetTableName("tenants").
+		SetAttributionLogic(b.attributionLogic).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		SetFilterDesc((*publicv1.Tenant)(nil).ProtoReflect().Descriptor()).
+		Build()
+	if err != nil {
+		return
+	}
+
 	// Create the DAO:
 	tenantsDao, err := dao.NewGenericDAO[*privatev1.Tenant]().
 		SetLogger(b.logger).
@@ -153,6 +171,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		guards:              guards,
 		logger:              b.logger,
 		generic:             generic,
+		projectedGeneric:    projectedGeneric,
 		dao:                 tenantsDao,
 		secretsDao:          secretsDao,
 		rolesDao:            rolesDao,
@@ -163,7 +182,11 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 
 func (s *PrivateTenantsServer) List(ctx context.Context,
 	request *privatev1.TenantsListRequest) (response *privatev1.TenantsListResponse, err error) {
-	err = s.generic.List(ctx, request, &response)
+	listServer := s.projectedGeneric
+	if auth.IsControllerServiceAccount(ctx) {
+		listServer = s.generic
+	}
+	err = listServer.List(ctx, request, &response)
 	if err != nil {
 		return
 	}
@@ -193,9 +216,6 @@ func (s *PrivateTenantsServer) projectTenantForCaller(
 
 	projected := proto.Clone(object).(*privatev1.Tenant)
 	status := projected.GetStatus()
-	if status == nil {
-		return projected
-	}
 
 	projectedStatus := privatev1.TenantStatus_builder{
 		Onboarded: status.GetOnboarded(),
@@ -204,9 +224,12 @@ func (s *PrivateTenantsServer) projectTenantForCaller(
 		projectedStatus.SetState(status.GetState())
 		projectedStatus.SetIdpTenantName(status.GetIdpTenantName())
 		projectedStatus.SetBreakGlassUserId(status.GetBreakGlassUserId())
-		projectedStatus.SetConditions(
-			s.onboardingProjector.ProjectConditions(projected, time.Now()),
-		)
+
+		conditions := s.onboardingProjector.ProjectConditions(projected, time.Now())
+		if compute := tenantcontroller.ProjectComputeReadinessCondition(projected); compute != nil {
+			conditions = append(conditions, compute)
+		}
+		projectedStatus.SetConditions(conditions)
 	}
 	projected.SetStatus(projectedStatus)
 	return projected
@@ -448,13 +471,6 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 	if err = s.rejectDeleteWhileResourcesExist(ctx, request.GetId()); err != nil {
 		return
 	}
-	// The tenant's unsent quota warnings reference the tenant with a foreign key
-	// and have no API of their own. Remove them here, when the deletion is
-	// accepted, so they cannot block the final removal of the tenant row. For
-	// tenants the identifier is the name.
-	if err = s.deleteQuotaOutbox(ctx, request.GetId()); err != nil {
-		return
-	}
 	getResponse, getErr := s.dao.Get().SetId(request.GetId()).Do(ctx)
 	// Delete the break-glass secret before generic.Delete so its project and
 	// tenant FKs cannot deadlock teardown (projects cannot be removed while
@@ -562,18 +578,6 @@ func (s *PrivateTenantsServer) deleteSecretByID(ctx context.Context, tenant *pri
 			slog.String("secret_id", id),
 			slog.Any("error", err))
 	}
-}
-
-// deleteQuotaOutbox removes the tenant's unsent quota warnings. The outbox rows
-// reference the tenant with a foreign key and have no API of their own, so they
-// are removed in the Tenants/Delete transaction: leaving them behind would keep
-// the tenant from being archived after its finalizers are gone.
-func (s *PrivateTenantsServer) deleteQuotaOutbox(ctx context.Context, tenant string) error {
-	return deleteQuotaOutboxRows(ctx, s.logger,
-		`delete from quota_outbox where tenant = $1`, []any{tenant},
-		fmt.Sprintf("failed to delete tenant '%s'", tenant),
-		slog.String("tenant", tenant),
-	)
 }
 
 func (s *PrivateTenantsServer) clearStaleBreakGlassCredentialsSecretRef(ctx context.Context,

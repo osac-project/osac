@@ -76,19 +76,6 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		}
 	}
 
-	componentState := func(
-		status TenantOnboardingStatus,
-		component OnboardingComponent,
-	) OnboardingComponentState {
-		for _, item := range status.Components {
-			if item.Component == component {
-				return item.State
-			}
-		}
-		Fail("component not found: " + string(component))
-		return ""
-	}
-
 	componentStatus := func(
 		status TenantOnboardingStatus,
 		component OnboardingComponent,
@@ -100,6 +87,13 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		}
 		Fail("component not found: " + string(component))
 		return OnboardingComponentStatus{}
+	}
+
+	componentState := func(
+		status TenantOnboardingStatus,
+		component OnboardingComponent,
+	) OnboardingComponentState {
+		return componentStatus(status, component).State
 	}
 
 	conditionWithMessage := func(
@@ -575,7 +569,7 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(projected[3].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
 		Expect(projected[3].GetReason()).To(Equal("EvidenceMissing"))
 		Expect(projected[3].GetMessage()).To(Equal("Required onboarding evidence is missing"))
-		Expect(projected[3].GetLastTransitionTime().AsTime().Unix()).To(Equal(now.Unix()))
+		Expect(projected[3].GetLastTransitionTime()).To(BeNil())
 
 		unknown := successfulConditions()
 		unknown[1] = condition(
@@ -587,6 +581,67 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(projected[1].GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
 		Expect(projected[1].GetReason()).To(Equal("StorageReadyStatusUnknown"))
 		Expect(projected[1].GetMessage()).To(Equal("Workload storage onboarding status is unknown"))
+	})
+
+	It("does not invent transition times for missing evidence", func() {
+		conditions := successfulConditions()[:3]
+		first := projector.ProjectConditions(tenantWith(conditions...), time.Unix(1_000, 0))
+		second := projector.ProjectConditions(tenantWith(conditions...), time.Unix(2_000, 0))
+
+		Expect(first[3].GetLastTransitionTime()).To(BeNil())
+		Expect(second[3].GetLastTransitionTime()).To(BeNil())
+		Expect(proto.Equal(first[3], second[3])).To(BeTrue())
+	})
+
+	It("does not inherit a stored timestamp when the projected status changes", func() {
+		transition := timestamppb.New(time.Unix(1_000, 0))
+		conditions := successfulConditions()
+		conditions[2] = conditionWithMessage(
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"ProvisionFailed",
+			"unsafe vault text",
+			transition,
+		)
+		conditions[3] = conditionWithMessage(
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"CredentialsReady",
+			"unsafe breakglass text",
+			transition,
+		)
+
+		projected := projector.ProjectConditions(tenantWith(conditions...), time.Unix(2_000, 0))
+
+		Expect(projected[3].GetStatus()).
+			To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED))
+		Expect(projected[3].GetReason()).To(Equal("VaultPrerequisiteFailed"))
+		Expect(projected[3].GetLastTransitionTime()).To(BeNil())
+	})
+
+	It("preserves a stored timestamp when the projected status matches", func() {
+		transition := timestamppb.New(time.Unix(1_000, 0))
+		conditions := successfulConditions()
+		conditions[0] = conditionWithMessage(
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"AllResourcesReady",
+			"unsafe operator text",
+			transition,
+		)
+
+		projected := projector.ProjectConditions(tenantWith(conditions...), time.Unix(2_000, 0))
+
+		Expect(proto.Equal(projected[0].GetLastTransitionTime(), transition)).To(BeTrue())
+	})
+
+	It("leaves the timestamp unset when a matching condition has no timestamp", func() {
+		projected := projector.ProjectConditions(
+			tenantWith(successfulConditions()...),
+			time.Unix(2_000, 0),
+		)
+
+		Expect(projected[0].GetLastTransitionTime()).To(BeNil())
 	})
 
 	It("maps missing evidence to the approved generic failure", func() {

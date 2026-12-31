@@ -639,6 +639,7 @@ from PostgreSQL, and expands each Role's permission rules against the permission
 | Platform service client | The Keycloak `osac-admin` and `osac-controller` clients select the system `platform-service` Role. The authorized client and service-account username must match. |
 | Kubernetes service account | An account listed by `--emergency-service-accounts` in the server namespace selects the system `kubernetes-emergency` Role. Other Kubernetes service accounts have standard permissions scoped to their namespace. |
 | AAP Secret reader | The dedicated Keycloak client selects the system `aap-secret-reader` Role for private `Secrets/Get`. Fulfillment verifies the issuer, audience, client claims, and service-account username. The Secret server enforces its type and ownership restrictions. |
+| OSAC notifications | The `osac-notifications` service client selects the system `osac-notifications` Role for private inbox fan-out (`Notifications/Create`), subscription reads (`NotificationSubscriptions/Get` and `List`), and delivery access (`NotificationSubscriptionDeliveries/Create`, `List`, and `Update`) across tenants. Recipient resolution for announcement fan-out reads the tenant's users, so the Role also grants `Users/List`. Fulfillment verifies the issuer, audience, client claims, and service-account username; no realm role is involved. `Secrets/Get` alone also selects the dedicated `osac-notifications-secret-reader` Role for reading webhook signing Secrets; the Secret server denies it protected credential classes, like the AAP reader. `NotificationSubscriptions/Update` alone also selects the dedicated `osac-notifications-subscription-status-writer` Role for the worker's status writes; the subscription server holds them to `status.auto_paused` and `status.last_delivery_status`. |
 | Platform CSI driver | The matching `osac-csi-driver` service client with the `osac-csi-driver` realm role selects the system `osac-csi-driver` Role with private Volume permissions across tenants. |
 | Managed service account | The live account, credential Secret, and RoleBindings determine the Role assignment and tenant. |
 
@@ -673,6 +674,10 @@ The authorization system enforces several additional constraints beyond role-bas
   `status.onboarded`.
 - Cloud Provider Admins receive the four sanitized onboarding conditions and
   approved reason/message pairs through the private `Tenants` API.
+- When a stored `COMPUTE_INFRASTRUCTURE_READY` condition exists, Cloud Provider
+  Admins also receive it as a separate sanitized compute-readiness signal. It
+  is omitted when no compute condition is stored and does not affect
+  `status.onboarded`.
 - Create, Get, List, Update, and Delete use the same caller-aware private
   response projection.
 - The fulfillment controller service account retains the raw stored status.

@@ -43,13 +43,14 @@ import (
 
 // PrivateNotificationSubscriptionsServerBuilder builds PrivateNotificationSubscriptionsServer.
 type PrivateNotificationSubscriptionsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
-	secrets           privatev1.SecretsServer
-	urlValidator      *ssrf.URLValidator
+	logger              *slog.Logger
+	attributionLogic    auth.AttributionLogic
+	tenancyLogic        auth.TenancyLogic
+	metricsRegisterer   prometheus.Registerer
+	filterDesc          protoreflect.MessageDescriptor
+	secrets             privatev1.SecretsServer
+	urlValidator        *ssrf.URLValidator
+	notificationsIssuer string
 }
 
 var _ privatev1.NotificationSubscriptionsServer = (*PrivateNotificationSubscriptionsServer)(nil)
@@ -60,11 +61,12 @@ const subscriptionMaxFilterLength = 2048
 type PrivateNotificationSubscriptionsServer struct {
 	privatev1.UnimplementedNotificationSubscriptionsServer
 
-	logger       *slog.Logger
-	generic      *GenericServer[*privatev1.NotificationSubscription]
-	secrets      privatev1.SecretsServer
-	urlValidator *ssrf.URLValidator
-	filterEnv    *cel.Env
+	logger              *slog.Logger
+	generic             *GenericServer[*privatev1.NotificationSubscription]
+	secrets             privatev1.SecretsServer
+	urlValidator        *ssrf.URLValidator
+	filterEnv           *cel.Env
+	notificationsIssuer string
 }
 
 // NewPrivateNotificationSubscriptionsServer creates a builder.
@@ -122,6 +124,15 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) SetURLValidator(
 	return b
 }
 
+// SetNotificationsIssuer sets the trusted issuer for the osac-notifications
+// client. Without it, the status-writer grant never applies and the server
+// treats no caller as the notifications client.
+func (b *PrivateNotificationSubscriptionsServerBuilder) SetNotificationsIssuer(
+	value string) *PrivateNotificationSubscriptionsServerBuilder {
+	b.notificationsIssuer = value
+	return b
+}
+
 // Build creates the private notification subscriptions server.
 func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 	result *PrivateNotificationSubscriptionsServer, err error) {
@@ -156,10 +167,11 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 		return
 	}
 	result = &PrivateNotificationSubscriptionsServer{
-		logger:       b.logger,
-		generic:      generic,
-		urlValidator: urlValidator,
-		secrets:      b.secrets,
+		logger:              b.logger,
+		generic:             generic,
+		urlValidator:        urlValidator,
+		secrets:             b.secrets,
+		notificationsIssuer: b.notificationsIssuer,
 	}
 	result.filterEnv, err = result.buildSubscriptionFilterEnv()
 	if err != nil {
@@ -262,6 +274,9 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 		return response, nil
 	}
 	if err = s.validateUpdatePaths(ctx, object, mask); err != nil {
+		return nil, err
+	}
+	if err = s.rejectNotificationsSpecChanges(ctx, mask); err != nil {
 		return nil, err
 	}
 	// Clear auto_paused from the merged candidate.
@@ -409,6 +424,30 @@ func (s *PrivateNotificationSubscriptionsServer) deleteSigningSecret(ctx context
 			slog.Any("error", err),
 		)
 		return err
+	}
+	return nil
+}
+
+// rejectNotificationsSpecChanges holds the osac-notifications client to
+// status-only subscription Updates. The dedicated status-writer Role grants
+// the whole Update method; the worker only writes status.auto_paused and
+// status.last_delivery_status, so every other path is denied here to keep the
+// client from changing webhook targets, filters, or pause state in any tenant.
+// The permission catalog expresses methods, not update-mask paths, so this
+// deny-list cannot become a grant.
+func (s *PrivateNotificationSubscriptionsServer) rejectNotificationsSpecChanges(
+	ctx context.Context, mask *fieldmaskpb.FieldMask) error {
+	if !auth.IsNotificationsClient(ctx, s.notificationsIssuer) {
+		return nil
+	}
+	for _, path := range mask.GetPaths() {
+		switch normalizeFieldMaskPath(path) {
+		case "status.auto_paused", "status.last_delivery_status":
+		default:
+			return grpcstatus.Errorf(grpccodes.PermissionDenied,
+				"the notifications client can only update subscription status: path %q is denied",
+				path)
+		}
 	}
 	return nil
 }

@@ -38,6 +38,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/credentials/oauth"
 
+	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/consumer"
 	"github.com/osac-project/osac/osac-notifications/internal/dlq"
 	"github.com/osac-project/osac/osac-notifications/internal/drain"
@@ -65,6 +66,8 @@ func main() {
 			"SASL/SCRAM-SHA-512 username")
 		kafkaSASLPassFile = flag.String("kafka-sasl-password-file", envOr("KAFKA_SASL_PASSWORD_FILE", ""),
 			"Path to file containing the SASL password")
+		kafkaTopicPrefix = flag.String("kafka-topic-prefix", envOr("KAFKA_TOPIC_PREFIX", cevent.DefaultTopicPrefix),
+			"Ingest topic prefix; must match the KafkaUser ACLs and the fulfillment event publisher")
 		dbURL         = flag.String("db-url", os.Getenv("DATABASE_URL"), "Postgres URL for notification_intent")
 		grpcAddr      = flag.String("fulfillment-grpc", envOr("FULFILLMENT_GRPC", "localhost:8000"), "Private fulfillment gRPC address")
 		grpcPlaintext = flag.Bool("fulfillment-grpc-plaintext", envOr("FULFILLMENT_GRPC_PLAINTEXT", "false") == "true", "Use insecure gRPC")
@@ -83,6 +86,10 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := cevent.ValidateTopicPrefix(*kafkaTopicPrefix); err != nil {
+		logger.Error("kafka topic prefix", slog.Any("error", err))
+		os.Exit(1)
+	}
 	if *dbURL == "" {
 		logger.Error("db-url / DATABASE_URL is required")
 		os.Exit(1)
@@ -152,15 +159,44 @@ func main() {
 	}
 	defer func() { _ = group.Close() }()
 
-	deadLetter := dlq.NewKafkaPublisher(producer)
+	deadLetter, err := dlq.NewKafkaPublisher().
+		SetProducer(producer).
+		SetTopicPrefix(*kafkaTopicPrefix).
+		Build()
+	if err != nil {
+		logger.Error("build dlq publisher", slog.Any("error", err))
+		os.Exit(1)
+	}
 	intents := intent.NewStore(pool)
-	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn))
+	usersClient := privatev1.NewUsersClient(conn)
+	resolver := grant.NewAnnouncementResolver(usersClient)
+	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn)).
+		WithAnnouncementResolver(resolver)
 	subsClient := privatev1.NewNotificationSubscriptionsClient(conn)
 	deliveriesClient := privatev1.NewNotificationSubscriptionDeliveriesClient(conn)
 	matcher := match.New(logger, subsClient, deliveriesClient)
 	processor := fanout.NewProcessor(logger, inbox, deadLetter).WithMatcher(matcher)
-	pipeline := ingest.New(logger, grant.DefaultMap, intents, processor, deadLetter)
-	handler := consumer.NewHandler(logger, pipeline)
+	pipeline, err := ingest.New().
+		SetLogger(logger).
+		SetGrants(grant.DefaultMap).
+		SetIntents(intents).
+		SetProcessor(processor).
+		SetDeadLetter(deadLetter).
+		SetTopicPrefix(*kafkaTopicPrefix).
+		Build()
+	if err != nil {
+		logger.Error("build ingest pipeline", slog.Any("error", err))
+		os.Exit(1)
+	}
+	handler, err := consumer.NewHandler().
+		SetLogger(logger).
+		SetPipeline(pipeline).
+		SetTopicPrefix(*kafkaTopicPrefix).
+		Build()
+	if err != nil {
+		logger.Error("build consumer handler", slog.Any("error", err))
+		os.Exit(1)
+	}
 	intentDrain := drain.New(logger, intents, processor, *drainInterval)
 	secretsClient := privatev1.NewSecretsClient(conn)
 	webhookWorker := webhook.NewWorker(logger, deliveriesClient, subsClient, secretsClient, intents, *drainInterval)
@@ -183,7 +219,7 @@ func main() {
 	errCh := make(chan error, 1)
 	workers.Go(func() {
 		errCh <- consumer.RunSessions(ctx, logger, group, handler, func(context.Context) ([]string, error) {
-			return consumer.DiscoverIngestTopics(client)
+			return consumer.DiscoverIngestTopics(*kafkaTopicPrefix, client)
 		}, *sessionInterval)
 	})
 

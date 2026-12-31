@@ -1268,6 +1268,7 @@ class NetrisOverlayTest(unittest.TestCase):
         cases = {
             "vmaas-ci": ("cudn_evpn", {"overlay": 0.75, "fabric": 0.25, "lb_vip": 0}),
             "bmaas-ci": ("", {"overlay": 0, "fabric": 1, "lb_vip": 0}),
+            "caas-ci": ("cudn_evpn", {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25}),
             "full-ci": ("cudn_evpn", {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25}),
         }
         for profile, (k8s_manager, plan) in cases.items():
@@ -1297,6 +1298,7 @@ class NetrisOverlayTest(unittest.TestCase):
         cases = {
             "vmaas-ci": ["OSAC_AAP_STATUS_POLL_INTERVAL"],
             "bmaas-ci": ["OSAC_AAP_STATUS_POLL_INTERVAL", "OSAC_PROVISION_POLL_INTERVAL"],
+            "caas-ci": ["OSAC_AAP_STATUS_POLL_INTERVAL", "OSAC_PROVISION_POLL_INTERVAL"],
         }
         for profile, names in cases.items():
             with self.subTest(profile=profile):

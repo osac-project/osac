@@ -16,6 +16,7 @@ package subnet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -305,7 +306,43 @@ var _ = Describe("delete", func() {
 		Expect(hasFinalizer(t.subnet)).To(BeFalse())
 	})
 
-	It("should remove finalizer when no hub is assigned", func() {
+	It("keeps the finalizer when no hub is assigned and resolution fails transiently", func() {
+		for _, resolutionErr := range []error{
+			controllers.ErrNoNetworkingHubs,
+			controllers.ErrMultipleNetworkingHubs,
+			controllers.ErrCanonicalHubUnavailable,
+		} {
+			subnet := privatev1.Subnet_builder{
+				Id: subnetID,
+				Metadata: privatev1.Metadata_builder{
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.SubnetStatus_builder{
+					// No hub assigned
+				}.Build(),
+			}.Build()
+
+			f := &function{
+				networkClassesClient: planNetworkClasses{},
+				logger:               logger,
+				networkingHubReader:  &fakeNetworkingHubReader{err: resolutionErr},
+			}
+
+			t := &task{
+				r:      f,
+				subnet: subnet,
+			}
+
+			Expect(hasFinalizer(t.subnet)).To(BeTrue())
+
+			err := t.delete(ctx)
+
+			Expect(errors.Is(err, resolutionErr)).To(BeTrue())
+			Expect(hasFinalizer(t.subnet)).To(BeTrue(), "finalizer should remain")
+		}
+	})
+
+	It("removes the finalizer when no hub is assigned and the canonical Hub is gone", func() {
 		subnet := privatev1.Subnet_builder{
 			Id: subnetID,
 			Metadata: privatev1.Metadata_builder{
@@ -319,7 +356,9 @@ var _ = Describe("delete", func() {
 		f := &function{
 			networkClassesClient: planNetworkClasses{},
 			logger:               logger,
-			networkingHubReader:  &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+			networkingHubReader: &fakeNetworkingHubReader{
+				err: fmt.Errorf("canonical networking hub %q: %w", "hub-gone", controllers.ErrCanonicalHubNotFound),
+			},
 		}
 
 		t := &task{

@@ -318,8 +318,11 @@ func (t *task) delete(ctx context.Context) (err error) {
 		// The CR may exist without status.hub when the controller restarted between its create and the hub
 		// write, so look it up in the canonical hub.
 		if selectErr := t.selectHub(ctx); selectErr != nil {
-			t.removeFinalizer()
-			return nil
+			if errors.Is(selectErr, controllers.ErrHubNotFound) || errors.Is(selectErr, controllers.ErrCanonicalHubNotFound) {
+				controllers.RemoveFinalizerOnDecommissionedHub(ctx, t.r.logger, t.hubId, "virtual_network_id", t.virtualNetwork.GetId(), t.removeFinalizer)
+				return nil
+			}
+			return selectErr
 		}
 	} else {
 		err = t.getHub(ctx)

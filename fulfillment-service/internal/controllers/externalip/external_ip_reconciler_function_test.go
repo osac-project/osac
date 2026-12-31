@@ -16,6 +16,7 @@ package externalip
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -299,7 +300,42 @@ var _ = Describe("delete", func() {
 		Expect(hasFinalizer(t.externalIP)).To(BeFalse())
 	})
 
-	It("should remove finalizer when no hub is assigned", func() {
+	It("keeps the finalizer when no hub is assigned and resolution fails transiently", func() {
+		for _, resolutionErr := range []error{
+			controllers.ErrNoNetworkingHubs,
+			controllers.ErrMultipleNetworkingHubs,
+			controllers.ErrCanonicalHubUnavailable,
+		} {
+			externalIP := privatev1.ExternalIP_builder{
+				Id: externalIPID,
+				Metadata: privatev1.Metadata_builder{
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.ExternalIPStatus_builder{
+					// No hub assigned
+				}.Build(),
+			}.Build()
+
+			f := &function{
+				logger:              logger,
+				networkingHubReader: &fakeNetworkingHubReader{err: resolutionErr},
+			}
+
+			t := &task{
+				r:          f,
+				externalIP: externalIP,
+			}
+
+			Expect(hasFinalizer(t.externalIP)).To(BeTrue())
+
+			err := t.delete(ctx)
+
+			Expect(errors.Is(err, resolutionErr)).To(BeTrue())
+			Expect(hasFinalizer(t.externalIP)).To(BeTrue(), "finalizer should remain")
+		}
+	})
+
+	It("removes the finalizer when no hub is assigned and the canonical Hub is gone", func() {
 		externalIP := privatev1.ExternalIP_builder{
 			Id: externalIPID,
 			Metadata: privatev1.Metadata_builder{
@@ -311,8 +347,10 @@ var _ = Describe("delete", func() {
 		}.Build()
 
 		f := &function{
-			logger:              logger,
-			networkingHubReader: &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+			logger: logger,
+			networkingHubReader: &fakeNetworkingHubReader{
+				err: fmt.Errorf("canonical networking hub %q: %w", "hub-gone", controllers.ErrCanonicalHubNotFound),
+			},
 		}
 
 		t := &task{

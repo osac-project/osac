@@ -142,8 +142,9 @@ func (r *ListRequest[O]) Do(ctx context.Context) (response *ListResponse[O], err
 	return
 }
 
-func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err error) {
-	// Reject negative limits early:
+func (r *ListRequest[O]) prepare(ctx context.Context) (
+	from string, countSQL string, order listOrder, err error,
+) {
 	if r.limit < 0 {
 		err = &ErrValidation{
 			Reason: fmt.Sprintf("limit must be a non-negative integer, but it is %d", r.limit),
@@ -155,7 +156,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	if orderColumns == nil {
 		orderColumns = DefaultOrderColumns
 	}
-	order := listOrder{column: DefaultOrderColumns["id"], direction: "asc"}
+	order = listOrder{column: DefaultOrderColumns["id"], direction: "asc"}
 	if r.order != "" {
 		var orderErr error
 		order, orderErr = parseListOrder(r.order, orderColumns)
@@ -167,17 +168,16 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		order = listOrder{column: DefaultOrderColumns["id"], direction: "desc"}
 	}
 
-	// Check visibility:
 	ok, err := r.addVisibilityFilter(ctx)
 	if err != nil {
 		return
 	}
 	if !ok {
-		response = &ListResponse[O]{}
+		from = ""
+		countSQL = ""
 		return
 	}
 
-	// Calculate the requested filter:
 	if r.filter != "" {
 		var filter string
 		var filterArgs []any
@@ -195,16 +195,28 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		r.sql.filter.WriteString(`)`)
 	}
 
-	var from strings.Builder
-	fmt.Fprintf(&from, ` from %s`, r.dao.table)
+	var fromBuilder strings.Builder
+	fmt.Fprintf(&fromBuilder, ` from %s`, r.dao.table)
 	if r.sql.filter.Len() > 0 {
-		from.WriteString(` where `)
-		from.WriteString(r.sql.filter.String())
+		fromBuilder.WriteString(` where `)
+		fromBuilder.WriteString(r.sql.filter.String())
 	}
-	countSQL := `select count(*)` + from.String()
-	var total int32
+	from = fromBuilder.String()
+	countSQL = `select count(*)` + from
+	return
+}
 
-	// Return only the count for explicit zero limit:
+func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err error) {
+	from, countSQL, order, err := r.prepare(ctx)
+	if err != nil {
+		return
+	}
+	if from == "" {
+		response = &ListResponse[O]{}
+		return
+	}
+
+	var total int32
 	if r.limitSet && r.limit == 0 {
 		err = func() (err error) {
 			start := time.Now()
@@ -218,7 +230,6 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		return
 	}
 
-	// Count and page must use the same statement snapshot, even for an empty page.
 	var buffer strings.Builder
 	buffer.WriteString(`
 		select
@@ -236,19 +247,17 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			version,
 			data
 		`)
-	buffer.WriteString(from.String())
+	buffer.WriteString(from)
 	orderClause := fmt.Sprintf(` order by %s %s`, order.column.Inner, order.direction)
 	if order.column.Inner != "id" {
 		orderClause += fmt.Sprintf(`, id %s`, order.direction)
 	}
 	buffer.WriteString(orderClause)
 
-	// Add the offset:
 	offset := max(r.offset, 0)
 	r.sql.params = append(r.sql.params, offset)
 	fmt.Fprintf(&buffer, ` offset $%d`, len(r.sql.params))
 
-	// Add the limit (negative already rejected, explicit zero already handled):
 	limit := r.limit
 	if limit == 0 {
 		limit = r.dao.defaultLimit
@@ -258,8 +267,6 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	r.sql.params = append(r.sql.params, limit)
 	fmt.Fprintf(&buffer, ` limit $%d`, len(r.sql.params))
 
-	// The count anchor keeps the total when the requested page is empty. The outer
-	// query must preserve the page's ordering.
 	outerOrder := fmt.Sprintf(`%s %s`, order.column.Outer, order.direction)
 	if order.column.Outer != "page.id" {
 		outerOrder += fmt.Sprintf(`, page.id %s`, order.direction)
@@ -278,9 +285,6 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			// The count anchor still returns one row when the page is empty. The LEFT JOIN fills
-			// page.* with NULL, so page.id (column 1, after counts.total) marks this synthetic row.
-			// Keep total and skip object decoding.
 			if rows.RawValues()[1] == nil {
 				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 				if err != nil {
@@ -320,13 +324,202 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		return
 	}
 
-	// Create and return the response:
 	response = &ListResponse[O]{
 		size:  int32(len(items)), // #nosec G115 -- bounded by MaxLimit
 		total: total,
 		items: items,
 	}
 	return
+}
+
+// ListKey is a lightweight row projection for callers that filter IDs before
+// hydrating a page. It retains the stored row so only the selected page is
+// decoded into a protobuf object.
+type ListKey struct {
+	row storedObject
+}
+
+// GetID returns the identifier of the candidate row.
+func (r ListKey) GetID() string {
+	return r.row.id
+}
+
+// GetData returns the raw protobuf JSON data of the candidate row.
+func (r ListKey) GetData() []byte {
+	return r.row.data
+}
+
+// ListKeysResponse contains the total candidate count and lightweight keys.
+type ListKeysResponse struct {
+	total int32
+	keys  []ListKey
+}
+
+// GetTotal returns the total number of candidate rows.
+func (r *ListKeysResponse) GetTotal() int32 {
+	return r.total
+}
+
+// GetKeys returns the lightweight keys in query order.
+func (r *ListKeysResponse) GetKeys() []ListKey {
+	return r.keys
+}
+
+// DoKeys executes the list operation and returns lightweight row projections,
+// without decoding each candidate into a full protobuf object.
+func (r *ListRequest[O]) DoKeys(ctx context.Context) (response *ListKeysResponse, err error) {
+	r.tx, err = database.TxFromContext(ctx)
+	if err != nil {
+		return
+	}
+	defer r.tx.ReportError(&err)
+	response, err = r.doKeys(ctx)
+	return
+}
+
+func (r *ListRequest[O]) doKeys(ctx context.Context) (response *ListKeysResponse, err error) {
+	from, countSQL, order, err := r.prepare(ctx)
+	if err != nil {
+		return
+	}
+	if from == "" {
+		response = &ListKeysResponse{}
+		return
+	}
+
+	var total int32
+	if r.limitSet && r.limit == 0 {
+		err = func() (err error) {
+			start := time.Now()
+			defer func() { r.recordOpDuration(countOpType, start, err) }()
+			return r.queryRow(ctx, countOpType, countSQL, r.sql.params...).Scan(&total)
+		}()
+		if err != nil {
+			return
+		}
+		response = &ListKeysResponse{total: total}
+		return
+	}
+
+	var buffer strings.Builder
+	buffer.WriteString(`
+		select
+			id,
+			name,
+			creation_timestamp,
+			deletion_timestamp,
+			finalizers,
+			creator,
+			tenant,
+			project,
+			description,
+			labels,
+			annotations,
+			version,
+			data
+	`)
+	buffer.WriteString(from)
+	orderClause := fmt.Sprintf(` order by %s %s`, order.column.Inner, order.direction)
+	if order.column.Inner != "id" {
+		orderClause += fmt.Sprintf(`, id %s`, order.direction)
+	}
+	buffer.WriteString(orderClause)
+
+	offset := max(r.offset, 0)
+	r.sql.params = append(r.sql.params, offset)
+	fmt.Fprintf(&buffer, ` offset $%d`, len(r.sql.params))
+
+	limit := r.limit
+	if limit == 0 {
+		limit = r.dao.defaultLimit
+	} else if limit > r.dao.maxLimit {
+		limit = r.dao.maxLimit
+	}
+	r.sql.params = append(r.sql.params, limit)
+	fmt.Fprintf(&buffer, ` limit $%d`, len(r.sql.params))
+
+	outerOrder := fmt.Sprintf(`%s %s`, order.column.Outer, order.direction)
+	if order.column.Outer != "page.id" {
+		outerOrder += fmt.Sprintf(`, page.id %s`, order.direction)
+	}
+	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)
+		left join (%s) as page on true order by %s`, countSQL, buffer.String(), outerOrder)
+	var keys []ListKey
+	err = func() (err error) {
+		start := time.Now()
+		rows, err := r.query(ctx, listOpType, sql, r.sql.params...)
+		defer func() {
+			r.recordOpDuration(listOpType, start, err)
+		}()
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if rows.RawValues()[1] == nil {
+				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			var stored storedObject
+			err = rows.Scan(
+				&total,
+				&stored.id,
+				&stored.name,
+				&stored.creationTs,
+				&stored.deletionTs,
+				&stored.finalizers,
+				&stored.creator,
+				&stored.tenant,
+				&stored.project,
+				&stored.description,
+				&stored.labelsData,
+				&stored.annotationsData,
+				&stored.version,
+				&stored.data,
+			)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, ListKey{row: stored})
+		}
+		return rows.Err()
+	}()
+	if err != nil {
+		return
+	}
+
+	response = &ListKeysResponse{
+		total: total,
+		keys:  keys,
+	}
+	return
+}
+
+// ObjectsFromKeys decodes only the requested key rows, preserving the order of
+// ids. The keys must come from the same list response as the requested ids.
+func (d *GenericDAO[O]) ObjectsFromKeys(keys []ListKey, ids []string) (result []O, err error) {
+	rowsByID := make(map[string]storedObject, len(keys))
+	for _, key := range keys {
+		rowsByID[key.row.id] = key.row
+	}
+	keyRequest := &request[O]{dao: d}
+	result = make([]O, 0, len(ids))
+	for _, id := range ids {
+		row, ok := rowsByID[id]
+		if !ok {
+			return nil, fmt.Errorf("list key %q is missing", id)
+		}
+		var object O
+		object, err = keyRequest.objectFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, object)
+	}
+	return result, nil
 }
 
 // ListResponse represents the result of a list operation.

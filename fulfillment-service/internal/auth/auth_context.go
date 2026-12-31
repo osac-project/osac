@@ -22,6 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 )
 
 // contextKey is the type used to store the authentication information in the context.
@@ -85,6 +86,30 @@ func ContextForAuthorizedSystemProjectReference(ctx context.Context, tenant, pro
 func authorizedSystemProjectReferenceFromContext(ctx context.Context) (authorizedSystemProjectReference, bool) {
 	reference, ok := ctx.Value(authorizedSystemProjectReferenceContextKey).(authorizedSystemProjectReference)
 	return reference, ok
+}
+
+// ContextWithAuthorizationDecision applies an authorization decision's
+// permission-derived tenant scope to the authenticated subject already in ctx.
+func ContextWithAuthorizationDecision(ctx context.Context, decision *AuthzDecision) context.Context {
+	if decision == nil {
+		return ctx
+	}
+	subject, ok := SubjectFromContextOK(ctx)
+	if !ok || subject == nil {
+		return ctx
+	}
+	scoped := *subject
+	scoped.Tenant = decision.SubjectTenant
+	scoped.PlatformScoped = decision.PlatformScoped
+	scoped.HomeTenant = decision.SubjectHomeTenant
+	scoped.Tenants = collections.NewSet(decision.SubjectTenants...)
+	if slices.Contains(decision.SubjectTenants, "*") {
+		scoped.Tenants = AllTenants
+	}
+	scoped.BindingAdmin = decision.BindingAdmin
+	scoped.TenantAdminTenants = decision.TenantAdminTenants
+	scoped.RestrictSharedVisibility = decision.RestrictSharedVisibility
+	return ContextWithSubject(ctx, &scoped)
 }
 
 // ContextWithAuthenticationMethod records how the request was authenticated.

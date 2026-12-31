@@ -62,6 +62,7 @@ from tests.e2e.core.helpers import (
     wait_for_cr,
     wait_for_deletion,
     wait_for_provision,
+    wait_for_security_group_deletion,
     wait_for_tenant_condition,
     wait_for_tenant_deletion,
 )
@@ -359,16 +360,27 @@ def _tenant_pool() -> list[str]:
 
 
 def _tenant_name_taken(create_output: str) -> bool:
-    """Whether Tenants/Create rejected the name because it is in use or tombstone-reserved."""
+    """Whether Tenants/Create rejected the name because it is in use or tombstone-reserved.
+
+    Covered refusals: a live tenant ("already exist"), a not-yet-released
+    tombstone ("is reserved"), and the hub's permanent retention of deleted
+    tenant identities (TENANT_IDENTITY_RETAINED, "cannot be reused").
+    """
     lowered = create_output.lower()
-    return "already exist" in lowered or "is reserved" in lowered
+    return (
+        "already exist" in lowered
+        or "is reserved" in lowered
+        or "cannot be reused" in lowered
+        or "tenant_identity_retained" in lowered
+    )
 
 
 def _claim_pool_tenant(private_grpc: GRPCClient, pool: list[str]) -> tuple[str, str]:
     """Create the first free tenant from the pool; taken names disqualify themselves.
 
-    A taken name — a live or wedged tenant, or a not-yet-released tombstone —
-    advances to the next candidate. Any other Create error is raised as-is: a
+    A taken name — a live or wedged tenant, a not-yet-released tombstone, or a
+    deleted tenant whose identity the hub retains — advances to the next
+    candidate. Any other Create error is raised as-is: a
     transient API failure must not silently consume the pool. Exhaustion fails
     with the blocking candidates so the operator knows what to purge or extend.
     """
@@ -670,19 +682,25 @@ def _dump_vm_storage_state(*, k8s: K8sClient, name: str) -> None:
         )
 
 
-def _default_networking_ssh_attachments(*, grpc: GRPCClient, k8s: K8sClient) -> list[dict[str, str]]:
+def _default_networking_ssh_attachments(
+    *, grpc: GRPCClient, k8s: K8sClient, network: dict[str, str]
+) -> list[dict[str, str]]:
     """Network attachments that admit tcp/22 to a VM on the tenant's default networking.
 
     The default SecurityGroup of the platform-ensured networking denies ingress,
     and enforcing fabrics drop the helper Pod's SSH to the guest, so the
-    data-path checks need their own group like every other VM suite.
+    data-path checks need their own group like every other VM suite. The group
+    lands in the caller-owned `network` dict as `ssh_sg_id`/`ssh_sg_cr` — the
+    record must outlive this helper so the cleanup can delete the group: a
+    non-default SecurityGroup keeps Tenants/Delete failing closed, and a leaked
+    group wedges the whole tenant teardown.
     """
     subnet_ids = grpc.list_subnet_ids()
     assert len(subnet_ids) == 1, f"expected exactly the default subnet, got {subnet_ids}"
     subnet = grpc.get_subnet(subnet_id=subnet_ids[0])
     virtual_network = subnet.get("object", {}).get("spec", {}).get("virtualNetwork", {}).get("id", "")
     assert virtual_network, f"subnet {subnet_ids[0]} has no virtual network"
-    network: dict[str, str] = {"vnet_id": virtual_network}
+    network["vnet_id"] = virtual_network
     stack.create_security_group(
         client=grpc,
         k8s_hub_client=k8s,
@@ -717,6 +735,7 @@ def _tier_vm_journey(
     journeys: list[ProviderJourney] = [ProviderJourney(config=config) for config in providers]
     key_secret: str | None = None
     identity_file: str | None = None
+    ssh_network: dict[str, str] = {}
     try:
         for journey in journeys:
             try:
@@ -827,7 +846,9 @@ def _tier_vm_journey(
         tenant.cli.create_secret(
             name=key_secret, secret_type="ssh-public-key", from_files={"public_key": f"{identity_file}.pub"}
         )
-        ssh_attachments = _default_networking_ssh_attachments(grpc=tenant.grpc, k8s=k8s_hub_client)
+        ssh_attachments = _default_networking_ssh_attachments(
+            grpc=tenant.grpc, k8s=k8s_hub_client, network=ssh_network
+        )
 
         # Create every ComputeInstance up front so their boots overlap: the
         # later providers' VMs provision while the first ones are verified.
@@ -917,6 +938,10 @@ def _tier_vm_journey(
             journey.ci_name = None
             journey.vm_namespace = None
 
+        tenant.grpc.delete_security_group(sg_id=ssh_network["ssh_sg_id"])
+        wait_for_security_group_deletion(k8s=k8s_hub_client, name=ssh_network["ssh_sg_cr"])
+        ssh_network.clear()
+
         tenant.cli.delete_secret(name=key_secret)
         key_secret = None
 
@@ -959,7 +984,13 @@ def _tier_vm_journey(
                     )
     finally:
         _cleanup(
-            k8s=k8s_hub_client, cli=tenant.cli, private_grpc=private_grpc, journeys=journeys, key_secret=key_secret
+            k8s=k8s_hub_client,
+            cli=tenant.cli,
+            private_grpc=private_grpc,
+            journeys=journeys,
+            key_secret=key_secret,
+            tenant_grpc=tenant.grpc,
+            ssh_network=ssh_network,
         )
 
 
@@ -1043,7 +1074,14 @@ def _find_disk_device(*, vm_namespace: str, vm_name: str, identity_file: str, si
 
 
 def _cleanup(
-    *, k8s: K8sClient, cli: OsacCLI, private_grpc: GRPCClient, journeys: list[ProviderJourney], key_secret: str | None
+    *,
+    k8s: K8sClient,
+    cli: OsacCLI,
+    private_grpc: GRPCClient,
+    journeys: list[ProviderJourney],
+    key_secret: str | None,
+    tenant_grpc: GRPCClient,
+    ssh_network: dict[str, str],
 ) -> None:
     """Remove everything the test created; failures log a warning and never mask the test result.
 
@@ -1067,6 +1105,18 @@ def _cleanup(
                 step()
             except Exception:
                 logger.warning("%s cleanup failed", description, exc_info=True)
+    ssh_sg_id = ssh_network.get("ssh_sg_id")
+    ssh_sg_cr = ssh_network.get("ssh_sg_cr")
+    if ssh_sg_id is not None:
+        try:
+            tenant_grpc.delete_security_group(sg_id=ssh_sg_id)
+        except Exception:
+            logger.warning("SecurityGroup %s cleanup failed", ssh_sg_id, exc_info=True)
+    if ssh_sg_cr is not None:
+        try:
+            wait_for_security_group_deletion(k8s=k8s, name=ssh_sg_cr)
+        except Exception:
+            logger.warning("SecurityGroup CR %s cleanup wait failed", ssh_sg_cr, exc_info=True)
     if key_secret is not None:
         try:
             cli.delete_secret(name=key_secret)

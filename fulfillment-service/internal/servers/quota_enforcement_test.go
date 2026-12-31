@@ -1365,6 +1365,37 @@ var _ = Describe("Quota enforcement", func() {
 				quotaWarningPayload("storage.fast.gib", "team", 20, 2, 10)))
 		})
 
+		It("addresses the crossing warning to the tenant's admins, not the acting user", func() {
+			// The crossing is the tenant's business, not the actor's: the tenant's
+			// admins must hear it no matter who tripped the threshold. The admin's
+			// login differs from the acting user test-user, so a warning addressed
+			// to the actor would fail the assertion:
+			insertTenantAdmin(testTenant, "admin-binding", "admin-user", "tenant-admin", "tenant_admin")
+			insertThreshold("team", "storage.fast.gib", 20)
+			Expect(createVolume("vol-1", "team", "fast", 1)).To(Succeed())
+			Expect(outboxRows()).To(BeEmpty())
+
+			Expect(createVolume("vol-2", "team", "fast", 1)).To(Succeed())
+			rows := outboxRows()
+			Expect(rows).To(HaveLen(1))
+			Expect(rows[0]["payload"]).To(MatchJSON(`{
+				"kind": "quota",
+				"type_name": "warning",
+				"severity": "warning",
+				"title": "Quota usage of storage.fast.gib is at 20%",
+				"description": "Usage is 2 of the 10 limit.",
+				"recipients": ["tenant_admin"],
+				"match_subscriptions": true,
+				"details": {
+					"dimension": "storage.fast.gib",
+					"percent": "20",
+					"usage": "2",
+					"limit": "10",
+					"project": "team"
+				}
+			}`))
+		})
+
 		It("writes one outbox row when a request crosses a tenant-scoped threshold", func() {
 			// A threshold of the empty project watches the tenant-total usage, the way
 			// a project's threshold watches its subtree:
@@ -1939,6 +1970,49 @@ var _ = Describe("Quota enforcement", func() {
 			Expect(rows[0]["tenant"]).To(Equal("acme"))
 			Expect(rows[0]["payload"]).To(MatchJSON(
 				quotaWarningPayload("storage.slow.gib", "team", 20, 3, 1)))
+		})
+
+		It("addresses each tenant's warning to that tenant's own admins", func() {
+			// The scan runs detached from the request that changed the default, so
+			// no acting subject exists: each tenant's warning must resolve that
+			// tenant's own admins from the role bindings, and only them.
+			committed(func() {
+				seedDrainingTenant("acme")
+				seedDrainingTenant("globex")
+				insertTenantAdmin("acme", "acme-admin-binding", "acme-admin-user",
+					"acme-admin", "acme_admin")
+				insertTenantAdmin("globex", "globex-admin-binding", "globex-admin-user",
+					"globex-admin", "globex_admin")
+				insertNamedRow("quota_default_limits", "default-storage.slow.gib",
+					quotaNameFromDimension("storage.slow.gib"), auth.SharedTenant, "",
+					`{"spec":{"dimension":"storage.slow.gib","value":"1"}}`)
+			})
+
+			enforcer, err := newQuotaEnforcer(logger, nil)
+			Expect(err).ToNot(HaveOccurred())
+			manual := newQuotaDefaultLimitScanner(logger, tm)
+			manual.schedule(enforcer, "storage.slow.gib", 20)
+			manual.drain()
+
+			rows := outboxRows()
+			Expect(rows).To(HaveLen(2))
+			recipientsOf := func(tenant string) []any {
+				for _, row := range rows {
+					if row["tenant"] != tenant {
+						continue
+					}
+					var payload map[string]any
+					Expect(json.Unmarshal(row["payload"].([]byte), &payload)).To(Succeed())
+					recipients, ok := payload["recipients"].([]any)
+					Expect(ok).To(BeTrue())
+					return recipients
+				}
+				Fail("no quota warning was written for tenant " + tenant)
+				return nil
+			}
+			// Each tenant's admins, and never another tenant's:
+			Expect(recipientsOf("acme")).To(Equal([]any{"acme_admin"}))
+			Expect(recipientsOf("globex")).To(Equal([]any{"globex_admin"}))
 		})
 
 		It("keeps walking when a tenant is deleted mid-scan", func() {

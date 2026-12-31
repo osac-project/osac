@@ -33,6 +33,16 @@
 - name: Decide whether this backend runs without VAST admin credentials
   ansible.builtin.include_tasks: _detect_credential_mode.yaml
 
+# A missing connection entry cannot provide admin credentials. During teardown,
+# treat it like the endpoint-only/no-admin path so the hub Secret guard can
+# distinguish an empty backend from unreadable or remaining cleanup state.
+# Keep the shared detector unchanged: setup must still reject missing entries.
+- name: Treat a missing backend connection entry as credential-less during teardown
+  when: (_vast_backend_id | string) not in (_provider_backend_connections | default({}))
+  ansible.builtin.set_fact:
+    _vast_tenant_credentials_only: true
+  no_log: true
+
 # The dispatcher's ignore_errors on its looped include_tasks does NOT catch
 # failures raised inside included files (verified on ansible-core 2.18.5), so
 # the two refusals in the include below fail the teardown job and stop that

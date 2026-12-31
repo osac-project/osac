@@ -3,11 +3,11 @@ import { Code, ConnectError } from '@connectrpc/connect';
 
 import { Clusters } from '@osac/types';
 
+import ClusterDetailsPageContent from './Details/ClusterDetailsPageContent';
 import { useGetResource } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 import { isUnauthorizedError } from '../../utils/unauthorizedError';
 import ResourceDetailsPage from '../Resource/ResourceDetailsPage';
-import ClusterDetailsPageContent from './Details/ClusterDetailsPageContent';
 
 export const ClusterDetailsPage = ({ readOnly = false }: { readOnly?: boolean }) => {
   const { t } = useTranslation();

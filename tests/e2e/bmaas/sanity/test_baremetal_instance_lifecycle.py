@@ -3,11 +3,14 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.e2e.bmaas.conftest import BMI_DISK_IMAGE_SOURCE_REF
+from tests.e2e.core.failure_report import capture_failure
 from tests.e2e.core.fulfillment_trust import assert_management_tls
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
@@ -25,8 +28,9 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.inventory import InventoryBackend
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import StuckState, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.bmaas import bmi_ssh, guest_ssh
 
 pytestmark = pytest.mark.sanity
 
@@ -42,6 +46,46 @@ _CONDITION_STATUS_TRUE: str = "CONDITION_STATUS_TRUE"
 _READY_REASON: str = "Ready"
 _PROVISIONED_REASON: str = "Provisioned"
 _MAC_PATTERN: re.Pattern[str] = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+
+@pytest.fixture
+def wait_for_guest_boot(
+    request: pytest.FixtureRequest, bmi_ssh_identity: Path
+) -> Iterator[Callable[[HostRef, str], None]]:
+    ssh_hosts = bmi_ssh.parse_ssh_hosts(os.environ.get("OSAC_BMH_SSH_HOSTS") or "{}")
+    guests: list[dict[str, str]] = []
+
+    def wait(host: HostRef, bmi_id: str) -> None:
+        if not ssh_hosts:
+            return
+        ssh_host = bmi_ssh.get_ssh_host(host.name, ssh_hosts)
+        guests[:] = [{"name": host.name, "ssh_host": ssh_host}]
+        # The BMH can report power on before the guest can handle a graceful shutdown.
+        command = "systemctl is-active --quiet multi-user.target && systemctl is-active --quiet systemd-logind.service"
+
+        def readiness_status() -> int:
+            _, rc = guest_ssh.ssh_unchecked(ssh_host, command, timeout=3, identity_file=bmi_ssh_identity)
+            return rc
+
+        try:
+            poll_until(
+                fn=readiness_status,
+                until=lambda rc: rc == 0,
+                retries=24,
+                delay=5,
+                description=f"{bmi_id} guest boot with multi-user.target and systemd-logind active",
+                resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
+                resource_id=bmi_id,
+            )
+        except StuckState as exc:
+            capture_failure(request.config, exc, request.node.nodeid)
+            raise
+
+    guest_ssh.register_guest_snapshot(request.node.nodeid, lambda: guests, identity_file=bmi_ssh_identity)
+    try:
+        yield wait
+    finally:
+        guest_ssh.unregister_guest_snapshot(request.node.nodeid)
 
 
 def _assert_nic_metadata(
@@ -117,6 +161,7 @@ def test_baremetal_instance_lifecycle(
     ssh_key_secret: str,
     networking_provisioning_enabled: bool,
     ssh_public_key: str,
+    wait_for_guest_boot: Callable[[HostRef, str], None],
 ) -> None:
     """Provision a BMI end-to-end and assert its terminal stage, NIC metadata, power cycle, and deprovision."""
     name = f"e2e-bmi-{test_run_id}"
@@ -218,6 +263,7 @@ def test_baremetal_instance_lifecycle(
         assert consumer_ref != "", f"BMH {host.name} has no consumerRef after allocation"
 
         # Power off
+        wait_for_guest_boot(host, bmi_id)
         halted = "BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED"
         jwt_grpc_tenant1.update_baremetal_instance_run_strategy(bmi_id=bmi_id, run_strategy=halted)
 
@@ -231,6 +277,7 @@ def test_baremetal_instance_lifecycle(
         wait_for_host_powered(k8s=k8s_hub_client, host=host, on=True)
 
         # Deprovision
+        wait_for_guest_boot(host, bmi_id)
         jwt_cli_user.delete_baremetal_instance(uuid=bmi_id)
         wait_for_bmi_deletion(k8s=k8s_hub_client, name=bmi_cr_name)
         wait_for_bmi_grpc_removal(grpc=jwt_grpc_tenant1, uuid=bmi_id)
@@ -260,6 +307,7 @@ def test_baremetal_instance_restart(
     private_grpc: GRPCClient,
     test_run_id: str,
     ssh_key_secret: str,
+    wait_for_guest_boot: Callable[[HostRef, str], None],
 ) -> None:
     name: str = f"e2e-bmi-restart-{test_run_id}"
     deprecated_disk_image_name = f"e2e-bmi-deprecated-di-{test_run_id}"
@@ -285,6 +333,7 @@ def test_baremetal_instance_restart(
         wait_for_bmi_running(grpc=jwt_grpc_tenant1, bmi_id=bmi_id)
 
         host = inventory_backend.host_for_bmi(bmi_cr_name=bmi_cr_name)
+        wait_for_guest_boot(host, bmi_id)
 
         initial_trigger: int = _get_status_restart_trigger(jwt_grpc_tenant1, bmi_id)
         new_trigger: int = initial_trigger + 1
@@ -327,6 +376,7 @@ def test_baremetal_instance_restart(
         )
 
         # Deprovision
+        wait_for_guest_boot(host, bmi_id)
         jwt_cli_user.delete_baremetal_instance(uuid=bmi_id)
         wait_for_bmi_deletion(k8s=k8s_hub_client, name=bmi_cr_name)
         wait_for_bmi_grpc_removal(grpc=jwt_grpc_tenant1, uuid=bmi_id)

@@ -18,9 +18,22 @@ def ssh_user() -> str:
     return env("OSAC_BMI_SSH_USER", "fedora")
 
 
-def _ssh_argv(host: str, command: str, timeout: int) -> list[str]:
+def _ssh_argv(host: str, command: str, timeout: int, identity_file: Path | None) -> list[str]:
     opts = ["-o", f"ConnectTimeout={timeout}", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
     target = f"{ssh_user()}@{host}"
+    if identity_file is not None:
+        return [
+            "ssh",
+            *opts,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-i",
+            str(identity_file),
+            target,
+            command,
+        ]
     password = os.environ.get("OSAC_BMI_SSH_PASSWORD", "")
     if password:
         return ["sshpass", "-e", "ssh", *opts, "-o", "PreferredAuthentications=password", target, command]
@@ -36,15 +49,15 @@ def _env() -> dict[str, str]:
     return merged
 
 
-def ssh_unchecked(host: str, command: str, timeout: int = 30) -> tuple[str, int]:
+def ssh_unchecked(host: str, command: str, timeout: int = 30, *, identity_file: Path | None = None) -> tuple[str, int]:
     try:
         result = subprocess.run(
-            _ssh_argv(host, command, timeout),
+            _ssh_argv(host, command, timeout, identity_file),
             capture_output=True,
             text=True,
             timeout=timeout + 10,
             check=False,
-            env=_env(),
+            env=_env() if identity_file is None else None,
         )
     except subprocess.TimeoutExpired:
         log.info("guest ssh host=%s timed out after %ss cmd=%s", host, timeout, command)
@@ -82,11 +95,13 @@ def ssh_via_external_ip(external_ip: str, command: str = "hostname", timeout: in
     return out.splitlines()[0] if out else ""
 
 
-def register_guest_snapshot(name: str, bmis: Callable[[], list[dict[str, str]]]) -> None:
+def register_guest_snapshot(
+    name: str, bmis: Callable[[], list[dict[str, str]]], *, identity_file: Path | None = None
+) -> None:
     """Add the BMIs returned by `bmis()` (dicts with `name` and `ssh_host`) to the failure snapshot."""
 
     def runner_for(host: str) -> Callable[[str, int], tuple[str, int]]:
-        return lambda command, timeout: ssh_unchecked(host, command, timeout=timeout)
+        return lambda command, timeout: ssh_unchecked(host, command, timeout=timeout, identity_file=identity_file)
 
     def guests() -> list[tuple[str, Callable[[str, int], tuple[str, int]]]]:
         return [(b.get("name", b["ssh_host"]), runner_for(b["ssh_host"])) for b in bmis() if b.get("ssh_host")]

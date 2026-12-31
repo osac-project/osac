@@ -131,6 +131,12 @@ uv run pytest -n 0 tests/e2e/bmaas/regression/
 The networking regression has additional provider, SSH, and ExternalIP
 prerequisites; run it only in a matching environment.
 
+When `OSAC_BMH_SSH_HOSTS` is set, the sanity lifecycle and restart tests
+use their registered SSH key to wait for `multi-user.target` and
+`systemd-logind.service` before shutting down the guest. The Netris lab
+exports this mapping automatically. Set `OSAC_BMI_SSH_USER` if the deployed
+image uses a login other than `fedora`.
+
 ## Architecture compatibility
 
 - **Sanity:** Provision a BareMetalInstance through CLI/catalog with a matching

@@ -90,6 +90,7 @@ def test_missing_tenant_id_cannot_authorize_deleting_a_published_os(tmp_path, cl
     nico, _ = cleanup
     nico.tenant_id = None
     nico.definitions[0]["tenantId"] = None
+    nico.definitions[0]["infrastructureProviderId"] = "provider"
 
     result = run_cleanup(tmp_path / "job", nico)
 
@@ -124,6 +125,7 @@ def test_resumes_partial_cleanup(tmp_path, cleanup, state):
         nico.definitions = []
     elif state == "published":
         nico.definitions[0]["tenantId"] = None
+        nico.definitions[0]["infrastructureProviderId"] = "provider"
     result = run_cleanup(tmp_path / "job", nico)
     assert result.returncode == 0, result.stdout
     assert len(nico.writes) == (1 if state in ["os-only", "terminating"] else 0)

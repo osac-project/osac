@@ -19,7 +19,7 @@ export const subscriptionMatchFromValues = (
       }
       return { mode: 'category', category: values.category, severities: values.severities };
     case 'resource': {
-      const resourceId = values.resourceId.trim();
+      const resourceId = values.resource.id.trim();
       if (values.resourceType === undefined || !resourceId) {
         throw new Error('subscription match is missing its resource');
       }
@@ -40,18 +40,21 @@ export const subscriptionMatchFromValues = (
   }
 };
 
+const singleSeverityPhrases: Partial<Record<NotificationSeverity, (t: TFunction) => string>> = {
+  [NotificationSeverity.CRITICAL]: (t) => t('failed only'),
+  [NotificationSeverity.WARNING]: (t) => t('warnings only'),
+  [NotificationSeverity.INFO]: (t) => t('state changes only'),
+};
+
 const severityPhrase = (severities: readonly NotificationSeverity[], t: TFunction): string => {
   if (severities.length === 0 || severities.length === selectableSeverities.length) {
     return t('all severities');
   }
-  if (severities.length === 1 && severities[0] === NotificationSeverity.CRITICAL) {
-    return t('failed only');
-  }
-  if (severities.length === 1 && severities[0] === NotificationSeverity.WARNING) {
-    return t('warnings only');
-  }
-  if (severities.length === 1 && severities[0] === NotificationSeverity.INFO) {
-    return t('state changes only');
+  if (severities.length === 1) {
+    const phrase = singleSeverityPhrases[severities[0]];
+    if (phrase) {
+      return phrase(t);
+    }
   }
   return severities.map((severity) => severityText(severity, t)).join(', ');
 };

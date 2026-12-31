@@ -1,118 +1,41 @@
-import {
-  Button,
-  DescriptionList,
-  DescriptionListDescription,
-  DescriptionListGroup,
-  DescriptionListTerm,
-  Divider,
-  ExpandableSection,
-  FormGroupLabelHelp,
-  Popover,
-  Stack,
-  StackItem,
-} from '@patternfly/react-core';
-import { useField } from 'formik';
+import { useEffect } from 'react';
+import { useField, useFormikContext } from 'formik';
 
+import { BareMetalInstances, Clusters, ComputeInstances } from '@osac/types';
 import CheckboxGroupField from '@osac/ui-components/components/Form/base/CheckboxGroupField';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
-import TextField from '@osac/ui-components/components/Form/base/TextField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { RadioButtonField } from '@osac/ui-components/components/Form/RadioButtonField';
+import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
 import {
   selectableSeverities,
   severityText,
 } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
+import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import CelCheatSheet from './CelCheatSheet';
+import CelHelp from './CelHelp';
 import type { SubscriptionMode } from './types';
 import { subscriptionCategoryOptions, subscriptionResourceTypeOptions } from './types';
-import { CEL_EXAMPLE_TEMPLATES, celFieldReference } from './utils';
 
-const CelCheatSheet = () => {
-  const { t } = useTranslation();
-  const [, , helpers] = useField<string>('advancedFilter');
-
-  return (
-    <ExpandableSection toggleText={t('CEL cheat sheet')}>
-      <Stack hasGutter>
-        <StackItem>
-          <strong>{t('Examples')}</strong>
-          <Stack hasGutter={false}>
-            {CEL_EXAMPLE_TEMPLATES.map((template) => (
-              <StackItem key={template}>
-                <Button
-                  variant="link"
-                  isInline
-                  onClick={() => void helpers.setValue(template, true)}
-                >
-                  <code>{template}</code>
-                </Button>
-              </StackItem>
-            ))}
-          </Stack>
-        </StackItem>
-        <Divider />
-        <StackItem>
-          <strong>{t('Fields you can match')}</strong>
-          <DescriptionList isCompact>
-            {celFieldReference(t).map((entry) => (
-              <DescriptionListGroup key={entry.field}>
-                <DescriptionListTerm>
-                  <code>{entry.field}</code>
-                </DescriptionListTerm>
-                <DescriptionListDescription>{entry.description}</DescriptionListDescription>
-              </DescriptionListGroup>
-            ))}
-          </DescriptionList>
-        </StackItem>
-      </Stack>
-    </ExpandableSection>
-  );
-};
-
-const CelHelp = () => {
-  const { t } = useTranslation();
-
-  return (
-    <Popover
-      aria-label={t('CEL filter syntax')}
-      headerContent={t('Matching with CEL')}
-      bodyContent={
-        <Stack hasGutter>
-          <StackItem>
-            {t(
-              'Fields start with this.spec — for example this.spec.title, this.spec.description, this.spec.severity, or this.spec.kind.',
-            )}
-          </StackItem>
-          <StackItem>
-            {t(
-              'Compare with ==, !=, <, <=, >, and >=; match sets with in; match text with contains("lit"). Combine with && and ||.',
-            )}
-          </StackItem>
-          <StackItem>
-            {t('Example: this.spec.severity == 3 && this.spec.title.contains("quota")')}
-          </StackItem>
-          <StackItem>
-            {t(
-              'The server compiles the expression when the subscription is saved and rejects invalid ones with its own error.',
-            )}{' '}
-            <a href="https://github.com/google/cel-spec" target="_blank" rel="noreferrer">
-              {t('CEL specification')}
-            </a>
-          </StackItem>
-        </Stack>
-      }
-      position="right"
-    >
-      <FormGroupLabelHelp aria-label={t('More information for custom expressions')} />
-    </Popover>
-  );
-};
+const RESOURCE_TYPE_SERVICES = {
+  computeInstance: ComputeInstances,
+  bareMetalInstance: BareMetalInstances,
+  cluster: Clusters,
+} as const;
 
 const MatchStep = () => {
   const { t } = useTranslation();
   const [{ value: mode }] = useField<SubscriptionMode>('mode');
+  const [{ value: resourceType }] = useField<SubscriptionResourceType | undefined>('resourceType');
+  const { setFieldValue } = useFormikContext();
+
+  // Picking a different resource type discards the previously picked resource.
+  useEffect(() => {
+    setFieldValue('resource', { id: '', name: '' }, false);
+  }, [resourceType, setFieldValue]);
 
   return (
     <OsacForm>
@@ -146,12 +69,18 @@ const MatchStep = () => {
             isRequired
             placeholder={t('Select a resource type')}
           />
-          <TextField
-            name="resourceId"
-            label={t('Resource ID')}
-            fieldId="subscription-resource-id"
-            isRequired
-          />
+          {resourceType ? (
+            <ResourceSelectField
+              key={resourceType}
+              name="resource"
+              label={t('Resource')}
+              fieldId="subscription-resource"
+              service={RESOURCE_TYPE_SERVICES[resourceType]}
+              isRequired
+              placeholder={t('Select a resource')}
+              loadErrorTitle={t('Failed to load resources')}
+            />
+          ) : null}
         </>
       ) : null}
       {mode === 'custom' ? (

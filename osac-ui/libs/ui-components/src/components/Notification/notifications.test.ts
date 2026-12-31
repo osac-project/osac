@@ -25,8 +25,6 @@ import {
 } from '@osac/types';
 
 import {
-  ANNOUNCEMENT_TYPE_BROADCAST,
-  NEWEST_FIRST_ORDER,
   composeSubscriptionFilter,
   markAllAsReadFilter,
   masterAnnouncementsFilter,
@@ -378,16 +376,6 @@ describe('masterAnnouncementsFilter', () => {
     expect(result.current.data?.items.map((notification) => notification.id)).toEqual([
       'tenant-master',
     ]);
-  });
-});
-
-describe('announcement constants', () => {
-  it('names the announcement type the announcements tab sends', () => {
-    expect(ANNOUNCEMENT_TYPE_BROADCAST).toBe('osac.notification.announcement.broadcast');
-  });
-
-  it('orders newest first', () => {
-    expect(NEWEST_FIRST_ORDER).toBe('metadata.creation_timestamp desc');
   });
 });
 

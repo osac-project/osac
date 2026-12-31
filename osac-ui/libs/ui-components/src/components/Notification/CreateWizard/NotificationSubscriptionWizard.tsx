@@ -12,9 +12,11 @@ import {
   WizardStep,
 } from '@patternfly/react-core';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
+import type { FormikHelpers } from 'formik';
 
 import { NotificationSubscriptionChannelType, NotificationSubscriptions } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
+import { SAVE_FAILED_STATUS } from '@osac/ui-components/components/Form/LeaveFormConfirmation';
 import { composeSubscriptionFilter } from '@osac/ui-components/components/Notification/notifications';
 import ResourceWizardShell from '@osac/ui-components/components/Resource/ResourceWizardShell';
 import UnauthorizedErrorState from '@osac/ui-components/components/Resource/UnauthorizedErrorState';
@@ -49,7 +51,10 @@ const NotificationSubscriptionWizard = () => {
 
   const validationSchema = useMemo(() => getSubscriptionWizardSchema(t), [t]);
 
-  const onSubmit = async (values: SubscriptionWizardValues) => {
+  const onSubmit = async (
+    values: SubscriptionWizardValues,
+    { setStatus }: FormikHelpers<SubscriptionWizardValues>,
+  ) => {
     const match = subscriptionMatchFromValues(values);
     try {
       const created = await createSubscription({
@@ -65,9 +70,10 @@ const NotificationSubscriptionWizard = () => {
           },
         },
       });
+      setStatus(undefined);
       setSigningSecret(created.signingSecret);
     } catch {
-      // Surfaced via createError in the wizard footer; nothing further to do here.
+      setStatus(SAVE_FAILED_STATUS);
     }
   };
 
@@ -92,7 +98,7 @@ const NotificationSubscriptionWizard = () => {
       <>
         <EmptyState
           icon={CheckCircleIcon}
-          titleText={t('Notification subscriptions saved')}
+          titleText={t('Notification subscription saved')}
           headingLevel="h1"
         >
           <EmptyStateBody>

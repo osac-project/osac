@@ -66,13 +66,15 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
         initialValues={initialValues}
         validationSchema={validationSchema}
         onSubmit={async (values) => {
+          const changedTarget = values.target !== initialValues.target;
+          const changedFilter = values.filter !== initialValues.filter;
           try {
             await updateSubscription.mutateAsync({
               object: {
                 id: subscription.id,
                 spec: {
-                  channel: { target: values.target },
-                  filter: values.filter,
+                  ...(changedTarget ? { channel: { target: values.target } } : {}),
+                  ...(changedFilter ? { filter: values.filter } : {}),
                 },
               },
             });

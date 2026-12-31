@@ -83,7 +83,7 @@ const NotificationDeliveriesModal = ({
     >
       <ModalHeader title={t('Deliveries — {{name}}', { name })} />
       <ModalBody>
-        <ListPageBody isLoading={isLoading} error={error}>
+        <ListPageBody isLoading={isLoading} error={error} mode="inline">
           {deliveries.length === 0 ? (
             <EmptyState titleText={t('No deliveries yet.')} headingLevel="h3">
               <EmptyStateBody>

@@ -24,9 +24,12 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
       then: (schema) => schema.required(t('Pick a resource type.')),
       otherwise: (schema) => schema.notRequired(),
     }),
-    resourceId: Yup.string().when('mode', {
+    resource: Yup.mixed().when('mode', {
       is: 'resource',
-      then: (schema) => schema.trim().required(t('Enter the resource id.')),
+      then: (schema) =>
+        schema.test('resource-selected', t('Pick a resource.'), (value) =>
+          Boolean(value && value.id),
+        ),
       otherwise: (schema) => schema.notRequired(),
     }),
     severities: Yup.array(),
@@ -44,7 +47,7 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
   });
 
 type SubscriptionWizardErrors = Partial<
-  Record<'name' | 'target' | 'category' | 'resourceType' | 'resourceId' | 'advancedFilter', string>
+  Record<'name' | 'target' | 'category' | 'resourceType' | 'resource' | 'advancedFilter', string>
 >;
 
 export const subscriptionStepHasErrors = (
@@ -56,7 +59,7 @@ export const subscriptionStepHasErrors = (
       return Boolean(errors.name || errors.target);
     case 'match':
       return Boolean(
-        errors.category || errors.resourceType || errors.resourceId || errors.advancedFilter,
+        errors.category || errors.resourceType || errors.resource || errors.advancedFilter,
       );
     default:
       return false;

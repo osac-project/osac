@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 
 import { NotificationSeverity } from '@osac/types';
+import type { ResourceSelectValue } from '@osac/ui-components/components/Form/ResourceSelectField';
 import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
 
 export type SubscriptionMode = 'category' | 'resource' | 'custom';
@@ -18,7 +19,7 @@ export interface ResourceSubscriptionWizardValues {
   target: string;
   mode: 'resource';
   resourceType: SubscriptionResourceType | undefined;
-  resourceId: string;
+  resource: ResourceSelectValue;
   severities: NotificationSeverity[];
 }
 

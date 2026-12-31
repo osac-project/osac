@@ -1,10 +1,10 @@
 import { Link, useLocation } from 'react-router-dom';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Formik } from 'formik';
+import { Formik, type FormikHelpers } from 'formik';
 import { describe, expect, it } from 'vitest';
 
-import LeaveFormConfirmation from './LeaveFormConfirmation';
+import LeaveFormConfirmation, { SAVE_FAILED_STATUS } from './LeaveFormConfirmation';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 interface Values {
@@ -16,7 +16,7 @@ const LocationProbe = () => {
   return <code data-testid="location">{location.pathname}</code>;
 };
 
-const renderForm = (onSubmit: (values: Values) => Promise<void>) =>
+const renderForm = (onSubmit: (values: Values, helpers: FormikHelpers<Values>) => Promise<void>) =>
   renderWithProviders(
     <>
       <LocationProbe />
@@ -64,6 +64,38 @@ describe('LeaveFormConfirmation', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/away'));
     expect(screen.queryByText('Saving in progress')).not.toBeInTheDocument();
     expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
+  });
+
+  it('keeps the discard confirmation after a failed save instead of resuming the exit', async () => {
+    const user = userEvent.setup();
+    let failSave: () => void = () => undefined;
+    renderForm(
+      (_values, { setStatus }) =>
+        new Promise<void>((resolve) => {
+          failSave = () => {
+            setStatus(SAVE_FAILED_STATUS);
+            resolve();
+          };
+        }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Make dirty' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('link', { name: 'Leave the page' }));
+
+    expect(await screen.findByText('Saving in progress')).toBeInTheDocument();
+
+    act(() => {
+      failSave();
+    });
+
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+    expect(screen.queryByText('Saving in progress')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/form');
+
+    await user.click(screen.getByRole('button', { name: 'Discard and close' }));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/away');
   });
 
   it('lets the user cancel a held exit and keep editing', async () => {

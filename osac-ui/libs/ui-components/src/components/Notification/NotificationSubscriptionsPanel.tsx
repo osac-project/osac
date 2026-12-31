@@ -13,50 +13,27 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import {
   useDeleteResource,
-  useListAllResources,
+  useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
+import { NEWEST_FIRST_ORDER } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
-import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import EditSubscriptionDialog from './EditSubscriptionDialog';
+import LastDeliveryLabel from './LastDeliveryLabel';
 import NotificationDeliveriesModal from './NotificationDeliveriesModal';
+import SubscriptionStatusLabel from './SubscriptionStatusLabel';
 
 const SUBSCRIPTIONS_CREATE_PATH = '/notifications/subscriptions/create';
-
-const SubscriptionStatusLabel = ({ subscription }: { subscription: NotificationSubscription }) => {
-  const { t } = useTranslation();
-  if (subscription.status?.autoPaused) {
-    return <ResourceStatusLabel status="failed" text={t('Auto-paused')} isCompact />;
-  }
-  if (subscription.spec?.paused) {
-    return <ResourceStatusLabel status="unspecified" text={t('Paused')} isCompact />;
-  }
-  return <ResourceStatusLabel status="ready" text={t('Active')} isCompact />;
-};
-
-const LastDeliveryLabel = ({ status }: { status: string | undefined }) => {
-  const { t } = useTranslation();
-  if (!status) {
-    return <>—</>;
-  }
-  const normalized = status.toLowerCase();
-  if (normalized === 'failed') {
-    return <ResourceStatusLabel status="failed" text={t('Failed')} isCompact />;
-  }
-  if (normalized === 'delivered') {
-    return <ResourceStatusLabel status="ready" text={t('Delivered')} isCompact />;
-  }
-  return <ResourceStatusLabel status="unspecified" text={t('Unspecified')} isCompact />;
-};
+const PAGE_LIMIT = 20;
 
 const NotificationSubscriptionsPanel = () => {
   const { t } = useTranslation();
@@ -67,7 +44,11 @@ const NotificationSubscriptionsPanel = () => {
   const [deliveriesFor, setDeliveriesFor] = useState<NotificationSubscription>();
   const [deleting, setDeleting] = useState<NotificationSubscription>();
 
-  const { data, isLoading, error } = useListAllResources(NotificationSubscriptions);
+  const { data, isLoading, error } = useListResource(NotificationSubscriptions, {
+    order: NEWEST_FIRST_ORDER,
+    limit: PAGE_LIMIT,
+    offset: 0,
+  });
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
   const deleteSubscription = useDeleteResource(NotificationSubscriptions);
 

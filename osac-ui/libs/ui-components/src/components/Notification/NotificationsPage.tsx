@@ -9,11 +9,12 @@ import {
   Tabs,
 } from '@patternfly/react-core';
 
-import { NotificationScope } from '@osac/types';
+import { NotificationScope, NotificationSubscriptions } from '@osac/types';
 import AnnouncementsPanel from '@osac/ui-components/components/Notification/AnnouncementsPanel';
 import InboxTable from '@osac/ui-components/components/Notification/inbox/InboxTable';
 import NotificationSubscriptionsPanel from '@osac/ui-components/components/Notification/NotificationSubscriptionsPanel';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -42,7 +43,9 @@ const resolveActiveTab = (
 const NotificationsPage = () => {
   const { t } = useTranslation();
   const { role } = useSession();
-  const canManageSubscriptions = role === 'tenant-admin' || role === 'tenant-user';
+  // The tab tracks the backend grant; tenant users hold no subscription verbs,
+  // so the SSAR list check hides it for them.
+  const { allowed: canManageSubscriptions } = usePermissions(NotificationSubscriptions, 'list');
   const canManageAnnouncements = role === 'tenant-admin' || role === 'admin';
   const announcementsScope =
     role === 'admin' ? NotificationScope.PLATFORM : NotificationScope.TENANT;

@@ -4,10 +4,10 @@ import { Button, EmptyState, EmptyStateBody, Flex, Stack, StackItem } from '@pat
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { type Notification, NotificationScope, Notifications } from '@osac/types';
-import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
+import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
 import SeverityLabel from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import {
-  byCreationTimestampDesc,
+  NEWEST_FIRST_ORDER,
   masterAnnouncementsFilter,
 } from '@osac/ui-components/components/Notification/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
@@ -26,6 +26,8 @@ const TITLE_COLUMN_WIDTH = 50;
 const SEVERITY_COLUMN_WIDTH = 10;
 const CREATED_COLUMN_WIDTH = 20;
 const ACTIONS_COLUMN_WIDTH = 20;
+// First page only, until shared pagination controls land.
+const PAGE_LIMIT = 20;
 
 interface AnnouncementsPanelProps {
   scope: NotificationScope;
@@ -41,10 +43,15 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
   const { allowed: canDelete } = usePermissions(Notifications, 'delete');
 
   const filter = masterAnnouncementsFilter(scope);
-  const { data, isLoading, error } = useListAllResources(Notifications, filter);
+  const { data, isLoading, error } = useListResource(Notifications, {
+    filter,
+    order: NEWEST_FIRST_ORDER,
+    limit: PAGE_LIMIT,
+    offset: 0,
+  });
   const deleteNotification = useDeleteResource(Notifications);
 
-  const announcements = [...(data?.items ?? [])].sort(byCreationTimestampDesc);
+  const announcements = data?.items ?? [];
   const showEmptyState = !isLoading && !error && announcements.length === 0;
 
   return (
@@ -78,7 +85,7 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
               </Thead>
               <Tbody>
                 {announcements.map((announcement) => {
-                  const title = announcement.spec?.title ?? '';
+                  const title = announcement.spec?.title;
                   const actions: Action[] = [];
                   if (canDelete) {
                     actions.push({
@@ -123,7 +130,7 @@ const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
       ) : null}
       {deleting ? (
         <DeleteResourceModal
-          resourceName={deleting.spec?.title ?? deleting.id}
+          resourceName={deleting.spec?.title}
           label={t('The announcement will be removed and can no longer be seen in consoles.')}
           errorLabel={t('Failed to delete the announcement')}
           mutation={deleteNotification}

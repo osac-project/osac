@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MAX_FILTER_LENGTH, isValidWebhookUrl } from './webhookUrl';
+import { isValidWebhookUrl } from './webhookUrl';
 
 describe('isValidWebhookUrl', () => {
   it('accepts an https URL without userinfo', () => {
@@ -27,11 +27,5 @@ describe('isValidWebhookUrl', () => {
     expect(isValidWebhookUrl('not a url')).toBe(false);
     expect(isValidWebhookUrl('')).toBe(false);
     expect(isValidWebhookUrl('https://')).toBe(false);
-  });
-});
-
-describe('MAX_FILTER_LENGTH', () => {
-  it('caps the filter length at the server limit', () => {
-    expect(MAX_FILTER_LENGTH).toBe(2048);
   });
 });

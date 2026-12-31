@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -6,11 +7,13 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ClusterSchema,
   type NotificationSubscription,
   NotificationSubscriptionChannelType,
   NotificationSubscriptions,
   type NotificationSubscriptionsCreateRequest,
 } from '@osac/types';
+import { type MockApiFixtures } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { TestProviders, renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationSubscriptionWizard from './NotificationSubscriptionWizard';
@@ -25,6 +28,8 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 
 const SIGNING_SECRET = 'test-signing-secret';
+
+const makeCluster = (id: string, name: string) => create(ClusterSchema, { id, metadata: { name } });
 
 const seedPermissions = () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -41,10 +46,12 @@ const renderWizard = (
   ) =>
     | { object?: NotificationSubscription; signingSecret: string }
     | Promise<{ object?: NotificationSubscription; signingSecret: string }>,
+  fixtures: MockApiFixtures = {},
 ) =>
   renderWithProviders(<NotificationSubscriptionWizard />, {
     session: { role: 'tenant-admin', tenantId: 'tenant-1' },
     queryClient: seedPermissions(),
+    apiFixtures: fixtures,
     transportOverrides: {
       onNotificationSubscriptionCreate: (request) => {
         createRequests.push(request);
@@ -128,7 +135,7 @@ describe('NotificationSubscriptionWizard', () => {
     expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
   });
 
-  it('requires a resource type and id in resource mode', async () => {
+  it('requires a resource type and resource in resource mode', async () => {
     const user = userEvent.setup();
     renderWizard();
 
@@ -137,7 +144,13 @@ describe('NotificationSubscriptionWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByText('Pick a resource type.')).toBeInTheDocument();
-    expect(screen.getByText('Enter the resource id.')).toBeInTheDocument();
+    expect(screen.queryByText('Pick a resource.')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Resource type/ }));
+    await user.click(await screen.findByRole('option', { name: 'Cluster' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Pick a resource.')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Warning' })).toBeInTheDocument();
   });
 
@@ -239,13 +252,17 @@ describe('NotificationSubscriptionWizard', () => {
   it('saves a specific-resource subscription', async () => {
     const user = userEvent.setup();
     const createRequests: NotificationSubscriptionsCreateRequest[] = [];
-    renderWizard(createRequests);
+    renderWizard(createRequests, undefined, { clusters: [makeCluster('prod-42', 'prod-42')] });
 
     await goToMatchStep(user);
     await user.click(screen.getByRole('radio', { name: 'Specific resource' }));
     await user.click(screen.getByRole('button', { name: /^Resource type/ }));
     await user.click(await screen.findByRole('option', { name: 'Cluster' }));
-    await user.type(screen.getByRole('textbox', { name: 'Resource ID' }), 'prod-42');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Resource')).not.toBeDisabled();
+    });
+    await user.click(screen.getByLabelText('Resource'));
+    await user.click(await screen.findByRole('option', { name: 'prod-42' }));
     await user.click(screen.getByRole('checkbox', { name: 'Critical' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 

@@ -15,13 +15,18 @@ import { useTranslation } from '../../hooks/useTranslation';
 /**
  * Placed inside a <Formik> tree, blocks React Router navigation when the form is
  * dirty, including while a save is in flight. A save in progress shows a
- * "Saving in progress" modal and proceeds once the save finishes; otherwise a
- * confirmation modal lets the user either discard changes and proceed or stay
- * on the page.
+ * "Saving in progress" modal that proceeds once the save finishes — unless the
+ * save failed with the SAVE_FAILED_STATUS formik status, in which case the
+ * discard confirmation stays open so the failure is not left behind. When no
+ * save is in flight, the discard confirmation lets the user proceed or stay.
  */
+export const SAVE_FAILED_STATUS = 'save-failed';
+
 const LeaveFormConfirmation = () => {
   const { t } = useTranslation();
-  const { dirty, isSubmitting } = useFormikContext();
+  const formikContext = useFormikContext();
+  const { dirty, isSubmitting } = formikContext;
+  const status = formikContext.status as string | undefined;
   const heldWhileSubmitting = useRef(false);
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
@@ -40,9 +45,11 @@ const LeaveFormConfirmation = () => {
     }
     if (!isSubmitting && heldWhileSubmitting.current) {
       heldWhileSubmitting.current = false;
-      blocker.proceed?.();
+      if (status !== SAVE_FAILED_STATUS) {
+        blocker.proceed?.();
+      }
     }
-  }, [blocked, isSubmitting, blocker]);
+  }, [blocked, isSubmitting, status, blocker]);
 
   if (!blocked) {
     return null;

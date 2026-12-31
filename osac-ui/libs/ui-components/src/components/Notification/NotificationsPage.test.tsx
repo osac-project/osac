@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ServiceTier } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
+import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import NotificationsPage from './NotificationsPage';
@@ -22,12 +23,23 @@ vi.mock('@osac/ui-components/components/Notification/AnnouncementsPanel', () => 
   ),
 }));
 
-const renderPage = (role: UserRole, routerEntries: string[] = ['/notifications']) =>
+// The panels are mocked below, so the tab's list check is the only SSAR the
+// page test issues; denying every review denies exactly that check.
+const denyAccess: MockTransportOverrides = {
+  onSelfSubjectAccessReview: () => ({ object: { status: { allowed: false } } }),
+};
+
+const renderPage = (
+  role: UserRole,
+  routerEntries: string[] = ['/notifications'],
+  transportOverrides: MockTransportOverrides = {},
+) =>
   render(
     <TestProviders
       apiFixtures={{ enabledServices: [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS] }}
       session={{ role, tenantId: 'tenant1' }}
       routerEntries={routerEntries}
+      transportOverrides={transportOverrides}
     >
       <NotificationsPage />
     </TestProviders>,
@@ -44,32 +56,29 @@ describe('NotificationsPage', () => {
     },
   );
 
-  it('shows subscriptions to tenant users', async () => {
-    const user = userEvent.setup();
-    renderPage('tenant-user');
+  it('hides the subscriptions tab when the list check denies', () => {
+    renderPage('tenant-user', ['/notifications'], denyAccess);
 
-    await user.click(screen.getByRole('tab', { name: 'Subscriptions' }));
-
-    expect(screen.getByTestId('subscriptions-panel')).toBeInTheDocument();
-    expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Subscriptions' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('shows subscriptions and tenant-scoped announcements to tenant admins', async () => {
     const user = userEvent.setup();
     renderPage('tenant-admin');
 
-    expect(screen.getByRole('tab', { name: 'Subscriptions' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Subscriptions' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Announcements' }));
 
     expect(screen.getByTestId('announcements-panel')).toHaveAttribute('data-scope', '1');
     expect(screen.queryByTestId('inbox-table')).not.toBeInTheDocument();
   });
 
-  it('shows platform-scoped announcements to the provider admin and no subscriptions', async () => {
+  it('shows subscriptions and platform-scoped announcements to the provider admin', async () => {
     const user = userEvent.setup();
     renderPage('admin');
 
-    expect(screen.queryByRole('tab', { name: 'Subscriptions' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Subscriptions' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Announcements' }));
 
     expect(screen.getByTestId('announcements-panel')).toHaveAttribute('data-scope', '2');
@@ -91,14 +100,22 @@ describe('NotificationsPage', () => {
     );
   });
 
-  it('deep-links to the subscriptions tab for tenant users', () => {
-    renderPage('tenant-user', ['/notifications?tab=subscriptions']);
+  it('deep-links to the subscriptions tab when the list check grants', async () => {
+    renderPage('tenant-admin', ['/notifications?tab=subscriptions']);
 
-    expect(screen.getByTestId('subscriptions-panel')).toBeInTheDocument();
+    expect(await screen.findByTestId('subscriptions-panel')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Subscriptions' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
+  });
+
+  it('falls back to the inbox when the list check denies a subscriptions deep link', () => {
+    renderPage('tenant-user', ['/notifications?tab=subscriptions'], denyAccess);
+
+    expect(screen.getByTestId('inbox-table')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Subscriptions' })).not.toBeInTheDocument();
   });
 
   it('falls back to the inbox for a tab the role cannot open', () => {

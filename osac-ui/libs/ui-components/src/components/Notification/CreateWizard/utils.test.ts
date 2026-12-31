@@ -8,12 +8,7 @@ import type {
   CustomSubscriptionWizardValues,
   ResourceSubscriptionWizardValues,
 } from './types';
-import {
-  CEL_EXAMPLE_TEMPLATES,
-  celFieldReference,
-  subscriptionMatchFromValues,
-  subscriptionSummary,
-} from './utils';
+import { celFieldReference, subscriptionMatchFromValues, subscriptionSummary } from './utils';
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   options
@@ -42,7 +37,7 @@ describe('subscriptionMatchFromValues', () => {
       target: '',
       mode: 'resource',
       resourceType: 'cluster',
-      resourceId: '  prod-42  ',
+      resource: { id: '  prod-42  ', name: 'prod-42' },
       severities: [],
     };
     expect(subscriptionMatchFromValues(values)).toEqual({
@@ -83,7 +78,7 @@ describe('subscriptionMatchFromValues', () => {
       target: '',
       mode: 'resource',
       resourceType: 'cluster',
-      resourceId: '',
+      resource: { id: '', name: '' },
       severities: [],
     };
     expect(() => subscriptionMatchFromValues(values)).toThrow(/missing its resource/);
@@ -109,8 +104,8 @@ describe('SubscriptionWizardValues union', () => {
       category: 'cluster',
       severities: [],
     };
-    // @ts-expect-error -- a category subscription has no resource id
-    expect(category.resourceId).toBeUndefined();
+    // @ts-expect-error -- a category subscription has no resource selection
+    expect(category.resource).toBeUndefined();
     // @ts-expect-error -- a category subscription has no custom expression
     expect(category.advancedFilter).toBeUndefined();
 
@@ -183,13 +178,6 @@ describe('subscriptionSummary', () => {
 });
 
 describe('CEL help content', () => {
-  it('ships three click-to-insert example templates', () => {
-    expect(CEL_EXAMPLE_TEMPLATES).toHaveLength(3);
-    for (const template of CEL_EXAMPLE_TEMPLATES) {
-      expect(template).toContain('this.');
-    }
-  });
-
   it('documents the matchable fields', () => {
     const reference = celFieldReference(t);
     const fields = reference.map((entry) => entry.field);

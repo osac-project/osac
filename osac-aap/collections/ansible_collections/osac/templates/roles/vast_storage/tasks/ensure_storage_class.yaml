@@ -109,8 +109,7 @@
          | selectattr('resources') | map(attribute='item') | list -%}
       {% set missing = [] -%}
       {% for tier in _provider_tiers -%}
-      {% if tier.name not in _storage_provider_existing_tier_classes
-            and ('vast-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) not in existing_names -%}
+      {% if ('vast-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) not in existing_names -%}
       {% set _ = missing.append(tier) -%}
       {% endif -%}
       {% endfor -%}
@@ -435,10 +434,7 @@
           parameters:
             csi.storage.k8s.io/snapshotter-secret-name: "{{ _vast_csi_secret_ref.name }}"
             csi.storage.k8s.io/snapshotter-secret-namespace: "{{ _vast_csi_secret_ref.namespace }}"
-      loop: >-
-        {{ _provider_tiers
-           | rejectattr('name', 'in', _storage_provider_existing_tier_classes)
-           | list }}
+      loop: "{{ _provider_tiers }}"
       loop_control:
         label: "vast-snapshot-{{ tenant_name }}-{{ item.name }}"
 

@@ -80,16 +80,17 @@ func TestRegisterServers(t *testing.T) {
 }
 
 var (
-	ctx           context.Context
-	ctrl          *gomock.Controller
-	logger        *slog.Logger
-	dbContainer   *database.Container
-	attribution   *auth.MockAttributionLogic
-	tenancy       *auth.MockTenancyLogic
-	conn          *grpc.ClientConn
-	hubScheme     *k8sruntime.Scheme
-	tierResolver  servers.TierResolverFunc
-	txInterceptor *database.TxInterceptor
+	ctx               context.Context
+	ctrl              *gomock.Controller
+	logger            *slog.Logger
+	dbContainer       *database.Container
+	attribution       *auth.MockAttributionLogic
+	tenancy           *auth.MockTenancyLogic
+	documentEvaluator *auth.MockAuthorizationEvaluator
+	conn              *grpc.ClientConn
+	hubScheme         *k8sruntime.Scheme
+	tierResolver      servers.TierResolverFunc
+	txInterceptor     *database.TxInterceptor
 )
 
 var _ = BeforeSuite(func() {
@@ -97,6 +98,7 @@ var _ = BeforeSuite(func() {
 
 	ctrl = gomock.NewController(GinkgoT())
 	DeferCleanup(ctrl.Finish)
+	documentEvaluator = auth.NewMockAuthorizationEvaluator(ctrl)
 
 	logger, err = logging.NewLogger().
 		SetLevel(slog.LevelDebug.String()).
@@ -217,6 +219,7 @@ var _ = BeforeSuite(func() {
 		PrivateAttributionLogic: attribution,
 		PublicAttributionLogic:  attribution,
 		TenancyLogic:            tenancy,
+		AuthorizationEvaluator:  documentEvaluator,
 		MetricsRegisterer:       metricsRegisterer,
 		HubScheme:               hubScheme,
 		SecretStore:             vault.NewMockSecretStore(ctrl),
@@ -470,7 +473,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			DeferCleanup(server.Stop)
 			_, err = RegisterResourceServers(ctx, server.Registrar(), ResourceServerDeps{
 				Logger: logger, PrivateAttributionLogic: privateAttribution, PublicAttributionLogic: publicAttribution,
-				TenancyLogic: realTenancy, MetricsRegisterer: registry, HubScheme: hubScheme,
+				TenancyLogic: realTenancy, AuthorizationEvaluator: documentEvaluator,
+				MetricsRegisterer: registry, HubScheme: hubScheme,
 				SecretStore: vault.NewMockSecretStore(localCtrl), TierResolver: tierResolver,
 				PrivateUsersServer: users, Services: &services.Flags{CaaS: true, VMaaS: true, BMaaS: true, MaaS: true},
 			})
@@ -1125,22 +1129,24 @@ func dedupeByResource(cases []filterOracleCase) []filterOracleCase {
 }
 
 var _ = Describe("Documents public reads", func() {
-	It("returns Unimplemented until owner-based authorization is implemented", func(ctx context.Context) {
+	It("delegates List and Get to the owner-aware server", func(ctx context.Context) {
+		listResponse := &publicv1.DocumentsListResponse{}
 		err := conn.Invoke(
 			ctx,
 			"/osac.public.v1.Documents/List",
 			&publicv1.DocumentsListRequest{},
-			&publicv1.DocumentsListResponse{},
+			listResponse,
 		)
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(listResponse.GetItems()).To(BeEmpty())
 
 		err = conn.Invoke(
 			ctx,
 			"/osac.public.v1.Documents/Get",
-			&publicv1.DocumentsGetRequest{},
+			&publicv1.DocumentsGetRequest{Id: "missing-document"},
 			&publicv1.DocumentsGetResponse{},
 		)
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 	})
 })
 
@@ -1153,6 +1159,7 @@ func registerWithFlags(svcFlags *services.Flags) (map[string]grpc.ServiceInfo, *
 		PrivateAttributionLogic: attribution,
 		PublicAttributionLogic:  attribution,
 		TenancyLogic:            tenancy,
+		AuthorizationEvaluator:  documentEvaluator,
 		MetricsRegisterer:       prometheus.NewRegistry(),
 		HubScheme:               hubScheme,
 		SecretStore:             vault.NewMockSecretStore(ctrl),

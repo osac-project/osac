@@ -43,6 +43,7 @@ type ResourceServerDeps struct {
 	PrivateAttributionLogic auth.AttributionLogic
 	PublicAttributionLogic  auth.AttributionLogic
 	TenancyLogic            auth.TenancyLogic
+	AuthorizationEvaluator  auth.AuthorizationEvaluator
 	ControllerOAuthIssuer   string
 	NotificationsIssuer     string
 	MetricsRegisterer       prometheus.Registerer
@@ -856,6 +857,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
+		SetEvaluator(deps.AuthorizationEvaluator).
+		SetNotificationsIssuer(deps.NotificationsIssuer).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		Build()
 	if err != nil {
@@ -869,6 +872,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetLogger(deps.Logger).
 		SetAttributionLogic(deps.PublicAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
+		SetEvaluator(deps.AuthorizationEvaluator).
+		SetNotificationsIssuer(deps.NotificationsIssuer).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		Build()
 	if err != nil {

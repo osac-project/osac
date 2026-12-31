@@ -1150,6 +1150,8 @@ var _ = Describe("Role authorization evaluator", func() {
 				"/osac.public.v1.ComputeInstances/List":              {},
 				"/osac.public.v1.DiskImages/Get":                     {},
 				"/osac.public.v1.DiskImages/List":                    {},
+				"/osac.public.v1.Documents/Get":                      {},
+				"/osac.public.v1.Documents/List":                     {},
 				"/osac.public.v1.Events/Watch":                       {},
 				"/osac.public.v1.ExternalIPAttachments/Get":          {},
 				"/osac.public.v1.ExternalIPAttachments/List":         {},

@@ -1,0 +1,69 @@
+---
+# The deployed MCP lifecycle of a pull request, as a run of its own.
+#
+# The suite is manual only until its deployed coverage is validated. It deliberately
+# has a different workflow name and suite ID from the required VMaaS check, so an
+# MCP-only result can never satisfy or replace the normal VMaaS suite.
+#
+# Input trust follows the other suite workflows: anyone with write access can start
+# this workflow with any inputs, while `verify` reads the pull request's fork author
+# and association. The workflow runs from the default branch and tests the input SHA.
+name: E2E MCP PR suite
+run-name: "E2E suite · mcp · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The repository that holds the commit (a fork for a fork pull request), owner/name
+        required: true
+        type: string
+      sha:
+        description: The head commit to test
+        required: true
+        type: string
+      pr-number:
+        description: The pull request number
+        required: true
+        type: string
+      fork-pr-author:
+        description: Ignored (read from the pull request)
+        required: false
+        type: string
+        default: ""
+      fork-pr-author-association:
+        description: Ignored (read from the pull request)
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+
+  mcp:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-vmaas-full-install.yml
+    with:
+      test-suite: mcp
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+      fork-pr-author: ${{ needs.verify.outputs.fork-author }}
+      fork-pr-author-association: ${{ needs.verify.outputs.fork-association }}
+    secrets:
+      CI_OBSERVE_OTLP_PASSWORD: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
+      OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
+      OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

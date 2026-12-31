@@ -11,9 +11,9 @@ all tenants; OSAC verifies the offered classes exist and maps tenant
 workload disks to them. OSAC never modifies the CSP-owned storage
 resources.
 
-```
+```text
 CSP admin (outside OSAC)                    CSP admin (in OSAC)
-  prepare ONTAP SVM + pools         create StorageBackend (cspManaged)
+  prepare ONTAP SVM + pools         create StorageBackend (provider: csp-managed)
   install + operate Trident           + StorageTiers
   configure shared TBC                        |
   create labeled StorageClasses                v
@@ -58,8 +58,8 @@ Complete these before onboarding tenants to the storage service:
       target and reports an error rather than falling back to the local
       cluster. (Deployment configuration for *remote* targets is in
       development; see the installation guide for current options.)
-- [ ] No backend management credentials are needed: CSP-managed readiness
-      does not depend on hub Secrets or provider automation.
+- [ ] Access to the private API as a Cloud Provider Admin. CSP-managed
+      readiness requires no hub Secret or provider automation.
 
 ### Verifying the prerequisites
 
@@ -109,27 +109,27 @@ of `fsType` shows `<none>` in that check and needs no change. See
 
 ## Configure storage in OSAC
 
-Register one backend for the NetApp cluster and one tier per offered pool:
+After logging in to the private API, run the following from any directory.
+Register one backend for the NetApp cluster with `--provider csp-managed`.
+Omit the management endpoint and credentials.
 
-```shell
-# 1. Register the CSP-managed backend (endpoint/credentials optional)
-osac create storagebackend --name netapp-shared \
-  --provider netapp \
-  --csp-managed
+```bash
+osac create storagebackend --name netapp-shared --provider csp-managed
+osac describe storagebackend netapp-shared
+```
 
-# 2. Create a tier per offered storage pool
+Copy the backend ID from the output. Replace `<backend-id>` with that ID
+and repeat the tier creation for each offered pool.
+
+```bash
 osac create storagetier --name gold \
-  --backend-id <backend-id> \
+  --backend-id '<backend-id>' \
   --protocol BLOCK \
   --max-read-bandwidth-mbs 500 \
   --max-write-bandwidth-mbs 200
 
-osac describe storagebackend netapp-shared   # note the backend ID
 osac get storagetier
 ```
-
-A NetApp backend must be CSP-managed: the API rejects the creation if
-`--csp-managed` is omitted, since the default is `false`.
 
 The exact StorageClass-to-tier contract the operator matches against:
 
@@ -173,8 +173,6 @@ does **not**:
 - Create, update, or delete the shared StorageClasses, the shared
   TridentBackendConfig, Trident, the SVM, or anything else on the storage
   system, including during tenant teardown.
-- Use backend management credentials, even if they were supplied when the
-  backend was registered.
 - Validate the classes' parameters, the transport (Fibre Channel zoning,
   iSCSI networking, worker node multipath configuration), Trident health,
   or the TridentBackendConfig. Readiness is StorageClass presence only.
@@ -188,7 +186,8 @@ does **not**:
 | Readiness not evaluated; operator logs show target access errors | The operator cannot reach its configured target cluster | Check the operator's target access configuration; the operator fails closed and never queries the local cluster as a fallback. Remote-target deployment wiring is in development |
 | A class exists but the tier still doesn't resolve | The class is labeled for a different tier, or the tier isn't configured in OSAC | Verify both label values; check `osac get storagetier` |
 | Classes exist for tiers OSAC doesn't know about | Extra classes for unconfigured tiers are ignored by design | No action needed; they don't affect readiness |
-| CSP-managed backend for a provider other than NetApp | Not supported in the Dev Preview | CSP-managed runtime support is NetApp-only; tiers from other CSP-managed providers are never dispatched to provider automation |
+| Backend creation rejects `netapp` or reports an unknown flag | The command uses the old registration syntax | Use `--provider csp-managed`. See [Upgrading from the ownership flag](../concepts/storagebackend.md#upgrading-from-the-ownership-flag) |
+| Backend creation rejects the endpoint or credentials | The request contains connection details for a CSP-managed backend | Omit the endpoint and credentials from the request |
 | `StorageReady=True`, but the pod mounting a tenant disk stays in `ContainerCreating`; its events show `multipathd is not running` or `unsupported find_multipaths` | The worker node is not prepared for the block transport | Prepare the node. See [Worker node preparation](../providers/netapp.md#worker-node-preparation) |
 | `StorageReady=True`, but a VM disk import fails; its importer pod logs `Could not create '/data/disk.img': Permission denied` | The tier's StorageClass sets no filesystem type, so the volume is mounted with root ownership | Recreate the class with `fsType`, then recreate the ComputeInstance. See [Filesystem type](../providers/netapp.md#filesystem-type) |
 

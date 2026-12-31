@@ -38,9 +38,8 @@ func newValidStorageBackendCreateRequest(provider string) *privatev1.StorageBack
 		Object: privatev1.StorageBackend_builder{
 			Metadata: privatev1.Metadata_builder{Name: "my-backend"}.Build(),
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider:   provider,
-				CspManaged: provider == "netapp",
-				Endpoint:   "https://storage.example.com",
+				Provider: provider,
+				Endpoint: "https://storage.example.com",
 				Credentials: privatev1.StorageBackendCredentials_builder{
 					Username: "admin",
 					Password: testPassword,
@@ -588,7 +587,6 @@ var _ = Describe("Protovalidate interceptor", func() {
 		It("accepts supported provider keys and internal LVMS", func() {
 			for _, provider := range []string{
 				"vast",
-				"netapp",
 				"pure",
 				"lvms",
 			} {

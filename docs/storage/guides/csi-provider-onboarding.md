@@ -189,7 +189,7 @@ The rule of thumb:
   and CSI driver interpret.
 
 **The generic map does not exist yet.** `StorageBackendSpec` today has
-`provider`, `description`, `endpoint`, `credentials` and `cspManaged`
+`provider`, `description`, `endpoint` and `credentials`
 only. If the provider being onboarded needs vendor-specific StorageClass
 parameters, add the map in Phase 1 and carry it through:
 

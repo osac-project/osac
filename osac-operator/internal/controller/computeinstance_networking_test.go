@@ -269,7 +269,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		f.r.TiersClient = tiers
 		f.r.BackendsClient = &mockStorageBackendsClient{
 			getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-				return newTestCSPManagedBackendGetResponse("netapp"), nil
+				return newTestCSPManagedBackendGetResponse(), nil
 			},
 		}
 

@@ -35,6 +35,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // tierListLimit is a generous upper bound on the number of storage tiers fetched in a
@@ -51,6 +52,15 @@ func withTierResolutionComplete(ctx context.Context, complete bool) context.Cont
 func tierResolutionCompleteFromContext(ctx context.Context) bool {
 	complete, _ := ctx.Value(tierResolutionCompleteContextKey{}).(bool)
 	return complete
+}
+
+func isOSACManagedStorageProvider(provider string) bool {
+	switch provider {
+	case storageProviderVAST, "pure", lvmsProvider:
+		return true
+	default:
+		return false
+	}
 }
 
 // resolveTierDefinitions lists tier definitions from the Tier API and resolves each
@@ -80,7 +90,7 @@ func resolveTierDefinitions(
 // resolveTierDefinitionsWithStatus resolves OSAC-managed and CSP-managed tier
 // definitions and backend connections from the Tier and Backend APIs and
 // reports whether any tier was skipped due to a missing backend association, a
-// NotFound backend, or an unresolvable backend password secret.
+// NotFound or unsupported backend, or an unresolvable backend password secret.
 func resolveTierDefinitionsWithStatus(
 	ctx context.Context,
 	tiersClient StorageTiersLister,
@@ -102,7 +112,6 @@ func resolveTierDefinitionsWithStatus(
 
 	type backendResolution struct {
 		provider           string
-		cspManaged         bool
 		found              bool
 		endpoint           string
 		credentials        *privatev1.StorageBackendCredentials
@@ -145,9 +154,17 @@ func resolveTierDefinitionsWithStatus(
 				return nil, nil, nil, false, fmt.Errorf("get storage backend %q: %w", backendID, err)
 			}
 			spec := getResp.GetObject().GetSpec()
+			provider := spec.GetProvider()
+			if storagebackend.HasRetiredOwnershipField(spec) ||
+				(provider != storagebackend.ProviderCSPManaged && !isOSACManagedStorageProvider(provider)) {
+				log.Info("unsupported storage backend provider, skipping tiers that reference it",
+					"backendID", backendID, "tier", tierName, "provider", provider)
+				backendCache[backendID] = backendResolution{}
+				skippedTiers = true
+				continue
+			}
 			resolution = backendResolution{
-				provider:       spec.GetProvider(),
-				cspManaged:     spec.GetCspManaged(),
+				provider:       provider,
 				found:          true,
 				endpoint:       spec.GetEndpoint(),
 				credentials:    spec.GetCredentials(),
@@ -163,7 +180,7 @@ func resolveTierDefinitionsWithStatus(
 		// Endpoint-only VAST NFS uses the tenant-scoped preparation bundle for
 		// its runtime connection. Credentialed VAST backends retain the existing
 		// shared backend connection, including for NFS tiers.
-		needsBackendConnection := !resolution.cspManaged &&
+		needsBackendConnection := resolution.provider != storagebackend.ProviderCSPManaged &&
 			(resolution.provider != storageProviderVAST || protocol != "nfs" || resolution.hasCredentials)
 		if needsBackendConnection && !resolution.credentialResolved {
 			password, perr := resolveBackendPassword(ctx, secretsClient, resolution.credentials)
@@ -187,7 +204,7 @@ func resolveTierDefinitionsWithStatus(
 			continue
 		}
 
-		if !resolution.cspManaged && protocol == "" {
+		if resolution.provider != storagebackend.ProviderCSPManaged && protocol == "" {
 			log.Info("storage tier has unspecified or unrecognized protocol, emitting empty protocol",
 				"tier", tierName, "protocol", tier.GetSpec().GetProtocol())
 		}
@@ -202,7 +219,7 @@ func resolveTierDefinitionsWithStatus(
 				MaxWriteBandwidthMBs: assoc.GetMaxWriteBandwidthMbs(),
 			},
 		}
-		if resolution.cspManaged {
+		if resolution.provider == storagebackend.ProviderCSPManaged {
 			cspDefinitions = append(cspDefinitions, def)
 		} else {
 			osacDefinitions = append(osacDefinitions, def)

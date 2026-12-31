@@ -157,9 +157,8 @@ func endpointOnlyVASTBackend(id, name string) *privatev1.StorageBackend {
 			Name: name,
 		}.Build(),
 		Spec: privatev1.StorageBackendSpec_builder{
-			Provider:   "vast",
-			Endpoint:   "https://vast-manager.example.com",
-			CspManaged: false,
+			Provider: "vast",
+			Endpoint: "https://vast-manager.example.com",
 		}.Build(),
 	}.Build()
 }

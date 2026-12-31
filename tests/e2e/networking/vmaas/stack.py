@@ -6,15 +6,17 @@ on the object, so a failed wait leaves something for the fixture finalizer to cl
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -27,12 +29,17 @@ from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     wait_for_cr,
+    wait_for_external_ip_allocated,
+    wait_for_external_ip_cr,
+    wait_for_external_ip_deletion,
     wait_for_external_ip_pool_cr,
     wait_for_external_ip_pool_grpc_ready,
     wait_for_external_ip_pool_ready,
     wait_for_grpc_security_group_ready,
     wait_for_grpc_subnet_ready,
     wait_for_grpc_virtual_network_ready,
+    wait_for_nat_gateway_deletion,
+    wait_for_nat_gateway_ready,
     wait_for_provision,
     wait_for_running,
     wait_for_security_group_cr,
@@ -52,6 +59,7 @@ from tests.e2e.networking.teardown import teardown_sg, teardown_subnets, teardow
 from tests.e2e.networking.vmaas import guest_ssh, ssh_helper
 
 T = TypeVar("T")
+_LOG = logging.getLogger(__name__)
 
 
 def is_conformance_target() -> bool:
@@ -642,3 +650,48 @@ def wait_for_grpc_external_ip_allocated(client: GRPCClient, eip_id: str) -> str:
         resource_kind=WaitResourceKind.EXTERNAL_IP,
         resource_id=eip_id,
     )
+
+
+@contextlib.contextmanager
+def ready_nat_gateway(
+    *, grpc: GRPCClient, k8s: K8sClient, name: str, pool_id: str, virtual_network_id: str
+) -> Iterator[None]:
+    """Hold a Ready NATGateway, with an ExternalIP of its own, on the VirtualNetwork.
+
+    A failed cleanup step does not hide the test result, and leaks only its own resource.
+    """
+    eip_cr = ""
+    nat_id = ""
+    nat_cr = ""
+    eip_id = grpc.create_external_ip(name=name, pool=pool_id)
+    try:
+        eip_cr = wait_for_external_ip_cr(k8s=k8s, uuid=eip_id)
+        wait_for_external_ip_allocated(k8s=k8s, name=eip_cr)
+        # The server accepts a NATGateway only once the API, not only the CR, says ALLOCATED.
+        wait_for_grpc_external_ip_allocated(grpc, eip_id)
+        nat_id = grpc.create_nat_gateway(name=name, virtual_network_id=virtual_network_id, external_ip_id=eip_id)
+        nat_cr = poll_until(
+            fn=lambda: k8s.get_nat_gateway_name(uuid=nat_id, checked=False),
+            until=lambda cr: cr != "",
+            retries=30,
+            delay=5,
+            description=f"NATGateway CR for {name}",
+            resource_kind=WaitResourceKind.NAT_GATEWAY,
+            resource_id=nat_id,
+        )
+        wait_for_nat_gateway_ready(k8s=k8s, name=nat_cr)
+        yield
+    finally:
+        if nat_id:
+            try:
+                grpc.delete_nat_gateway(nat_gateway_id=nat_id)
+                if nat_cr:
+                    wait_for_nat_gateway_deletion(k8s=k8s, name=nat_cr)
+            except Exception:
+                _LOG.warning("Could not remove NATGateway %s", name, exc_info=True)
+        try:
+            grpc.delete_external_ip(external_ip_id=eip_id)
+            if eip_cr:
+                wait_for_external_ip_deletion(k8s=k8s, name=eip_cr)
+        except Exception:
+            _LOG.warning("Could not remove ExternalIP %s", name, exc_info=True)

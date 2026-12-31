@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Alert, Button, Content, FormGroup } from '@patternfly/react-core';
 import { MultiTypeaheadSelect, type MultiTypeaheadSelectOption } from '@patternfly/react-templates';
 import { useField } from 'formik';
@@ -13,8 +13,6 @@ import { useShowFieldValidationErrors } from '../../Form/FieldValidationContext'
 import { FormFieldHelper } from '../../Form/FormFieldHelper';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 import { securityGroupFilterForVirtualNetworkList } from '../../networking/networking';
-
-import '../../Form/non-clearable-select.css';
 
 interface SecurityGroupsMultiSelectFieldProps extends ProvisioningFieldControlProps {
   virtualNetworkName: string;
@@ -61,6 +59,14 @@ const SecurityGroupsMultiSelectField = ({
     Boolean(securityGroupsData) &&
     securityGroups.length === 0;
 
+  // Chips are always clearable, so an explicit removal of every selection is
+  // a user decision this scope must keep: without this flag the sole-group
+  // auto-select would immediately re-select what the user just removed.
+  const userClearedRef = useRef(false);
+  useEffect(() => {
+    userClearedRef.current = false;
+  }, [virtualNetworkId]);
+
   useEffect(() => {
     if (
       !virtualNetworkId ||
@@ -68,7 +74,8 @@ const SecurityGroupsMultiSelectField = ({
       securityGroupListLoading ||
       securityGroupsError ||
       securityGroups.length !== 1 ||
-      selectedSecurityGroups.length !== 0
+      selectedSecurityGroups.length !== 0 ||
+      userClearedRef.current
     ) {
       return;
     }
@@ -139,7 +146,6 @@ const SecurityGroupsMultiSelectField = ({
         <MultiTypeaheadSelect
           id={name}
           initialOptions={sgMultiSelectOptions}
-          labelProps={{ onClose: undefined }}
           placeholder={securityGroupListLoading ? t('Loading...') : t('Select security groups')}
           isDisabled={
             isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty
@@ -150,6 +156,7 @@ const SecurityGroupsMultiSelectField = ({
               const option = securityGroupOptions.find((group) => group.value === id);
               return { id, name: option?.label ?? id };
             });
+            userClearedRef.current = newValues.length === 0;
             await sgHelpers.setValue(newValues, true);
             await sgHelpers.setTouched(true, false);
           }}
@@ -160,7 +167,6 @@ const SecurityGroupsMultiSelectField = ({
           }}
           toggleProps={{
             id: name,
-            className: 'osac-non-clearable-select',
             'aria-label': t('Security groups'),
             isDisabled:
               isDisabled || !virtualNetworkId || securityGroupListLoading || securityGroupListEmpty,

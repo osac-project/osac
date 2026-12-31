@@ -161,7 +161,7 @@ describe('SecurityGroupsMultiSelectField', () => {
 
   it('auto-selects the sole eligible group and scopes the query to the selected network only', async () => {
     const filters: string[] = [];
-    renderField({
+    const { user } = renderField({
       securityGroups: [
         makeGroup({ id: 'sg-only', name: 'sole-group', project: 'project-a' }),
         makeGroup({ id: 'sg-pending', name: 'pending-group', project: 'project-a', ready: false }),
@@ -181,8 +181,11 @@ describe('SecurityGroupsMultiSelectField', () => {
       expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
     );
     expect(securityGroupToggle()).not.toHaveAttribute('aria-invalid', 'true');
-    expect(securityGroupToggle()).toHaveClass('osac-non-clearable-select');
-    expect(screen.queryByRole('button', { name: 'Close sole-group' })).not.toBeInTheDocument();
+    expect(securityGroupToggle()).not.toHaveClass('osac-non-clearable-select');
+    // Chips stay clearable even for the auto-selected sole group; removing it
+    // is a user decision the auto-select must not undo.
+    await user.click(await screen.findByRole('button', { name: 'Close sole-group' }));
+    await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
     expect(filters.at(-1)).toBe(
       `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
     );
@@ -240,9 +243,16 @@ describe('SecurityGroupsMultiSelectField', () => {
     await user.click(securityGroupControl());
     await user.click(await screen.findByRole('option', { name: 'team-a-group' }));
     expect(selectedGroups()).toHaveTextContent('[{"id":"sg-a","name":"team-a-group"}]');
+
+    // With several eligible groups the selection is manual, so the chip keeps
+    // its close button and the toggle stays clearable.
+    expect(securityGroupToggle()).not.toHaveClass('osac-non-clearable-select');
+    const chipClose = await screen.findByRole('button', { name: 'Close team-a-group' });
+    await user.click(chipClose);
+    await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
   });
 
-  it('re-selects the sole group after the user explicitly clears it', async () => {
+  it('keeps the selection empty after the user explicitly removes the sole group', async () => {
     const { user } = renderField({
       securityGroups: [makeGroup({ id: 'sg-only', name: 'sole-group', project: 'project-a' })],
     });
@@ -253,9 +263,7 @@ describe('SecurityGroupsMultiSelectField', () => {
 
     await user.click(securityGroupControl());
     await user.click(await screen.findByRole('option', { name: 'sole-group' }));
-    await waitFor(() =>
-      expect(selectedGroups()).toHaveTextContent('[{"id":"sg-only","name":"sole-group"}]'),
-    );
+    await waitFor(() => expect(selectedGroups()).toHaveTextContent('[]'));
   });
 
   it('offers every ready group attached to the selected network regardless of project', async () => {

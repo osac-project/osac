@@ -263,9 +263,9 @@ describe('NetworkAttachmentFields', () => {
     expect(getResourceSelectCombobox(/^Subnet/).closest('.pf-v6-c-menu-toggle')).toHaveClass(
       'osac-non-clearable-select',
     );
-    expect(screen.getByLabelText('Security groups').closest('.pf-v6-c-menu-toggle')).toHaveClass(
-      'osac-non-clearable-select',
-    );
+    expect(
+      screen.getByLabelText('Security groups').closest('.pf-v6-c-menu-toggle'),
+    ).not.toHaveClass('osac-non-clearable-select');
 
     await waitFor(() => expectResourceSelectEnabled(/^Virtual network/));
     await user.click(screen.getByLabelText(/^Virtual network/));

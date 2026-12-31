@@ -408,6 +408,7 @@ def test_rechecks_provider_association_after_an_uncertain_create(tmp_path, provi
 
     assert (result.returncode == 0) == (outcome != "unknown"), result.stdout
     assert len(instance_posts(nico)) == 1
+    assert kube.bmi["metadata"]["annotations"]["osac.openshift.io/nico-create-attempt"] == MACHINE
     assert nico.machines[0]["labels"][CLAIM_LABEL] == kube.bmi["metadata"]["uid"]
     assert nico.error_detail not in result.stdout
 
@@ -490,9 +491,10 @@ def test_nico_rejects_a_claim_change_after_the_final_machine_read(tmp_path, prov
     assert "osac.openshift.io/nico-create-attempt" not in kube.bmi["metadata"]["annotations"]
 
 
-def test_retries_only_after_nico_rejects_a_precondition(tmp_path, provisioning):
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 412, 422, 429])
+def test_retries_only_after_nico_explicitly_rejects_create(tmp_path, provisioning, status):
     nico, kube = provisioning
-    nico.instance_create_outcome = "unavailable"
+    nico.instance_create_outcome = status
 
     rejected = run_provisioning(tmp_path / "blocked", nico, readiness_timeout=3)
 
@@ -508,6 +510,36 @@ def test_retries_only_after_nico_rejects_a_precondition(tmp_path, provisioning):
     assert retry.returncode == 0, retry.stdout
     assert len(instance_posts(nico)) == 2
     assert len(nico.instances) == 1
+
+
+def test_rejection_does_not_clear_a_replaced_create_attempt(tmp_path, provisioning):
+    nico, kube = provisioning
+    nico.instance_create_outcome = 400
+
+    def replace_attempt():
+        kube.bmi["metadata"]["annotations"]["osac.openshift.io/nico-create-attempt"] = "replacement-machine"
+
+    nico.before_instance_create = replace_attempt
+    result = run_provisioning(tmp_path / "job", nico, readiness_timeout=3)
+
+    assert result.returncode != 0
+    assert kube.bmi["metadata"]["annotations"]["osac.openshift.io/nico-create-attempt"] == "replacement-machine"
+    assert len(instance_posts(nico)) == 1
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_does_not_retry_after_a_server_error_create_response(tmp_path, provisioning, status):
+    nico, kube = provisioning
+    nico.instance_create_outcome = status
+
+    failed = run_provisioning(tmp_path / "failed", nico, readiness_timeout=3)
+    retry = run_provisioning(tmp_path / "retry", nico, readiness_timeout=3)
+
+    assert failed.returncode != 0
+    assert retry.returncode != 0
+    assert len(instance_posts(nico)) == 1
+    assert not nico.instances
+    assert kube.bmi["metadata"]["annotations"]["osac.openshift.io/nico-create-attempt"] == MACHINE
 
 
 def test_retry_does_not_resend_a_create_with_no_visible_result(tmp_path, provisioning):

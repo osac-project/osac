@@ -28,6 +28,22 @@ Only test-owned setup resources were removed.
 | Tenant isolation, live Tray power, reboot and sanitization | Pending | Requires allocated disposable Machines. A free Machine after rejection cannot demonstrate sanitization. |
 | Lost create response and power timeout | Local only | Controller tests covered late association and a timed-out power request across reconciliation. Neither interruption ran on hardware. |
 
+## Machine-a-Tron preflight, 2026-12-30 to 2026-12-31
+
+**Guest and hardware qualification pending.** The single-node OpenShift
+cluster and NICo services were available after DNS recovery. The candidate
+BMF was absent, so the installation and tenant workflows did not run.
+
+The dedicated worker resolved its NICo tenant and read the free Machine
+with its infrastructure provider. The tenant account was Ready with
+targeted creation enabled only for the simulator site. The Tray power
+request returned HTTP 200 without a usable `actual.state`.
+
+One Machine remained allocated. Neither Machine matched the candidate
+pool or had an Instance Type. The tenant lacked the provisioning Flat VPC.
+No Instance was released, no guest was reinstalled and no power action
+was attempted. Live OS ownership and cleanup still require validation.
+
 ## Complete a hardware run
 
 Follow the [site guide](../../../../docs/guides/admin/nico-backend.md)

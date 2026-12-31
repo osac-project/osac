@@ -548,7 +548,7 @@ var _ = Describe("Private notifications server", func() {
 				_, err := suiteTx.Exec(ctx,
 					`insert into users (id, name, tenant, data)
 					values ($1, $1, $2, jsonb_build_object('spec',
-					jsonb_build_object('username', $3::text)))`,
+					jsonb_build_object('username', $3::text, 'enabled', true)))`,
 					"bulk-del-user-a", testTenant, "alice")
 				Expect(err).ToNot(HaveOccurred())
 				master, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
@@ -556,25 +556,50 @@ var _ = Describe("Private notifications server", func() {
 						privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, "bulk-del-master-copy"),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				// Create one copy explicitly, the way the pipeline does for a
+				// resolved recipient, so the spec owns its row count no matter
+				// how many recipients the fanout resolves to in this spec order.
+				_, err = server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "copy-bulk-del-" + master.GetObject().GetId()[:8],
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    master.GetObject().GetSpec().GetSeverity(),
+							Type:        master.GetObject().GetSpec().GetType(),
+							Scope:       master.GetObject().GetSpec().GetScope(),
+							Title:       master.GetObject().GetSpec().GetTitle(),
+							RecipientId: "alice",
+							State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+						}.Build(),
+					}.Build(),
+					AnnouncementMasterId: master.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
 				copyCount := func() int {
 					var count int
 					Expect(suiteTx.QueryRow(ctx, `
-						select count(*) from notifications
-						where deletion_timestamp = 'epoch'
-						  and data -> 'spec' -> 'source_announcement' ->> 'id' = $1`,
+						select count(*)
+						from notification_announcement_copies l
+						join notifications n on n.id = l.copy_id
+						where l.master_id = $1
+						  and n.deletion_timestamp = 'epoch'`,
 						master.GetObject().GetId()).Scan(&count)).To(Succeed())
 					return count
 				}
-				Expect(copyCount()).To(Equal(1))
+				before := copyCount()
+				Expect(before).To(BeNumerically(">=", 1))
 
 				// The filter matches masters only, and the master-exclusion
-				// clause must keep the master — and with it the copy — alive:
+				// clause must keep the master — and with it the copies — alive:
 				deleted := bulkDelete(`this.spec.recipient_id == ""`)
 				Expect(deleted.GetCount()).To(Equal(int32(0)))
 				Expect(exists(master.GetObject().GetId())).To(BeTrue())
-				Expect(copyCount()).To(Equal(1))
+				Expect(copyCount()).To(Equal(before))
 
-				// Only deleting the master removes the copy:
+				// Only deleting the master removes the copies:
 				_, err = server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
 					Id: master.GetObject().GetId(),
 				}.Build())

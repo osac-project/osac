@@ -1553,7 +1553,7 @@ var _ = Describe("Compute instances server", func() {
 			// Test the private list with both a complete observation and a MAC before IP discovery.
 			interfaces := []*privatev1.ComputeInstanceInterfaceStatus{
 				privatev1.ComputeInstanceInterfaceStatus_builder{
-					Name: "tenant", IpAddress: "192.0.2.11", MacAddress: "02:aa:00:00:00:02",
+					Name: "primary", IpAddress: "192.0.2.11", MacAddress: "02:aa:00:00:00:02",
 				}.Build(),
 				privatev1.ComputeInstanceInterfaceStatus_builder{
 					Name: "second", MacAddress: "02:aa:00:00:00:03",

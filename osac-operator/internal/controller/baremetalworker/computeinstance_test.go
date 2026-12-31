@@ -59,7 +59,7 @@ func readyComputeFixture(co *v1alpha1.ClusterOrder, now time.Time, providerNetwo
 	name := "default"
 	ci.SetSpec(privatev1.ComputeInstanceSpec_builder{}.Build())
 	if providerNetworking {
-		name = "tenant"
+		name = "primary"
 		ci.GetSpec().SetNetworkAttachments([]*privatev1.ComputeNetworkAttachment{
 			privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: proofSubnetID}.Build()}.Build(),
 		})

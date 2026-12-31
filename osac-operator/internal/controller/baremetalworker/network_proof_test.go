@@ -356,7 +356,7 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		Expect(workers[0].RegistrationDeadline.Time).To(Equal(now.Add(r.AgentRegistrationTimeout)))
 		deadline := workers[0].RegistrationDeadline.DeepCopy()
 		ci.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
-			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", MacAddress: proofMAC, IpAddress: proofLease}.Build(),
+			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "primary", MacAddress: proofMAC, IpAddress: proofLease}.Build(),
 		})
 		networkReady := computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY)
 		networkReady.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_TRUE)

@@ -369,6 +369,14 @@ and recreate the class before enabling the install, or keep the install
 disabled. The role never deletes a class automatically; existing compatible
 CSI classes remain idempotent.
 
+Before enabling the install on a deployment that already has provider-created
+classes (`vast-nfs-*`, `vast-block-*`, `pure-*`), remove or rename every
+class that carries the `osac.openshift.io/tenant` and
+`osac.openshift.io/storage-tier` labels for a dispatched tier. The installer
+creates `osac-<tenant>-<tier>` without checking for other labeled classes,
+and two labeled classes for one tier make it ambiguous to the operator's
+StorageClass resolution.
+
 ## Architecture
 
 ```

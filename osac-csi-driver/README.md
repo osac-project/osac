@@ -124,7 +124,7 @@ make image-push   # Push container image
 | `--tenant` | (empty, tenant from the StorageClass) | The only tenant the controller acts for: it creates volumes for this tenant, rejects a StorageClass naming another one, and refuses volumes other tenants own. When empty, each StorageClass must set the `tenant` parameter; a volume request with neither is refused |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
-| `--cluster-id` | (empty) | Fulfillment Cluster id recorded as the owner of every volume this driver creates; empty creates volumes with no owner |
+| `--cluster-id` | (empty) | Fulfillment Cluster id recorded as the owner of every volume this driver creates; when both this and `--tenant` are empty, the owner is resolved per volume from the PVC annotations (see [Volume ownership and scope](#volume-ownership-and-scope) below) |
 
 ### Volume ownership and scope
 

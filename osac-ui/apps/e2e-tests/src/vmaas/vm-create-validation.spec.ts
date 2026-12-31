@@ -333,11 +333,16 @@ let pageOnAdminSession = false;
 /**
  * Drain the file's run state: first any quota restore the journey did not
  * finish (Connect-protocol calls through the browser session, same as the
- * journey used), then every owned VM — deleted and confirmed absent so
- * the UI list and the CLI agree it is gone. The quota restore is a
- * best-effort safety net and only logs failures; VM cleanup failures fail
- * the afterEach instead, so a VM that could not be deleted can never hide
- * behind a green test. Playwright reports the afterEach error next to the
+ * journey used), then every owned VM — every name a journey submitted a
+ * Create for, negative probes included. Existence is settled by the
+ * browser-authenticated public API before the UI is touched: a name the
+ * server correctly rejected is logged absent and skipped, a lookup
+ * failure fails cleanup instead of masquerading as absence, and a name a
+ * server bug accepted is deleted and confirmed absent in the UI and,
+ * when configured, the CLI. The quota restore is a best-effort safety
+ * net and only logs failures; VM cleanup failures fail the afterEach
+ * instead, so a VM that could not be deleted can never hide behind a
+ * green test. Playwright reports the afterEach error next to the
  * original test failure, so nothing is masked.
  */
 test.afterEach(async ({ page }) => {
@@ -426,18 +431,29 @@ test.afterEach(async ({ page }) => {
       pageOnAdminSession = false;
     }
 
-    // The CLI absence confirmation is optional parity: without a
-    // configured CLI the browser delete plus the tenant-list check inside
-    // deleteVmIfPresent carry the cleanup.
+    // The CLI absence confirmation is optional parity after a real
+    // deletion: without a configured CLI the browser delete plus the
+    // tenant-list check inside deleteVmIfPresent carry the cleanup, and
+    // names the API already settled as absent skip the UI entirely.
     const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
     const cleanupFailures: string[] = [];
     for (const vmName of [...ownedVmNames]) {
       try {
-        const vmId = cliConfigured
+        // The API decides existence first, so a rejected probe costs one
+        // lookup and never drives the UI, while an unexpectedly created
+        // probe reaches deleteVmIfPresent from whatever page the journey
+        // ended on — the helper discovers the VM through the list instead
+        // of trusting the current page.
+        const vmId = await findVmIdViaApi(page, vmName);
+        if (!vmId) {
+          logProgress(flow, `Cleanup: owned VM "${vmName}" already absent`);
+          continue;
+        }
+        const cliVmId = cliConfigured
           ? await findComputeInstanceIdByName(tName, vmName).catch(() => undefined)
           : undefined;
         await deleteVmIfPresent(page, vmName);
-        if (vmId) {
+        if (cliVmId) {
           await expectComputeInstanceAbsentByName(tName, vmName);
         }
         logProgress(flow, `Cleanup: removed owned VM "${vmName}"`);
@@ -570,6 +586,10 @@ test.describe('VM-10 invalid names — UI and CLI reject the same cause', () => 
 
       // API surface: replay the same invalid name as a direct Create
       // against the public API — the parity probe for the UI's block.
+      // Registered before any surface submits it: the server is
+      // expected to reject this name, but a wrongly accepted create
+      // must still be cleaned up by afterEach.
+      ownedVmNames.push(invalidName);
       await testStep(flow, 'Verify the API rejects the name with InvalidArgument (3)', async () => {
         const apiResult = await attemptCreateViaApi(
           page,
@@ -871,10 +891,11 @@ test.describe('VM-10 missing required fields — required field errors', () => {
       'Verify the API rejects the storage-tier-less payload with InvalidArgument (3)',
       async () => {
         const probeName = generateValidationVmName('vm-tier');
-        // NOT registered in ownedVmNames: the server is expected to reject
-        // this create, so the VM never exists. The absence is proven by the
-        // assertion below; registering it for UI cleanup would fail because
-        // deleteVmIfPresent cannot navigate to a VM that was never created.
+        // Registered before the request: the server is expected to reject
+        // this create, but a wrongly accepted one must still be cleaned up
+        // by afterEach. Cleanup settles existence through the API first,
+        // so a rejected probe is logged absent without touching the UI.
+        ownedVmNames.push(probeName);
         const apiResult = await attemptCreateViaApi(page, {
           metadata: { name: probeName },
           spec: { catalogItem: { id: catalogItemId, tenant: 'shared' } },
@@ -1153,10 +1174,12 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
       // Full valid payload: the quota check only runs after validation, so the
       // storage tier must be present for the rejection to be about quota.
       const apiProbeName = generateValidationVmName('vm-quota-cli');
-      // NOT registered in ownedVmNames: the server is expected to reject
-      // this create (quota), so the VM never exists. Absence is proven
-      // by the quotaProbeNames check below.
+      // Registered before the request (the leak step still re-checks it
+      // through quotaProbeNames): a wrongly accepted probe must be
+      // cleaned up by afterEach; a rejected one is settled as absent
+      // through the API in cleanup.
       quotaProbeNames.push(apiProbeName);
+      ownedVmNames.push(apiProbeName);
       const apiResult = await attemptCreateViaApi(
         page,
         buildApiCreatePayload(apiProbeName, catalogItemIdForQuota),
@@ -1176,10 +1199,12 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         return;
       }
       const cliProbeName = generateValidationVmName('vm-quota-cli2');
-      // NOT registered in ownedVmNames: the server is expected to reject
-      // this create (quota), so the VM never exists. Absence is proven
-      // by the quotaProbeNames check below.
+      // Registered before the request (the leak step still re-checks it
+      // through quotaProbeNames): a wrongly accepted probe must be
+      // cleaned up by afterEach; a rejected one is settled as absent
+      // through the API in cleanup.
       quotaProbeNames.push(cliProbeName);
+      ownedVmNames.push(cliProbeName);
       const cliResult = await attemptCliCreate(tenantName, cliProbeName, catalogItemIdForQuota, [
         '--boot-disk-storage-tier',
         storageTierTestData.name,

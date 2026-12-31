@@ -26,6 +26,17 @@ const vmTable = (withVm: boolean): string => `
   </tbody></table>
 `;
 
+const vmDetailsPage = (name: string, deletePath: string): string => `
+  <h1 class="pf-v6-c-title">${name}</h1>
+  <div><span role="term">Status</span><span class="pf-v6-c-label">Running</span></div>
+  <button onclick="document.getElementById('confirm').hidden = false">Delete</button>
+  <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
+    <h2 id="delete-confirm-title">Delete ${name}?</h2>
+    <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+    <button onclick="fetch('${deletePath}', { method: 'POST' }).then(() => location.assign('/vms?project='))">Delete</button>
+  </div>
+`;
+
 test('waits for the VM to disappear from a loaded list', async ({ page }) => {
   let requests = 0;
   await page.route('**/vms?*', async (route) => {
@@ -125,6 +136,119 @@ test('checks for an absent VM after a launch wizard failure', async ({ page }) =
   );
   await page.goto('/catalog/vms/item-1/launch');
   expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+});
+
+test('reports absence from the catalog item page without treating it as VM details', async ({
+  page,
+}) => {
+  test.setTimeout(20_000);
+  // The catalog item details page ends in /vms/<id> but its title is a
+  // catalog item, so it must fall through to list discovery instead of
+  // being read as the target VM's details page.
+  await page.route('**/catalog/vms/item-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1 class="pf-v6-c-title">catalog-item-e2e-19</h1>',
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    }),
+  );
+  await page.goto('/catalog/vms/item-1');
+  expect(await deleteVmIfPresent(page, 'vm-tier-19-7380a942')).toBe(false);
+});
+
+test('deletes an unexpectedly created VM from the catalog item page', async ({ page }) => {
+  test.setTimeout(15_000);
+  let deleted = false;
+  await page.route('**/catalog/vms/item-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1 class="pf-v6-c-title">catalog-item-e2e-19</h1>',
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage(vmTable(!deleted)),
+      contentType: 'text/html',
+    }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/delete'),
+    }),
+  );
+  await page.route('**/delete', (route) => {
+    deleted = true;
+    return route.fulfill({ status: 200 });
+  });
+  await page.goto('/catalog/vms/item-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  expect(deleted).toBe(true);
+});
+
+test('does not delete another VM whose details page is open', async ({ page }) => {
+  test.setTimeout(15_000);
+  const deletions: string[] = [];
+  let testVmDeleted = false;
+  await page.route('**/vms/other-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('other-vm', '/deleted/other-vm'),
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage(vmTable(!testVmDeleted)),
+      contentType: 'text/html',
+    }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/deleted/test-vm'),
+    }),
+  );
+  await page.route('**/deleted/*', (route) => {
+    testVmDeleted = true;
+    deletions.push(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    return route.fulfill({ status: 200 });
+  });
+  await page.goto('/vms/other-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  expect(deletions).toEqual(['test-vm']);
+});
+
+test('deletes from the VM details page without rediscovering the list first', async ({ page }) => {
+  test.setTimeout(15_000);
+  const order: string[] = [];
+  await page.route('**/vms/vm-1', (route) => {
+    order.push('details');
+    return route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/deleted/test-vm'),
+    });
+  });
+  await page.route('**/deleted/*', (route) => {
+    order.push('delete');
+    return route.fulfill({ status: 200 });
+  });
+  await page.route('**/vms?*', (route) => {
+    order.push('list');
+    return route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    });
+  });
+  await page.goto('/vms/vm-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  // The details-page shortcut must survive: the deletion request leaves
+  // before any list discovery navigation.
+  expect(order.indexOf('delete')).toBeLessThan(order.indexOf('list'));
 });
 
 test('opens the delete dialog once when it is already open', async ({ page }) => {

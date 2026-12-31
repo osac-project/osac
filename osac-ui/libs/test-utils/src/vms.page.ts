@@ -133,13 +133,22 @@ export const expectVmToBeRunning = async (
   await expect(row.locator(...VmsMainPage.vmStatusCell)).toHaveText('Running', { timeout });
 };
 
+/**
+ * Match only the exact VM details route /vms/<id>. The pattern is
+ * anchored: the catalog item page /catalog/vms/<id> also ends in
+ * /vms/<id> but is not a VM details page, and treating it as one makes
+ * cleanup fail on its catalog title instead of deleting through the
+ * list.
+ */
+const VM_DETAILS_PATH = /^\/vms\/[^/]+$/;
+
 /** Verify the VM details route and title. */
 export const expectVmDetailsPage = async (
   page: Page,
   name: string,
   timeout = 15_000,
 ): Promise<void> => {
-  await expect(page).toHaveURL(/\/vms\/[^/]+$/, { timeout });
+  await expect(page).toHaveURL((url) => VM_DETAILS_PATH.test(url.pathname), { timeout });
   await expect(page.locator(...VmDetailsPage.pageTitle)).toHaveText(exactText(name), { timeout });
 };
 
@@ -303,7 +312,7 @@ const waitForVmDetails = async (
     .poll(
       async () => {
         try {
-          if (/\/vms\/[^/]+$/.test(new URL(page.url()).pathname)) {
+          if (VM_DETAILS_PATH.test(new URL(page.url()).pathname)) {
             await page.reload();
           } else {
             await openVmsPage(page);
@@ -461,9 +470,28 @@ const deleteVmUnlessDeleting = async (page: Page, name: string): Promise<void> =
   }
 };
 
+/**
+ * Report whether the current page is the details page of the named VM.
+ * Only the exact /vms/<id> route qualifies, and the rendered title must
+ * name the target VM: cleanup can land on the catalog item page
+ * /catalog/vms/<id> or on another VM's details page, and treating
+ * either as the target's details page fails cleanup on a title
+ * assertion instead of deleting through the list.
+ */
+const isOnVmDetailsPageFor = async (page: Page, name: string): Promise<boolean> => {
+  if (!VM_DETAILS_PATH.test(new URL(page.url()).pathname)) {
+    return false;
+  }
+  const title = await page
+    .locator(...VmDetailsPage.pageTitle)
+    .textContent()
+    .catch(() => null);
+  return title !== null && title.normalize('NFC').trim() === name.normalize('NFC');
+};
+
 /** Delete a VM when it exists and wait until the tenant list no longer returns it. */
 export const deleteVmIfPresent = async (page: Page, name: string): Promise<boolean> => {
-  if (/\/vms\/[^/]+$/.test(new URL(page.url()).pathname)) {
+  if (await isOnVmDetailsPageFor(page, name)) {
     await deleteVmUnlessDeleting(page, name);
   } else {
     // Clear URL filters and override any persisted project selection before discovery.

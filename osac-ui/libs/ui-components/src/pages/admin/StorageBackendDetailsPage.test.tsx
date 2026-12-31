@@ -1,9 +1,10 @@
 import { Route, Routes } from 'react-router-dom';
+import { fromJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { StorageBackend } from '@osac/types/private';
+import { type StorageBackend, StorageBackendSchema } from '@osac/types/private';
 
 import { StorageBackendDetailsPage } from './StorageBackendDetailsPage';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
@@ -81,16 +82,22 @@ describe('StorageBackendDetailsPage', () => {
     expect(screen.queryByText('test-secret')).not.toBeInTheDocument();
   });
 
-  it('identifies a NetApp backend as CSP-managed', async () => {
+  it('labels the CSP provider and derives ownership without the retired flag', async () => {
     renderPage([
-      {
-        ...mockBackend,
-        spec: { ...mockBackend.spec, provider: 'netapp', cspManaged: true, endpoint: '' },
-      } as StorageBackend,
+      fromJson(StorageBackendSchema, {
+        id: 'backend-1',
+        metadata: { name: 'shared-storage' },
+        spec: { provider: 'csp-managed' },
+      }),
     ]);
 
-    expect(await screen.findByText('NetApp ONTAP')).toBeInTheDocument();
-    expect(screen.getByText('CSP-managed')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'shared-storage' })).toBeInTheDocument();
+    expect(screen.getByText('Provider').closest('dt')?.nextElementSibling).toHaveTextContent(
+      'CSP-managed',
+    );
+    expect(screen.getByText('Ownership mode').closest('dt')?.nextElementSibling).toHaveTextContent(
+      'CSP-managed',
+    );
   });
 
   it('navigates to the edit route when Edit is clicked', async () => {

@@ -55,11 +55,13 @@ same fixtures as osac-aap; the DHCP lease result is parsed against the input
 MAC and Subnet IPAM. NetworkAttachment overlay delete/detach, other
 delete/detach tasks, SecurityGroup and FabricDomain shapes remain unbound.
 
-NetworkAttachments of a VM's secondary interfaces are covered at Envtest tier with
-a fixture NetworkAttachmentDefinition; the flow on a deployed operator, and
-accepting a definition that OVN-Kubernetes created, are unresolved, with no
-follow-up task yet
-([OSAC-9005](https://redhat.atlassian.net/browse/OSAC-9005)).
+NetworkAttachments of a VM's secondary interfaces, and the ComputeInstance
+controller that creates them and builds the VM, are covered together at Envtest
+tier with a fixture NetworkAttachmentDefinition and VMI; the flow on a deployed
+operator, and accepting a definition that OVN-Kubernetes created, are unresolved,
+with no follow-up task yet
+([OSAC-9005](https://redhat.atlassian.net/browse/OSAC-9005),
+[OSAC-9006](https://redhat.atlassian.net/browse/OSAC-9006)).
 
 Physical NetworkAttachment tasks run one at a time per Fabric Manager. Unit
 tests cover the Lease (a restart, an abandoned Lease, a stalled holder),

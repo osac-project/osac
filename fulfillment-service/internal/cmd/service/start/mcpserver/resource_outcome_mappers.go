@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -33,7 +34,7 @@ func typedResourceOutcome[
 func computeInstanceOutcome(item *publicv1.ComputeInstance) GetResourceOutcomeOutput {
 	outcome := newResourceOutcome(ResourceTypeComputeInstance, item.GetId(), item.GetMetadata().GetVersion())
 	status := item.GetStatus()
-	internalIPAddress := firstComputeInstanceInterfaceIPAddress(status.GetInterfaces())
+	internalIPAddress := utils.PrimaryIPAddress(status)
 	outcome.LifecycleState = "unknown"
 	outcome.Timing.StateTransitionTime = formatTimestamp(status.GetStateTransitionTime())
 	outcome.Timing.LastRestartedAt = formatTimestamp(status.GetLastRestartedAt())
@@ -61,17 +62,6 @@ func computeInstanceOutcome(item *publicv1.ComputeInstance) GetResourceOutcomeOu
 		outcome.Unknowns = append(outcome.Unknowns, "state_transition_time")
 	}
 	return outcome
-}
-
-func firstComputeInstanceInterfaceIPAddress(
-	interfaces []*publicv1.ComputeInstanceInterfaceStatus,
-) string {
-	for _, networkInterface := range interfaces {
-		if ipAddress := networkInterface.GetIpAddress(); ipAddress != "" {
-			return ipAddress
-		}
-	}
-	return ""
 }
 
 func virtualNetworkOutcome(item *publicv1.VirtualNetwork) GetResourceOutcomeOutput {

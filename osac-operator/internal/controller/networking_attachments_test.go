@@ -292,6 +292,33 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		Expect(latestCI.Status.ExternalIPAddress).To(BeEmpty())
 	})
 
+	It("attaches to the primary interface of a VM with secondary interfaces", func() {
+		h.readySecondarySubnet("sn-2", "10.200.1.0/24", 10200, false)
+		ci := &v1alpha1.ComputeInstance{ObjectMeta: h.meta(kindComputeInstance, ciID), Spec: newTestComputeInstanceSpec("tpl")}
+		ci.Spec.NetworkAttachments = []v1alpha1.ComputeNetworkAttachment{
+			{SubnetRef: "sn-1", SecurityGroupRefs: []string{"sg-1"}}, {SubnetRef: "sn-2", SecurityGroupRefs: []string{"sg-2"}}}
+		Expect(k8sClient.Create(ctx, ci)).To(Succeed())
+		report := func(primary string) {
+			GinkgoHelper()
+			ci.Status.ComputeNetworkAttachmentStatuses = []v1alpha1.ComputeNetworkAttachmentStatus{
+				{SubnetRef: "sn-1", IPAddress: primary}, {SubnetRef: "sn-2", IPAddress: "10.200.1.9"}}
+			Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
+		}
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) { s.ComputeInstance = ptr.To(ciID) })
+
+		By("waiting while only the secondary interface has an address")
+		report("")
+		reconcileNet(eipas, eipa)
+		expectWaitingForTarget(eipa)
+		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		By("sending the address, VirtualNetwork and Subnet of the primary interface")
+		report("10.0.1.17")
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.latest(networktask.AttachExternalIP, netFabric).vars["destination"]).To(Equal(map[string]any{"address": "10.0.1.17",
+			"routing_domain": map[string]any{"type": "tenant_virtual_network", "virtual_network_id": "vn-1", "subnet_id": "sn-1"}}))
+	})
+
 	It("clears the ComputeInstance external IP after its attachment detaches", func() {
 		ci := h.computeInstance(ciID, "sn-1", "10.0.1.17")
 		ci.Status.ExternalIPAddress = "198.51.100.19"

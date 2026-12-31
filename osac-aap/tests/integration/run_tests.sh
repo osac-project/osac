@@ -121,6 +121,7 @@ ROLE_SCENARIO_TESTS=(
   "compute_instance_create:user_data_sources"
   "compute_instance_create:tenant_annotation_validation"
   "compute_instance_create:tenant_annotations"
+  "compute_instance_create:secondary_interfaces"
   "compute_instance_create:storage_tier_mapping"
   "compute_instance_create:csp_storage_tiers"
   "bmaas_metal3:lifecycle"
@@ -227,7 +228,9 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
   echo "----------------------------------------"
 
   if (
-    if [ "$entry" = "compute_instance_create:tenant_annotations" ]; then
+    # These create a real VM, whose CPU count must be a number, as with the native Jinja of ansible.cfg.
+    if [ "$entry" = "compute_instance_create:tenant_annotations" ] ||
+      [ "$entry" = "compute_instance_create:secondary_interfaces" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
     if [ "$entry" = "compute_instance_create:user_data_sources" ]; then

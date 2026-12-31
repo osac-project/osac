@@ -493,6 +493,43 @@ var _ = Describe("Networking CRD validation on the installed CRDs", Label("netwo
 		})
 	})
 
+	Context("ComputeInstance", func() {
+		attachments := func(subnets ...string) []any {
+			list := make([]any, 0, len(subnets))
+			for _, subnet := range subnets {
+				list = append(list, map[string]any{"subnetRef": subnet, "securityGroupRefs": []any{"sg-" + subnet}})
+			}
+			return list
+		}
+		spec := func(subnets ...string) map[string]any {
+			return map[string]any{
+				"templateID": "noop", "vcpus": int64(1), "memoryGiB": int64(1), "runStrategy": "Always",
+				"image":              map[string]any{"sourceType": "registry", "sourceRef": "quay.io/fedora/fedora-coreos:stable"},
+				"bootDisk":           map[string]any{"sizeGiB": int64(1), "storageTier": "test"},
+				"networkAttachments": attachments(subnets...),
+			}
+		}
+
+		It("accepts eight network attachments, rejects a ninth and keeps the list and its order immutable", func() {
+			nine := []string{"sn-0", "sn-1", "sn-2", "sn-3", "sn-4", "sn-5", "sn-6", "sn-7", "sn-8"}
+			name := crdName("ci")
+			mustCreate(unmanaged(newObject("ComputeInstance", name, spec(nine[:8]...))))
+			expectCreateRejected(unmanaged(newObject("ComputeInstance", crdName("ci"), spec(nine...))),
+				"must have at most 8 items")
+
+			// The index names the VM interface, so a swap would move addresses between Subnets.
+			for _, changed := range [][]string{
+				{"sn-0", "sn-2", "sn-1", "sn-3", "sn-4", "sn-5", "sn-6", "sn-7"},
+				nine[:7],
+				{"sn-0", "sn-1", "sn-2", "sn-3", "sn-4", "sn-5", "sn-6", "sn-other"},
+			} {
+				patch := toJSON(&unstructured.Unstructured{Object: map[string]any{
+					"spec": map[string]any{"networkAttachments": attachments(changed...)}}})
+				expectPatchRejected("ComputeInstance", name, patch, "networkAttachments are immutable after creation")
+			}
+		})
+	})
+
 	Context("NetworkAttachment", func() {
 		It("accepts primary and secondary ComputeInstance and physical BareMetalInstance attachments "+
 			"and keeps the spec immutable", func() {

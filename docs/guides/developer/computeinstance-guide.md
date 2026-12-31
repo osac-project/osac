@@ -472,10 +472,13 @@ curl -fsS $CURL_FLAGS -X POST -H "Authorization: Bearer $TOKEN" \
 > XML instead of cloud-init.
 >
 > The `--network-attachment` flag uses the format
-> `subnet=<subnet-id>[,security-groups=<sg-id1>,<sg-id2>]`. Security groups are optional.
-> The flag can be repeated for multiple NICs. In the API, use an array of
-> `network_attachments` objects, each with a `subnet` field and an optional
-> `security_groups` array. See the
+> `subnet=<subnet-id>[,security-groups=<sg-id1>,<sg-id2>]`. Repeat it for a VM with
+> several interfaces, up to 8 times: one subnet of a virtual network with interface role
+> `primary`, and the others of virtual networks with interface role `secondary`. Security
+> groups are optional only on a subnet of the tenant's default virtual network. In the API,
+> use an array of `network_attachments` objects, each with a `subnet` field and an optional
+> `security_groups` array. `osac describe computeinstance` lists the interfaces with their
+> addresses. See the
 > [Networking Guide](networking-guide.md) for details on creating subnets and security
 > groups.
 

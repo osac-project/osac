@@ -270,16 +270,33 @@ var _ = Describe("Compute instance provisioning columns", func() {
 		Expect(row["INTERNAL IP ADDRESS"]).To(Equal("-"))
 	})
 
-	It("shows interface IPs and skips entries awaiting an IP", func(ctx context.Context) {
+	It("shows the IP of the interface of an instance without network attachment statuses", func(ctx context.Context) {
 		row := render(ctx, publicv1.ComputeInstanceStatus_builder{
 			Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
-				publicv1.ComputeInstanceInterfaceStatus_builder{Name: "first", IpAddress: "192.0.2.10"}.Build(),
-				publicv1.ComputeInstanceInterfaceStatus_builder{Name: "second", MacAddress: "02:00:00:00:00:02"}.Build(),
-				publicv1.ComputeInstanceInterfaceStatus_builder{Name: "third", IpAddress: "192.0.2.11"}.Build(),
+				publicv1.ComputeInstanceInterfaceStatus_builder{Name: "other", MacAddress: "02:00:00:00:00:02"}.Build(),
+				publicv1.ComputeInstanceInterfaceStatus_builder{Name: "default", IpAddress: "192.0.2.10"}.Build(),
 			},
 		}.Build())
-		Expect(row["INTERNAL IP ADDRESS"]).To(Equal("192.0.2.10, 192.0.2.11"))
+		Expect(row["INTERNAL IP ADDRESS"]).To(Equal("192.0.2.10"))
 	})
+
+	DescribeTable("shows only the IP of the primary interface of an instance with several",
+		func(ctx context.Context, primary, expected string) {
+			row := render(ctx, publicv1.ComputeInstanceStatus_builder{
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "primary", IpAddress: primary}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "secondary", IpAddress: "10.200.1.9"}.Build(),
+				},
+				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+					publicv1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", IpAddress: primary}.Build(),
+					publicv1.ComputeInstanceInterfaceStatus_builder{Name: "net1", IpAddress: "10.200.1.9"}.Build(),
+				},
+			}.Build())
+			Expect(row["INTERNAL IP ADDRESS"]).To(Equal(expected))
+		},
+		Entry("once it is known", "10.0.1.17", "10.0.1.17"),
+		Entry("and nothing while it is not", "", "-"),
+	)
 
 	DescribeTable("clears the presentation after success without waiting for readiness",
 		func(ctx context.Context, reason string, status publicv1.ConditionStatus) {

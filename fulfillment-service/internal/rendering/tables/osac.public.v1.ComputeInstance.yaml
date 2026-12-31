@@ -49,8 +49,11 @@ columns:
 
 - header: INTERNAL IP ADDRESS
   value: >-
-    this.status.interfaces.exists(i, i.ip_address != '') ?
-    this.status.interfaces.map(i, i.ip_address).filter(ip, ip != '').join(', ') : '-'
+    size(this.status.compute_network_attachment_statuses) > 0 ?
+    (this.status.compute_network_attachment_statuses[0].ip_address != '' ?
+    this.status.compute_network_attachment_statuses[0].ip_address : '-') :
+    (this.status.interfaces.exists(i, i.ip_address != '') ?
+    this.status.interfaces.filter(i, i.ip_address != '')[0].ip_address : '-')
 
 - header: EXTERNAL IP ADDRESS
   value: this.status.external_ip_address

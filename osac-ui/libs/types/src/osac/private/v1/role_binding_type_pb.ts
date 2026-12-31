@@ -145,9 +145,9 @@ export type RoleBindingStatus = Message<"osac.private.v1.RoleBindingStatus"> & {
   message?: string | undefined;
 
   /**
-   * List of users that have been successfully synced to the authorization system. This tracks which users
-   * currently have the role assigned in Keycloak, allowing the controller to detect when users are added or
-   * removed from the binding.
+   * List of users that may have the role in Keycloak. The controller adds users here before it assigns the role, and
+   * takes them out after it removes the role, so that it can always remove the role again. Only when the state is READY do
+   * all of them have the role.
    *
    * @generated from field: repeated osac.private.v1.UserReference users = 3;
    */

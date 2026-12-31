@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/subnet_type.proto.
  */
 export const file_osac_public_v1_subnet_type: GenFile = /*@__PURE__*/
-  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zdWJuZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEingEKBlN1Ym5ldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEigKBHNwZWMYAyABKAsyGi5vc2FjLnB1YmxpYy52MS5TdWJuZXRTcGVjEjIKBnN0YXR1cxgEIAEoCzIcLm9zYWMucHVibGljLnYxLlN1Ym5ldFN0YXR1c0IE4kEBAyLyAQoKU3VibmV0U3BlYxJMCg92aXJ0dWFsX25ldHdvcmsYASABKAsyLC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAMQBFIJaXB2Nl9jaWRyIt0BCgxTdWJuZXRTdGF0dXMSKgoFc3RhdGUYASABKA4yGy5vc2FjLnB1YmxpYy52MS5TdWJuZXRTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESLQoaY29tcHV0ZV9pbnN0YW5jZV9zdXBwb3J0ZWQYBCABKAhCBOJBAQNIAYgBARIxCiNjb21wdXRlX2luc3RhbmNlX3Vuc3VwcG9ydGVkX3JlYXNvbhgFIAEoCUIE4kEBA0IKCghfbWVzc2FnZUIdChtfY29tcHV0ZV9pbnN0YW5jZV9zdXBwb3J0ZWQiXAoPU3VibmV0UmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjAKFFN1Ym5ldExvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqswEKC1N1Ym5ldFN0YXRlEhwKGFNVQk5FVF9TVEFURV9VTlNQRUNJRklFRBAAEhgKFFNVQk5FVF9TVEFURV9QRU5ESU5HEAESFgoSU1VCTkVUX1NUQVRFX1JFQURZEAISFwoTU1VCTkVUX1NUQVRFX0ZBSUxFRBADEhkKFVNVQk5FVF9TVEFURV9ERUxFVElORxAEIgQIBRAFKhpTVUJORVRfU1RBVEVfREVMRVRFX0ZBSUxFRGIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_virtual_network_type]);
+  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zdWJuZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEingEKBlN1Ym5ldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEigKBHNwZWMYAyABKAsyGi5vc2FjLnB1YmxpYy52MS5TdWJuZXRTcGVjEjIKBnN0YXR1cxgEIAEoCzIcLm9zYWMucHVibGljLnYxLlN1Ym5ldFN0YXR1c0IE4kEBAyLOAgoKU3VibmV0U3BlYxJMCg92aXJ0dWFsX25ldHdvcmsYASABKAsyLC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlQgXiQQICBRJ3CglpcHY0X2NpZHIYAiABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQESWgoXaXB2NF9hZGRyZXNzX2Fzc2lnbm1lbnQYBCABKA4yKy5vc2FjLnB1YmxpYy52MS5TdWJuZXRJcHY0QWRkcmVzc0Fzc2lnbm1lbnRCDOJBAQW6SAWCAQIQAUIMCgpfaXB2NF9jaWRySgQIAxAEUglpcHY2X2NpZHIi3QEKDFN1Ym5ldFN0YXR1cxIqCgVzdGF0ZRgBIAEoDjIbLm9zYWMucHVibGljLnYxLlN1Ym5ldFN0YXRlEhQKB21lc3NhZ2UYAiABKAlIAIgBARItChpjb21wdXRlX2luc3RhbmNlX3N1cHBvcnRlZBgEIAEoCEIE4kEBA0gBiAEBEjEKI2NvbXB1dGVfaW5zdGFuY2VfdW5zdXBwb3J0ZWRfcmVhc29uGAUgASgJQgTiQQEDQgoKCF9tZXNzYWdlQh0KG19jb21wdXRlX2luc3RhbmNlX3N1cHBvcnRlZCJcCg9TdWJuZXRSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkiMAoUU3VibmV0TG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqhAQobU3VibmV0SXB2NEFkZHJlc3NBc3NpZ25tZW50Ei4KKlNVQk5FVF9JUFY0X0FERFJFU1NfQVNTSUdOTUVOVF9VTlNQRUNJRklFRBAAEicKI1NVQk5FVF9JUFY0X0FERFJFU1NfQVNTSUdOTUVOVF9ESENQEAESKQolU1VCTkVUX0lQVjRfQUREUkVTU19BU1NJR05NRU5UX1NUQVRJQxACKrMBCgtTdWJuZXRTdGF0ZRIcChhTVUJORVRfU1RBVEVfVU5TUEVDSUZJRUQQABIYChRTVUJORVRfU1RBVEVfUEVORElORxABEhYKElNVQk5FVF9TVEFURV9SRUFEWRACEhcKE1NVQk5FVF9TVEFURV9GQUlMRUQQAxIZChVTVUJORVRfU1RBVEVfREVMRVRJTkcQBCIECAUQBSoaU1VCTkVUX1NUQVRFX0RFTEVURV9GQUlMRURiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_virtual_network_type]);
 
 /**
  * Represents a subdivision of a VirtualNetwork for organizing compute instances.
@@ -128,6 +128,14 @@ export type SubnetSpec = Message<"osac.public.v1.SubnetSpec"> & {
    * @generated from field: optional string ipv4_cidr = 2;
    */
   ipv4Cidr?: string | undefined;
+
+  /**
+   * How virtual machine interfaces on this subnet get their IPv4 address. Immutable after creation. When unspecified,
+   * it is stored as DHCP. Static is accepted only when the parent VirtualNetwork has interface role secondary.
+   *
+   * @generated from field: osac.public.v1.SubnetIpv4AddressAssignment ipv4_address_assignment = 4;
+   */
+  ipv4AddressAssignment: SubnetIpv4AddressAssignment;
 };
 
 /**
@@ -262,6 +270,40 @@ export const SubnetLocalReferenceSchema: GenMessage<SubnetLocalReference> = /*@_
   messageDesc(file_osac_public_v1_subnet_type, 4);
 
 /**
+ * How virtual machine interfaces on a Subnet get their IPv4 address.
+ *
+ * @generated from enum osac.public.v1.SubnetIpv4AddressAssignment
+ */
+export enum SubnetIpv4AddressAssignment {
+  /**
+   * Not specified; stored as DHCP.
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The interface gets its address by DHCP.
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP = 1;
+   */
+  DHCP = 1,
+
+  /**
+   * Nothing assigns addresses: the tenant sets the address of each interface inside the guest.
+   *
+   * @generated from enum value: SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC = 2;
+   */
+  STATIC = 2,
+}
+
+/**
+ * Describes the enum osac.public.v1.SubnetIpv4AddressAssignment.
+ */
+export const SubnetIpv4AddressAssignmentSchema: GenEnum<SubnetIpv4AddressAssignment> = /*@__PURE__*/
+  enumDesc(file_osac_public_v1_subnet_type, 0);
+
+/**
  * Lifecycle states for Subnet resources.
  *
  * State transitions typically follow: UNSPECIFIED -> PENDING -> READY, with FAILED as a terminal error state
@@ -343,5 +385,5 @@ export enum SubnetState {
  * Describes the enum osac.public.v1.SubnetState.
  */
 export const SubnetStateSchema: GenEnum<SubnetState> = /*@__PURE__*/
-  enumDesc(file_osac_public_v1_subnet_type, 0);
+  enumDesc(file_osac_public_v1_subnet_type, 1);
 

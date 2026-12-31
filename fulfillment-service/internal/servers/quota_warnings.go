@@ -15,47 +15,57 @@ package servers
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strconv"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
-// quotaWarning is the payload of one outbox row.
-type quotaWarning struct {
-	Dimension string `json:"dimension"`
-	Percent   int32  `json:"percent"`
-	Usage     int64  `json:"usage"`
-	Limit     int64  `json:"limit"`
-}
+// quotaWarningTypeName is the <name> segment of the quota warning event type.
+// With kind quota it yields osac.notification.quota.warning, the documented
+// convention the publisher tests pin.
+const quotaWarningTypeName = "warning"
 
-// writeQuotaWarning writes one warning to the outbox, in the request's transaction. The
-// notifications API (OSAC-75) does not exist yet, so warnings accumulate in the outbox by
-// design; its publisher will drain the table.
+// writeQuotaWarning writes one warning event to the notification outbox, in the
+// request's transaction. The event is addressed to the tenant's admins; a
+// tenant with none still records the event with no recipients so subscriptions
+// can match it, and logs the state at Info so the warning without direct
+// recipients is visible without treating it as an error.
 func (e *quotaEnforcer) writeQuotaWarning(
 	ctx context.Context, tenant, project, dimension string, percent int32, usage, limit int64,
 ) error {
-	tx, err := database.TxFromContext(ctx)
+	recipients, err := auth.TenantAdminUsernames(ctx, tenant)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(quotaWarning{
-		Dimension: dimension,
-		Percent:   percent,
-		Usage:     usage,
-		Limit:     limit,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx,
-		`insert into quota_outbox (tenant, project, dimension, data) values ($1, $2::ltree, $3, $4)`,
-		tenant, project, dimension, data,
-	); err != nil {
-		return err
+	if len(recipients) == 0 {
+		e.logger.InfoContext(ctx, "Quota warning recorded with no direct recipients: the tenant has no admins",
+			slog.String("tenant", tenant),
+			slog.String("project", project),
+			slog.String("dimension", dimension),
+		)
 	}
 	e.metrics.recordOutboxInsert()
-	return nil
+	return enqueueNotificationOutbox(ctx, tenant, notificationOutboxPayload{
+		Kind:     notificationKindQuota,
+		TypeName: quotaWarningTypeName,
+		Severity: notificationSeverityWarning,
+		Title:    fmt.Sprintf("Quota usage of %s is at %d%%", dimension, percent),
+		Description: fmt.Sprintf(
+			"Usage is %d of the %d limit.", usage, limit,
+		),
+		Recipients:         recipients,
+		MatchSubscriptions: true,
+		Details: map[string]string{
+			"dimension": dimension,
+			"percent":   strconv.FormatInt(int64(percent), 10),
+			"usage":     strconv.FormatInt(usage, 10),
+			"limit":     strconv.FormatInt(limit, 10),
+			"project":   project,
+		},
+	})
 }
 
 // atOrAbove tells whether the usage reached the threshold: the given percent of the limit. A

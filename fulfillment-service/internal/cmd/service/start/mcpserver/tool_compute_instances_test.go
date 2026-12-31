@@ -16,6 +16,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -335,17 +336,46 @@ var _ = Describe("handleCreateComputeInstance", func() {
 		Entry("a non-positive boot disk size", CreateComputeInstanceInput{
 			Name: "demo-vm", CatalogItem: "catalog-item-1", BootDisk: &ComputeInstanceBootDiskInput{SizeGiB: new(int32(0))},
 		}, "boot_disk.size_gib must be greater than zero"),
-		Entry("more than one attachment", CreateComputeInstanceInput{
-			Name: "demo-vm", CatalogItem: "catalog-item-1", NetworkAttachments: []ComputeInstanceNetworkAttachmentInput{
-				{SubnetID: "subnet-1"}, {SubnetID: "subnet-2"},
-			},
-		}, "network_attachments must contain at most one"),
+		Entry("more than eight attachments", CreateComputeInstanceInput{
+			Name: "demo-vm", CatalogItem: "catalog-item-1",
+			NetworkAttachments: make([]ComputeInstanceNetworkAttachmentInput, 9),
+		}, "network_attachments must contain at most 8 attachments"),
 		Entry("an empty security group ID", CreateComputeInstanceInput{
 			Name: "demo-vm", CatalogItem: "catalog-item-1", NetworkAttachments: []ComputeInstanceNetworkAttachmentInput{{
 				SubnetID: "subnet-1", SecurityGroupIDs: []string{""},
 			}},
 		}, "network_attachments[0].security_group_ids[0] is required"),
 	)
+
+	It("Accepts eight attachments and keeps their order", func() {
+		var capturedObject *publicv1.ComputeInstance
+		clients := createPrerequisiteClients(&mockComputeInstancesClient{
+			createFunc: func(
+				_ context.Context, request *publicv1.ComputeInstancesCreateRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstancesCreateResponse, error) {
+				capturedObject = request.GetObject()
+				return publicv1.ComputeInstancesCreateResponse_builder{Object: request.GetObject()}.Build(), nil
+			},
+		})
+		clients.subnets = &mockSubnetsClient{getFunc: func(
+			_ context.Context, request *publicv1.SubnetsGetRequest, _ ...grpc.CallOption,
+		) (*publicv1.SubnetsGetResponse, error) {
+			return publicv1.SubnetsGetResponse_builder{
+				Object: publicv1.Subnet_builder{Id: request.GetId()}.Build(),
+			}.Build(), nil
+		}}
+		attachments := make([]ComputeInstanceNetworkAttachmentInput, 8)
+		for i := range attachments {
+			attachments[i].SubnetID = fmt.Sprintf("subnet-%d", i)
+		}
+		_, _, err := handleCreateComputeInstance(clients)(context.Background(), requestWithToken(testRawBearerValue),
+			CreateComputeInstanceInput{Name: "demo-vm", CatalogItem: "catalog-item-1", NetworkAttachments: attachments})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(capturedObject.GetSpec().GetNetworkAttachments()).To(HaveLen(8))
+		for i, attachment := range capturedObject.GetSpec().GetNetworkAttachments() {
+			Expect(attachment.GetSubnet().GetId()).To(Equal(attachments[i].SubnetID))
+		}
+	})
 
 	DescribeTable("Leaves the network attachment to the tenant defaults",
 		func(input []ComputeInstanceNetworkAttachmentInput, attachments int) {

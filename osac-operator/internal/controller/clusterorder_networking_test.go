@@ -1580,7 +1580,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 
 		// A duplicate publish of the same attempt finishes after the removal
 		// started and rewrites the record the cleanup deleted.
-		h.aap.finishJob(5100, "successful")
+		h.aap.finishJob(5100, "successful", "")
 		h.aap.succeed("remove_public_dns_ingress", "none")
 		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
 		Expect(err).NotTo(HaveOccurred())
@@ -1678,7 +1678,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(handled).To(BeTrue())
 		h.aap.succeed("remove_public_dns_ingress", "none")
-		h.aap.finishJob(7000, "successful")
+		h.aap.finishJob(7000, "successful", "")
 
 		// The duplicate becomes visible only at the final scan, after every
 		// earlier timing check and cancellation scan skipped it. Its finish is

@@ -84,7 +84,7 @@ var _ = Describe("Describe Subnet", func() {
 			Expect(formatSubnet(&publicv1.Subnet{})).To(MatchRegexp(`Address assignment:\s+DHCP`))
 			s := publicv1.Subnet_builder{
 				Spec: publicv1.SubnetSpec_builder{
-					Ipv4AddressAssignment: publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
+					Ipv4AddressAssignment: publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
 				}.Build(),
 			}.Build()
 			Expect(formatSubnet(s)).To(MatchRegexp(`Address assignment:\s+STATIC`))

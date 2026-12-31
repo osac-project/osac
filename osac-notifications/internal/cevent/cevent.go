@@ -16,13 +16,14 @@ package cevent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	"github.com/osac-project/osac/osac-notifications/internal/grant"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -31,19 +32,54 @@ const (
 	extSeverity           = "severity"
 	extMatchSubscriptions = "osacmatchsubscriptions"
 
-	TopicPrefix = "osac.notifications."
+	// DefaultTopicPrefix is the ingest topic prefix shared with the
+	// fulfillment event publisher and the KafkaUser ACLs. Installations that
+	// override the chart's global.notificationTopicPrefix must pass the same
+	// value to the process (KAFKA_TOPIC_PREFIX).
+	DefaultTopicPrefix = "osac.notifications."
 
 	// Bound id/source so intent inserts stay within the Postgres index limit.
 	MaxIDLen     = 1024
 	MaxSourceLen = 1024
 )
 
-var (
-	typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
-	// TopicPattern matches ingest topics and excludes DLQ topics
-	// (e.g. osac.notifications.dlq.<tenant>).
-	TopicPattern = regexp.MustCompile(`^osac\.notifications\.[^.]+$`)
+// The <kind> segments of osac.notification.<kind>.<name>. These are the
+// CloudEvent kind attribute values and the source→kind grant keys.
+const (
+	KindEvent        = "event"
+	KindQuota        = "quota"
+	KindBilling      = "billing"
+	KindAnnouncement = "announcement"
 )
+
+// The scope segments an announcement CloudEvent carries in its envelope. They
+// drive the recipient resolution: tenant scope reaches the tenant's users,
+// platform scope reaches every user.
+const (
+	ScopeTenant   = "tenant"
+	ScopePlatform = "platform"
+)
+
+// GrantChecker authorizes a producer source to publish a CloudEvent kind. The
+// grant map implements it.
+type GrantChecker interface {
+	Check(source, kind string) error
+}
+
+var typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
+
+// ValidateTopicPrefix returns an error when prefix cannot be used as the
+// ingest topic prefix: it must be non-empty and end with a dot, because the
+// tenant is the single dot-free topic segment that follows it.
+func ValidateTopicPrefix(prefix string) error {
+	switch {
+	case prefix == "":
+		return errors.New("topic prefix is mandatory")
+	case !strings.HasSuffix(prefix, "."):
+		return fmt.Errorf("topic prefix %q must end with a dot", prefix)
+	}
+	return nil
+}
 
 // Recipient is an inbox target from CE data.recipients.
 type Recipient struct {
@@ -61,18 +97,30 @@ type Resource struct {
 	BareMetal       *LocalRef `json:"bare_metal_instance,omitempty"`
 }
 
-// LocalRef is a local object id reference.
+// LocalRef is a local object reference: the object id and, when the wire
+// carried it, the tenant of the referenced object. An empty tenant means the
+// accepted event's tenant owns the referenced object.
 type LocalRef struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Tenant string `json:"tenant,omitempty"`
+}
+
+// Announcement is the envelope an announcement-kind CloudEvent carries in its
+// data: the master announcement the per-user copies belong to, and the scope
+// the recipient resolver expands. No other kind may carry it.
+type Announcement struct {
+	MasterID string `json:"master_id"`
+	Scope    string `json:"scope"`
 }
 
 // Data is the CloudEvent data payload for notification ingest.
 type Data struct {
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	Recipients  []Recipient    `json:"recipients,omitempty"`
-	Resource    *Resource      `json:"resource,omitempty"`
-	Details     map[string]any `json:"details,omitempty"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description,omitempty"`
+	Recipients   []Recipient    `json:"recipients,omitempty"`
+	Resource     *Resource      `json:"resource,omitempty"`
+	Details      map[string]any `json:"details,omitempty"`
+	Announcement *Announcement  `json:"announcement,omitempty"`
 }
 
 // Accepted is a validated CloudEvent ready for intent storage and fan-out.
@@ -90,17 +138,18 @@ type Accepted struct {
 	Payload   json.RawMessage
 }
 
-// TopicMatches reports whether topic is an ingest topic (not DLQ).
-func TopicMatches(topic string) bool {
-	return TopicPattern.MatchString(topic)
+// TopicMatches reports whether topic is an ingest topic (not DLQ) under prefix.
+func TopicMatches(prefix, topic string) bool {
+	tenant, ok := strings.CutPrefix(topic, prefix)
+	return ok && tenant != "" && !strings.Contains(tenant, ".")
 }
 
-// TenantFromTopic extracts the tenant suffix from osac.notifications.<tenant>.
-func TenantFromTopic(topic string) (string, error) {
-	if !strings.HasPrefix(topic, TopicPrefix) {
-		return "", fmt.Errorf("topic %q does not use prefix %q", topic, TopicPrefix)
+// TenantFromTopic extracts the tenant suffix from <prefix><tenant>.
+func TenantFromTopic(prefix, topic string) (string, error) {
+	tenant, ok := strings.CutPrefix(topic, prefix)
+	if !ok {
+		return "", fmt.Errorf("topic %q does not use prefix %q", topic, prefix)
 	}
-	tenant := strings.TrimPrefix(topic, TopicPrefix)
 	if tenant == "" || strings.Contains(tenant, ".") {
 		return "", fmt.Errorf("topic %q is not a single-tenant ingest topic", topic)
 	}
@@ -117,11 +166,11 @@ func Parse(body []byte) (cloudevents.Event, error) {
 }
 
 // Validate checks CE fields against the design Validation (Kafka ingest) rules.
-func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
-	if !TopicMatches(topic) {
+func Validate(topicPrefix, topic string, body []byte, grants GrantChecker) (*Accepted, error) {
+	if !TopicMatches(topicPrefix, topic) {
 		return nil, fmt.Errorf("topic %q is not an ingest topic", topic)
 	}
-	topicTenant, err := TenantFromTopic(topic)
+	topicTenant, err := TenantFromTopic(topicPrefix, topic)
 	if err != nil {
 		return nil, err
 	}
@@ -167,9 +216,6 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if kind == "" {
 		return nil, fmt.Errorf("%s extension is required", extKind)
 	}
-	if kind == "announcement" {
-		return nil, fmt.Errorf("kind announcement is not allowed on Kafka ingest")
-	}
 
 	severity, _ := extensionString(event, extSeverity)
 	switch severity {
@@ -199,9 +245,6 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if data.Title == "" {
 		return nil, fmt.Errorf("data.title is required")
 	}
-	if len(UserRecipientIDs(data.Recipients)) == 0 {
-		return nil, fmt.Errorf("data.recipients must include at least one recipient")
-	}
 
 	matchSubs := true
 	if raw, ok := event.Extensions()[extMatchSubscriptions]; ok {
@@ -213,6 +256,35 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 		default:
 			matchSubs = false
 		}
+	}
+
+	// An announcement resolves its recipients from its scope at fan-out time
+	// and reaches users only through their copies: it carries an envelope
+	// naming its master, no recipients of its own, and never matches webhook
+	// subscriptions.
+	if kind == KindAnnouncement {
+		if data.Announcement == nil || data.Announcement.MasterID == "" {
+			return nil, fmt.Errorf("data.announcement.master_id is required for announcements")
+		}
+		if data.Announcement.Scope != ScopeTenant && data.Announcement.Scope != ScopePlatform {
+			return nil, fmt.Errorf("data.announcement.scope must be %q or %q", ScopeTenant, ScopePlatform)
+		}
+		if len(data.Recipients) > 0 {
+			return nil, fmt.Errorf("data.recipients must be empty for announcements; the scope resolves them")
+		}
+		if matchSubs {
+			return nil, fmt.Errorf("%s must be false for announcements", extMatchSubscriptions)
+		}
+	} else if data.Announcement != nil {
+		return nil, fmt.Errorf("data.announcement is only valid when the kind is %q", KindAnnouncement)
+	}
+
+	// A recipient-less event is valid only when subscription matching can
+	// still produce deliveries. With matching disabled it would produce
+	// neither inbox rows nor deliveries, so reject it. Announcements are
+	// exempt: the grant rule resolves their recipients downstream.
+	if kind != KindAnnouncement && len(UserRecipientIDs(data.Recipients)) == 0 && !matchSubs {
+		return nil, fmt.Errorf("data.recipients must include at least one recipient when subscription matching is disabled")
 	}
 
 	return &Accepted{
@@ -248,6 +320,24 @@ func UserRecipientIDs(recipients []Recipient) []string {
 		ids = append(ids, r.ID)
 	}
 	return ids
+}
+
+// KindFromSegment maps a CloudEvent kind segment to the Notification kind it
+// names. This is the single segment→kind mapping; fan-out, subscription
+// matching, and the grant map all share it.
+func KindFromSegment(segment string) (privatev1.NotificationKind, error) {
+	switch segment {
+	case KindEvent:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_EVENT, nil
+	case KindQuota:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA, nil
+	case KindBilling:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_BILLING, nil
+	case KindAnnouncement:
+		return privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT, nil
+	default:
+		return 0, fmt.Errorf("unsupported kind %q", segment)
+	}
 }
 
 func extensionString(event cloudevents.Event, name string) (string, bool) {

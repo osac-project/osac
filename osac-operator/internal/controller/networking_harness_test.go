@@ -215,7 +215,11 @@ func (f *netFakeAAP) latest(task, manager string) netLaunch {
 
 // finish ends the latest job of a task with an AAP status and artifacts.
 func (f *netFakeAAP) finish(task, manager, status, artifacts string) {
-	id := f.latest(task, manager).id
+	f.finishJob(f.latest(task, manager).id, status, artifacts)
+}
+
+// finishJob ends one existing job by ID with artifacts.
+func (f *netFakeAAP) finishJob(id int, status, artifacts string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.jobs[id].Status = status
@@ -223,14 +227,6 @@ func (f *netFakeAAP) finish(task, manager, status, artifacts string) {
 	if artifacts != "" {
 		f.jobs[id].Artifacts = json.RawMessage(artifacts)
 	}
-}
-
-// finishJob ends one existing job by ID.
-func (f *netFakeAAP) finishJob(id int, status string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.jobs[id].Status = status
-	f.jobs[id].Finished = f.stamp()
 }
 
 // finishAll ends every launched job of a task on a manager type.

@@ -60,6 +60,8 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	resolutions := make(map[string]*resolution)
 	if req.Currency == "" {
 		req.Currency = r.resolveCurrency(ctx, req.Components, resolutions)
+	} else {
+		req.Currency = strings.ToUpper(req.Currency)
 	}
 	components := make([]ComponentResult, 0, len(req.Components))
 	for _, c := range req.Components {
@@ -67,18 +69,22 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	}
 	result := Result{Components: components, Aggregate: aggregate(components)}
 	if req.Currency != "" {
-		result.Currency = strings.ToUpper(req.Currency)
+		result.Currency = req.Currency
 	}
 	return result, nil
 }
 
-// resolveCurrency returns the one rate-card currency that every service of the components shares. It returns the
-// empty string when the services disagree, or when a service's currency list cannot be read or holds other than one.
+// resolveCurrency returns the single current rate-card currency all services share, so one request is priced in one
+// currency. It returns "" when any service's currency read fails, does not list exactly one current currency, or
+// disagrees with another service; the affected services record that in currencyOutcome. Only a genuine disagreement
+// between two resolved currencies records ReasonCurrencyMismatch; a service that never resolved one keeps its own
+// unresolved outcome.
 func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
 	resolutions map[string]*resolution) string {
 	seenServices := make(map[string]struct{}, len(components))
 	currency := ""
 	consistent := true
+	mismatched := false
 	for _, component := range components {
 		if _, seen := seenServices[component.Service]; seen {
 			continue
@@ -104,10 +110,19 @@ func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRe
 		if currency == "" {
 			currency = res.currency
 		} else if !strings.EqualFold(currency, res.currency) {
+			res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
 			consistent = false
+			mismatched = true
 		}
 	}
 	if !consistent {
+		if mismatched {
+			for _, component := range components {
+				if res, ok := resolutions[component.Service]; ok && !res.currencyOutcome.failed {
+					res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyMismatch}
+				}
+			}
+		}
 		return ""
 	}
 	return currency
@@ -198,12 +213,14 @@ type resolution struct {
 	attrs []billing.PriceableAttribute
 	// serviceOutcome is the classified outcome of the service lookup and the attribute listing.
 	serviceOutcome readOutcome
-	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
-	cardRead        bool
-	cardOutcome     readOutcome
-	card            billing.RateCard
+	// currencyOutcome is the classified outcome of the currency read; all services must share one currency.
 	currencyOutcome readOutcome
-	currency        string
+	// currency is the service's single resolved rate-card currency, uppercased, empty until resolveCurrency reads it.
+	currency string
+	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
+	cardRead    bool
+	cardOutcome readOutcome
+	card        billing.RateCard
 }
 
 // readOutcome is a classified provider-read failure: failed false means the read succeeded.

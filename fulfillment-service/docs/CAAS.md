@@ -1,6 +1,6 @@
 # Cluster-as-a-Service (CaaS) User Guide
 
-This guide covers bare-metal cluster provisioning through the OSAC CLI and API.
+This guide covers cluster provisioning with bare-metal or virtual-machine workers through the OSAC CLI and API.
 
 For a live CaaS-over-BMaaS walkthrough, see the [demo runbook](CAAS_BMAAS_DEMO.md).
 
@@ -8,7 +8,7 @@ For a live CaaS-over-BMaaS walkthrough, see the [demo runbook](CAAS_BMAAS_DEMO.m
 
 - `osac` installed and authenticated (`osac login`)
 - A published cluster catalog item or an available cluster template
-- A BareMetalInstanceType worker hardware profile in the **shared** tenant
+- A BareMetalInstanceType for bare-metal workers or InstanceType for VM workers in the **shared** tenant
 
 For a tenant-owned pull Secret or an inherited provider pull Secret, see
 [Managing Secrets](../../docs/guides/secrets-guide.md).
@@ -93,14 +93,21 @@ Every cluster needs at least one node set. You can:
 - Use the node sets provided by a catalog item.
 - Specify your own with `--node-set`, if the catalog allows it.
 
-For each node set, specify a positive node count and the name of a shared BareMetalInstanceType.
-Cluster templates do not provide node sets.
+For each node set, specify a positive node count and a shared worker instance type.
+All node sets in a cluster must use the same worker kind. Cluster templates do not provide node sets.
 
 For a catalog item with an editable node-set policy, specify a different worker configuration:
 
 ```bash
 osac create cluster --catalog-item hosted_cluster_offering \
   --node-set name=workers,size=2,baremetal-instance-type=ci-worker-bm
+```
+
+For VM workers:
+
+```bash
+osac create cluster --catalog-item hosted_cluster_offering \
+  --node-set name=workers,size=2,vm-instance-type=ci-worker-vm
 ```
 
 To specify an OpenShift version explicitly, the catalog's version policy must be editable or absent:
@@ -136,8 +143,9 @@ Optional flags:
   2. Catalog item editable default (`fields.version.editable.default_value`).
   3. Template default (`spec_defaults.version`).
   4. System default ClusterVersion (`is_default = true`).
-- `--node-set name=<group>,size=<positive-integer>,baremetal-instance-type=<name>` - Repeat for
-  multiple worker groups. Omit only when the catalog item supplies a locked or default node-set map.
+- `--node-set name=<group>,size=<positive-integer>,baremetal-instance-type=<name>` - Use
+  `vm-instance-type` for VM workers. Repeat for multiple worker groups. Omit only when the catalog
+  item supplies a locked or default node-set map.
 - `--add-on-operator <name>` - Published add-on operator name. Repeat for multiple operators. Omit
   when a locked catalog policy supplies the operator list.
 

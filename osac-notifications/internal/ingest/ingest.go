@@ -42,39 +42,110 @@ const (
 
 // Ingest validates CloudEvents, stores intents, and best-effort fans out.
 type Ingest struct {
-	logger    *slog.Logger
-	grants    grant.Map
-	intents   intent.Intents
-	processor *fanout.Processor
-	dlq       dlq.Publisher
+	logger      *slog.Logger
+	grants      grant.Map
+	intents     intent.Intents
+	processor   *fanout.Processor
+	dlq         dlq.Publisher
+	topicPrefix string
 }
 
-// New builds an ingest pipeline.
-func New(logger *slog.Logger, grants grant.Map, intents intent.Intents, processor *fanout.Processor,
-	deadLetter dlq.Publisher) *Ingest {
+// Builder builds an ingest pipeline.
+type Builder struct {
+	logger      *slog.Logger
+	grants      grant.Map
+	intents     intent.Intents
+	processor   *fanout.Processor
+	deadLetter  dlq.Publisher
+	topicPrefix string
+}
+
+// New creates an ingest builder.
+func New() *Builder {
+	return &Builder{}
+}
+
+// SetLogger sets the logger used by the pipeline. Optional; defaults to slog.Default.
+func (b *Builder) SetLogger(value *slog.Logger) *Builder {
+	b.logger = value
+	return b
+}
+
+// SetGrants sets the source/kind grant map. Optional; defaults to grant.DefaultMap.
+func (b *Builder) SetGrants(value grant.Map) *Builder {
+	b.grants = value
+	return b
+}
+
+// SetIntents sets the store for durable notification intents. This is mandatory.
+func (b *Builder) SetIntents(value intent.Intents) *Builder {
+	b.intents = value
+	return b
+}
+
+// SetProcessor sets the fan-out processor. This is mandatory.
+func (b *Builder) SetProcessor(value *fanout.Processor) *Builder {
+	b.processor = value
+	return b
+}
+
+// SetDeadLetter sets the publisher for rejected events. Optional; defaults to a no-op publisher.
+func (b *Builder) SetDeadLetter(value dlq.Publisher) *Builder {
+	b.deadLetter = value
+	return b
+}
+
+// SetTopicPrefix sets the ingest topic prefix used for topic matching and
+// tenant extraction. This is mandatory and must end with a dot.
+func (b *Builder) SetTopicPrefix(value string) *Builder {
+	b.topicPrefix = value
+	return b
+}
+
+// Build creates an ingest pipeline.
+func (b *Builder) Build() (*Ingest, error) {
+	if b.intents == nil {
+		return nil, errors.New("intent store is mandatory")
+	}
+	if b.processor == nil {
+		return nil, errors.New("fanout processor is mandatory")
+	}
+	if err := cevent.ValidateTopicPrefix(b.topicPrefix); err != nil {
+		return nil, err
+	}
+	logger := b.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
+	grants := b.grants
 	if grants == nil {
 		grants = grant.DefaultMap
 	}
+	deadLetter := b.deadLetter
 	if deadLetter == nil {
 		deadLetter = dlq.Nop{}
 	}
-	return &Ingest{logger: logger, grants: grants, intents: intents, processor: processor, dlq: deadLetter}
+	return &Ingest{
+		logger:      logger,
+		grants:      grants,
+		intents:     b.intents,
+		processor:   b.processor,
+		dlq:         deadLetter,
+		topicPrefix: b.topicPrefix,
+	}, nil
 }
 
 // Handle validates, stores a durable intent, and best-effort fans out.
 // Accepted allows Kafka commit while pending fan-out is drained asynchronously.
 func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome, error) {
 	// Step 1: Validate CE payload.
-	accepted, err := cevent.Validate(topic, body, i.grants)
+	accepted, err := cevent.Validate(i.topicPrefix, topic, body, i.grants)
 	if err != nil {
 		i.logger.InfoContext(ctx, "Rejected notification CloudEvent",
 			slog.String("topic", topic),
 			slog.Any("error", err),
 		)
-		tenant, _ := cevent.TenantFromTopic(topic)
+		tenant, _ := cevent.TenantFromTopic(i.topicPrefix, topic)
 		if tenant == "" {
 			tenant = "unknown"
 		}

@@ -1110,11 +1110,11 @@ var _ = Describe("Transient errors", func() {
 })
 
 var _ = Describe("InterfaceRole projection", func() {
-	reconcile := func(value privatev1.VirtualNetworkInterfaceRole, existing ...clnt.Object) *osacv1alpha1.VirtualNetwork {
+	reconcile := func(value privatev1.VirtualNetworkInterfaceRole) *osacv1alpha1.VirtualNetwork {
 		GinkgoHelper()
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
-		client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing...).Build()
+		client := fake.NewClientBuilder().WithScheme(scheme).Build()
 		f := &function{
 			logger: logger,
 			networkingHubReader: &fakeNetworkingHubReader{result: controllers.NetworkingHub{
@@ -1140,15 +1140,9 @@ var _ = Describe("InterfaceRole projection", func() {
 		func(value privatev1.VirtualNetworkInterfaceRole, expected osacv1alpha1.InterfaceRole) {
 			Expect(reconcile(value).Spec.InterfaceRole).To(Equal(expected))
 		},
-		Entry("record stored before the field existed", privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED,
+		Entry("unset", privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED,
 			osacv1alpha1.InterfaceRolePrimary),
 		Entry("primary", privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY, osacv1alpha1.InterfaceRolePrimary),
 		Entry("secondary", privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY, osacv1alpha1.InterfaceRoleSecondary),
 	)
-
-	It("leaves a CR created before the field existed unchanged", func() {
-		existing := newVirtualNetworkCR("record-1", "hub-ns", "existing", nil)
-		result := reconcile(privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY, existing)
-		Expect(result.Spec).To(Equal(existing.Spec))
-	})
 })

@@ -33,8 +33,25 @@ func SeverityFromSegment(segment string) (privatev1.NotificationSeverity, error)
 	}
 }
 
+// ScopeFromSegment maps an announcement envelope scope segment to
+// NotificationScope.
+func ScopeFromSegment(segment string) (privatev1.NotificationScope, error) {
+	switch segment {
+	case ScopeTenant:
+		return privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, nil
+	case ScopePlatform:
+		return privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil
+	default:
+		return 0, fmt.Errorf("unsupported announcement scope %q", segment)
+	}
+}
+
 // MapResource maps CE data.resource into a non-local NotificationObjectReference.
-// CE wire only carries object ids. Tenant comes from the accepted event.
+// The wire carries the object id plus the referenced object's tenant whenever
+// the reference is not owned by the event's tenant — a master announcement
+// rides the shared tenant but can reference an object of any tenant. The
+// reference's own tenant wins; the accepted event's tenant is the fallback,
+// which is what lifecycle producers' id-only references resolve to.
 func MapResource(tenant string, resource *Resource) *privatev1.NotificationObjectReference {
 	if resource == nil {
 		return nil
@@ -43,30 +60,40 @@ func MapResource(tenant string, resource *Resource) *privatev1.NotificationObjec
 	switch {
 	case resource.Cluster != nil && resource.Cluster.ID != "":
 		out.SetCluster(privatev1.ClusterReference_builder{
-			Id: resource.Cluster.ID, Tenant: tenant,
+			Id: resource.Cluster.ID, Tenant: localRefTenant(tenant, resource.Cluster.Tenant),
 		}.Build())
 	case resource.ComputeInstance != nil && resource.ComputeInstance.ID != "":
 		out.SetComputeInstance(privatev1.ComputeInstanceReference_builder{
-			Id: resource.ComputeInstance.ID, Tenant: tenant,
+			Id: resource.ComputeInstance.ID, Tenant: localRefTenant(tenant, resource.ComputeInstance.Tenant),
 		}.Build())
 	case resource.VirtualNetwork != nil && resource.VirtualNetwork.ID != "":
 		out.SetVirtualNetwork(privatev1.VirtualNetworkReference_builder{
-			Id: resource.VirtualNetwork.ID, Tenant: tenant,
+			Id: resource.VirtualNetwork.ID, Tenant: localRefTenant(tenant, resource.VirtualNetwork.Tenant),
 		}.Build())
 	case resource.Subnet != nil && resource.Subnet.ID != "":
 		out.SetSubnet(privatev1.SubnetReference_builder{
-			Id: resource.Subnet.ID, Tenant: tenant,
+			Id: resource.Subnet.ID, Tenant: localRefTenant(tenant, resource.Subnet.Tenant),
 		}.Build())
 	case resource.ExternalIP != nil && resource.ExternalIP.ID != "":
 		out.SetExternalIp(privatev1.ExternalIPReference_builder{
-			Id: resource.ExternalIP.ID, Tenant: tenant,
+			Id: resource.ExternalIP.ID, Tenant: localRefTenant(tenant, resource.ExternalIP.Tenant),
 		}.Build())
 	case resource.BareMetal != nil && resource.BareMetal.ID != "":
 		out.SetBareMetalInstance(privatev1.BareMetalInstanceReference_builder{
-			Id: resource.BareMetal.ID, Tenant: tenant,
+			Id: resource.BareMetal.ID, Tenant: localRefTenant(tenant, resource.BareMetal.Tenant),
 		}.Build())
 	default:
 		return nil
 	}
 	return out
+}
+
+// localRefTenant returns the tenant a reference resolves in: the tenant the
+// reference itself carries when the wire set one, the accepted event's tenant
+// otherwise.
+func localRefTenant(eventTenant, refTenant string) string {
+	if refTenant != "" {
+		return refTenant
+	}
+	return eventTenant
 }

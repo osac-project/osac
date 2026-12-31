@@ -19,6 +19,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/consumer"
 )
 
@@ -49,7 +50,7 @@ func (c *fakeTopicClient) Topics() ([]string, error) {
 
 var _ = Describe("FilterTopics", func() {
 	It("keeps ingest topics and drops DLQ topics", func() {
-		Expect(consumer.FilterTopics([]string{
+		Expect(consumer.FilterTopics(cevent.DefaultTopicPrefix, []string{
 			"osac.notifications.acme",
 			"osac.notifications.dlq.acme",
 			"osac.events.acme",
@@ -70,7 +71,7 @@ var _ = Describe("DiscoverIngestTopics", func() {
 				"osac.events.acme",
 			},
 		}
-		topics, err := consumer.DiscoverIngestTopics(client)
+		topics, err := consumer.DiscoverIngestTopics(cevent.DefaultTopicPrefix, client)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(client.refreshed).To(BeTrue())
 		Expect(topics).To(Equal([]string{"osac.notifications.acme"}))

@@ -277,8 +277,6 @@ func (t *task) update(ctx context.Context) error {
 			slog.String("name", kubeObj.GetName()))
 	} else {
 		update := object.DeepCopy()
-		// The role is immutable in the CR, and a CR created before the field existed keeps it unset.
-		spec.InterfaceRole = object.Spec.InterfaceRole
 		update.Spec = spec
 		t.r.logger.DebugContext(ctx, "VN update: pass 3 — calling hubClient.Patch",
 			slog.String("id", id), slog.Bool("is_default", isDefault))

@@ -123,13 +123,16 @@ func body() []byte {
 
 func newPipeline(store intent.Intents, client *fakeClient, deadLetter dlq.Publisher) *ingest.Ingest {
 	inbox := fanout.NewInbox(slog.Default(), client)
-	return ingest.New(
-		slog.Default(),
-		grant.DefaultMap,
-		store,
-		fanout.NewProcessor(slog.Default(), inbox, deadLetter),
-		deadLetter,
-	)
+	pipeline, err := ingest.New().
+		SetLogger(slog.Default()).
+		SetGrants(grant.DefaultMap).
+		SetIntents(store).
+		SetProcessor(fanout.NewProcessor(slog.Default(), inbox, deadLetter)).
+		SetDeadLetter(deadLetter).
+		SetTopicPrefix(cevent.DefaultTopicPrefix).
+		Build()
+	Expect(err).ToNot(HaveOccurred())
+	return pipeline
 }
 
 var _ = Describe("Ingest", func() {
@@ -188,10 +191,10 @@ var _ = Describe("Ingest", func() {
 			"specversion": "1.0",
 			"id":          "evt-1",
 			"source":      "osac-fulfillment",
-			"type":        "osac.notification.announcement.x",
+			"type":        "osac.notification.telemetry.usage",
 			"time":        "2026-11-07T18:05:00Z",
 			"osactenant":  "acme",
-			"kind":        "announcement",
+			"kind":        "telemetry",
 			"severity":    "info",
 			"data":        map[string]any{"title": "x"},
 		})
@@ -227,10 +230,10 @@ var _ = Describe("Ingest", func() {
 			"specversion": "1.0",
 			"id":          "evt-1",
 			"source":      "osac-fulfillment",
-			"type":        "osac.notification.announcement.x",
+			"type":        "osac.notification.telemetry.usage",
 			"time":        "2026-11-07T18:05:00Z",
 			"osactenant":  "acme",
-			"kind":        "announcement",
+			"kind":        "telemetry",
 			"severity":    "info",
 			"data":        map[string]any{"title": "x"},
 		})

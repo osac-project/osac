@@ -18,7 +18,9 @@ SERVICES = {
     "caas": FULL_MARKER,
     "bmaas": "sanity or regression or requires_bmaas or reference_common or reference_networking",
 }
-NETRIS_SUITES = {"bmaas-netris", "vmaas-netris"}
+NETRIS_SUITES = {"bmaas-netris", "vmaas-netris", "caas-netris"}
+BARE_METAL_SUITES = {"bmaas-netris", "caas-netris"}  # the CaaS cluster worker is a bare metal host
+EVPN_SUITES = {"vmaas-netris", "caas-netris"}  # their labs run the cudn_evpn manager; BMaaS has no Kubernetes manager
 AGENTLESS_PR_FILES = (
     "osac-aap/collections/ansible_collections/osac/templates/plugins/module_utils/agentless_net_network.py",
     "osac-aap/collections/ansible_collections/osac/templates/plugins/module_utils/agentless_net_subnet.py",
@@ -145,7 +147,7 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
     # The Netris suites are automatic too, for networking changes (their own
     # filter), and the Gateway API suite for ingress changes.
     automatic = [s.name for s in e2e_start.automatic(suites.values())]
-    assert automatic == ["vmaas", "caas", "bmaas", "bmaas-netris", "vmaas-netris", "gatewayapi"]
+    assert automatic == ["vmaas", "caas", "bmaas", "bmaas-netris", "vmaas-netris", "caas-netris", "gatewayapi"]
 
 
 @pytest.mark.parametrize(
@@ -192,18 +194,27 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
         pytest.param(("osac-aap/collections/ansible_collections/osac/service/roles/lease/tasks/main.yaml",), NETRIS_SUITES, id="shared-aap"),
         pytest.param(("fulfillment-service/internal/servers/compute_instances_server.go",), {"vmaas-netris"}, id="vm-api"),
         pytest.param(("osac-operator/internal/controller/computeinstance_controller.go",), {"vmaas-netris"}, id="vm-controller"),
-        pytest.param(("osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh",), {"vmaas-netris"}, id="evpn"),
+        pytest.param(("osac-installer/charts/osac-infra/files/hooks/configure-evpn.sh",), EVPN_SUITES, id="evpn"),
         pytest.param(
             ("osac-installer/charts/osac/templates/networking/cudn-evpn-registration.yaml",),
-            {"vmaas-netris"},
+            EVPN_SUITES,
             id="cudn-evpn-registration",
         ),
         pytest.param(("tests/e2e/networking/vmaas/stack.py",), {"vmaas-netris"}, id="vmaas-tests"),
-        pytest.param(("fulfillment-service/internal/servers/baremetal_instances_server.go",), {"bmaas-netris"}, id="bm-api"),
-        pytest.param(("bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller.go",), {"bmaas-netris"}, id="bm-controller"),
-        pytest.param(("bare-metal-fulfillment-operator/internal/shared/shared.go",), {"bmaas-netris"}, id="bm-shared"),
-        pytest.param(("tests/e2e/networking/bmaas/bmi_ssh.py",), {"bmaas-netris"}, id="bmaas-tests"),
+        pytest.param(("fulfillment-service/internal/servers/baremetal_instances_server.go",), BARE_METAL_SUITES, id="bm-api"),
+        pytest.param(("bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller.go",), BARE_METAL_SUITES, id="bm-controller"),
+        pytest.param(("bare-metal-fulfillment-operator/internal/shared/shared.go",), BARE_METAL_SUITES, id="bm-shared"),
+        pytest.param(("tests/e2e/networking/bmaas/bmi_ssh.py",), BARE_METAL_SUITES, id="bmaas-tests"),
         pytest.param(("bare-metal-fulfillment-operator/internal/inventory/nico.go",), set(), id="bm-other-backend"),
+        pytest.param(("fulfillment-service/internal/servers/private_clusters_server.go",), {"caas-netris"}, id="cluster-api"),
+        pytest.param(("osac-operator/internal/controller/clusterorder_networking.go",), {"caas-netris"}, id="cluster-controller"),
+        pytest.param(("osac-operator/internal/controller/baremetalworker/reconciler.go",), {"caas-netris"}, id="cluster-workers"),
+        pytest.param(("osac-aap/collections/ansible_collections/osac/service/roles/hosted_cluster/tasks/main.yaml",), {"caas-netris"}, id="cluster-role"),
+        pytest.param(("osac-operator/internal/controller/baremetalinstance_cleanup_controller.go",), BARE_METAL_SUITES, id="bm-operator-controller"),
+        pytest.param(("osac-installer/values/caas-ci/instance.yaml",), {"caas-netris"}, id="caas-profile"),
+        pytest.param(("tests/e2e/networking/caas/test_caas_netris_networking.py",), {"caas-netris"}, id="caas-tests"),
+        pytest.param(("fulfillment-service/internal/servers/cluster_catalog_items_server.go",), set(), id="cluster-catalog"),
+        pytest.param(("osac-operator/internal/controller/clusterorder_networking_test.go",), set(), id="cluster-unit-test"),
         pytest.param(("fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go",), set(), id="vm-unit-test"),
         pytest.param(("fulfillment-service/it/it_external_ip_test.go",), set(), id="networking-integration-test"),
         pytest.param(("tests/e2e/conftest.py",), NETRIS_SUITES, id="lab-objects-setup"),
@@ -217,26 +228,6 @@ def test_netris_suite_path_selection(files: tuple[str, ...], expected: set[str])
     e2e_start = pytest.importorskip("osac_ci.e2e_start")
     policy = osac_ci.load_policy(ROOT / ".github/e2e-policy.yml")
     assert NETRIS_SUITES.intersection(e2e_start.suites_for_files(policy, files)) == expected
-
-
-@pytest.mark.parametrize(
-    "files",
-    [
-        ("tests/e2e/networking/caas/test_caas_netris_networking.py",),
-        (".github/workflows/e2e-caas-netris-full-install.yml",),
-        (".github/workflows/e2e-pr-caas-netris.yml",),
-    ],
-)
-def test_the_manual_caas_netris_suite_is_offered_for_its_own_changes(files: tuple[str, ...]) -> None:
-    """Offer the opt-in CaaS Netris suite only for its test and workflow files."""
-    osac_ci = pytest.importorskip("osac_ci.policy")
-    e2e_start = pytest.importorskip("osac_ci.e2e_start")
-    paths = pytest.importorskip("osac_ci.paths")
-    policy = osac_ci.load_policy(ROOT / ".github/e2e-policy.yml")
-    suite = next(suite for suite in e2e_start.suites_of(policy) if suite.name == "caas-netris")
-    assert suite.manual_only is True
-    assert paths.filters_hold(files, policy.path_filters.filters, suite.filters, suite.filters_any)
-    assert "caas-netris" not in e2e_start.suites_for_files(policy, files)
 
 
 @pytest.mark.parametrize("service", SERVICES)

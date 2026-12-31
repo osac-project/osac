@@ -401,7 +401,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		if err = requirePrimaryRoleSubnet(ctx, s.virtualNetworksDao, subnet); err != nil {
+		if err = requirePrimaryRoleSubnet(ctx, s.logger, s.virtualNetworksDao, subnet); err != nil {
 			return
 		}
 		if err = validateResolvedSubnetReady(subnet, refKey(attachment.GetSubnet()), source); err != nil {
@@ -884,7 +884,7 @@ func (s *PrivateBareMetalInstancesServer) applyDefaultNetworkAttachments(
 			return err
 		}
 		// Checked before the missing SecurityGroups, which no value could fix on such a Subnet.
-		if err := requirePrimaryRoleSubnet(ctx, s.virtualNetworksDao, resolvedSubnet); err != nil {
+		if err := requirePrimaryRoleSubnet(ctx, s.logger, s.virtualNetworksDao, resolvedSubnet); err != nil {
 			return err
 		}
 	}

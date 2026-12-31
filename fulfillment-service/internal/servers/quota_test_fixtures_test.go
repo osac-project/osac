@@ -15,6 +15,7 @@ License.
 package servers
 
 import (
+	"encoding/json"
 	"fmt"
 
 	. "github.com/onsi/gomega"
@@ -22,6 +23,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -64,6 +66,29 @@ func insertQuotaLimit(tenant, project, dimension string, value int64) {
 	}
 	insertNamedRow("quota_limits", id, quotaNameFromDimension(dimension), tenant, project,
 		`{"spec":{"dimension":"`+dimension+`","value":`+fmt.Sprint(value)+`}}`)
+}
+
+// insertTenantAdmin seeds one live, enabled user of tenant and a tenant-admin
+// Role binding referencing the user by id, the way the API stores bindings. The
+// name is the sanitized metadata.name, which may differ from the login username
+// the notification recipients must carry. Enabled mirrors the provisioned spec
+// the authorization path requires, since only enabled users are recipients.
+func insertTenantAdmin(tenant, bindingID, userID, name, login string) {
+	tx, err := database.TxFromContext(ctx)
+	Expect(err).ToNot(HaveOccurred())
+	_, err = tx.Exec(ctx,
+		`insert into users (id, name, tenant, data)
+		values ($1, $2, $3, jsonb_build_object('spec',
+		jsonb_build_object('username', $4::text, 'enabled', true)))`, userID, name, tenant, login)
+	Expect(err).ToNot(HaveOccurred())
+	refs, err := json.Marshal([]map[string]string{{"id": userID, "name": name}})
+	Expect(err).ToNot(HaveOccurred())
+	_, err = tx.Exec(ctx,
+		`insert into role_bindings (id, name, tenant, data)
+		values ($1, $1, $2, jsonb_build_object('spec', jsonb_build_object(
+		'role', jsonb_build_object('id', $3::text), 'users', $4::jsonb)))`,
+		bindingID, tenant, auth.TenantAdminRoleID, refs)
+	Expect(err).ToNot(HaveOccurred())
 }
 
 // quotaFailure extracts the ErrorInfo reason and the QuotaFailure detail of a refusal.

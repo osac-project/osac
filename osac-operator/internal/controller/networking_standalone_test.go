@@ -215,17 +215,7 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 		h.standaloneSubnet("sn-1", "vn-1")
 		ciID := h.ns + "-ci"
 		h.computeInstance(ciID, "sn-1", "")
-		na := &v1alpha1.NetworkAttachment{
-			ObjectMeta: metav1.ObjectMeta{Name: "computeinstance-" + ciID, Namespace: h.ns,
-				Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"}},
-			Spec: v1alpha1.NetworkAttachmentSpec{
-				Target:         v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetComputeInstance, ID: ciID},
-				Subnet:         "sn-1",
-				SecurityGroups: []string{"sg-1"},
-				Interface:      v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay},
-			},
-		}
-		Expect(k8sClient.Create(ctx, na)).To(Succeed())
+		na := h.vmAttachment(ciID, "", "sn-1", "sg-1")
 		reconcileNet(r, na)
 		Expect(na.Status.NetworkManagers).To(Equal(standaloneManagers()))
 		Expect(h.aap.tasks(ciID)).To(Equal([]string{"apply_network_attachment/kubernetes"}))

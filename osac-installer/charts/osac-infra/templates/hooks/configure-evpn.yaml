@@ -7,6 +7,10 @@
   {{- end -}}
 {{- end -}}
 {{- $activeDeadlineSeconds := add 3600 $bgpWaitSeconds -}}
+{{- /* The script waits up to 600 seconds three times for OpenPERouter. */ -}}
+{{- if $evpn.secondaryVtepCIDR -}}
+  {{- $activeDeadlineSeconds = add $activeDeadlineSeconds 1800 -}}
+{{- end -}}
 {{- if not (lookup "v1" "Namespace" "" "openshift-frr-k8s") }}
 ---
 apiVersion: v1
@@ -47,7 +51,7 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get"]
+    verbs: ["get", "list"]
   - apiGroups: ["nmstate.io"]
     resources: ["nmstates"]
     verbs: ["get", "list", "watch", "create", "patch"]
@@ -57,6 +61,14 @@ rules:
   - apiGroups: ["k8s.ovn.org"]
     resources: ["vteps", "routeadvertisements"]
     verbs: ["get", "create", "patch"]
+  # Not a Role in openperouter-system: Helm would fail on every cluster
+  # without that namespace.
+  - apiGroups: ["network.openperouter.io"]
+    resources: ["underlays"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["network.openperouter.io"]
+    resources: ["routernodeconfigurationstatuses"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

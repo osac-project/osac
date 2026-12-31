@@ -36,6 +36,7 @@ readonly MONO_REPO_UMBRELLA_DEPENDENCIES=(
     "bare-metal-fulfillment-operator-crds:bare-metal-fulfillment-operator"
     "bare-metal-fulfillment-operator:bare-metal-fulfillment-operator"
     "osac-metering:osac-metering"
+    "osac-notifications:osac-notifications"
     "osac-ui:osac-ui"
 )
 
@@ -105,6 +106,64 @@ retag_component_image() {
         return 1
     fi
     skopeo inspect "docker://${image_repo}:${target_version}" > /dev/null
+}
+
+# Usage: promote_signed_image <image_repo> <digest> <target_version> <source_sha> <signing_identity>
+# Promotes an already-pushed image digest to <image_repo>:<target_version>.
+# The release tag is created only if absent. If it already exists, the
+# original digest is reused only when <signing_identity> signed it from
+# <source_sha> (a full retry rebuilds a different digest); the tag is never
+# moved, and any other digest is a conflict. The final inspect runs without
+# credentials so a successful promotion also proves an anonymous pull works.
+promote_signed_image() {
+    local image_repo="$1" digest="$2" target_version="$3" source_sha="$4" signing_identity="$5"
+    local final_ref="docker://${image_repo}:${target_version}"
+    local tag_exists release_digest existing_digest final_digest safe_repo
+
+    if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        safe_repo=$(_gha_sanitize_for_message "${image_repo}")
+        echo "::error::Invalid digest for ${safe_repo}: '${digest}'" >&2
+        return 1
+    fi
+    if [[ -z "${source_sha}" || -z "${signing_identity}" ]]; then
+        safe_repo=$(_gha_sanitize_for_message "${image_repo}")
+        echo "::error::${safe_repo} promotion requires a source commit and signing identity" >&2
+        return 1
+    fi
+
+    # A successful tag listing establishes absence without treating registry
+    # errors as a missing tag.
+    tag_exists=$(skopeo list-tags "docker://${image_repo}" | jq -er --arg version "${target_version}" '
+      .Tags | if type == "array" then (index($version) != null | tostring)
+      else error("registry response is missing the tag list") end')
+
+    release_digest="${digest}"
+    if [[ "${tag_exists}" == false ]]; then
+        skopeo copy --all --preserve-digests \
+            "docker://${image_repo}@${digest}" \
+            "${final_ref}"
+    else
+        existing_digest=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "${final_ref}")
+        if [[ "${existing_digest}" != "${digest}" ]]; then
+            if ! cosign verify \
+                --certificate-identity "${signing_identity}" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --certificate-github-workflow-sha "${source_sha}" \
+                "${image_repo}@${existing_digest}" >/dev/null 2>&1; then
+                safe_repo=$(_gha_sanitize_for_message "${image_repo}")
+                echo "::error::${safe_repo}:${target_version} resolves to ${existing_digest}, which ${signing_identity} did not sign from source commit ${source_sha} (current build: ${digest})" >&2
+                return 1
+            fi
+            release_digest="${existing_digest}"
+        fi
+    fi
+
+    final_digest=$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "${final_ref}")
+    if [[ "${final_digest}" != "${release_digest}" ]]; then
+        safe_repo=$(_gha_sanitize_for_message "${image_repo}")
+        echo "::error::${safe_repo}:${target_version} resolves to ${final_digest}, expected ${release_digest}" >&2
+        return 1
+    fi
 }
 
 # Usage: stamp_component_image_refs <component> <umbrella_values> <tag_value>
@@ -189,6 +248,10 @@ stamp_component_image_refs() {
             ;;
         osac-csi-driver)
             TAG_VALUE="${tag_value}" yq -i '.image.tag = strenv(TAG_VALUE)' "osac-csi-driver/charts/csi-driver/values.yaml"
+            ;;
+        osac-notifications)
+            TAG_VALUE="${tag_value}" yq -i '.image.tag = strenv(TAG_VALUE)' "osac-notifications/charts/osac-notifications/values.yaml"
+            stamp_umbrella_nested_field "${umbrella_values}" notifications image tag "${tag_value}"
             ;;
         osac-ui)
             # osac-ui/charts/ui/templates/deployment.yaml reads .Values.images.ui.

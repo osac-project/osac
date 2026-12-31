@@ -163,6 +163,25 @@ var _ = Describe("Billing stub", func() {
 		Expect(stub.Writes()).To(BeEmpty())
 	})
 
+	It("answers a rate-card currency page past the end with an empty page", func() {
+		stub, _ := start(billingfake.Scenario{Services: []billingfake.ServiceSpec{
+			{ID: "s1", Name: "n", Rates: map[string]billingfake.RateCardSpec{"USD": {}}},
+		}})
+		response, err := http.Get(stub.URL() + "/api/v2/external/services/s1/rate-cards?page=5&size=20")
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func() { _ = response.Body.Close() })
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		var page struct {
+			Content       []map[string]any `json:"content"`
+			Page          int              `json:"page"`
+			TotalElements int              `json:"totalElements"`
+		}
+		Expect(json.NewDecoder(response.Body).Decode(&page)).To(Succeed())
+		Expect(page.Content).To(BeEmpty())
+		Expect(page.Page).To(Equal(5))
+		Expect(page.TotalElements).To(Equal(1))
+	})
+
 	It("delivers mixed incomplete rate rows through the real M360 adapter", func() {
 		stub, adapter := start(billingfake.Scenario{
 			Services: []billingfake.ServiceSpec{{

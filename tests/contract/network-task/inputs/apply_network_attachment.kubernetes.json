@@ -83,5 +83,9 @@
     "status": {
       "l3Vni": 10001
     }
+  },
+  "vm_services": {
+    "default_route": true,
+    "dhcp": "kubernetes"
   }
 }

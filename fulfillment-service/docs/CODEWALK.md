@@ -113,7 +113,7 @@ counts the tenant's usage from the database, and refuses with `QUOTA_EXCEEDED` w
 go over a limit. Because the check and the write share the request's transaction, a refused
 request writes nothing, and the tenant lock serializes two concurrent requests in one tenant so
 they cannot both pass the check at READ COMMITTED. A request that crosses a warning threshold
-writes its warning to `quota_outbox` in the same transaction.
+writes its warning event to `notification_outbox` in the same transaction.
 
 The check runs before the write and adds the request's price to the tenant's usage. A resource the
 operator creates for an admitted parent adds nothing, because the check subtracts the room the

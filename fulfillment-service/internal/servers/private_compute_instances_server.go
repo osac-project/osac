@@ -588,7 +588,7 @@ func (s *PrivateComputeInstancesServer) validateNetworkAttachmentsForUpdate(
 	}
 
 	metadata := current.GetMetadata()
-	hubReferences := make([]networkingHubReference, 0, len(attachments))
+	resolutions := make([]*networkAttachmentResolution, len(attachments))
 	for i, attachment := range attachments {
 		request := networkAttachmentRequest{
 			tenant:            metadata.GetTenant(),
@@ -599,7 +599,7 @@ func (s *PrivateComputeInstancesServer) validateNetworkAttachmentsForUpdate(
 			securityGroups:    attachment.GetSecurityGroups(),
 			source:            fmt.Sprintf("spec.network_attachments[%d]", i),
 		}
-		resolution := &networkAttachmentResolution{}
+		resolution := &networkAttachmentResolution{request: request}
 		if err := resolveAttachmentSubnet(ctx, s.guards, request, resolution); err != nil {
 			return err
 		}
@@ -607,11 +607,15 @@ func (s *PrivateComputeInstancesServer) validateNetworkAttachmentsForUpdate(
 			if err := resolveAttachmentSecurityGroups(ctx, s.guards, request, resolution); err != nil {
 				return err
 			}
-			if err := lockAttachmentSecurityGroups(ctx, s.guards, resolution); err != nil {
-				return err
-			}
 		}
-		if err := checkAttachmentResolution(request, resolution); err != nil {
+		resolutions[i] = resolution
+	}
+	if err := lockNetworkAttachments(ctx, s.guards, resolutions); err != nil {
+		return err
+	}
+	var hubReferences []networkingHubReference
+	for _, resolution := range resolutions {
+		if err := checkAttachmentResolution(resolution.request, resolution); err != nil {
 			return err
 		}
 		hubReferences = append(hubReferences, resolution.hubReferences()...)
@@ -1337,38 +1341,34 @@ func (s *PrivateComputeInstancesServer) resolveCatalogItem(
 	return resolvedTemplate, catalogItemSSHKey, nil
 }
 
-// resolveNetworkAttachments resolves the network attachment field of a new VM: at most one attachment, defaulted from
-// the tenant defaults, and every referenced Subnet and SecurityGroup READY and in one VirtualNetwork.
+// resolveNetworkAttachments resolves the network attachment list of a new VM and stores it with the primary attachment
+// first.
 func (s *PrivateComputeInstancesServer) resolveNetworkAttachments(ctx context.Context,
 	vm *privatev1.ComputeInstance) error {
 	spec := vm.GetSpec()
-	attachments := spec.GetNetworkAttachments()
-	if len(attachments) > 1 {
-		return grpcstatus.Error(grpccodes.InvalidArgument, "at most one network attachment is supported")
-	}
-	attachment := &privatev1.ComputeNetworkAttachment{}
-	if len(attachments) == 1 && attachments[0] != nil {
-		attachment = attachments[0]
-	}
-	resolution, err := resolveNetworkAttachment(ctx, s.logger, s.guards, s.settings, networkAttachmentRequest{
+	resolutions, err := resolveComputeNetworkAttachments(ctx, s.logger, s.guards, s.settings, networkAttachmentRequest{
 		tenant:            vm.GetMetadata().GetTenant(),
 		project:           vm.GetMetadata().GetProject(),
 		subnetsDao:        s.subnetsDao,
 		securityGroupsDao: s.securityGroupsDao,
-		subnet:            attachment.GetSubnet(),
-		securityGroups:    attachment.GetSecurityGroups(),
-		source:            "spec.network_attachments[0]",
-	})
+	}, spec.GetNetworkAttachments())
 	if err != nil {
 		return err
 	}
-	attachment.SetSubnet(resolution.subnetReference())
-	attachment.SetSecurityGroups(resolution.securityGroupReferences())
-	spec.SetNetworkAttachments([]*privatev1.ComputeNetworkAttachment{attachment})
+	attachments := make([]*privatev1.ComputeNetworkAttachment, len(resolutions))
+	var hubReferences []networkingHubReference
+	for i, resolution := range resolutions {
+		attachments[i] = privatev1.ComputeNetworkAttachment_builder{
+			Subnet:         resolution.subnetReference(),
+			SecurityGroups: resolution.securityGroupReferences(),
+		}.Build()
+		hubReferences = append(hubReferences, resolution.hubReferences()...)
+	}
+	spec.SetNetworkAttachments(attachments)
 
 	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
 	if err != nil {
 		return err
 	}
-	return validateNetworkingHubReferences(canonicalHubID, resolution.hubReferences()...)
+	return validateNetworkingHubReferences(canonicalHubID, hubReferences...)
 }

@@ -163,9 +163,9 @@ func (s *PrivateSubnetsServer) Create(ctx context.Context,
 			}
 			subnet.GetMetadata().GetAnnotations()[ownerReferenceAnnotation] = subnet.GetSpec().GetVirtualNetwork().GetId()
 			if subnet.GetSpec().GetIpv4AddressAssignment() ==
-				privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED {
+				privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED {
 				subnet.GetSpec().SetIpv4AddressAssignment(
-					privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP)
+					privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP)
 			}
 			subnet.SetStatus(privatev1.SubnetStatus_builder{
 				State: privatev1.SubnetState_SUBNET_STATE_PENDING,
@@ -247,7 +247,7 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context, subnet *priva
 	if err != nil {
 		return err
 	}
-	if spec.GetIpv4AddressAssignment() == privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC &&
+	if spec.GetIpv4AddressAssignment() == privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC &&
 		!hasSecondaryRole(virtualNetwork) {
 		return grpcstatus.Error(grpccodes.InvalidArgument,
 			"static addressing is only for Subnets of a VirtualNetwork with interface role secondary")

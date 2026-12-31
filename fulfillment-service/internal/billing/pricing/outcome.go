@@ -51,6 +51,7 @@ const (
 // real cause rather than a generic one.
 const (
 	ReasonCoverageGap          = "BILLING_COVERAGE_GAP"
+	ReasonCoverageUnavailable  = "BILLING_COVERAGE_UNAVAILABLE"
 	ReasonRateAmbiguous        = "BILLING_RATE_AMBIGUOUS"
 	ReasonCurrencyMismatch     = "BILLING_CURRENCY_MISMATCH"
 	ReasonCurrencyUnresolved   = "BILLING_CURRENCY_UNRESOLVED"
@@ -81,7 +82,8 @@ type Request struct {
 	// query by this resolver; it is carried for the caller's and future stories' use.
 	Account billing.AccountRef
 	// Currency is the account's billing currency when the provider supplies it. When empty, the resolver discovers
-	// one common currency from each service's current rate-card currencies. There is no configured default.
+	// one common currency from each service's current rate-card currencies. A caller-supplied value is uppercased
+	// before matching. There is no configured default.
 	Currency   string
 	Components []ComponentRequest
 }

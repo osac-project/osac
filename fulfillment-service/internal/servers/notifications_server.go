@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -43,10 +44,11 @@ var _ publicv1.NotificationsServer = (*NotificationsServer)(nil)
 type NotificationsServer struct {
 	publicv1.UnimplementedNotificationsServer
 
-	logger    *slog.Logger
-	delegate  privatev1.NotificationsServer
-	inMapper  *GenericMapper[*publicv1.Notification, *privatev1.Notification]
-	outMapper *GenericMapper[*privatev1.Notification, *publicv1.Notification]
+	logger       *slog.Logger
+	tenancyLogic auth.TenancyLogic
+	delegate     privatev1.NotificationsServer
+	inMapper     *GenericMapper[*publicv1.Notification, *privatev1.Notification]
+	outMapper    *GenericMapper[*privatev1.Notification, *publicv1.Notification]
 }
 
 // NewNotificationsServer creates a builder for the public notifications server.
@@ -120,10 +122,11 @@ func (b *NotificationsServerBuilder) Build() (result *NotificationsServer, err e
 	}
 
 	result = &NotificationsServer{
-		logger:    b.logger,
-		delegate:  delegate,
-		inMapper:  inMapper,
-		outMapper: outMapper,
+		logger:       b.logger,
+		tenancyLogic: b.tenancyLogic,
+		delegate:     delegate,
+		inMapper:     inMapper,
+		outMapper:    outMapper,
 	}
 	return
 }
@@ -131,7 +134,7 @@ func (b *NotificationsServerBuilder) Build() (result *NotificationsServer, err e
 // List returns notifications visible under tenancy and recipient rules.
 func (s *NotificationsServer) List(ctx context.Context,
 	request *publicv1.NotificationsListRequest) (response *publicv1.NotificationsListResponse, err error) {
-	filter, err := s.listFilterForCaller(ctx, request.GetFilter())
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
 	if err != nil {
 		return nil, err
 	}
@@ -172,9 +175,13 @@ func (s *NotificationsServer) List(ctx context.Context,
 	return
 }
 
-// listFilterForCaller scopes List to announcements and the caller's own inbox
-// rows. Admins do not see other users' inbox items.
-func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilter string) (string, error) {
+// visibilityFilterForCaller composes the caller's filter with the clause that scopes a request to
+// the caller's own rows. Regular users see only what is addressed to them, including their
+// announcement copies; master announcements are management records, so each admin class sees only
+// the scope it manages — platform admins the platform masters, tenant admins the tenant masters,
+// with tenancy isolation keeping tenant admins inside their tenants. List and the bulk Update and
+// Delete share it, so a caller can bulk-change only what they could list.
+func (s *NotificationsServer) visibilityFilterForCaller(ctx context.Context, userFilter string) (string, error) {
 	if userFilter != "" {
 		if err := validateCELSyntax(userFilter); err != nil {
 			return "", grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
@@ -185,15 +192,50 @@ func (s *NotificationsServer) listFilterForCaller(ctx context.Context, userFilte
 		return userFilter, nil
 	}
 
-	recipientClause := fmt.Sprintf(
-		"this.spec.kind == %d || this.spec.recipient_id == %s",
-		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
-		strconv.Quote(subject.User),
-	)
+	recipientClause := fmt.Sprintf("this.spec.recipient_id == %s", strconv.Quote(subject.User))
+	if !subject.Tenants.Finite() {
+		recipientClause += s.masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, nil)
+	} else {
+		// Limit the tenant arm to the tenants where the caller holds the
+		// tenant-admin role: list permission alone (tenant-user, tenant-reader,
+		// tenant-idp-manager) must not expose another tenant's masters.
+		var adminTenants []string
+		for _, tenant := range subject.TenantAdminTenants {
+			if tenant != auth.SystemTenant && tenant != auth.SharedTenant && subject.Tenants.Contains(tenant) {
+				adminTenants = append(adminTenants, tenant)
+			}
+		}
+		if len(adminTenants) > 0 {
+			recipientClause += s.masterVisibilityArm(privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, adminTenants)
+		}
+	}
 	if userFilter == "" {
 		return recipientClause, nil
 	}
 	return fmt.Sprintf("(%s) && (%s)", userFilter, recipientClause), nil
+}
+
+// masterVisibilityArm builds the List arm that exposes recipient-less masters
+// of one scope to the admin class that manages that scope. Platform admins
+// take the platform arm only, matching the delete rules: a platform admin
+// never manages tenant announcements, and a tenant admin never manages
+// platform ones. The tenant arm is further limited to the given tenants, so
+// membership without the tenant-admin role never exposes another tenant's
+// masters.
+func (s *NotificationsServer) masterVisibilityArm(scope privatev1.NotificationScope, tenants []string) string {
+	arm := fmt.Sprintf(
+		"this.spec.kind == %d && this.spec.recipient_id == \"\" && this.spec.scope == %d",
+		int32(privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT),
+		int32(scope),
+	)
+	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT {
+		quoted := make([]string, 0, len(tenants))
+		for _, tenant := range tenants {
+			quoted = append(quoted, strconv.Quote(tenant))
+		}
+		arm += fmt.Sprintf(" && this.metadata.tenant in [%s]", strings.Join(quoted, ", "))
+	}
+	return fmt.Sprintf(" || (%s)", arm)
 }
 
 // Get returns one notification by id.
@@ -286,15 +328,42 @@ func (s *NotificationsServer) validatePublicCreate(ctx context.Context, object *
 	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.scope' is required for announcements")
 	}
-	if spec.GetScope() == publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM && auth.SubjectFromContext(ctx).Tenants.Finite() {
-		return grpcstatus.Error(grpccodes.PermissionDenied, "only platform administrators can create platform announcements")
+	switch spec.GetScope() {
+	case publicv1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM:
+		if auth.SubjectFromContext(ctx).Tenants.Finite() {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"only platform administrators can create platform announcements")
+		}
+	case publicv1.NotificationScope_NOTIFICATION_SCOPE_TENANT:
+		tenant := object.GetMetadata().GetTenant()
+		if tenant == "" {
+			var err error
+			tenant, err = s.tenancyLogic.DetermineDefaultTenant(ctx)
+			if err != nil {
+				s.logger.ErrorContext(ctx, "Failed to determine tenant for announcement", slog.Any("error", err))
+				return grpcstatus.Error(grpccodes.Internal, "failed to determine announcement tenant")
+			}
+		}
+		if !auth.IsTenantAdmin(ctx, tenant) {
+			return grpcstatus.Error(grpccodes.PermissionDenied,
+				"only tenant administrators can create tenant announcements")
+		}
+		// Pin the resolved tenant on the object so the generic create path
+		// validates and stores this exact tenant. Resolving the default again
+		// there can pick a different tenant from the same assignable set, and
+		// then the admin check above would not apply to the stored row.
+		object.GetMetadata().SetTenant(tenant)
 	}
 	return nil
 }
 
-// Update changes only allowed fields on inbox items (delegates mask enforcement to private).
+// Update changes only allowed fields on inbox items, or applies the masked change to every
+// notification the filter matches (delegates mask enforcement to private).
 func (s *NotificationsServer) Update(ctx context.Context,
 	request *publicv1.NotificationsUpdateRequest) (response *publicv1.NotificationsUpdateResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkUpdate(ctx, request)
+	}
 	ctx = withPublicAPIView(ctx)
 	if err := validatePublicObjectMetadata(request.GetObject()); err != nil {
 		return nil, err
@@ -366,9 +435,56 @@ func (s *NotificationsServer) Update(ctx context.Context,
 	return
 }
 
-// Delete deletes a notification by id.
+// bulkUpdate applies the masked change to every notification the filter matches inside the
+// caller's visibility, and reports the updated count. There is no single object to authorize or
+// return: the composed filter keeps the request inside the rows the caller could list, and the
+// private path reports how many rows changed.
+func (s *NotificationsServer) bulkUpdate(ctx context.Context,
+	request *publicv1.NotificationsUpdateRequest) (response *publicv1.NotificationsUpdateResponse, err error) {
+	if err = validatePublicObjectMetadata(request.GetObject()); err != nil {
+		return nil, err
+	}
+
+	privateNotification := &privatev1.Notification{}
+	if request.GetObject() != nil {
+		err = s.inMapper.Copy(ctx, request.GetObject(), privateNotification)
+		if err != nil {
+			s.logger.ErrorContext(
+				ctx,
+				"Failed to map public notification to private",
+				slog.Any("error", err),
+			)
+			err = publicInputMappingError(err, "failed to process notification")
+			return
+		}
+	}
+
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+
+	privateRequest := &privatev1.NotificationsUpdateRequest{}
+	privateRequest.SetObject(privateNotification)
+	privateRequest.SetUpdateMask(request.GetUpdateMask())
+	privateRequest.SetFilter(filter)
+	privateResponse, err := s.delegate.Update(ctx, privateRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	response = &publicv1.NotificationsUpdateResponse{}
+	response.SetCount(privateResponse.GetCount())
+	return
+}
+
+// Delete deletes a notification by id, or every notification the filter matches inside the
+// caller's visibility, reporting the deleted count.
 func (s *NotificationsServer) Delete(ctx context.Context,
 	request *publicv1.NotificationsDeleteRequest) (response *publicv1.NotificationsDeleteResponse, err error) {
+	if request.GetFilter() != "" {
+		return s.bulkDelete(ctx, request)
+	}
 	id := request.GetId()
 	if id == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
@@ -395,6 +511,28 @@ func (s *NotificationsServer) Delete(ctx context.Context,
 	return
 }
 
+// bulkDelete deletes every notification the filter matches inside the caller's visibility, and
+// reports the deleted count. There is no single object to authorize: the composed filter keeps the
+// request inside the rows the caller could list, and the private path reports how many rows went.
+func (s *NotificationsServer) bulkDelete(ctx context.Context,
+	request *publicv1.NotificationsDeleteRequest) (response *publicv1.NotificationsDeleteResponse, err error) {
+	filter, err := s.visibilityFilterForCaller(ctx, request.GetFilter())
+	if err != nil {
+		return nil, err
+	}
+
+	privateRequest := &privatev1.NotificationsDeleteRequest{}
+	privateRequest.SetFilter(filter)
+	privateResponse, err := s.delegate.Delete(ctx, privateRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	response = &publicv1.NotificationsDeleteResponse{}
+	response.SetCount(privateResponse.GetCount())
+	return
+}
+
 // authorizePublicRead returns NotFound unless the caller may see the notification.
 func (s *NotificationsServer) authorizePublicRead(ctx context.Context,
 	notification *privatev1.Notification) error {
@@ -404,11 +542,13 @@ func (s *NotificationsServer) authorizePublicRead(ctx context.Context,
 	return nil
 }
 
-// authorizePublicDelete allows announcement delete for admins. Inbox delete uses read rules.
+// authorizePublicDelete allows announcement delete for admins. A recipient
+// dismisses their own copy. Inbox delete uses read rules.
 func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 	notification *privatev1.Notification) error {
 	spec := notification.GetSpec()
-	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		spec.GetRecipientId() == "" {
 		if !s.canManageAnnouncement(ctx, spec.GetScope(), notification.GetMetadata().GetTenant()) {
 			return grpcstatus.Error(grpccodes.PermissionDenied, "announcement delete is not allowed")
 		}
@@ -417,23 +557,27 @@ func (s *NotificationsServer) authorizePublicDelete(ctx context.Context,
 }
 
 // canManageAnnouncement reports whether the caller may delete an announcement of the given scope.
+// Platform administrators manage platform scope only; tenant scope requires the
+// built-in Tenant Admin role in the announcement's tenant.
 func (s *NotificationsServer) canManageAnnouncement(ctx context.Context,
 	scope privatev1.NotificationScope, tenant string) bool {
 	subject := auth.SubjectFromContext(ctx)
-	isPlatformAdmin := !subject.Tenants.Finite()
 	if scope == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
-		return isPlatformAdmin
+		return !subject.Tenants.Finite()
 	}
-	return isPlatformAdmin || auth.IsTenantAdmin(ctx, tenant)
+	return auth.IsTenantAdmin(ctx, tenant)
 }
 
 // isRecipientVisible reports whether the caller may see this inbox row or announcement.
-// Inbox rows are visible only to their recipient; announcements are visible to the tenant.
+// Inbox rows and announcement copies are visible only to their recipient; master
+// announcements follow the same scope rules as their deletion, so only the
+// admin class that manages the scope can fetch a master by id.
 func (s *NotificationsServer) isRecipientVisible(ctx context.Context,
 	notification *privatev1.Notification) bool {
 	spec := notification.GetSpec()
-	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
-		return true
+	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		spec.GetRecipientId() == "" {
+		return s.canManageAnnouncement(ctx, spec.GetScope(), notification.GetMetadata().GetTenant())
 	}
 	subject, ok := auth.SubjectFromContextOK(ctx)
 	if !ok {

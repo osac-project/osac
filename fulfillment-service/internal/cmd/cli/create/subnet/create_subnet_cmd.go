@@ -129,7 +129,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		spec.Ipv4Cidr = &c.args.ipv4Cidr
 	}
 	if c.args.static {
-		spec.Ipv4AddressAssignment = publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+		spec.Ipv4AddressAssignment = publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
 	}
 	subnet := publicv1.Subnet_builder{
 		Metadata: metautil.ForCreate(ctx, c.args.name).Build(),

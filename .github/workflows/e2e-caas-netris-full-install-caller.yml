@@ -6,7 +6,7 @@ permissions:
   contents: read
   pull-requests: read
 
-# Manual entry point for the optional Netris CaaS suite. For a pull request,
+# Manual entry point for the Netris CaaS suite. For a pull request,
 # use /test caas-netris or its checkbox so the run is attached to the PR.
 on:
   workflow_dispatch:

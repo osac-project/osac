@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/virtual_network_type.proto.
  */
 export const file_osac_private_v1_virtual_network_type: GenFile = /*@__PURE__*/
-  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvdmlydHVhbF9uZXR3b3JrX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLZAQoOVmlydHVhbE5ldHdvcmsSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESMQoEc3BlYxgDIAEoCzIjLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya1NwZWMSOwoGc3RhdHVzGAQgASgLMiUub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdHVzQgTiQQEDOh6atRgaChhuZXR3b3JrLnZpcnR1YWxfbmV0d29ya3MizwEKElZpcnR1YWxOZXR3b3JrU3BlYxJ3CglpcHY0X2NpZHIYASABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAIQA0oECAMQBEoECAQQBVIJaXB2Nl9jaWRyUgZyZWdpb25SDW5ldHdvcmtfY2xhc3MiggEKFFZpcnR1YWxOZXR3b3JrU3RhdHVzEjMKBXN0YXRlGAEgASgOMiQub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEhMKA2h1YhgDIAEoCUIGirUYAggBQgoKCF9tZXNzYWdlImQKF1ZpcnR1YWxOZXR3b3JrUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjgKHFZpcnR1YWxOZXR3b3JrTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrMAQoTVmlydHVhbE5ldHdvcmtTdGF0ZRIlCiFWSVJUVUFMX05FVFdPUktfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1WSVJUVUFMX05FVFdPUktfU1RBVEVfUEVORElORxABEh8KG1ZJUlRVQUxfTkVUV09SS19TVEFURV9SRUFEWRACEiAKHFZJUlRVQUxfTkVUV09SS19TVEFURV9GQUlMRUQQAxIiCh5WSVJUVUFMX05FVFdPUktfU1RBVEVfREVMRVRJTkcQBCIECAUQBUIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_quota_type]);
+  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvdmlydHVhbF9uZXR3b3JrX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLZAQoOVmlydHVhbE5ldHdvcmsSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESMQoEc3BlYxgDIAEoCzIjLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya1NwZWMSOwoGc3RhdHVzGAQgASgLMiUub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdHVzQgTiQQEDOh6atRgaChhuZXR3b3JrLnZpcnR1YWxfbmV0d29ya3MiowIKElZpcnR1YWxOZXR3b3JrU3BlYxJ3CglpcHY0X2NpZHIYASABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQESUgoOaW50ZXJmYWNlX3JvbGUYBSABKA4yLC5vc2FjLnByaXZhdGUudjEuVmlydHVhbE5ldHdvcmtJbnRlcmZhY2VSb2xlQgziQQEFukgFggECEAFCDAoKX2lwdjRfY2lkckoECAIQA0oECAMQBEoECAQQBVIJaXB2Nl9jaWRyUgZyZWdpb25SDW5ldHdvcmtfY2xhc3MiggEKFFZpcnR1YWxOZXR3b3JrU3RhdHVzEjMKBXN0YXRlGAEgASgOMiQub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEhMKA2h1YhgDIAEoCUIGirUYAggBQgoKCF9tZXNzYWdlImQKF1ZpcnR1YWxOZXR3b3JrUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjgKHFZpcnR1YWxOZXR3b3JrTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqnAQobVmlydHVhbE5ldHdvcmtJbnRlcmZhY2VSb2xlEi4KKlZJUlRVQUxfTkVUV09SS19JTlRFUkZBQ0VfUk9MRV9VTlNQRUNJRklFRBAAEioKJlZJUlRVQUxfTkVUV09SS19JTlRFUkZBQ0VfUk9MRV9QUklNQVJZEAESLAooVklSVFVBTF9ORVRXT1JLX0lOVEVSRkFDRV9ST0xFX1NFQ09OREFSWRACKswBChNWaXJ0dWFsTmV0d29ya1N0YXRlEiUKIVZJUlRVQUxfTkVUV09SS19TVEFURV9VTlNQRUNJRklFRBAAEiEKHVZJUlRVQUxfTkVUV09SS19TVEFURV9QRU5ESU5HEAESHwobVklSVFVBTF9ORVRXT1JLX1NUQVRFX1JFQURZEAISIAocVklSVFVBTF9ORVRXT1JLX1NUQVRFX0ZBSUxFRBADEiIKHlZJUlRVQUxfTkVUV09SS19TVEFURV9ERUxFVElORxAEIgQIBRAFQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_quota_type]);
 
 /**
  * Represents a tenant-isolated virtual network.
@@ -99,6 +99,18 @@ export type VirtualNetworkSpec = Message<"osac.private.v1.VirtualNetworkSpec"> &
    * @generated from field: optional string ipv4_cidr = 1;
    */
   ipv4Cidr?: string | undefined;
+
+  /**
+   * Which virtual machine interfaces the Subnets of this network serve. Immutable after creation. When unspecified,
+   * it is stored as primary.
+   *
+   * A network with interface role secondary serves only the secondary interfaces of ComputeInstances: no default
+   * route, NATGateway or ExternalIP. It can be created only when the deployment offers secondary interfaces, which
+   * the Capabilities service reports.
+   *
+   * @generated from field: osac.private.v1.VirtualNetworkInterfaceRole interface_role = 5;
+   */
+  interfaceRole: VirtualNetworkInterfaceRole;
 };
 
 /**
@@ -222,6 +234,40 @@ export const VirtualNetworkLocalReferenceSchema: GenMessage<VirtualNetworkLocalR
   messageDesc(file_osac_private_v1_virtual_network_type, 4);
 
 /**
+ * The virtual machine interfaces that the Subnets of a VirtualNetwork serve.
+ *
+ * @generated from enum osac.private.v1.VirtualNetworkInterfaceRole
+ */
+export enum VirtualNetworkInterfaceRole {
+  /**
+   * Not specified; stored as primary.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The primary interface, which carries the default route. BareMetalInstances and Clusters use only this role.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY = 1;
+   */
+  PRIMARY = 1,
+
+  /**
+   * Secondary interfaces of ComputeInstances, without a default route.
+   *
+   * @generated from enum value: VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY = 2;
+   */
+  SECONDARY = 2,
+}
+
+/**
+ * Describes the enum osac.private.v1.VirtualNetworkInterfaceRole.
+ */
+export const VirtualNetworkInterfaceRoleSchema: GenEnum<VirtualNetworkInterfaceRole> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_virtual_network_type, 0);
+
+/**
  * Lifecycle states for VirtualNetwork resources.
  *
  * State transitions typically follow: UNSPECIFIED -> PENDING -> READY, with FAILED as a terminal error state
@@ -293,5 +339,5 @@ export enum VirtualNetworkState {
  * Describes the enum osac.private.v1.VirtualNetworkState.
  */
 export const VirtualNetworkStateSchema: GenEnum<VirtualNetworkState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_virtual_network_type, 0);
+  enumDesc(file_osac_private_v1_virtual_network_type, 1);
 

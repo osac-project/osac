@@ -729,11 +729,13 @@ offline_render_error() {
         # reach the output. The phrase set below is the chart's fixed
         # message list; a wildcard span between fixed words would echo any
         # words a caller placed there, such as a --set-file path fragment.
-        *"evpn.nodes: "*)
+        *"evpn.nodes: "*|*"evpn.secondaryVtepCIDR: needs "*|*"evpn.secondaryVtepCIDR: must differ "*)
             printf '%s\n' "$1" | LC_ALL=C awk '
                 !seen && /^Error: / {
                     seen = 1
-                    if (match($0, /evpn\.nodes: (duplicate (node name at|vtepIP at|peerAddress in uplinks of node) index [0-9]+|duplicate interface in uplink index [0-9]+ of node index [0-9]+|activeBackup requires (at least two uplinks|exactly one active uplink|at least one backup uplink) on node index [0-9]+|node index [0-9]+ uplink index [0-9]+ (must set role to active or backup when activeBackup is enabled|role must be active or backup)|uplink index [0-9]+ of node index [0-9]+ is missing interface|node index [0-9]+ unnumbered uplink index [0-9]+ must omit (peerAddress|address)|node index [0-9]+ numbered uplink index [0-9]+ requires peerAddress)/))
+                    if (match($0, /evpn\.nodes: (duplicate (node name at|vtepIP at|peerAddress in uplinks of node) index [0-9]+|duplicate interface in uplink index [0-9]+ of node index [0-9]+|activeBackup requires (at least two uplinks|exactly one active uplink|at least one backup uplink) on node index [0-9]+|node index [0-9]+ uplink index [0-9]+ (must set role to active or backup when activeBackup is enabled|role must be active or backup)|uplink index [0-9]+ of node index [0-9]+ is missing interface|node index [0-9]+ unnumbered uplink index [0-9]+ must omit (peerAddress|address)|node index [0-9]+ numbered uplink index [0-9]+ requires peerAddress)/) ||
+                        match($0, /evpn\.nodes: node index [0-9]+ (needs exactly one secondaryUplinks entry|secondaryUplinks entry requires (interface|address|peerAddress|peerASN)|has its secondaryUplinks interface in uplinks|has secondaryUplinks but evpn\.secondaryVtepCIDR is empty|asn must equal evpn\.bgp\.asn when evpn\.secondaryVtepCIDR is set)/) ||
+                        match($0, /evpn\.secondaryVtepCIDR: (needs evpn\.enabled|must differ from evpn\.vtepCIDR)/))
                         print substr($0, RSTART, RLENGTH)
                     next
                 }' >&2 ;;

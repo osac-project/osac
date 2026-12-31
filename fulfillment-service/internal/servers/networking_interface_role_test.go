@@ -14,6 +14,8 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
@@ -28,8 +30,8 @@ import (
 const (
 	rolePrimary      = privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY
 	roleSecondary    = privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY
-	assignmentDHCP   = privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP
-	assignmentStatic = privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+	assignmentDHCP   = privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP
+	assignmentStatic = privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
 
 	secondaryUnavailableMessage = "this deployment does not support VirtualNetworks with interface role secondary"
 )
@@ -177,6 +179,32 @@ var _ = Describe("Network interface roles", func() {
 		})
 	})
 
+	Describe("Attachment on a Subnet", func() {
+		check := func(checkCtx context.Context, virtualNetworkID string) error {
+			subnet := privatev1.Subnet_builder{
+				Id: "subnet-1",
+				Spec: privatev1.SubnetSpec_builder{
+					VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+				}.Build(),
+			}.Build()
+			return requirePrimaryRoleSubnet(checkCtx, logger, fixtureDAO[*privatev1.VirtualNetwork](), subnet)
+		}
+
+		It("accepts a primary VirtualNetwork", func() {
+			Expect(check(ctx, seedVirtualNetwork(tenant, "10.1.0.0/16", ready, nil).GetId())).To(Succeed())
+		})
+
+		It("fails when the VirtualNetwork does not exist", func() {
+			expectStatus(check(ctx, "missing"), grpccodes.Internal, "failed to find the VirtualNetwork of the Subnet")
+		})
+
+		It("fails when the lookup fails", func() {
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			expectStatus(check(canceled, "any"), grpccodes.Internal, "failed to find the VirtualNetwork of the Subnet")
+		})
+	})
+
 	Describe("Subnet", func() {
 		var server *PrivateSubnetsServer
 
@@ -192,7 +220,7 @@ var _ = Describe("Network interface roles", func() {
 		})
 
 		create := func(parent *privatev1.VirtualNetwork, name, cidr string,
-			assignment privatev1.SubnetIPv4AddressAssignment) (*privatev1.Subnet, error) {
+			assignment privatev1.SubnetIpv4AddressAssignment) (*privatev1.Subnet, error) {
 			response, err := server.Create(ctx, privatev1.SubnetsCreateRequest_builder{
 				Object: privatev1.Subnet_builder{
 					Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
@@ -209,7 +237,7 @@ var _ = Describe("Network interface roles", func() {
 		It("stores several Subnets of a secondary VirtualNetwork, an unset assignment as DHCP", func() {
 			vn := seedSecondaryVirtualNetwork(tenant, "10.1.0.0/16", ready)
 			dhcp, err := create(vn, "dhcp", "10.1.1.0/24",
-				privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED)
+				privatev1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(dhcp.GetSpec().GetIpv4AddressAssignment()).To(Equal(assignmentDHCP))
 			static, err := create(vn, "static", "10.1.2.0/24", assignmentStatic)

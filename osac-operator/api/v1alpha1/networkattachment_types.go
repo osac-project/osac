@@ -61,7 +61,8 @@ type NetworkAttachmentInterface struct {
 	// +kubebuilder:validation:Required
 	Type NetworkInterfaceType `json:"type"`
 
-	// Name is the host interface name (physical only).
+	// Name is the host interface name of a physical interface, or net1 to net7
+	// for a VM's secondary interface. A VM's primary interface has no name.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
@@ -72,9 +73,15 @@ type NetworkAttachmentInterface struct {
 	MACAddress string `json:"macAddress,omitempty"`
 }
 
+// Secondary reports whether this is a secondary interface of a VM: the only
+// overlay interface that has a name.
+func (i NetworkAttachmentInterface) Secondary() bool {
+	return i.Type == NetworkInterfaceOverlay && i.Name != ""
+}
+
 // NetworkAttachmentSpec defines the desired state of NetworkAttachment.
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable after creation"
-// +kubebuilder:validation:XValidation:rule="self.interface.type == 'physical' ? has(self.interface.name) && has(self.interface.macAddress) : !has(self.interface.name) && !has(self.interface.macAddress)",message="interface name and macAddress are set exactly for a physical interface"
+// +kubebuilder:validation:XValidation:rule="self.interface.type == 'physical' ? has(self.interface.name) && has(self.interface.macAddress) : !has(self.interface.macAddress) && (!has(self.interface.name) || self.interface.name.matches('^net[1-7]$'))",message="a physical interface has a name and a macAddress, an overlay interface no macAddress and only a name net1 to net7"
 // +kubebuilder:validation:XValidation:rule="(self.target.kind == 'ComputeInstance') == (self.interface.type == 'overlay')",message="a ComputeInstance has an overlay interface and a BareMetalInstance a physical one"
 type NetworkAttachmentSpec struct {
 	// Target is the workload.
@@ -103,6 +110,11 @@ type NetworkAttachmentVMAttachment struct {
 	// Namespace is the hub namespace where VMaaS creates the VM.
 	// +kubebuilder:validation:Required
 	Namespace string `json:"namespace"`
+
+	// Network is the NetworkAttachmentDefinition in Namespace that a secondary
+	// interface plugs into; absent for the primary interface.
+	// +kubebuilder:validation:Optional
+	Network string `json:"network,omitempty"`
 }
 
 // NetworkAttachmentDHCPLease is the accepted dhcp_lease result.
@@ -129,6 +141,10 @@ type NetworkAttachmentStatus struct {
 	// NetworkType records the network type copied from the Subnet; empty without a Kubernetes Manager.
 	// +kubebuilder:validation:Optional
 	NetworkType NetworkType `json:"networkType,omitempty"`
+
+	// VMServices are the VM services copied from the Subnet at create (contract §4.5).
+	// +kubebuilder:validation:Optional
+	VMServices *VMServices `json:"vmServices,omitempty"`
 
 	// VMAttachment is the accepted vm_attachment result (overlay only).
 	// +kubebuilder:validation:Optional
@@ -162,9 +178,9 @@ type NetworkAttachmentStatus struct {
 
 // NetworkAttachment is OSAC's hub CR for one workload interface's attachment
 // to one Subnet and its SecurityGroups. Its name is
-// <lowercase target kind>-<target API ID>, it lives in the hub networking
-// namespace and carries the osac.openshift.io/tenant annotation. It is not a
-// fulfillment API resource.
+// <lowercase target kind>-<target API ID>, followed by -<interface name> for a
+// named interface. It lives in the hub networking namespace and carries the
+// osac.openshift.io/tenant annotation. It is not a fulfillment API resource.
 type NetworkAttachment struct {
 	metav1.TypeMeta `json:",inline"`
 
@@ -192,8 +208,8 @@ type NetworkAttachmentList struct {
 
 // NetworkAttachmentName returns the CR name of the NetworkAttachment of a
 // workload: the lowercase target kind and the target API ID, followed by the
-// resolved interface name when the interface is named. The VM overlay
-// interface is unnamed; a bare-metal physical interface is named.
+// resolved interface name when the interface is named. A VM's primary interface
+// is unnamed; its secondary and bare-metal physical interfaces are named.
 func NetworkAttachmentName(kind NetworkAttachmentTargetKind, id, interfaceName string) string {
 	name := "baremetalinstance-" + id
 	if kind == NetworkAttachmentTargetComputeInstance {

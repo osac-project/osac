@@ -15,7 +15,9 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -48,22 +50,26 @@ func requireSecondaryRoleAvailable(ctx context.Context, guards *networkingGuards
 }
 
 // requirePrimaryRoleSubnet rejects a BareMetalInstance or Cluster attachment on a Subnet of a VirtualNetwork with
-// interface role secondary. The role is immutable, so the VirtualNetwork needs no lock.
-func requirePrimaryRoleSubnet(ctx context.Context, virtualNetworks *dao.GenericDAO[*privatev1.VirtualNetwork],
-	subnet *privatev1.Subnet) error {
+// interface role secondary, or of one that can't be found. The role is immutable, so the VirtualNetwork needs no lock.
+func requirePrimaryRoleSubnet(ctx context.Context, logger *slog.Logger,
+	virtualNetworks *dao.GenericDAO[*privatev1.VirtualNetwork], subnet *privatev1.Subnet) error {
+	id := refKey(subnet.GetSpec().GetVirtualNetwork())
 	response, err := virtualNetworks.List().
-		SetFilter(fmt.Sprintf("this.id == %q", refKey(subnet.GetSpec().GetVirtualNetwork()))).
+		SetFilter(fmt.Sprintf("this.id == %q", id)).
 		SetLimit(1).
 		Do(ctx)
+	if err == nil && len(response.GetItems()) == 0 {
+		err = errors.New("no such VirtualNetwork")
+	}
 	if err != nil {
+		logger.ErrorContext(ctx, "Failed to find the VirtualNetwork of the Subnet",
+			"subnet", subnet.GetId(), "virtual_network", id, "error", err)
 		return grpcstatus.Error(grpccodes.Internal, "failed to find the VirtualNetwork of the Subnet")
 	}
-	for _, virtualNetwork := range response.GetItems() {
-		if hasSecondaryRole(virtualNetwork) {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"Subnet %s belongs to a VirtualNetwork with interface role secondary; "+
-					"only ComputeInstance secondary interfaces can use it", subnet.GetId())
-		}
+	if hasSecondaryRole(response.GetItems()[0]) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"Subnet %s belongs to a VirtualNetwork with interface role secondary; "+
+				"only ComputeInstance secondary interfaces can use it", subnet.GetId())
 	}
 	return nil
 }

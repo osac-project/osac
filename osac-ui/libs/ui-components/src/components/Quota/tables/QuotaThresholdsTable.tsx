@@ -24,6 +24,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { QuotaScope, type QuotaThreshold, QuotaThresholds } from '@osac/types';
 import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ActionsMenu from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { quotaThresholdsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import { useSaveTenantThreshold } from '@osac/ui-components/components/Quota/utils/useSaveTenantThreshold';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -33,7 +34,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaThresholdDialog from '../dialogs/QuotaThresholdDialog';
-import QuotaActionsMenu from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
@@ -286,7 +286,7 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
                         </Stack>
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
+                        <ActionsMenu
                           ariaLabel={t('Actions for {{label}}', { label: info.label })}
                           actions={
                             threshold

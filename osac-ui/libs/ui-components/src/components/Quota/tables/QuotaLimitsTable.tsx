@@ -21,6 +21,7 @@ import {
 } from '@osac/types';
 import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ActionsMenu from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { quotaLimitsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
@@ -28,7 +29,6 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaLimitDialog from '../dialogs/QuotaLimitDialog';
-import QuotaActionsMenu from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import QuotaStatusLabel from '../shared/QuotaStatusLabel';
 import QuotaUsageCell from '../shared/QuotaUsageCell';
@@ -271,7 +271,7 @@ const QuotaLimitsTable = ({
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         {editable ? (
-                          <QuotaActionsMenu
+                          <ActionsMenu
                             ariaLabel={t('Actions for {{label}}', { label: info.label })}
                             actions={
                               limit

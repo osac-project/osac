@@ -18,7 +18,7 @@ interface ResourceDetailHeaderProps {
     label: string;
     isLoading?: boolean;
   }[];
-  resourceName: string;
+  resourceName: string | ReactNode;
   description?: string;
   titlePrefix?: ReactNode;
   titleAddon?: ReactNode;

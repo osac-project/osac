@@ -1,9 +1,14 @@
-import { type MessageInitShape, create } from '@bufbuild/protobuf';
+import { type MessageInitShape, clone, create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
 
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
+  Notification,
+  NotificationsCreateRequest,
+  NotificationsDeleteRequest,
+  NotificationsListRequest,
+  NotificationsUpdateRequest,
   QuotaDefaultLimit,
   QuotaDefaultLimitsListRequest,
   QuotaLimit,
@@ -87,6 +92,15 @@ import {
   NATGatewaysDeleteResponse,
   NATGatewaysListRequest,
   NATGatewaysListResponse,
+  NotificationKind,
+  NotificationSchema,
+  NotificationScope,
+  NotificationState,
+  Notifications,
+  NotificationsCreateResponseSchema,
+  NotificationsDeleteResponseSchema,
+  NotificationsListResponseSchema,
+  NotificationsUpdateResponseSchema,
   Project,
   ProjectMembership,
   ExternalIPPool as PublicExternalIPPool,
@@ -294,6 +308,24 @@ import {
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
+/**
+ * The caller the mock authenticates as for the Notifications service,
+ * mirroring the auth subject the real server derives its per-caller List,
+ * Update, and Delete scope from: own rows are those addressed to the caller,
+ * and only the admins who manage an announcement's scope see its master row.
+ */
+export type NotificationsCaller = {
+  /** Login username; own rows are those with spec.recipientId === username. */
+  username: string;
+  /** Platform admins additionally see platform-scope master announcements. */
+  isPlatformAdmin?: boolean;
+  /**
+   * Tenants where the caller holds the tenant-admin role; those admins
+   * additionally see tenant-scope master announcements of these tenants.
+   */
+  tenantAdminTenants?: readonly string[];
+};
+
 export type MockApiFixtures = {
   addOnOperators?: AddOnOperator[];
   privateAddOnOperators?: PrivateAddOnOperator[];
@@ -332,6 +364,9 @@ export type MockApiFixtures = {
   externalIps?: ExternalIP[];
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
+  notifications?: Notification[];
+  /** Required for every Notifications call that is not overridden: it scopes rows per caller. */
+  notificationsCaller?: NotificationsCaller;
   quotaDefaultLimits?: QuotaDefaultLimit[];
   quotaLimits?: QuotaLimit[];
   quotaLimitRequests?: QuotaLimitRequest[];
@@ -645,6 +680,26 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof AddOnOperatorsListResponseSchema>
     | Promise<MessageInitShape<typeof AddOnOperatorsListResponseSchema>>;
+  onNotificationList?: (
+    req: NotificationsListRequest,
+  ) =>
+    | MessageInitShape<typeof NotificationsListResponseSchema>
+    | Promise<MessageInitShape<typeof NotificationsListResponseSchema>>;
+  onNotificationCreate?: (
+    req: NotificationsCreateRequest,
+  ) =>
+    | MessageInitShape<typeof NotificationsCreateResponseSchema>
+    | Promise<MessageInitShape<typeof NotificationsCreateResponseSchema>>;
+  onNotificationUpdate?: (
+    req: NotificationsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof NotificationsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof NotificationsUpdateResponseSchema>>;
+  onNotificationDelete?: (
+    req: NotificationsDeleteRequest,
+  ) =>
+    | MessageInitShape<typeof NotificationsDeleteResponseSchema>
+    | Promise<MessageInitShape<typeof NotificationsDeleteResponseSchema>>;
   onPrivateAddOnOperatorGet?: (
     req: PrivateAddOnOperatorsGetRequest,
   ) =>
@@ -988,6 +1043,240 @@ export const createMockConnectTransport = (
   const externalIps = [...(fixtures.externalIps ?? [])];
   const externalIpAttachments = [...(fixtures.externalIpAttachments ?? [])];
   const volumes = [...(fixtures.volumes ?? [])];
+  const notifications = [...(fixtures.notifications ?? [])];
+  const notificationsCaller = fixtures.notificationsCaller;
+  const requireNotificationsCaller = (): NotificationsCaller => {
+    if (!notificationsCaller) {
+      // The real server derives the caller from the authenticated session; the
+      // mock cannot scope rows without the equivalent fixture, so it fails loud
+      // instead of guessing.
+      throw new ConnectError(
+        'the notificationsCaller fixture is required to call the Notifications service',
+        Code.Unauthenticated,
+      );
+    }
+    return notificationsCaller;
+  };
+  /** Live copies of each master announcement, by master id; the public spec cannot express the link. */
+  const announcementCopies = new Map<string, string[]>();
+  let notificationIdCounter = 0;
+  const allocateNotificationId = () => {
+    let id: string;
+    do {
+      notificationIdCounter += 1;
+      id = `notification-${notificationIdCounter}`;
+    } while (notifications.some((notification) => notification.id === id));
+    return id;
+  };
+  // Numeric CEL matchers must not see text inside string literals, otherwise a
+  // title search for "this.spec.kind == 1" would filter on the kind.
+  const withoutStringLiterals = (filter: string) => filter.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const compareNotifications = (left: Notification, right: Notification) => {
+    const leftTimestamp = left.metadata?.creationTimestamp;
+    const rightTimestamp = right.metadata?.creationTimestamp;
+    const leftSeconds = leftTimestamp?.seconds ?? 0n;
+    const rightSeconds = rightTimestamp?.seconds ?? 0n;
+    if (leftSeconds !== rightSeconds) {
+      return leftSeconds < rightSeconds ? -1 : 1;
+    }
+    const leftNanos = leftTimestamp?.nanos ?? 0;
+    const rightNanos = rightTimestamp?.nanos ?? 0;
+    if (leftNanos !== rightNanos) {
+      return leftNanos - rightNanos;
+    }
+    return left.id.localeCompare(right.id);
+  };
+  // Mirrors the server's master-announcement predicate: announcement rows
+  // without a recipient. Bulk operations never match them; only the
+  // single-object delete may remove them, together with their copies.
+  const isMasterAnnouncement = (notification: Notification): boolean =>
+    notification.spec?.kind === NotificationKind.ANNOUNCEMENT &&
+    (notification.spec?.recipientId ?? '') === '';
+  // Announcement rows of a scope the caller manages: platform scope needs a
+  // platform admin, tenant scope a tenant admin of the announcement's tenant.
+  const announcementInCallerScope = (caller: NotificationsCaller, notification: Notification) => {
+    if (notification.spec?.scope === NotificationScope.PLATFORM) {
+      return caller.isPlatformAdmin === true;
+    }
+    return (
+      notification.spec?.scope === NotificationScope.TENANT &&
+      (caller.tenantAdminTenants ?? []).includes(notification.metadata?.tenant ?? '')
+    );
+  };
+  // Mirrors visibilityFilterForCaller: own rows for everyone, master
+  // announcements only for the admin class that manages their scope.
+  const callerCanSee = (caller: NotificationsCaller, notification: Notification): boolean => {
+    if (notification.spec?.recipientId === caller.username) {
+      return true;
+    }
+    if (!isMasterAnnouncement(notification)) {
+      return false;
+    }
+    return announcementInCallerScope(caller, notification);
+  };
+  // Mirrors the server's bulk composition (listFilterForCaller's recipient
+  // clause): own rows for everyone, plus EVERY announcement-kind row of a
+  // scope the caller manages — masters and other recipients' copies alike.
+  // The mark-all predicate must pin spec.recipient_id itself; an unpinned
+  // bulk filter fans out tenant-wide through this arm.
+  const callerSeesInBulk = (caller: NotificationsCaller, notification: Notification): boolean => {
+    if (notification.spec?.recipientId === caller.username) {
+      return true;
+    }
+    if (notification.spec?.kind !== NotificationKind.ANNOUNCEMENT) {
+      return false;
+    }
+    return announcementInCallerScope(caller, notification);
+  };
+  const notificationMatchesFilter = (
+    rawFilter: string | undefined,
+    notification: Notification,
+  ): boolean => {
+    if (!rawFilter) {
+      return true;
+    }
+    const filter = withoutStringLiterals(rawFilter);
+    const matchesNumber = (field: string, actual: number | undefined) => {
+      const equals = filter.match(new RegExp(`${field} == (\\d+)`));
+      if (equals && actual !== Number(equals[1])) {
+        return false;
+      }
+      const notEquals = filter.match(new RegExp(`${field} != (\\d+)`));
+      if (notEquals && actual === Number(notEquals[1])) {
+        return false;
+      }
+      const inList = filter.match(new RegExp(`${field} in \\[([^\\]]*)\\]`));
+      if (
+        inList &&
+        !inList[1]
+          .split(',')
+          .map((value) => Number(value.trim()))
+          .includes(actual ?? -1)
+      ) {
+        return false;
+      }
+      return true;
+    };
+    if (!matchesNumber('this\\.spec\\.kind', notification.spec?.kind)) {
+      return false;
+    }
+    if (!matchesNumber('this\\.spec\\.state', notification.spec?.state)) {
+      return false;
+    }
+    if (!matchesNumber('this\\.spec\\.severity', notification.spec?.severity)) {
+      return false;
+    }
+    if (
+      !matchesStringEqualityFilter(
+        rawFilter,
+        'this.spec.recipient_id',
+        notification.spec?.recipientId,
+      )
+    ) {
+      return false;
+    }
+    const search = rawFilter.match(
+      /\(this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\) \|\| this\.spec\.description\.contains\(("(?:\\.|[^"\\])*")\)\)/,
+    );
+    if (search) {
+      const titleNeedle = JSON.parse(search[1]) as string;
+      const descriptionNeedle = JSON.parse(search[2]) as string;
+      const hit =
+        (notification.spec?.title ?? '').includes(titleNeedle) ||
+        (notification.spec?.description ?? '').includes(descriptionNeedle);
+      if (!hit) {
+        return false;
+      }
+    }
+    return true;
+  };
+  // Mirrors the server's List ordering: only id and metadata.creation_timestamp
+  // are orderable, the empty order falls back to the DAO's default (id asc),
+  // and the id tiebreak follows the requested direction like the SQL clause.
+  const orderNotifications = (items: Notification[], order: string): Notification[] => {
+    const tokens = order.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) {
+      return [...items].sort((left, right) => left.id.localeCompare(right.id));
+    }
+    const [column, direction] = tokens;
+    if (
+      tokens.length > 2 ||
+      (column !== 'id' && column !== 'metadata.creation_timestamp') ||
+      (direction !== undefined && direction !== 'asc' && direction !== 'desc')
+    ) {
+      throw new ConnectError(`unsupported order ${order}`, Code.InvalidArgument);
+    }
+    const descending = direction === 'desc';
+    const compare =
+      column === 'id'
+        ? (left: Notification, right: Notification) => left.id.localeCompare(right.id)
+        : compareNotifications;
+    return [...items].sort((left, right) =>
+      descending ? compare(right, left) : compare(left, right),
+    );
+  };
+  // Mirrors announcementCopyName: a deterministic name per (master, user); the
+  // mock spells it out instead of hashing.
+  const announcementCopyName = (masterID: string, username: string, tenant: string) =>
+    `n-${masterID}-${username}-${tenant}`;
+  // Mirrors fanOutAnnouncement: one copy per live username — every user of the
+  // master's tenant for tenant scope, every user for platform scope (the mock
+  // has no shared or system tenants to exclude). Copies carry the recipient,
+  // start unread, and live in the recipient's tenant.
+  const fanOutAnnouncement = (master: Notification): void => {
+    const platform = master.spec?.scope !== NotificationScope.TENANT;
+    const seen = new Set<string>();
+    for (const user of usersFixtures) {
+      const username = user.spec?.username ?? '';
+      if (!username || seen.has(username)) {
+        continue;
+      }
+      if (!platform && user.metadata?.tenant !== master.metadata?.tenant) {
+        continue;
+      }
+      seen.add(username);
+      const tenant = user.metadata?.tenant ?? '';
+      // clone() deep-copies the nested spec and metadata; create() alone would
+      // share them with the master.
+      const copy = clone(NotificationSchema, master);
+      copy.id = allocateNotificationId();
+      if (!copy.metadata || !copy.spec) {
+        throw new ConnectError('announcement is missing metadata or spec', Code.Internal);
+      }
+      copy.metadata.name = announcementCopyName(master.id, username, tenant);
+      copy.metadata.tenant = tenant;
+      copy.spec.recipientId = username;
+      copy.spec.state = NotificationState.UNREAD;
+      notifications.push(copy);
+      const copies = announcementCopies.get(master.id) ?? [];
+      copies.push(copy.id);
+      announcementCopies.set(master.id, copies);
+    }
+  };
+  // Mirrors the delete cascade: removing a master removes its copies with it.
+  const removeNotification = (notification: Notification): void => {
+    const index = notifications.indexOf(notification);
+    if (index === -1) {
+      throw new ConnectError(
+        `object with identifier '${notification.id}' not found`,
+        Code.NotFound,
+      );
+    }
+    notifications.splice(index, 1);
+    if (isMasterAnnouncement(notification)) {
+      for (const copyId of announcementCopies.get(notification.id) ?? []) {
+        const copyIndex = notifications.findIndex((item) => item.id === copyId);
+        if (copyIndex === -1) {
+          throw new ConnectError(
+            `announcement copy '${copyId}' of master '${notification.id}' not found`,
+            Code.Internal,
+          );
+        }
+        notifications.splice(copyIndex, 1);
+      }
+      announcementCopies.delete(notification.id);
+    }
+  };
   const quotaDefaultLimits = [...(fixtures.quotaDefaultLimits ?? [])];
   const quotaLimits = [...(fixtures.quotaLimits ?? [])];
   const quotaLimitRequests = [...(fixtures.quotaLimitRequests ?? [])];
@@ -1054,6 +1343,227 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(Notifications, {
+        list: (req) => {
+          if (overrides.onNotificationList) {
+            return overrides.onNotificationList(req);
+          }
+          const caller = requireNotificationsCaller();
+          let items = notifications.filter(
+            (notification) =>
+              callerCanSee(caller, notification) &&
+              notificationMatchesFilter(req.filter, notification),
+          );
+          items = orderNotifications(items, req.order ?? '');
+          const total = items.length;
+          if (req.limit !== undefined && req.limit < 0) {
+            throw new ConnectError(
+              `limit must be a non-negative integer, but it is ${req.limit}`,
+              Code.InvalidArgument,
+            );
+          }
+          const offset = Math.max(req.offset ?? 0, 0);
+          // The server's GenericDAO serves its default page of 100 for a zero or
+          // unset limit; it also clamps larger requests at 1000, which no UI
+          // query reaches, so the mock serves what is asked.
+          const limit = !req.limit ? 100 : req.limit;
+          items = items.slice(offset, offset + limit);
+          return { items, size: items.length, total };
+        },
+        get: (req) => {
+          const caller = requireNotificationsCaller();
+          const notification = notifications.find((item) => item.id === req.id);
+          if (!notification || !callerCanSee(caller, notification)) {
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
+          }
+          return { object: notification };
+        },
+        create: (req) => {
+          if (overrides.onNotificationCreate) {
+            return overrides.onNotificationCreate(req);
+          }
+          const caller = requireNotificationsCaller();
+          if (!req.object) {
+            throw new ConnectError('object is mandatory', Code.InvalidArgument);
+          }
+          if (req.object.spec?.kind !== NotificationKind.ANNOUNCEMENT) {
+            throw new ConnectError(
+              'public Create only accepts announcements',
+              Code.InvalidArgument,
+            );
+          }
+          if (!req.object.spec?.title?.trim()) {
+            throw new ConnectError("field 'spec.title' is required", Code.InvalidArgument);
+          }
+          const scope = req.object.spec?.scope;
+          if (!scope) {
+            throw new ConnectError(
+              "field 'spec.scope' is required for announcements",
+              Code.InvalidArgument,
+            );
+          }
+          // Announcement manage rights, mirroring validatePublicCreate: platform
+          // scope needs a platform admin, tenant scope a tenant admin of the
+          // announcement's tenant. The server resolves an empty tenant to the
+          // caller's default tenant; the mock uses the caller's first admin
+          // tenant, and pins it on the master like the server does.
+          let pinnedTenant: string | undefined;
+          if (scope === NotificationScope.PLATFORM) {
+            if (!caller.isPlatformAdmin) {
+              throw new ConnectError(
+                'only platform administrators can create platform announcements',
+                Code.PermissionDenied,
+              );
+            }
+          } else {
+            const adminTenants = caller.tenantAdminTenants ?? [];
+            // An unset tenant parses as the empty string; the server resolves
+            // it to the caller's default tenant, the mock to their first admin
+            // tenant.
+            const requestedTenant = req.object.metadata?.tenant ?? '';
+            const tenant = requestedTenant === '' ? adminTenants[0] : requestedTenant;
+            if (!tenant || !adminTenants.includes(tenant)) {
+              throw new ConnectError(
+                'only tenant administrators can create tenant announcements',
+                Code.PermissionDenied,
+              );
+            }
+            pinnedTenant = tenant;
+          }
+          const master = create(NotificationSchema, {
+            ...req.object,
+            id: req.object.id || allocateNotificationId(),
+          });
+          if (!master.metadata) {
+            throw new ConnectError('announcement is missing its metadata', Code.Internal);
+          }
+          if (pinnedTenant !== undefined) {
+            master.metadata.tenant = pinnedTenant;
+          }
+          notifications.push(master);
+          // Create-time fan-out: one unread copy per recipient, in the same
+          // transaction, so every user gets their own row.
+          fanOutAnnouncement(master);
+          return { object: master };
+        },
+        update: (req) => {
+          if (overrides.onNotificationUpdate) {
+            return overrides.onNotificationUpdate(req);
+          }
+          const caller = requireNotificationsCaller();
+          if (req.filter) {
+            // Bulk mode, mirroring the private bulk update: only spec.state is
+            // masked, master announcements never match, and the response
+            // reports the updated count.
+            const paths = req.updateMask?.paths ?? [];
+            if (paths.length === 0) {
+              throw new ConnectError(
+                "field 'update_mask' is mandatory when 'filter' is set",
+                Code.InvalidArgument,
+              );
+            }
+            for (const path of paths) {
+              if (path !== 'spec.state') {
+                throw new ConnectError(`field '${path}' is immutable`, Code.InvalidArgument);
+              }
+            }
+            const state = req.object?.spec?.state;
+            if (state === undefined || state === NotificationState.UNSPECIFIED) {
+              throw new ConnectError("field 'spec.state' is required", Code.InvalidArgument);
+            }
+            const matching = notifications.filter(
+              (notification) =>
+                callerSeesInBulk(caller, notification) &&
+                !isMasterAnnouncement(notification) &&
+                notificationMatchesFilter(req.filter, notification),
+            );
+            for (const notification of matching) {
+              const index = notifications.indexOf(notification);
+              // clone() keeps the stored row and the caller's fixture intact.
+              const updated = clone(NotificationSchema, notification);
+              if (updated.spec) {
+                updated.spec.state = state;
+              }
+              notifications[index] = updated;
+            }
+            return { count: matching.length };
+          }
+          const index = notifications.findIndex(
+            (notification) => notification.id === req.object?.id,
+          );
+          if (index === -1) {
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          const existing = notifications[index];
+          if (!callerCanSee(caller, existing)) {
+            throw new ConnectError(
+              `object with identifier '${req.object?.id}' not found`,
+              Code.NotFound,
+            );
+          }
+          if (isMasterAnnouncement(existing)) {
+            throw new ConnectError('announcements do not support update', Code.InvalidArgument);
+          }
+          if (
+            req.updateMask?.paths?.includes('spec.state') &&
+            (req.object?.spec?.state === undefined || req.object?.spec?.state === 0)
+          ) {
+            throw new ConnectError("field 'spec.state' is required", Code.InvalidArgument);
+          }
+          // clone() keeps the stored row and the caller's fixture intact.
+          const updated = clone(NotificationSchema, notifications[index]);
+          for (const path of req.updateMask?.paths ?? []) {
+            if (path !== 'spec.state') {
+              throw new ConnectError(`field '${path}' is immutable`, Code.InvalidArgument);
+            }
+            if (updated.spec && req.object?.spec) {
+              updated.spec.state = req.object.spec.state;
+            }
+          }
+          notifications[index] = updated;
+          return { object: updated };
+        },
+        delete: (req) => {
+          if (overrides.onNotificationDelete) {
+            return overrides.onNotificationDelete(req);
+          }
+          const caller = requireNotificationsCaller();
+          if (req.filter) {
+            // Bulk mode, mirroring the private bulk delete: masters never
+            // match, and the response reports the deleted count.
+            const matching = notifications.filter(
+              (notification) =>
+                callerSeesInBulk(caller, notification) &&
+                !isMasterAnnouncement(notification) &&
+                notificationMatchesFilter(req.filter, notification),
+            );
+            for (const notification of matching) {
+              removeNotification(notification);
+            }
+            return { count: matching.length };
+          }
+          if (!req.id) {
+            throw new ConnectError('object identifier is mandatory', Code.InvalidArgument);
+          }
+          const target = notifications.find((notification) => notification.id === req.id);
+          if (!target) {
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
+          }
+          if (isMasterAnnouncement(target) && !callerCanSee(caller, target)) {
+            throw new ConnectError('announcement delete is not allowed', Code.PermissionDenied);
+          }
+          if (!callerCanSee(caller, target)) {
+            throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
+          }
+          // A master takes its copies with it; a recipient's copy is theirs alone.
+          removeNotification(target);
+          return {};
+        },
       });
 
       router.service(AddOnOperators, {

@@ -1,0 +1,5 @@
+/* Cap the inbox filter chips at one line. Scoped to this toolbar only —
+ * other list pages own their chip widths. */
+.notifications-inbox-toolbar .pf-v6-c-label {
+  max-width: 40ch;
+}

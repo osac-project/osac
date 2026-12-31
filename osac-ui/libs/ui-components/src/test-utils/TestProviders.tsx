@@ -13,6 +13,7 @@ import { Capabilities, ServiceTier } from '@osac/types';
 import {
   type MockApiFixtures,
   type MockTransportOverrides,
+  type NotificationsCaller,
   createMockConnectTransport,
 } from './createMockConnectTransport';
 import en from '../../../i18n/locales/en/translation.json';
@@ -59,8 +60,25 @@ export const TestProviders = ({
   queryClient: queryClientOverride,
 }: TestProvidersProps) => {
   const i18nInstance = createTestI18n();
+  const effectiveSession = {
+    role: session.role ?? 'admin',
+    username: session.username ?? 'test-user',
+    tenantId: session.tenantId ?? 'test-tenant',
+  };
+  // The mock transport authenticates as the session's user the way the real
+  // transport carries the signed-in identity; an explicit caller fixture wins.
+  const notificationsCaller: NotificationsCaller = apiFixtures?.notificationsCaller ?? {
+    username: effectiveSession.username,
+    isPlatformAdmin: effectiveSession.role === 'admin',
+    tenantAdminTenants:
+      effectiveSession.role === 'tenant-admin' ? [effectiveSession.tenantId] : undefined,
+  };
   const transport =
-    transportOverride ?? createMockConnectTransport(apiFixtures, transportOverrides);
+    transportOverride ??
+    createMockConnectTransport(
+      apiFixtures ? { ...apiFixtures, notificationsCaller } : { notificationsCaller },
+      transportOverrides,
+    );
   const queryClient =
     queryClientOverride ??
     new QueryClient({
@@ -84,9 +102,9 @@ export const TestProviders = ({
         path: '*',
         element: (
           <SessionProvider
-            role={session.role ?? 'admin'}
-            username={session.username ?? 'test-user'}
-            tenantId={session.tenantId ?? 'test-tenant'}
+            role={effectiveSession.role}
+            username={effectiveSession.username}
+            tenantId={effectiveSession.tenantId}
           >
             {children}
           </SessionProvider>

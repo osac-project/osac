@@ -2,21 +2,37 @@ import { useState } from 'react';
 import { Dropdown, DropdownItem, DropdownList, MenuToggle } from '@patternfly/react-core';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
-export interface QuotaAction {
+export interface Action {
   label: string;
   onClick: () => void;
   isDanger?: boolean;
   isDisabled?: boolean;
 }
 
-interface QuotaActionsMenuProps {
-  actions: readonly QuotaAction[];
+interface ActionsMenuProps {
+  actions: readonly Action[];
   ariaLabel: string;
+  isOpen?: boolean;
+  /** Notifies the owner of every open-state change. */
+  onOpenChange?: (open: boolean) => void;
 }
 
-/** The kebab menu list pages use, so quota rows act like every other row. */
-const QuotaActionsMenu = ({ actions, ariaLabel }: QuotaActionsMenuProps) => {
-  const [open, setOpen] = useState(false);
+const ActionsMenu = ({
+  actions,
+  ariaLabel,
+  isOpen: controlledIsOpen,
+  onOpenChange,
+}: ActionsMenuProps) => {
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const isControlled = controlledIsOpen !== undefined;
+  const isOpen = isControlled ? controlledIsOpen : internalIsOpen;
+
+  const setOpen = (open: boolean) => {
+    if (!isControlled) {
+      setInternalIsOpen(open);
+    }
+    onOpenChange?.(open);
+  };
 
   if (actions.length === 0) {
     return null;
@@ -24,15 +40,15 @@ const QuotaActionsMenu = ({ actions, ariaLabel }: QuotaActionsMenuProps) => {
 
   return (
     <Dropdown
-      isOpen={open}
+      isOpen={isOpen}
       onOpenChange={setOpen}
       toggle={(ref) => (
         <MenuToggle
           ref={ref}
           variant="plain"
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => setOpen(!isOpen)}
           aria-label={ariaLabel}
-          isExpanded={open}
+          isExpanded={isOpen}
         >
           <EllipsisVIcon />
         </MenuToggle>
@@ -59,4 +75,4 @@ const QuotaActionsMenu = ({ actions, ariaLabel }: QuotaActionsMenuProps) => {
   );
 };
 
-export default QuotaActionsMenu;
+export default ActionsMenu;

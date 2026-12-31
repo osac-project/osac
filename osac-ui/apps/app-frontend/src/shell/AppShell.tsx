@@ -17,6 +17,7 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
 import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBindingRoutes';
@@ -39,6 +40,7 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
+import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
@@ -498,6 +500,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             }
           />
         ) : null}
+        {(role === 'tenant-admin' || role === 'tenant-user') && (
+          <Route
+            path="/notifications"
+            element={
+              <ShellRoute>
+                <TenantNotificationsPage />
+              </ShellRoute>
+            }
+          />
+        )}
+        {(role === 'tenant-admin' || role === 'tenant-user') && (
+          <Route
+            path="/notifications/:id"
+            element={
+              <ShellRoute>
+                <NotificationDetailPage />
+              </ShellRoute>
+            }
+          />
+        )}
         <Route
           path="*"
           element={

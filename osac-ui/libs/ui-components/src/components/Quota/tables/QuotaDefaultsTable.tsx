@@ -16,13 +16,13 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { type QuotaDefaultLimit, QuotaDefaultLimits, QuotaUsage } from '@osac/types';
 import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ActionsMenu from '@osac/ui-components/components/Primitives/ActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaDefaultLimitDialog from '../dialogs/QuotaDefaultLimitDialog';
-import QuotaActionsMenu from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
@@ -139,7 +139,7 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
                         : t('Not set (0)')}
                     </Td>
                     <Td dataLabel={t('Actions')} isActionCell>
-                      <QuotaActionsMenu
+                      <ActionsMenu
                         ariaLabel={t('Actions for {{label}}', { label: info.label })}
                         actions={
                           item

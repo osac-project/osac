@@ -3,11 +3,21 @@ import { Icon, Label } from '@patternfly/react-core';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
 import InProgressIcon from '@patternfly/react-icons/dist/esm/icons/in-progress-icon';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 import QuestionCircleIcon from '@patternfly/react-icons/dist/esm/icons/question-circle-icon';
+import WarningTriangleIcon from '@patternfly/react-icons/dist/esm/icons/warning-triangle-icon';
 
-export type StatusKind = 'ready' | 'failed' | 'progressing' | 'unspecified';
+export type StatusKind =
+  | 'ready'
+  | 'failed'
+  | 'progressing'
+  | 'unspecified'
+  | 'danger'
+  | 'warning'
+  | 'info'
+  | 'custom';
 
-export type LabelColor = 'green' | 'red' | 'blue' | 'grey';
+export type LabelColor = 'green' | 'red' | 'blue' | 'grey' | 'orange';
 
 type IconStatus = 'success' | 'danger' | 'info' | 'warning' | 'custom';
 
@@ -22,6 +32,10 @@ const STATUS_STYLE: Record<StatusKind, StatusStyle> = {
   failed: { color: 'red', icon: ExclamationCircleIcon, iconStatus: 'danger' },
   progressing: { color: 'blue', icon: InProgressIcon, iconStatus: 'info' },
   unspecified: { color: 'grey', icon: QuestionCircleIcon, iconStatus: 'custom' },
+  danger: { color: 'red', icon: ExclamationCircleIcon, iconStatus: 'danger' },
+  warning: { color: 'orange', icon: WarningTriangleIcon, iconStatus: 'warning' },
+  info: { color: 'blue', icon: InfoCircleIcon, iconStatus: 'info' },
+  custom: { color: 'grey', icon: QuestionCircleIcon, iconStatus: 'custom' },
 };
 
 export interface StatusLabelProps {

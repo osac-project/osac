@@ -111,6 +111,36 @@ describe('navRowsForRole', () => {
     expect(findLink('tenant-idp-manager', 'projects')).toBeUndefined();
   });
 
+  it('includes Notifications for tenant-admin and tenant-user but not IDP manager', () => {
+    const tenantAdminSection = findSection('tenant-admin', 'nav-administration');
+    expect(tenantAdminSection?.children).toContainEqual({
+      kind: 'link',
+      id: 'notifications',
+      label: 'Notifications',
+      path: '/notifications',
+    });
+
+    expect(findLink('tenant-user', 'notifications')).toEqual({
+      kind: 'link',
+      id: 'notifications',
+      label: 'Notifications',
+      path: '/notifications',
+    });
+
+    expect(findLink('tenant-idp-manager', 'notifications')).toBeUndefined();
+
+    const allRowsForIdp = navRowsForRole('tenant-idp-manager', tIdentity, allServices);
+    const flatten = (rows: unknown[]): Array<{ id?: string }> =>
+      rows.flatMap((row) => {
+        const r = row as { id?: string; children?: unknown[] };
+        if (r.children) {
+          return flatten(r.children);
+        }
+        return r;
+      });
+    expect(flatten(allRowsForIdp).some((row) => row.id === 'notifications')).toBe(false);
+  });
+
   it('includes all tenant networking links for tenant roles', () => {
     for (const role of nonIdpRoles) {
       expect(findSection(role, 'nav-tenant-networking')?.children).toEqual([

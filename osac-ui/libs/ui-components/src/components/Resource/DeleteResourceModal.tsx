@@ -22,7 +22,7 @@ interface DeleteMutation<TVariables> {
 }
 
 interface DeleteResourceModalProps<TVariables> {
-  resourceName: string;
+  resourceName?: string;
   label: ReactNode;
   errorLabel: string;
   title?: string;

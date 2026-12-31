@@ -22,6 +22,8 @@ interface SingleSelectFilterProps<T extends string> {
   selected?: T;
   onSelect: (value: T) => void;
   onClear: () => void;
+  /** Shows the "1" badge next to the label while a value is selected. Defaults to true. */
+  showCount?: boolean;
 }
 
 const SingleSelectFilter = <T extends string>({
@@ -30,6 +32,7 @@ const SingleSelectFilter = <T extends string>({
   selected,
   onSelect,
   onClear,
+  showCount = true,
 }: SingleSelectFilterProps<T>) => {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -64,7 +67,7 @@ const SingleSelectFilter = <T extends string>({
           >
             <Flex flexWrap={{ default: 'nowrap' }} gap={{ default: 'gapXs' }}>
               <FlexItem>{label}</FlexItem>
-              {selected ? (
+              {selected && showCount ? (
                 <FlexItem>
                   <Badge isRead>1</Badge>
                 </FlexItem>

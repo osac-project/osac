@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -118,6 +119,31 @@ var _ = Describe("Document candidate validation", func() {
 		err := prepareDocumentCandidate(ctx, nil, document)
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(err.Error()).To(ContainSubstring(`variant "en-US" is required`))
+	})
+
+	It("rejects every owner update-mask path", func() {
+		paths := []string{
+			"spec.owner",
+			"spec.owner.cluster",
+			"spec.owner.cluster.id",
+			"spec.owner.cluster.name",
+		}
+		for _, path := range paths {
+			request := privatev1.DocumentsUpdateRequest_builder{
+				Object: privatev1.Document_builder{
+					Id: "document-id",
+					Spec: privatev1.DocumentSpec_builder{
+						Owner: privatev1.DocumentOwner_builder{
+							Cluster: privatev1.DocumentClusterOwner_builder{Id: "cluster-id"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+			}.Build()
+			err := normalizeDocumentUpdateRequest(request)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "path %q", path)
+			Expect(err.Error()).To(ContainSubstring("owner fields are immutable"), "path %q", path)
+		}
 	})
 
 	It("accepts an Update that repoints fallback to another existing variant", func() {

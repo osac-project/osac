@@ -482,9 +482,13 @@ const isOnVmDetailsPageFor = async (page: Page, name: string): Promise<boolean> 
   if (!VM_DETAILS_PATH.test(new URL(page.url()).pathname)) {
     return false;
   }
+  // The probe is bounded: an error or not-found page never renders the
+  // details title, and without an explicit timeout the call would wait
+  // for the action timeout — unbounded in projects that set none —
+  // instead of returning null so cleanup can fall back to the list.
   const title = await page
     .locator(...VmDetailsPage.pageTitle)
-    .textContent()
+    .textContent({ timeout: 15_000 })
     .catch(() => null);
   return title !== null && title.normalize('NFC').trim() === name.normalize('NFC');
 };
@@ -508,6 +512,31 @@ export const deleteVmIfPresent = async (page: Page, name: string): Promise<boole
   }
   await waitForVmToBeDeleted(page, name);
   return true;
+};
+
+/**
+ * Delete a VM through the details page its API-found id names. The tenant
+ * list renders only its first page, so a VM the run owns can be invisible
+ * to list discovery; the id is the authoritative way in. The page must
+ * verify as this VM's details page first — the exact /vms/<id> route, the
+ * URL carrying the requested id, and the title naming the target VM — so
+ * an unrelated object or an error page is never deleted through.
+ *
+ * Returns true when the VM was deleted from its verified details page.
+ * Returns false when the opened page did not verify: the caller must then
+ * settle existence through the API (the VM may have vanished between the
+ * lookup and the navigation, or the id resolved to something else) and
+ * must not fall back to deleting through the paginated list.
+ */
+export const deleteVmById = async (page: Page, vmId: string, name: string): Promise<boolean> => {
+  await page.goto(`/vms/${encodeURIComponent(vmId)}`);
+  if (!(await isOnVmDetailsPageFor(page, name)) || getVmDetailsId(page) !== vmId) {
+    return false;
+  }
+  // The verified details page lets deleteVmIfPresent take its shortcut
+  // branch: it deletes from here and confirms the deletion against the
+  // tenant list without rediscovering the VM through it.
+  return deleteVmIfPresent(page, name);
 };
 
 /** Poll the tenant VM list until a deleted VM is no longer returned. */

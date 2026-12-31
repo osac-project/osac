@@ -9,11 +9,14 @@
  * validateName regex — UI and server must reject the same five shapes;
  * the UI helpers accept only the wizard's documented UX signals (helper
  * text or a disabled submit), never a swallowed error; the quota gate
- * keeps every private-API mutation opt-in behind OSAC_QUOTA_TENANT.
+ * keeps every private-API mutation opt-in behind OSAC_QUOTA_TENANT; the
+ * API lookups fail closed — a lookup failure or malformed payload is an
+ * error, never a confirmed absence.
  *
  * Consumed by vm-create-validation.spec.ts; the pure contracts (pattern,
  * name matrix, generated names, CLI parsing, parity rows, quota gate,
- * poll helpers) are pinned by helper-tests/vm-create-validation.helper.spec.ts.
+ * poll helpers, int64 parsing, API lookups) are pinned by
+ * helper-tests/vm-create-validation.helper.spec.ts.
  */
 
 import { type Page, expect } from '@playwright/test';
@@ -399,3 +402,253 @@ export const isQuotaTestConfigured = (): boolean => Boolean(process.env.OSAC_QUO
  */
 export const buildParityRow = (uiMessage: string | undefined, cliError: ParsedCliError): string =>
   `UI: ${uiMessage ?? '(no helper text)'} | CLI: [${cliError.codeName} ${cliError.code}] ${cliError.message} (field=${cliError.field ?? '?'})`;
+
+// ---------------------------------------------------------------------------
+// API lookups — the suite's CLI-free existence oracle (browser session)
+// ---------------------------------------------------------------------------
+
+/**
+ * Look up a compute instance by name through the browser-authenticated
+ * public API and return its id, or undefined when a well-formed list does
+ * not contain the name. List without a limit returns every matching
+ * object (the documented request contract), so this is authoritative —
+ * and it fails closed: a non-OK response, a malformed body, or a name
+ * match without a usable id is raised so it can never be read as a
+ * confirmed absence, which would let an owned VM escape cleanup.
+ */
+export const findVmIdViaApi = async (page: Page, vmName: string): Promise<string | undefined> => {
+  const response = await page.request.post(
+    new URL('/api/fulfillment/osac.public.v1.ComputeInstances/List', page.url()).href,
+    {
+      data: { filter: `this.metadata.name == "${vmName}"` },
+      headers: { 'Connect-Protocol-Version': '1' },
+    },
+  );
+  try {
+    if (!response.ok()) {
+      throw new Error(`Compute instance list request failed (HTTP ${response.status()}).`);
+    }
+    const body = (await response.json()) as { items?: unknown };
+    // Protobuf JSON omits an empty repeated field: a missing items array
+    // is a valid empty result; anything else non-array is malformed.
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new Error('Compute instance list returned a malformed body.');
+    }
+    if (body.items !== undefined && !Array.isArray(body.items)) {
+      throw new Error('Compute instance list returned a malformed items field.');
+    }
+    const items: unknown[] = Array.isArray(body.items) ? body.items : [];
+    const match = items.find(
+      (item) => (item as { metadata?: { name?: string } })?.metadata?.name === vmName,
+    );
+    if (match === undefined) {
+      return undefined;
+    }
+    const id = (match as { id?: unknown }).id;
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error(`Compute instance "${vmName}" was found without a usable id.`);
+    }
+    return id;
+  } finally {
+    await response.dispose().catch(() => {});
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Quota helpers — exact int64 values, save/restore records, reconcile
+// ---------------------------------------------------------------------------
+
+/** The quota limit contract is a nonnegative int64; this is its maximum. */
+const QUOTA_INT64_MAX = '9223372036854775807';
+
+/**
+ * Validate a QuotaLimits value read back from the API and return it as the
+ * exact decimal string both restore paths send. The contract is a
+ * nonnegative int64 (proto/private/osac/private/v1/quota_limit_type.proto):
+ * the value travels as a string and must never round-trip through Number,
+ * which silently rewrites anything above 2^53 and would restore a wrong
+ * quota. A JSON number is accepted only when it is a safe integer — the
+ * only numeric form that maps to an exact string. Everything else
+ * (negative, fractional, out of range, malformed) throws, so a value that
+ * cannot be restored faithfully is rejected before the real quota is
+ * ever mutated.
+ */
+export const parseQuotaLimitValue = (value: unknown): string => {
+  if (typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)) {
+    // Same-length decimal digit strings compare numerically; longer ones
+    // are already beyond the 19-digit int64 maximum.
+    if (value.length < 19 || (value.length === 19 && value <= QUOTA_INT64_MAX)) {
+      return value;
+    }
+  }
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  throw new Error(`Quota limit value is not a valid nonnegative int64: ${JSON.stringify(value)}`);
+};
+
+/**
+ * Build the QuotaLimits/Update payload that restores an original value.
+ * The value is the exact int64 string from parseQuotaLimitValue and the
+ * update mask stays the documented 'spec.value' string.
+ */
+export const buildQuotaRestorePayload = (
+  limitId: string,
+  originalValue: string,
+): Record<string, unknown> => ({
+  object: { id: limitId, spec: { value: originalValue } },
+  updateMask: 'spec.value',
+});
+
+/**
+ * The recorded state of a quota override the journey must undo. Written
+ * before the mutation so a lost or unreadable response still leaves a
+ * record; afterEach owns whatever the journey did not restore itself.
+ */
+export type PendingQuotaRestore =
+  | {
+      /** The journey created the limit; restore deletes it. */
+      kind: 'created';
+      /** Run-owned unique limit name, recorded before the create request. */
+      limitName: string;
+      /** Exact tenant the limit was created for. */
+      tenant: string;
+      /** Exact project scope ('' — the tenant scope keeps it empty). */
+      project: string;
+      /** The dimension the limit caps. */
+      dimension: string;
+      /** The limit's id once a response carried one; unknown until then. */
+      limitId?: string;
+    }
+  | {
+      /** The journey patched an existing limit to 0; restore patches the original value back. */
+      kind: 'patched';
+      limitId: string;
+      /** The exact original value, as an int64 string. */
+      originalValue: string;
+    };
+
+/** The identity fields a reconciled QuotaLimit must match to be run-owned. */
+type QuotaLimitRecord = {
+  id?: unknown;
+  metadata?: { name?: unknown; tenant?: unknown; project?: unknown };
+  spec?: { dimension?: unknown };
+};
+
+/**
+ * Validate a QuotaLimits/List body and return its items. Protobuf JSON
+ * omits an empty repeated field, so a missing items array is a valid
+ * empty result; anything else malformed throws rather than reading as
+ * absence.
+ */
+const quotaListItems = (body: unknown): QuotaLimitRecord[] => {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('Quota limit list returned a malformed body.');
+  }
+  const { items } = body as { items?: unknown };
+  if (items === undefined) {
+    return [];
+  }
+  if (!Array.isArray(items)) {
+    throw new Error('Quota limit list returned a malformed items field.');
+  }
+  return items as QuotaLimitRecord[];
+};
+
+/**
+ * List the quota limits that match the run-owned name and exact scope of a
+ * created limit whose id was never learned — the create's response was
+ * lost or unreadable. Uses the documented List contract: a CEL filter plus
+ * no limit returns every match, so the lookup is authoritative. The
+ * client-side identity check is the safety rail: only objects whose name,
+ * tenant, project and dimension all match the pre-recorded values are
+ * returned, so a preexisting limit — or another scope's limit — is never
+ * deleted by a reconcile. Failures are raised, never read as absence.
+ */
+export const findCreatedQuotaLimits = async (
+  page: Page,
+  pending: Extract<PendingQuotaRestore, { kind: 'created' }>,
+): Promise<string[]> => {
+  const filter = [
+    `this.metadata.name == ${JSON.stringify(pending.limitName)}`,
+    `this.metadata.tenant == ${JSON.stringify(pending.tenant)}`,
+    `this.metadata.project == ${JSON.stringify(pending.project)}`,
+    `this.spec.dimension == ${JSON.stringify(pending.dimension)}`,
+  ].join(' && ');
+  const response = await page.request.post(
+    new URL('/api/fulfillment/osac.private.v1.QuotaLimits/List', page.url()).href,
+    { data: { filter }, headers: { 'Connect-Protocol-Version': '1' } },
+  );
+  try {
+    if (!response.ok()) {
+      throw new Error(`Quota limit list request failed (HTTP ${response.status()}).`);
+    }
+    const matches = quotaListItems(await response.json()).filter(
+      (item) =>
+        item?.metadata?.name === pending.limitName &&
+        item?.metadata?.tenant === pending.tenant &&
+        item?.metadata?.project === pending.project &&
+        item?.spec?.dimension === pending.dimension,
+    );
+    return matches.map((item) => {
+      if (typeof item.id !== 'string' || item.id.length === 0) {
+        throw new Error(`Quota limit "${pending.limitName}" was found without a usable id.`);
+      }
+      return item.id;
+    });
+  } finally {
+    await response.dispose().catch(() => {});
+  }
+};
+
+/**
+ * Bounded reconciliation for a created limit with no recorded id. The
+ * create may have committed after its response was lost, so a single
+ * empty list cannot prove nothing will appear; the lookup repeats until
+ * the window closes, and the caller must disclose the residual
+ * uncertainty when nothing was found. Lookup failures propagate — they
+ * are never treated as absence.
+ */
+export const reconcileCreatedQuotaLimits = async (
+  page: Page,
+  pending: Extract<PendingQuotaRestore, { kind: 'created' }>,
+  timeout = 20_000,
+): Promise<string[]> => {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const ids = await findCreatedQuotaLimits(page, pending);
+    if (ids.length > 0 || Date.now() >= deadline) {
+      return ids;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 2_000);
+    });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Wizard submission error — scoped to the footer's inline danger alert
+// ---------------------------------------------------------------------------
+
+/**
+ * Assert the create wizard renders the server's submission error: the
+ * wizard footer's inline danger alert (OSACWizardFooter) must be visible
+ * and contain the expected text. The assertion is scoped to that
+ * container because the review step renders the requested VM name — this
+ * suite's quota probes are named vm-quota-*, which an unscoped /quota/i
+ * text search would match with no error rendered at all. PF6 inline
+ * alerts do not set role="alert", so the alert is located by its
+ * PatternFly classes.
+ */
+export const expectWizardSubmissionError = async (
+  page: Page,
+  expectedError: RegExp,
+  timeout = 15_000,
+): Promise<void> => {
+  const submissionError = page.locator(...VmCreatePage.submissionError).first();
+  await expect(submissionError).toBeVisible({ timeout });
+  await expect(submissionError, 'The wizard should display the submission error').toContainText(
+    expectedError,
+    { timeout },
+  );
+};

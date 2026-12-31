@@ -76,6 +76,10 @@ export const VmCreatePage = {
   cloudInit: id('inline-user-data'),
   next: ['button', { name: 'Next', exact: true }],
   create: ['button', { name: 'Create', exact: true }],
+  // The server's submission error renders in the wizard footer's inline
+  // danger alert (OSACWizardFooter). PF6 inline alerts do not set
+  // role="alert", so the container is located by its PatternFly classes.
+  submissionError: ['.pf-v6-c-wizard__footer .pf-v6-c-alert.pf-m-danger'],
   configurationHeading: ['heading', { name: 'Configuration', exact: true }],
   storageHeading: ['heading', { name: 'Storage', exact: true }],
   userDataProvided: ['Provided (hidden)'],

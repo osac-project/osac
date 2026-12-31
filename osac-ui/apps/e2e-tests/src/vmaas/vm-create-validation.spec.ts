@@ -2,12 +2,19 @@ import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
 import {
+  type PendingQuotaRestore,
+  buildQuotaRestorePayload,
   closeCreateWizard,
   expectVmNameValidationError,
+  expectWizardSubmissionError,
+  findVmIdViaApi,
   generateValidationVmName,
   getVmNameValidationMessage,
   invalidVmNameCases,
   isQuotaTestConfigured,
+  parseQuotaLimitValue,
+  pollForAbsentVm,
+  reconcileCreatedQuotaLimits,
 } from './vm-create-validation.helpers';
 import { submitRunVm } from './vm_run';
 import { VmCreatePage } from '../../../../libs/locators/vms';
@@ -30,7 +37,7 @@ import {
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
-  deleteVmIfPresent,
+  deleteVmById,
   listVmNames,
   openVmsPage,
   waitForVmToBeRunning,
@@ -164,36 +171,6 @@ const attemptCreateViaApi = async (
 };
 
 /**
- * Look up a compute instance by name through the browser-authenticated
- * public API and return its id, or undefined when it is absent. This is
- * the CLI-free existence check for assertions that must not depend on
- * the optional osac CLI; any lookup failure is raised so it can never be
- * mistaken for a confirmed absence.
- */
-const findVmIdViaApi = async (
-  page: import('@playwright/test').Page,
-  vmName: string,
-): Promise<string | undefined> => {
-  const response = await page.request.post(
-    new URL('/api/fulfillment/osac.public.v1.ComputeInstances/List', page.url()).href,
-    {
-      data: { filter: `this.metadata.name == "${vmName}"` },
-      headers: { 'Connect-Protocol-Version': '1' },
-    },
-  );
-  if (!response.ok()) {
-    const status = response.status();
-    await response.dispose().catch(() => {});
-    throw new Error(`Compute instance list request failed (HTTP ${status}).`);
-  }
-  const body = (await response.json().catch(() => ({}))) as {
-    items?: Array<{ id?: string; metadata?: { name?: string } }>;
-  };
-  await response.dispose().catch(() => {});
-  return body.items?.find((item) => item.metadata?.name === vmName)?.id;
-};
-
-/**
  * Open the VM create wizard to the General step (project + name).
  * Returns the catalog item ID for API/CLI parity calls and the selected project.
  */
@@ -319,15 +296,21 @@ const ownedVmNames: string[] = [];
 
 // Quota save/restore contract: the quota journey records what it changed
 // here — a limit it created (deleted on restore) or an existing limit it
-// patched to 0 (the remembered value patched back). The journey restores
-// on the happy path and clears this; afterEach owns whatever is left, so
-// a failed journey can never leave the tenant's real quota at zero.
-let pendingQuotaRestore: { limitId: string; created: boolean; originalValue?: number } | undefined;
+// patched to 0 (the remembered exact value patched back). The record for
+// a created limit is written BEFORE the create request leaves, carrying
+// the run-owned unique limit name and the exact scope, so a response
+// that is lost, times out or arrives malformed still leaves afterEach a
+// record to reconcile the limit by. The journey restores on the happy
+// path and clears this; afterEach owns whatever is left, so a failed
+// journey cannot silently leave the tenant's real quota at zero. The
+// safety net only logs restore failures — the original test error stays
+// visible — which is a residual risk, not a leak-proof guarantee.
+let pendingQuotaRestore: PendingQuotaRestore | undefined;
 
 // The session the page is currently on: the quota journey and the
 // afterEach quota restore log in as the provider admin, and the VM
-// cleanup must run on the tenant session — deleteVmIfPresent drives the
-// tenant VM list, which the admin shell does not register.
+// cleanup must run on the tenant session — deleteVmById drives the
+// tenant VM pages, which the admin shell does not register.
 let pageOnAdminSession = false;
 
 /**
@@ -338,18 +321,19 @@ let pageOnAdminSession = false;
  * browser-authenticated public API before the UI is touched: a name the
  * server correctly rejected is logged absent and skipped, a lookup
  * failure fails cleanup instead of masquerading as absence, and a name a
- * server bug accepted is deleted and confirmed absent in the UI and,
- * when configured, the CLI. The quota restore is a best-effort safety
- * net and only logs failures; VM cleanup failures fail the afterEach
- * instead, so a VM that could not be deleted can never hide behind a
- * green test. Playwright reports the afterEach error next to the
- * original test failure, so nothing is masked.
+ * server bug accepted is deleted through its API-found details page and
+ * confirmed absent through the API and, when configured, the CLI. The
+ * quota restore is a best-effort safety net and only logs failures; VM
+ * cleanup failures fail the afterEach instead, so a VM that could not be
+ * deleted can never hide behind a green test. Playwright reports the
+ * afterEach error next to the original test failure, so nothing is
+ * masked.
  */
 test.afterEach(async ({ page }) => {
   const tName = tenantName;
   try {
     if (pendingQuotaRestore) {
-      const { limitId, created, originalValue } = pendingQuotaRestore;
+      const pending = pendingQuotaRestore;
       pendingQuotaRestore = undefined;
       try {
         // The private QuotaLimits API is admin-scoped; if the page is on a
@@ -361,10 +345,29 @@ test.afterEach(async ({ page }) => {
           await openAndLogin(page, '/', adminUsername, adminPassword, 'admin').catch(() => {});
           pageOnAdminSession = true;
         }
-        if (created) {
+        if (pending.kind === 'patched') {
+          // Restore the exact original int64 string — never a Number
+          // round-trip — through the documented spec.value update mask.
+          const patchBack = await page.request.post(
+            new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
+            {
+              data: buildQuotaRestorePayload(pending.limitId, pending.originalValue),
+              headers: { 'Connect-Protocol-Version': '1' },
+            },
+          );
+          if (!patchBack.ok()) {
+            logProgress(
+              flow,
+              `afterEach quota restore failed (${patchBack.status()}) — manual cleanup may be needed`,
+            );
+          } else {
+            logProgress(flow, `afterEach quota restored to ${pending.originalValue}`);
+          }
+          await patchBack.dispose().catch(() => {});
+        } else if (pending.limitId) {
           const del = await page.request.post(
             new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
-            { data: { id: limitId }, headers: { 'Connect-Protocol-Version': '1' } },
+            { data: { id: pending.limitId }, headers: { 'Connect-Protocol-Version': '1' } },
           );
           if (!del.ok()) {
             logProgress(
@@ -375,31 +378,37 @@ test.afterEach(async ({ page }) => {
             logProgress(flow, 'afterEach quota limit deleted');
           }
           await del.dispose().catch(() => {});
-        } else if (originalValue !== undefined) {
-          const patchBack = await page.request.post(
-            new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
-            {
-              data: {
-                object: { id: limitId, spec: { value: String(originalValue) } },
-                updateMask: 'spec.value',
-              },
-              headers: { 'Connect-Protocol-Version': '1' },
-            },
-          );
-          if (!patchBack.ok()) {
+        } else {
+          // The create's response was lost or unreadable, so the limit has
+          // no recorded id: reconcile through the documented List by the
+          // run-owned name and exact scope. The window is bounded because
+          // a create that lost its response may still commit afterwards —
+          // an empty list right now would not prove it never will.
+          const foundIds = await reconcileCreatedQuotaLimits(page, pending);
+          if (foundIds.length === 0) {
             logProgress(
               flow,
-              `afterEach quota restore failed (${patchBack.status()}) — manual cleanup may be needed`,
+              `afterEach found no quota limit "${pending.limitName}" for tenant ` +
+                `${pending.tenant} — if the create was still in flight it may appear ` +
+                'later and need manual cleanup',
             );
           } else {
-            logProgress(flow, `afterEach quota restored to ${originalValue}`);
+            for (const foundId of foundIds) {
+              const del = await page.request.post(
+                new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', page.url()).href,
+                { data: { id: foundId }, headers: { 'Connect-Protocol-Version': '1' } },
+              );
+              if (!del.ok()) {
+                logProgress(
+                  flow,
+                  `afterEach quota delete failed (${del.status()}) — manual cleanup may be needed`,
+                );
+              } else {
+                logProgress(flow, `afterEach quota limit ${foundId} deleted`);
+              }
+              await del.dispose().catch(() => {});
+            }
           }
-          await patchBack.dispose().catch(() => {});
-        } else {
-          logProgress(
-            flow,
-            `afterEach quota limit ${limitId} kept at 0 — original value unknown, manual cleanup may be needed`,
-          );
         }
       } catch (error) {
         logProgress(
@@ -414,8 +423,8 @@ test.afterEach(async ({ page }) => {
     }
 
     // The quota restore above — or the journey's own restore step —
-    // leaves the page on the admin session. deleteVmIfPresent drives the
-    // tenant VM list, which the admin shell does not register, so
+    // leaves the page on the admin session. deleteVmById drives the
+    // tenant VM pages, which the admin shell does not register, so
     // re-establish the tenant session before the cleanup loop.
     if (pageOnAdminSession) {
       const credentialsFile = tenantCredentialsFilePath(tName);
@@ -432,18 +441,17 @@ test.afterEach(async ({ page }) => {
     }
 
     // The CLI absence confirmation is optional parity after a real
-    // deletion: without a configured CLI the browser delete plus the
-    // tenant-list check inside deleteVmIfPresent carry the cleanup, and
-    // names the API already settled as absent skip the UI entirely.
+    // deletion: without a configured CLI the browser deletion plus the
+    // browser-API absence poll carry the cleanup, and names the API
+    // already settled as absent skip the UI entirely.
     const cliConfigured = Boolean(process.env.OSAC_CLI_PATH || process.env.OSAC_CLI_CONFIG);
     const cleanupFailures: string[] = [];
     for (const vmName of [...ownedVmNames]) {
       try {
         // The API decides existence first, so a rejected probe costs one
-        // lookup and never drives the UI, while an unexpectedly created
-        // probe reaches deleteVmIfPresent from whatever page the journey
-        // ended on — the helper discovers the VM through the list instead
-        // of trusting the current page.
+        // lookup and never drives the UI. The lookup fails closed: a
+        // non-OK response or malformed payload fails cleanup instead of
+        // masquerading as absence.
         const vmId = await findVmIdViaApi(page, vmName);
         if (!vmId) {
           logProgress(flow, `Cleanup: owned VM "${vmName}" already absent`);
@@ -452,7 +460,30 @@ test.afterEach(async ({ page }) => {
         const cliVmId = cliConfigured
           ? await findComputeInstanceIdByName(tName, vmName).catch(() => undefined)
           : undefined;
-        await deleteVmIfPresent(page, vmName);
+        // The tenant list renders only its first page, so discovery from
+        // the list can miss an owned VM; the API-found id is the way in.
+        // deleteVmById opens /vms/<id> and verifies the exact route, the
+        // URL id and the title naming the run-owned VM before deleting,
+        // so an unrelated VM can never be deleted through this path.
+        const deleted = await deleteVmById(page, vmId, vmName);
+        if (!deleted) {
+          // The details page did not verify as this VM's: either it
+          // vanished between the lookup and the navigation, or the id
+          // resolved to something else. The API settles which — never a
+          // deletion through the paginated list.
+          const stillPresent = await findVmIdViaApi(page, vmName);
+          if (stillPresent) {
+            throw new Error(
+              `The details page for "${vmName}" (${vmId}) did not verify as this ` +
+                'VM; refusing to delete through the tenant list, which may not show it.',
+            );
+          }
+          logProgress(flow, `Cleanup: owned VM "${vmName}" disappeared before deletion`);
+          continue;
+        }
+        // Deletion is confirmed through the browser-authenticated API —
+        // the tenant list's first page is never the proof of removal.
+        await pollForAbsentVm((name) => findVmIdViaApi(page, name), vmName, 60_000);
         if (cliVmId) {
           await expectComputeInstanceAbsentByName(tName, vmName);
         }
@@ -974,7 +1005,7 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     let catalogItemIdForQuota = '';
     let quotaLimitId: string | undefined;
     let quotaWasCreated = false;
-    let quotaOriginalValue: number | undefined;
+    let quotaOriginalValue: string | undefined;
     // Every extra name this journey submits a create for — the API probe
     // and, when configured, the CLI probe. Each is registered in
     // ownedVmNames before its request and re-checked in the leak step.
@@ -986,48 +1017,71 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
     );
     pageOnAdminSession = true;
 
-    // Save/restore: record what this journey changed in pendingQuotaRestore
-    // the moment the private API accepts it, so afterEach can undo the
-    // override even if the journey never reaches its own restore step.
+    // Save/restore: the record exists before the request leaves. The
+    // limit name is run-owned and unique, so anything that later matches
+    // it in the exact tenant/project scope is this journey's creation — a
+    // preexisting limit can never match — and a create whose response is
+    // lost, times out or arrives malformed still leaves afterEach a name
+    // and scope to reconcile by. afterEach can then undo the override
+    // even if the journey never reaches its own restore step or the
+    // create response never arrives.
+    const quotaLimitName = `limit-compute-vcpus-${generateValidationVmName('q').slice(-8)}`;
+    pendingQuotaRestore = {
+      kind: 'created',
+      limitName: quotaLimitName,
+      tenant: tenantName,
+      project: '',
+      dimension: 'compute.vcpus',
+    };
+
     await testStep(
       flow,
       'Create tenant quota override for compute.vcpus=0 (private API as admin)',
       async () => {
-        const createBody = {
-          object: {
-            metadata: {
-              name: `limit-compute-vcpus-${generateValidationVmName('q').slice(-8)}`,
-              tenant: tenantName,
-              project: '',
-            },
-            spec: { dimension: 'compute.vcpus', value: '0', scope: 'QUOTA_SCOPE_TENANT' },
-          },
-        };
         const createRes = await page.request.post(
           new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Create', page.url()).href,
-          { data: createBody, headers: { 'Connect-Protocol-Version': '1' } },
+          {
+            data: {
+              object: {
+                metadata: {
+                  name: quotaLimitName,
+                  tenant: tenantName,
+                  project: '',
+                },
+                spec: { dimension: 'compute.vcpus', value: '0', scope: 'QUOTA_SCOPE_TENANT' },
+              },
+            },
+            headers: { 'Connect-Protocol-Version': '1' },
+          },
         );
         if (createRes.ok()) {
           const created = (await createRes.json().catch(() => ({}))) as {
-            object?: { id?: string };
+            object?: { id?: unknown };
+            id?: unknown;
           };
-          quotaLimitId = created.object?.id ?? (created as unknown as { id?: string }).id;
-          if (!quotaLimitId) {
-            const alt: unknown = await createRes.json().catch(() => ({}));
+          await createRes.dispose().catch(() => {});
+          const createdId = created.object?.id ?? created.id;
+          if (typeof createdId === 'string' && createdId.length > 0) {
+            quotaLimitId = createdId;
+            quotaWasCreated = true;
+            if (pendingQuotaRestore?.kind === 'created') {
+              pendingQuotaRestore = { ...pendingQuotaRestore, limitId: createdId };
+            }
             logProgress(
               flow,
-              `Quota create ok but no id in response: ${JSON.stringify(alt).slice(0, 500)}`,
+              `Quota limit created ${createdId} compute.vcpus=0 for tenant ${tenantName}`,
             );
-            test.skip(true, 'Quota create response missing id — Not run');
             return;
           }
-          quotaWasCreated = true;
-          pendingQuotaRestore = { limitId: quotaLimitId, created: true };
+          // A malformed success: the limit may well exist, so the
+          // pre-recorded name stays for afterEach to reconcile — never a
+          // silent skip with nothing recorded.
           logProgress(
             flow,
-            `Quota limit created ${quotaLimitId} compute.vcpus=0 for tenant ${tenantName}`,
+            `Quota create ok but no id in response: ${JSON.stringify(created).slice(0, 500)} — ` +
+              'afterEach will reconcile by name',
           );
-          await createRes.dispose().catch(() => {});
+          test.skip(true, 'Quota create response missing id — Not run');
           return;
         }
 
@@ -1058,11 +1112,24 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
             return;
           }
           const listBody = (await listRes.json().catch(() => ({}))) as {
-            items?: Array<{ id: string; spec?: { value?: number | string } }>;
+            items?: Array<{
+              id?: unknown;
+              metadata?: { tenant?: unknown; project?: unknown };
+              spec?: { dimension?: unknown; value?: unknown };
+            }>;
           };
           await listRes.dispose().catch(() => {});
-          const existing = listBody.items?.[0];
-          if (!existing?.id) {
+          // The CEL filter scopes the list, but the identity is verified
+          // client-side too before the existing limit is touched.
+          const existing = Array.isArray(listBody.items)
+            ? listBody.items.find(
+                (item) =>
+                  item?.metadata?.tenant === tenantName &&
+                  item?.metadata?.project === '' &&
+                  item?.spec?.dimension === 'compute.vcpus',
+              )
+            : undefined;
+          if (!existing || typeof existing.id !== 'string' || existing.id.length === 0) {
             logProgress(
               flow,
               `No existing quota limit found despite 409: ${JSON.stringify(listBody).slice(0, 500)} — Not run`,
@@ -1070,16 +1137,30 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
             test.skip(true, 'Quota limit not found for patch — Not run');
             return;
           }
-          quotaLimitId = existing.id;
-          const val = existing.spec?.value;
-          quotaOriginalValue = typeof val === 'string' ? Number(val) : val;
-          if (Number.isNaN(quotaOriginalValue)) {
-            quotaOriginalValue = undefined;
+          let originalValue: string;
+          try {
+            // The original value must be exactly restorable before the
+            // real quota is mutated; an unreadable value aborts here.
+            originalValue = parseQuotaLimitValue(existing.spec?.value);
+          } catch (error) {
+            pendingQuotaRestore = undefined;
+            logProgress(
+              flow,
+              `Existing quota limit has an unreadable value: ${
+                error instanceof Error ? error.message : String(error)
+              } — Not run`,
+            );
+            test.skip(true, 'Existing quota limit value is not a valid int64 — Not run');
+            return;
           }
+          quotaLimitId = existing.id;
+          quotaOriginalValue = originalValue;
+          // Never delete a preexisting limit: the record switches to a
+          // patch-back of the captured original value.
           pendingQuotaRestore = {
-            limitId: quotaLimitId,
-            created: false,
-            originalValue: quotaOriginalValue,
+            kind: 'patched',
+            limitId: existing.id,
+            originalValue,
           };
           const patchRes = await page.request.post(
             new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
@@ -1092,6 +1173,8 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
             },
           );
           if (!patchRes.ok()) {
+            // The patch was refused: the existing limit was not mutated,
+            // so there is nothing to restore.
             pendingQuotaRestore = undefined;
             logProgress(flow, `Quota patch failed (${patchRes.status()}) — Not run`);
             test.skip(true, 'Quota patch not authorized — Not run');
@@ -1100,11 +1183,15 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           await patchRes.dispose().catch(() => {});
           logProgress(
             flow,
-            `Quota limit patched ${quotaLimitId} compute.vcpus 0 (was ${quotaOriginalValue})`,
+            `Quota limit patched ${quotaLimitId} compute.vcpus 0 (was ${originalValue})`,
           );
           return;
         }
 
+        // The create was refused or failed in an unknown state: the
+        // pre-recorded name stays, so afterEach reconciles once and
+        // reports — which also covers a server that committed but failed
+        // to answer.
         logProgress(flow, `Quota create failed (${status}): ${createText.slice(0, 500)} — Not run`);
         test.skip(true, `Private quota API not available (${status}) — Not run`);
       },
@@ -1156,15 +1243,12 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
           logProgress(flow, `UI quota error: ${JSON.stringify(body).slice(0, 500)}`);
         }
 
-        // UI parity is a separate requirement from API rejection:
-        // whichever surface the wizard uses, it must render the server's
-        // quota error. PF6 inline alerts do not set role="alert", so
-        // search by the error text itself on any element.
-        const wizardError = page.getByText(/quota/i).first();
-        await expect(wizardError, 'The wizard should display the quota error').toContainText(
-          /quota/i,
-          { timeout: 10_000 },
-        );
+        // UI parity is a separate requirement from API rejection: whichever
+        // surface the wizard uses, it must render the server's quota error
+        // in the submission alert — scoped to that container because the
+        // review step renders the vm-quota-* name, which an unscoped
+        // /quota/i text search would match with no error rendered at all.
+        await expectWizardSubmissionError(page, /quota/i);
       },
     );
 
@@ -1266,10 +1350,9 @@ test.describe('VM-10 quota exceeded — opt-in, no leak, quota restored', () => 
         const patchBack = await page.request.post(
           new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Update', page.url()).href,
           {
-            data: {
-              object: { id: quotaLimitId, spec: { value: String(quotaOriginalValue) } },
-              updateMask: 'spec.value',
-            },
+            // The exact int64 string — never a Number round-trip — through
+            // the documented spec.value update mask.
+            data: buildQuotaRestorePayload(quotaLimitId, quotaOriginalValue),
             headers: { 'Connect-Protocol-Version': '1' },
           },
         );

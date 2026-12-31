@@ -133,6 +133,12 @@ Flow tags:
   create_vm, delete_vm, full_vm - VM lifecycle
   create_vm_power, full_vm_power - VM Start/Stop/Restart buttons on the VM details page
   full_vm_delete_provisioning - delete the VM while it is still provisioning
+  vm_create_validation - OPT-IN VM-10 create-validation suite; NOT part of
+    vmaas_all: it submits rejected creates on purpose and verifies the same
+    cause in the UI, the public API and the CLI. The quota journey needs
+    OSAC_QUOTA_TENANT (it zeroes that tenant's compute.vcpus quota during the
+    run) and reports Not run without it; use a fresh --instance index.
+    Equivalent to --project=vmaas-vm-create-validation.
 
 create_* leaves a resource for delete_*; full_* runs the configured teardown.
 
@@ -254,6 +260,7 @@ declare -A FLOW_CONFIG=(
   [create_vm_power]='vm-flow-power-actions|create||false'
   [full_vm_power]='vm-flow-power-actions|full||false'
   [full_vm_delete_provisioning]='vm-flow-delete-provisioning|full||false'
+  [vm_create_validation]='vmaas-vm-create-validation|full||false'
 )
 
 if [[ -n "$FLOW_TAG" ]]; then

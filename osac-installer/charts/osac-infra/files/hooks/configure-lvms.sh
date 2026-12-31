@@ -2,18 +2,18 @@
 set -euo pipefail
 
 echo "Waiting for LVMS CSV to appear..."
-until oc get csv --no-headers -n openshift-storage | grep -q lvms; do
+until oc get csv --no-headers -n openshift-lvm-storage | grep -q lvms; do
   sleep 10
 done
-LVMS_CSV=$(oc get csv --no-headers -n openshift-storage | awk '/lvms/ { print $1 }' | tail -1)
+LVMS_CSV=$(oc get csv --no-headers -n openshift-lvm-storage | awk '/lvms/ { print $1 }' | tail -1)
 
 echo "Waiting for CSV ${LVMS_CSV} to succeed..."
-until [[ "$(oc get csv "${LVMS_CSV}" -n openshift-storage -o jsonpath='{.status.phase}')" == "Succeeded" ]]; do
+until [[ "$(oc get csv "${LVMS_CSV}" -n openshift-lvm-storage -o jsonpath='{.status.phase}')" == "Succeeded" ]]; do
   sleep 10
 done
 
 echo "Waiting for lvms-operator deployment..."
-oc wait --for=condition=Available deploy/lvms-operator -n openshift-storage --timeout=900s
+oc wait --for=condition=Available deploy/lvms-operator -n openshift-lvm-storage --timeout=900s
 
 _sc_output=$(oc get sc lvms-vg1 --ignore-not-found -o name 2>&1) \
   || { echo "ERROR: failed to query StorageClasses: ${_sc_output}" >&2; exit 1; }

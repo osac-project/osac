@@ -76,7 +76,8 @@ WORKER_HOST_RETRIES = 120
 # With provider networking the hosts join the tenant network first. For two hosts that takes over 12 minutes on Netris.
 _WORKER_AGENT_RETRIES = 121
 _WORKER_AGENT_DELAY = 10
-_WORKER_INSTALL_RETRIES = 121
+# Joining takes 13 to 17 minutes on Netris, and a free host can wait up to 5 minutes for its cluster.
+_WORKER_INSTALL_RETRIES = 181
 _WORKER_INSTALL_DELAY = 10
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
@@ -1522,7 +1523,8 @@ def wait_for_cluster_deleting(*, k8s: K8sClient, name: str) -> None:
         # get_cluster_order_phase returns None only for a missing ClusterOrder;
         # an empty phase from an existing object is not a deletion signal.
         until=lambda v: v == "Deleting" or v is None,
-        retries=30,
+        # The endpoints are detached first. On Netris that takes up to 2.5 minutes.
+        retries=60,
         delay=5,
         description=f"{name} ClusterOrder Deleting phase",
         retry_on_error=True,

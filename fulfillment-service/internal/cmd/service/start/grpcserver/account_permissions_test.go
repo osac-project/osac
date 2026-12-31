@@ -139,7 +139,8 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(err).ToNot(HaveOccurred())
 		secretStore = vault.NewMockSecretStore(ctrl)
 		_, err = RegisterResourceServers(ctx, server.Registrar(), ResourceServerDeps{
-			Logger: logger, TenancyLogic: tenancy, MetricsRegisterer: registry, HubScheme: hubScheme,
+			Logger: logger, TenancyLogic: tenancy, AuthorizationEvaluator: evaluator,
+			MetricsRegisterer: registry, HubScheme: hubScheme,
 			PrivateAttributionLogic: attribution, PublicAttributionLogic: attribution,
 			TierResolver: tierResolver, SecretStore: secretStore,
 			PrivateUsersServer: users, PermissionCatalog: permissionCatalog,
@@ -850,6 +851,253 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = projects.Delete(manager, publicv1.ProjectsDeleteRequest_builder{Id: "team-id"}.Build())
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	Describe("Documents owner authorization", func() {
+		var (
+			privateDocuments privatev1.DocumentsClient
+			publicDocuments  publicv1.DocumentsClient
+		)
+
+		stringPtr := func(value string) *string { return &value }
+		int32Ptr := func(value int32) *int32 { return &value }
+
+		insertProject := func(id, tenantName, name string) {
+			GinkgoHelper()
+			_, err := observer.Exec(ctx, `insert into projects (id, name, tenant, project, data)
+				values ($1, $3::ltree, $2, ''::ltree, '{}')`, id, tenantName, name)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		insertSharedTemplate := func(id, name string) {
+			GinkgoHelper()
+			_, err := observer.Exec(ctx, `insert into cluster_templates (id, name, tenant, project, data)
+				values ($1, $2, 'shared', ''::ltree, '{}')`, id, name)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		projectOwner := func(id string) *privatev1.DocumentOwner {
+			return privatev1.DocumentOwner_builder{
+				Project: privatev1.DocumentProjectOwner_builder{Id: id}.Build(),
+			}.Build()
+		}
+
+		templateOwner := func(id string) *privatev1.DocumentOwner {
+			return privatev1.DocumentOwner_builder{
+				ClusterTemplate: privatev1.DocumentClusterTemplateOwner_builder{Id: id}.Build(),
+			}.Build()
+		}
+
+		newDocument := func(
+			id, name, tenantName string, owner *privatev1.DocumentOwner,
+		) *privatev1.Document {
+			return privatev1.Document_builder{
+				Id: id,
+				Metadata: privatev1.Metadata_builder{
+					Name:   name,
+					Tenant: tenantName,
+				}.Build(),
+				Spec: privatev1.DocumentSpec_builder{
+					Owner:    owner,
+					Fallback: stringPtr("en-US"),
+					Variants: map[string]*privatev1.DocumentVariant{
+						"en-US": privatev1.DocumentVariant_builder{Title: "Guide"}.Build(),
+					},
+				}.Build(),
+			}.Build()
+		}
+
+		createDocument := func(caller context.Context, document *privatev1.Document) *privatev1.Document {
+			GinkgoHelper()
+			response, err := privateDocuments.Create(caller, privatev1.DocumentsCreateRequest_builder{
+				Object: document,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetObject()
+		}
+
+		projectMemberCaller := func(username, groupName string) context.Context {
+			GinkgoHelper()
+			user := storeUser(username, tenant, username)
+			storeBinding(username+"-binding", tenant, user, auth.TenantUser)
+			return newCaller(jwt.MapClaims{
+				"iss": broker, "sub": username, "username": username,
+				"organization": map[string]any{
+					tenant: map[string]any{"groups": []any{"/docs-a/system:" + groupName}},
+				},
+			})
+		}
+
+		BeforeEach(func() {
+			privateDocuments = privatev1.NewDocumentsClient(client)
+			publicDocuments = publicv1.NewDocumentsClient(client)
+		})
+
+		It("lets a project manager mutate while viewers and document-only roles cannot", func() {
+			insertProject("docs-a", tenant, "docs-a")
+			created := createDocument(caller("cloud-provider-admin"), newDocument(
+				"project-doc", "project-doc", tenant, projectOwner("docs-a"),
+			))
+
+			manager := projectMemberCaller("doc-manager", "managers")
+			viewer := projectMemberCaller("doc-viewer", "viewers")
+
+			_, err := publicDocuments.Get(viewer, publicv1.DocumentsGetRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			updated := newDocument(
+				created.GetId(), "project-doc", tenant, projectOwner("docs-a"),
+			)
+			updated.GetSpec().GetVariants()["en-US"].SetTitle("Updated guide")
+
+			_, err = privateDocuments.Update(manager, privatev1.DocumentsUpdateRequest_builder{
+				Object: updated,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = privateDocuments.Update(viewer, privatev1.DocumentsUpdateRequest_builder{
+				Object: updated,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			_, err = observer.Exec(ctx, `insert into roles (id, name, tenant, data)
+				values ('11111111-1111-4222-8222-111111111111', 'documents-only', $1,
+				jsonb_build_object(
+					'spec', jsonb_build_object(
+						'title', 'Documents only',
+						'permissions', '[{"service":"osac.private.documents","methods":["update"]}]'::jsonb
+					),
+					'status', jsonb_build_object('state', 'ROLE_STATE_READY')
+				))`, tenant)
+			Expect(err).ToNot(HaveOccurred())
+			documentsOnlyUser := storeUser("documents-only-user", tenant, "documents-only-user")
+			storeBinding("documents-only-binding", tenant, documentsOnlyUser, "documents-only")
+			documentsOnly := newCaller(jwt.MapClaims{
+				"iss": broker, "sub": "documents-only-user", "username": "documents-only-user",
+				"organization": map[string]any{
+					tenant: map[string]any{"groups": []any{"/docs-a/system:viewers"}},
+				},
+			})
+			_, err = privateDocuments.Update(documentsOnly, privatev1.DocumentsUpdateRequest_builder{
+				Object: updated,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			_, err = privateDocuments.Delete(viewer, privatev1.DocumentsDeleteRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			_, err = privateDocuments.Delete(manager, privatev1.DocumentsDeleteRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			var description *string
+			Expect(observer.QueryRow(ctx, `select description from projects where id = 'docs-a'`).
+				Scan(&description)).To(Succeed())
+			Expect(description).To(BeNil())
+		})
+
+		It("follows shared-owner read visibility and blocks tenant updates", func() {
+			insertSharedTemplate("shared-doc-template", "shared-doc-template")
+			created := createDocument(caller("cloud-provider-admin"), newDocument(
+				"shared-doc", "shared-doc", auth.SharedTenant, templateOwner("shared-doc-template"),
+			))
+
+			_, err := publicDocuments.Get(caller("tenant-user"), publicv1.DocumentsGetRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			updated := newDocument(
+				created.GetId(), "shared-doc", auth.SharedTenant, templateOwner("shared-doc-template"),
+			)
+			_, err = privateDocuments.Update(caller("tenant-admin"), privatev1.DocumentsUpdateRequest_builder{
+				Object: updated,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		})
+
+		It("filters hidden owners before pagination and isolates tenants", func() {
+			insertProject("docs-a", tenant, "docs-a")
+			insertProject("docs-b", tenant, "docs-b")
+			insertProject("docs-foreign", foreign, "docs-foreign")
+
+			createDocument(caller("cloud-provider-admin"), newDocument(
+				"a-hidden", "a-hidden", tenant, projectOwner("docs-b"),
+			))
+			createDocument(caller("cloud-provider-admin"), newDocument(
+				"b-visible", "b-visible", tenant, projectOwner("docs-a"),
+			))
+			createDocument(caller("cloud-provider-admin"), newDocument(
+				"foreign-doc", "foreign-doc", foreign, projectOwner("docs-foreign"),
+			))
+
+			viewer := projectMemberCaller("pagination-viewer", "viewers")
+			listResponse, err := publicDocuments.List(viewer, publicv1.DocumentsListRequest_builder{
+				Limit: int32Ptr(1),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(listResponse.GetTotal()).To(Equal(int32(1)))
+			Expect(listResponse.GetItems()).To(HaveLen(1))
+			Expect(listResponse.GetItems()[0].GetId()).To(Equal("b-visible"))
+
+			_, err = publicDocuments.Get(viewer, publicv1.DocumentsGetRequest_builder{
+				Id: "a-hidden",
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			_, err = publicDocuments.Get(viewer, publicv1.DocumentsGetRequest_builder{
+				Id: "foreign-doc",
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		})
+
+		It("serializes concurrent direct creates for one owner", func() {
+			insertProject("docs-concurrent", tenant, "docs-concurrent")
+			owner := projectOwner("docs-concurrent")
+			admin := caller("cloud-provider-admin")
+			first := newDocument("concurrent-a", "concurrent-a", tenant, owner)
+			second := newDocument("concurrent-b", "concurrent-b", tenant, owner)
+
+			results := make(chan error, 2)
+			create := func(document *privatev1.Document) {
+				_, err := privateDocuments.Create(admin, privatev1.DocumentsCreateRequest_builder{
+					Object: document,
+				}.Build())
+				results <- err
+			}
+			go create(first)
+			go create(second)
+			firstErr, secondErr := <-results, <-results
+
+			createErrors := []error{firstErr, secondErr}
+			successes := 0
+			conflicts := 0
+			for _, err := range createErrors {
+				switch {
+				case err == nil:
+					successes++
+				case status.Code(err) == codes.AlreadyExists:
+					conflicts++
+				}
+			}
+			Expect(successes).To(Equal(1))
+			Expect(conflicts).To(Equal(1))
+
+			var winnerID string
+			Expect(observer.QueryRow(ctx, `select description from projects where id = 'docs-concurrent'`).
+				Scan(&winnerID)).To(Succeed())
+			Expect(winnerID).To(SatisfyAny(Equal("concurrent-a"), Equal("concurrent-b")))
+
+			var documentCount int
+			Expect(observer.QueryRow(ctx, `select count(*) from documents
+				where id in ('concurrent-a', 'concurrent-b')`).Scan(&documentCount)).To(Succeed())
+			Expect(documentCount).To(Equal(1))
+		})
 	})
 })
 

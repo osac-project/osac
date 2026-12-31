@@ -15,16 +15,19 @@ package servers
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -33,29 +36,44 @@ var _ = Describe("Documents server", func() {
 	var (
 		privateServer *PrivateDocumentsServer
 		publicServer  *DocumentsServer
+		evaluator     *auth.MockAuthorizationEvaluator
+		ownerProject  = "documents-owner-project"
 	)
 
 	ptr := func(value string) *string {
 		return &value
 	}
 
-	newDocumentWith := func(name string, fallback *string, variants map[string]*privatev1.DocumentVariant) *privatev1.Document {
+	newDocumentWithOwner := func(
+		name string,
+		fallback *string,
+		variants map[string]*privatev1.DocumentVariant,
+		owner *privatev1.DocumentOwner,
+	) *privatev1.Document {
 		return privatev1.Document_builder{
 			Metadata: privatev1.Metadata_builder{
 				Name:   name,
 				Tenant: testTenant,
 			}.Build(),
 			Spec: privatev1.DocumentSpec_builder{
-				Owner: privatev1.DocumentOwner_builder{
-					Project: privatev1.DocumentProjectOwner_builder{
-						Id:   "project-id",
-						Name: "project",
-					}.Build(),
-				}.Build(),
+				Owner:    owner,
 				Fallback: fallback,
 				Variants: variants,
 			}.Build(),
 		}.Build()
+	}
+
+	projectOwner := func() *privatev1.DocumentOwner {
+		return privatev1.DocumentOwner_builder{
+			Project: privatev1.DocumentProjectOwner_builder{
+				Id:   ownerProject,
+				Name: "ignored-name",
+			}.Build(),
+		}.Build()
+	}
+
+	newDocumentWith := func(name string, fallback *string, variants map[string]*privatev1.DocumentVariant) *privatev1.Document {
+		return newDocumentWithOwner(name, fallback, variants, projectOwner())
 	}
 
 	newTitleDocument := func(name, fallback string, titles map[string]string) *privatev1.Document {
@@ -89,10 +107,22 @@ var _ = Describe("Documents server", func() {
 
 	BeforeEach(func() {
 		var err error
+		seedTenantProject(testTenant, ownerProject)
+		ctx = documentOwnerTestContext(ctx)
+		evaluator = auth.NewMockAuthorizationEvaluator(ctrl)
+		evaluator.EXPECT().
+			Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&auth.AuthzDecision{
+				Allowed:        true,
+				SubjectTenants: []string{testTenant},
+			}, nil).
+			AnyTimes()
+
 		privateServer, err = NewPrivateDocumentsServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).
+			SetEvaluator(evaluator).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -100,6 +130,7 @@ var _ = Describe("Documents server", func() {
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).
+			SetEvaluator(evaluator).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 	})
@@ -148,26 +179,278 @@ var _ = Describe("Documents server", func() {
 		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
 	})
 
-	It("keeps public List and Get disabled until owner-based authorization is implemented", func() {
+	It("creates, links, and unlinks a document through its real owner", func() {
 		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
 			Object: newDocument("Guide"),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		created := createResponse.GetObject()
 
-		_, err = publicServer.Get(ctx, publicv1.DocumentsGetRequest_builder{
+		projects := fixtureDAO[*privatev1.Project]()
+		linked, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(linked.GetObject().GetMetadata().GetDescription()).To(Equal(created.GetId()))
+		Expect(created.GetMetadata().GetTenant()).To(Equal(testTenant))
+		Expect(created.GetSpec().GetOwner().GetProject().GetId()).To(Equal(ownerProject))
+		Expect(created.GetSpec().GetOwner().GetProject().GetName()).To(Equal(ownerProject))
+
+		deleteResponse, err := privateServer.Delete(ctx, privatev1.DocumentsDeleteRequest_builder{
 			Id: created.GetId(),
 		}.Build())
-		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
-		Expect(err.Error()).To(ContainSubstring(
-			"public documents reads are disabled until owner-based authorization is implemented"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deleteResponse).ToNot(BeNil())
 
-		_, err = publicServer.List(ctx, publicv1.DocumentsListRequest_builder{
+		cleared, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cleared.GetObject().GetMetadata().HasDescription()).To(BeFalse())
+	})
+
+	It("keeps the owner link until a finalized Document is archived", func() {
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newTitleDocument("finalized-guide", "en-US", map[string]string{"en-US": "Guide"}),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		finalizing := newTitleDocument("finalized-guide", "en-US", map[string]string{"en-US": "Guide"})
+		finalizing.SetId(created.GetId())
+		finalizing.GetMetadata().SetFinalizers([]string{"documents-owner-test"})
+		_, err = privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object:     finalizing,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+			Lock:       true,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = privateServer.Delete(ctx, privatev1.DocumentsDeleteRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		afterDelete, err := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(afterDelete.GetObject().GetMetadata().GetFinalizers()).To(HaveLen(1))
+
+		projects := fixtureDAO[*privatev1.Project]()
+		linked, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(linked.GetObject().GetMetadata().GetDescription()).To(Equal(created.GetId()))
+
+		currentResponse, err := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		releasing := currentResponse.GetObject()
+		releasing.GetMetadata().SetFinalizers(nil)
+		_, err = privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object:     releasing,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+			Lock:       true,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+		cleared, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cleared.GetObject().GetMetadata().HasDescription()).To(BeFalse())
+
+		replacement, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newTitleDocument("replacement-guide", "en-US", map[string]string{"en-US": "Replacement"}),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(replacement.GetObject().GetId()).ToNot(Equal(created.GetId()))
+	})
+
+	It("rejects a second document for the same owner", func() {
+		first, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newTitleDocument("first-guide", "en-US", map[string]string{"en-US": "Guide"}),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newTitleDocument("second-guide", "en-US", map[string]string{"en-US": "Second"}),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
+		Expect(documentCount("second-guide")).To(Equal(0))
+
+		projects := fixtureDAO[*privatev1.Project]()
+		linked, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(linked.GetObject().GetMetadata().GetDescription()).To(Equal(first.GetObject().GetId()))
+	})
+
+	It("rejects Create when the caller cannot update the owner", func() {
+		denyingEvaluator := auth.NewMockAuthorizationEvaluator(ctrl)
+		denyingEvaluator.EXPECT().
+			Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+			Return(&auth.AuthzDecision{Allowed: false}, nil).
+			AnyTimes()
+		denyingServer, err := NewPrivateDocumentsServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetEvaluator(denyingEvaluator).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = denyingServer.Create(documentOwnerTestContext(ctx), privatev1.DocumentsCreateRequest_builder{
+			Object: newTitleDocument("denied-guide", "en-US", map[string]string{"en-US": "Guide"}),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(documentCount("denied-guide")).To(Equal(0))
+
+		projects := fixtureDAO[*privatev1.Project]()
+		owner, err := projects.Get().SetId(ownerProject).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(owner.GetObject().GetMetadata().HasDescription()).To(BeFalse())
+	})
+
+	It("requires a typed owner identifier on Create", func() {
+		missingOwner := newDocument("Guide")
+		missingOwner.GetSpec().ClearOwner()
+		_, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: missingOwner,
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("exactly one document owner branch is required"))
+
+		nameOnlyOwner := privatev1.DocumentOwner_builder{
+			Project: privatev1.DocumentProjectOwner_builder{Name: "name-only"}.Build(),
+		}.Build()
+		nameOnly := newDocumentWithOwner(
+			"guide", ptr("en-US"),
+			map[string]*privatev1.DocumentVariant{"en-US": newVariant("Guide", "# Guide")},
+			nameOnlyOwner,
+		)
+		_, err = privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: nameOnly,
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("document owner identifier is required"))
+		Expect(documentCount("guide")).To(Equal(0))
+	})
+
+	It("keeps the stored cluster owner immutable", func() {
+		cluster := seedClusterInProject(ownerProject)
+		clusterOwner := privatev1.DocumentOwner_builder{
+			Cluster: privatev1.DocumentClusterOwner_builder{
+				Id:   cluster.GetId(),
+				Name: "ignored-name",
+			}.Build(),
+		}.Build()
+		seed := newDocumentWithOwner(
+			"cluster-owner", ptr("en-US"),
+			map[string]*privatev1.DocumentVariant{"en-US": newVariant("Guide", "# Guide")},
+			clusterOwner,
+		)
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: seed,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		masked := newDocumentWithOwner(
+			"cluster-owner", ptr("en-US"),
+			map[string]*privatev1.DocumentVariant{"en-US": newVariant("Changed", "# Changed")},
+			privatev1.DocumentOwner_builder{
+				Cluster: privatev1.DocumentClusterOwner_builder{Id: "other-cluster"}.Build(),
+			}.Build(),
+		)
+		masked.SetId(created.GetId())
+		_, err = privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object:     masked,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.owner.cluster.id"}},
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("owner fields are immutable"))
+
+		maskless := newDocumentWithOwner(
+			"cluster-owner", ptr("en-US"),
+			map[string]*privatev1.DocumentVariant{"en-US": newVariant("Changed", "# Changed")},
+			privatev1.DocumentOwner_builder{
+				ComputeInstance: privatev1.DocumentComputeInstanceOwner_builder{
+					Id:   "compute-instance-id",
+					Name: "compute-instance",
+				}.Build(),
+			}.Build(),
+		)
+		maskless.SetId(created.GetId())
+		maskless.GetMetadata().SetProject(ownerProject)
+		updateResponse, err := privateServer.Update(ctx, privatev1.DocumentsUpdateRequest_builder{
+			Object: maskless,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		updated := updateResponse.GetObject()
+		Expect(updated.GetSpec().GetOwner().GetCluster().GetId()).To(Equal(cluster.GetId()))
+		Expect(updated.GetSpec().GetOwner().GetCluster().GetName()).To(Equal(cluster.GetMetadata().GetName()))
+
+		getResponse, err := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		stored := getResponse.GetObject()
+		Expect(stored.GetSpec().GetOwner().GetCluster().GetId()).To(Equal(cluster.GetId()))
+		Expect(stored.GetSpec().GetOwner().GetComputeInstance()).To(BeNil())
+	})
+
+	It("returns public List and Get through the owner-aware private delegate", func() {
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newDocument("Guide"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		getResponse, err := publicServer.Get(ctx, publicv1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(getResponse.GetObject().GetId()).To(Equal(created.GetId()))
+		Expect(getResponse.GetObject().GetSpec().GetVariants()["en-US"].GetTitle()).To(Equal("Guide"))
+		Expect(getResponse.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
+
+		listResponse, err := publicServer.List(ctx, publicv1.DocumentsListRequest_builder{
 			Filter: ptr("this.metadata.name == 'guide'"),
 		}.Build())
-		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
-		Expect(err.Error()).To(ContainSubstring(
-			"public documents reads are disabled until owner-based authorization is implemented"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(listResponse.GetTotal()).To(Equal(int32(1)))
+		Expect(listResponse.GetItems()).To(HaveLen(1))
+		Expect(listResponse.GetItems()[0].GetId()).To(Equal(created.GetId()))
+		Expect(listResponse.GetItems()[0].GetSpec().GetVariants()["en-US"].GetTitle()).To(Equal("Guide"))
+	})
+
+	It("rejects Document tenant and project changes on Update", func() {
+		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
+			Object: newDocument("Guide"),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		update := newDocument("Changed")
+		update.SetId(created.GetId())
+		update.GetMetadata().SetTenant("other-tenant")
+		update.GetMetadata().SetProject("other-project")
+		err = suiteTx.Savepoint(ctx, func(savepointCtx context.Context) error {
+			_, updateErr := privateServer.Update(savepointCtx, privatev1.DocumentsUpdateRequest_builder{
+				Object: update,
+			}.Build())
+			return updateErr
+		})
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("fields 'metadata.project' and 'metadata.tenant' are immutable"))
+
+		storedResponse, storedErr := privateServer.Get(ctx, privatev1.DocumentsGetRequest_builder{
+			Id: created.GetId(),
+		}.Build())
+		Expect(storedErr).ToNot(HaveOccurred())
+		stored := storedResponse.GetObject()
+		Expect(stored.GetMetadata().GetTenant()).To(Equal(testTenant))
+		Expect(stored.GetMetadata().GetProject()).To(BeEmpty())
+		Expect(stored.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
 	})
 
 	It("canonicalizes variant keys and fallback on Create", func() {
@@ -620,6 +903,10 @@ var _ = Describe("Documents server", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(utf8.RuneCountInString(titleResponse.GetObject().GetSpec().GetVariants()["en-US"].GetTitle())).To(Equal(256))
+		_, err = privateServer.Delete(ctx, privatev1.DocumentsDeleteRequest_builder{
+			Id: titleResponse.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
 
 		By("accepting 65,536-byte content")
 		contentResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
@@ -629,6 +916,10 @@ var _ = Describe("Documents server", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(contentResponse.GetObject().GetSpec().GetVariants()["en-US"].GetContent()).To(HaveLen(65536))
+		_, err = privateServer.Delete(ctx, privatev1.DocumentsDeleteRequest_builder{
+			Id: contentResponse.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
 
 		By("accepting a 1,048,576-byte aggregate document")
 		aggregateResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{

@@ -391,7 +391,24 @@ func (p *AAPProvider) GetDeprovisionStatusWithExtraVars(
 
 // GetDeprovisionStatus checks deprovisioning job status via AAP API.
 func (p *AAPProvider) GetDeprovisionStatus(ctx context.Context, resource client.Object, jobID string) (ProvisionStatus, error) {
-	return p.getJobStatus(ctx, jobID)
+	status, err := p.getJobStatus(ctx, jobID)
+	if err == nil {
+		return status, nil
+	}
+
+	var notFoundErr *aap.NotFoundError
+	if errors.As(err, &notFoundErr) {
+		// Any HTTP 404 on the lookup returns this error: AAP purges terminal
+		// jobs, but a missing route returns the same result. Report the
+		// lookup failure without claiming the job is gone.
+		return ProvisionStatus{
+			JobID:   jobID,
+			State:   v1alpha1.JobStateUnknown,
+			Message: "AAP deprovision job lookup returned 404; teardown outcome is unknown",
+		}, nil
+	}
+
+	return ProvisionStatus{}, err
 }
 
 // Name returns the provider name for logging.

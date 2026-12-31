@@ -135,9 +135,11 @@ Flow tags:
   full_vm_delete_provisioning - delete the VM while it is still provisioning
   vm_create_validation - OPT-IN VM-10 create-validation suite; NOT part of
     vmaas_all: it submits rejected creates on purpose and verifies the same
-    cause in the UI, the public API and the CLI. The quota journey needs
-    OSAC_QUOTA_TENANT (it zeroes that tenant's compute.vcpus quota during the
-    run) and reports Not run without it; use a fresh --instance index.
+    cause in the UI, the public API and the CLI. The quota journey is enabled
+    by any non-empty OSAC_QUOTA_TENANT (the value is a switch, not the
+    target) and zeroes the compute.vcpus quota of the run's own tenant —
+    derived from extravars.yaml and --instance — during the run; it reports
+    Not run without the variable. Use a fresh --instance index.
     Equivalent to --project=vmaas-vm-create-validation.
 
 create_* leaves a resource for delete_*; full_* runs the configured teardown.

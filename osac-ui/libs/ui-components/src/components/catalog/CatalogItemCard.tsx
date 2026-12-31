@@ -12,6 +12,7 @@ import {
 } from '@patternfly/react-core';
 
 import CatalogItemCardFooter from '@osac/ui-components/components/catalog/CatalogItemCardFooter';
+import CatalogItemPrice from '@osac/ui-components/components/catalog/CatalogItemPrice';
 import type { CatalogItemResourceLookups } from '@osac/ui-components/components/catalog/catalogItemResourceLookups';
 import CatalogItemResources from '@osac/ui-components/components/catalog/CatalogItemResources';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField';
@@ -101,6 +102,7 @@ const CatalogItemCard = ({ item, selection, resourceLookups }: CatalogItemCardPr
           <StackItem>
             <CatalogItemResources catalogItem={item} resourceLookups={resourceLookups} />
           </StackItem>
+          <CatalogItemPrice item={item} asCardSection />
         </Stack>
       </CardBody>
       <Divider />

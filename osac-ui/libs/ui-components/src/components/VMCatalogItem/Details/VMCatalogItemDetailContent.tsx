@@ -25,6 +25,7 @@ import {
   catalogFieldPolicyValue,
 } from '../../catalog/catalogFieldPolicyDisplay';
 import { GLOBAL_TENANT_VALUE } from '../../catalog/catalogItemDisplay';
+import CatalogItemPrice from '../../catalog/CatalogItemPrice';
 import {
   computeDiskImageReferenceFromPolicy,
   computeInstanceTypeReferenceFromPolicy,
@@ -104,7 +105,6 @@ const VMCatalogItemDetailContent = ({ item }: VMCatalogItemDetailContentProps) =
   const instanceTypeValue = instanceTypeReference?.name || t('Not set');
   const bootDiskSizeValue = bootDiskSize === undefined ? t('Not set') : `${bootDiskSize} GiB`;
   const additionalDisks = catalogFieldPolicyValue(fields?.additionalDisks)?.items || [];
-
   return (
     <Grid hasGutter>
       <GridItem md={4}>
@@ -115,6 +115,7 @@ const VMCatalogItemDetailContent = ({ item }: VMCatalogItemDetailContentProps) =
               {item.published ? t('Live') : t('Unpublished')}
             </Label>
           </DetailRow>
+          <CatalogItemPrice item={item} />
           <DetailRow label={t('Provisioning template')}>{templateName || t('Not set')}</DetailRow>
           <DetailRow label={t('Visibility')}>{visibilityValue}</DetailRow>
           {project ? <DetailRow label={t('Project')}>{project}</DetailRow> : null}

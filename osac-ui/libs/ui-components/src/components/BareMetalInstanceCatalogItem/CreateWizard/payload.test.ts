@@ -149,7 +149,7 @@ describe('bare metal catalog item initial values and updates', () => {
     const values = getBareMetalCatalogItemInitialValues(item);
 
     expect(values.instanceType).toEqual({
-      value: { id: 'instance-type-1', name: 'acme-1tb' },
+      value: { id: 'instance-type-1', name: 'acme-1tb', tenant: 'shared' },
       locked: true,
     });
     expect(values.diskImage).toEqual({ value: { id: 'image-1', name: 'rhel-9' }, locked: false });

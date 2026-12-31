@@ -341,6 +341,19 @@ export default defineConfig({
       dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize', 'vmaas-storage'],
     },
     {
+      // VM creation validation (VM-10): invalid names, duplicate, missing fields, quota.
+      // Opt-in negative suite — not in vmaas-all-full-flows, depends on generic
+      // catalog+instanceType+diskImage prerequisites (vmaas-full-flow-pre-resource).
+      name: 'vmaas-vm-create-validation',
+      testDir: vmaasDir,
+      testMatch: /vm-create-validation\.spec\.ts/,
+      workers: 1,
+      fullyParallel: false,
+      retries: 0,
+      use: { ...devices['Desktop Chrome'], actionTimeout: 30_000, trace: 'off', video: 'off' },
+      dependencies: ['vmaas-full-flow-pre-resource'],
+    },
+    {
       name: 'vmaas-full-flow-pre-resource-delete',
       testDir: genericDir,
       testMatch: preResourceDeleteTestMatch,

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   confirmVmDeletion,
+  deleteVmById,
   deleteVmIfPresent,
   openVmDeleteDialog,
   waitForVmToBeDeleted,
@@ -24,6 +25,17 @@ const vmTable = (withVm: boolean): string => `
     <tr><td data-label="Name"><a>other-vm</a></td></tr>
     ${withVm ? '<tr><td data-label="Name"><a href="/vms/vm-1">test-vm</a></td></tr>' : ''}
   </tbody></table>
+`;
+
+const vmDetailsPage = (name: string, deletePath: string): string => `
+  <h1 class="pf-v6-c-title">${name}</h1>
+  <div><span role="term">Status</span><span class="pf-v6-c-label">Running</span></div>
+  <button onclick="document.getElementById('confirm').hidden = false">Delete</button>
+  <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
+    <h2 id="delete-confirm-title">Delete ${name}?</h2>
+    <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+    <button onclick="fetch('${deletePath}', { method: 'POST' }).then(() => location.assign('/vms?project='))">Delete</button>
+  </div>
 `;
 
 test('waits for the VM to disappear from a loaded list', async ({ page }) => {
@@ -125,6 +137,202 @@ test('checks for an absent VM after a launch wizard failure', async ({ page }) =
   );
   await page.goto('/catalog/vms/item-1/launch');
   expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+});
+
+test('reports absence from the catalog item page without treating it as VM details', async ({
+  page,
+}) => {
+  test.setTimeout(20_000);
+  // The catalog item details page ends in /vms/<id> but its title is a
+  // catalog item, so it must fall through to list discovery instead of
+  // being read as the target VM's details page.
+  await page.route('**/catalog/vms/item-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1 class="pf-v6-c-title">catalog-item-e2e-19</h1>',
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    }),
+  );
+  await page.goto('/catalog/vms/item-1');
+  expect(await deleteVmIfPresent(page, 'vm-tier-19-7380a942')).toBe(false);
+});
+
+test('deletes an unexpectedly created VM from the catalog item page', async ({ page }) => {
+  test.setTimeout(15_000);
+  let deleted = false;
+  await page.route('**/catalog/vms/item-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1 class="pf-v6-c-title">catalog-item-e2e-19</h1>',
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage(vmTable(!deleted)),
+      contentType: 'text/html',
+    }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/delete'),
+    }),
+  );
+  await page.route('**/delete', (route) => {
+    deleted = true;
+    return route.fulfill({ status: 200 });
+  });
+  await page.goto('/catalog/vms/item-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  expect(deleted).toBe(true);
+});
+
+test('does not delete another VM whose details page is open', async ({ page }) => {
+  test.setTimeout(15_000);
+  const deletions: string[] = [];
+  let testVmDeleted = false;
+  await page.route('**/vms/other-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('other-vm', '/deleted/other-vm'),
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage(vmTable(!testVmDeleted)),
+      contentType: 'text/html',
+    }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/deleted/test-vm'),
+    }),
+  );
+  await page.route('**/deleted/*', (route) => {
+    testVmDeleted = true;
+    deletions.push(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    return route.fulfill({ status: 200 });
+  });
+  await page.goto('/vms/other-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  expect(deletions).toEqual(['test-vm']);
+});
+
+test('deletes from the VM details page without rediscovering the list first', async ({ page }) => {
+  test.setTimeout(15_000);
+  const order: string[] = [];
+  await page.route('**/vms/vm-1', (route) => {
+    order.push('details');
+    return route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/deleted/test-vm'),
+    });
+  });
+  await page.route('**/deleted/*', (route) => {
+    order.push('delete');
+    return route.fulfill({ status: 200 });
+  });
+  await page.route('**/vms?*', (route) => {
+    order.push('list');
+    return route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    });
+  });
+  await page.goto('/vms/vm-1');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  // A missing deletion must fail loudly: with only the ordering check
+  // below, a run that never sent the delete request would compare
+  // indexOf('delete') === -1 against the list position and still pass.
+  expect(order).toContain('delete');
+  // The details-page shortcut must survive: the deletion request leaves
+  // before any list discovery navigation.
+  expect(order.indexOf('delete')).toBeLessThan(order.indexOf('list'));
+});
+
+test('deletes a VM the rendered list does not show through its API-found details page', async ({
+  page,
+}) => {
+  test.setTimeout(15_000);
+  const order: string[] = [];
+  let deleted = false;
+  // The tenant list renders only other-vm — an owned VM beyond the first
+  // rendered page is invisible to list discovery, so deletion must go
+  // through the API-found id instead.
+  await page.route('**/vms?*', (route) => {
+    order.push('list');
+    return route.fulfill({ body: listPage(vmTable(false)), contentType: 'text/html' });
+  });
+  await page.route('**/vms/vm-1', (route) => {
+    order.push('details');
+    return route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('test-vm', '/deleted/test-vm'),
+    });
+  });
+  await page.route('**/deleted/*', (route) => {
+    order.push('delete');
+    deleted = true;
+    return route.fulfill({ status: 200 });
+  });
+  expect(await deleteVmById(page, 'vm-1', 'test-vm')).toBe(true);
+  expect(deleted).toBe(true);
+  // The deletion request leaves before any list navigation: the list only
+  // loads to confirm the deletion, never to discover the VM.
+  expect(order.indexOf('delete')).toBeLessThan(order.indexOf('list'));
+});
+
+test('does not delete when the API-found id opens another VM details page', async ({ page }) => {
+  test.setTimeout(15_000);
+  const deletions: string[] = [];
+  // The id resolves to another VM's details page: the title names
+  // other-vm, so the identity guard must refuse and leave the deletion
+  // decision to the caller instead of deleting whatever opened.
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: vmDetailsPage('other-vm', '/deleted/other-vm'),
+    }),
+  );
+  await page.route('**/deleted/*', (route) => {
+    deletions.push(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    return route.fulfill({ status: 200 });
+  });
+  expect(await deleteVmById(page, 'vm-1', 'test-vm')).toBe(false);
+  expect(deletions).toEqual([]);
+});
+
+test('falls back to list discovery when the details URL renders an error page', async ({
+  page,
+}) => {
+  test.setTimeout(25_000);
+  // An error or not-found page never renders the details title: the probe
+  // must give up after its finite timeout and let the list settle the
+  // VM's absence instead of hanging for an unbounded action timeout.
+  await page.route('**/vms/gone-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1>An error occurred</h1><p>The requested virtual machine does not exist.</p>',
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    }),
+  );
+  await page.goto('/vms/gone-1');
+  const startedAt = Date.now();
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+  // The bounded title probe (~15s) plus list discovery — far below the
+  // unbounded action-timeout hang the previous behavior could reach.
+  expect(Date.now() - startedAt).toBeLessThan(20_000);
 });
 
 test('opens the delete dialog once when it is already open', async ({ page }) => {

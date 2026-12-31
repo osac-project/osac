@@ -6,6 +6,7 @@ import {
   ComputeInstanceCatalogItemSchema,
   ComputeInstanceRunStrategy,
   ComputeInstanceSchema,
+  MetadataSchema,
 } from '@osac/types';
 
 import { getComputeInstanceInitialValues } from './fields';
@@ -85,7 +86,7 @@ describe('buildComputeInstanceCreatePayload', () => {
     expect(buildComputeInstanceCreatePayload(buildValues(''), vmCatalogItem)).toEqual({
       metadata: { name: 'my-vm', project: '' },
       spec: {
-        catalogItem: { id: vmCatalogItem.id },
+        catalogItem: { id: vmCatalogItem.id, tenant: 'foo' },
         instanceType: { id: 'standard-4-8' },
         runStrategy: ComputeInstanceRunStrategy.COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
         networkAttachments: [
@@ -100,6 +101,55 @@ describe('buildComputeInstanceCreatePayload', () => {
         },
       },
     });
+  });
+
+  it('carries the catalog item tenant so shared catalog items stay resolvable', () => {
+    // A tenant-omitted reference resolves in the owner tenant and the server
+    // rejects a global-public item with "reference must belong to the
+    // selected tenant", so the payload must repeat the item's tenant.
+    const sharedCatalogItem = create(ComputeInstanceCatalogItemSchema, {
+      ...vmCatalogItem,
+      metadata: create(MetadataSchema, {
+        name: vmCatalogItem.metadata?.name,
+        annotations: vmCatalogItem.metadata?.annotations,
+        creator: vmCatalogItem.metadata?.creator,
+        labels: vmCatalogItem.metadata?.labels,
+        project: vmCatalogItem.metadata?.project,
+        version: vmCatalogItem.metadata?.version,
+        tenant: 'shared',
+      }),
+    });
+
+    const payload = buildComputeInstanceCreatePayload(buildValues(''), sharedCatalogItem);
+
+    expect(payload.spec?.catalogItem).toEqual({ id: vmCatalogItem.id, tenant: 'shared' });
+  });
+
+  it('carries the tenant of user-selected shared instance types and disk images', () => {
+    const values = buildValues('');
+    values.spec.instanceType = provisioningFieldValue({
+      id: 'standard-4-8',
+      name: 'standard-4-8',
+      tenant: 'shared',
+    });
+    values.spec.diskImage = provisioningFieldValue({
+      id: 'rhel-9',
+      name: 'rhel-9',
+      tenant: 'shared',
+    });
+    values.spec.bootDisk.storageTier = provisioningFieldValue({
+      id: 'tier-1',
+      name: 'tier-1',
+      tenant: 'shared',
+    });
+
+    const payload = buildComputeInstanceCreatePayload(values, vmCatalogItem);
+
+    expect(payload.spec?.instanceType).toEqual({ id: 'standard-4-8', tenant: 'shared' });
+    expect(payload.spec?.diskImage).toEqual({ id: 'rhel-9', tenant: 'shared' });
+    // Storage tier references are legacy {id, name} shapes with no tenant
+    // field; the server resolves them across tenants.
+    expect(payload.spec?.bootDisk?.storageTier).toEqual({ id: 'tier-1', name: 'tier-1' });
   });
 
   it.each([
@@ -450,7 +500,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small' },
+      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
       locked: false,
     });
   });
@@ -469,7 +519,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small' },
+      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
       locked: true,
     });
   });

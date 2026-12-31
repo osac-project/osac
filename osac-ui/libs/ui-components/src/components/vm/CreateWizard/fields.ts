@@ -121,13 +121,17 @@ export const getComputeInstanceInitialValues = (
           emptyResourceSelectValue(),
         );
         return provisioningFieldValue(
-          { id: field.value.id || '', name: field.value.name || '' },
+          {
+            id: field.value.id || '',
+            name: field.value.name || '',
+            tenant: field.value.tenant || undefined,
+          },
           field.locked,
         );
       })(),
       bootDisk: {
         sizeGib: getFieldFromCatalogItemPolicy(catalogItem.fields?.bootDisk?.sizeGib, undefined),
-        storageTier: getFieldFromCatalogItemPolicy(
+        storageTier: getFieldFromCatalogItemPolicy<ResourceSelectValue>(
           catalogItem.fields?.bootDisk?.storageTier,
           emptyResourceSelectValue(),
         ),

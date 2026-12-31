@@ -30,9 +30,15 @@ export const buildComputeInstanceCreatePayload = (
   values: ComputeInstanceWizardValues,
   catalogItem?: ComputeInstanceCatalogItem,
 ): MessageInitShape<typeof ComputeInstanceSchema> => {
+  // The server resolves a tenant-omitted reference in the owner's tenant, so
+  // launching a shared (global public) catalog item must carry the item's
+  // tenant explicitly or the create is rejected with "reference must belong
+  // to the selected tenant".
+  const catalogItemTenant = catalogItem?.metadata?.tenant?.trim();
   const spec: MessageInitShape<typeof ComputeInstanceSchema>['spec'] = {
     catalogItem: {
       id: values.catalogItemReference.id,
+      ...(catalogItemTenant ? { tenant: catalogItemTenant } : {}),
     },
   };
 
@@ -41,9 +47,11 @@ export const buildComputeInstanceCreatePayload = (
   }
 
   const instanceTypeId = values.spec.instanceType.value.id.trim();
+  const instanceTypeTenant = values.spec.instanceType.value.tenant?.trim();
   if (!values.spec.instanceType.locked && instanceTypeId) {
     spec.instanceType = {
       id: instanceTypeId,
+      ...(instanceTypeTenant ? { tenant: instanceTypeTenant } : {}),
     };
   }
 
@@ -77,8 +85,12 @@ export const buildComputeInstanceCreatePayload = (
 
   if (!values.spec.diskImage.locked) {
     const diskImageId = values.spec.diskImage.value.id.trim();
+    const diskImageTenant = values.spec.diskImage.value.tenant?.trim();
     if (diskImageId) {
-      spec.diskImage = { id: diskImageId };
+      spec.diskImage = {
+        id: diskImageId,
+        ...(diskImageTenant ? { tenant: diskImageTenant } : {}),
+      };
     }
   }
 

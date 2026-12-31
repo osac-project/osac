@@ -205,6 +205,9 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
+			if err := s.validateOwnerScope(ctx, candidate); err != nil {
+				return err
+			}
 			inventory, err := computeinstance.IsComputeInstanceVolumeInventory(ctx,
 				func(ctx context.Context, id string) (*privatev1.ComputeInstance, error) {
 					var parent *privatev1.ComputeInstancesGetResponse
@@ -245,6 +248,39 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 			return nil
 		})
 	return
+}
+
+// validateOwnerScope rejects a compute_instance owner whose tenant or
+// project differs from the volume's. The reference validator confirms the
+// owner exists, but the CSI driver's platform identity has visibility into
+// every tenant, so existence alone does not enforce the scope contract:
+// the proto requires an owner to reference a ComputeInstance in the same
+// tenant and project as the volume.
+func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate *privatev1.Volume) error {
+	owner := candidate.GetSpec().GetComputeInstance()
+	if owner == nil || owner.GetId() == "" {
+		return nil
+	}
+	var resp *privatev1.ComputeInstancesGetResponse
+	if err := s.computeInstances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
+		Id: owner.GetId(),
+	}.Build(), &resp); err != nil {
+		return err
+	}
+	ci := resp.GetObject()
+	if ci == nil {
+		return nil // the reference validator already rejected a missing owner
+	}
+	volMeta := candidate.GetMetadata()
+	if ci.GetMetadata().GetTenant() != volMeta.GetTenant() ||
+		ci.GetMetadata().GetProject() != volMeta.GetProject() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"owner compute instance %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
+			owner.GetId(),
+			ci.GetMetadata().GetTenant(), ci.GetMetadata().GetProject(),
+			volMeta.GetTenant(), volMeta.GetProject())
+	}
+	return nil
 }
 
 func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error {

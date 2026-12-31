@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"regexp"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -28,6 +29,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -35,8 +37,31 @@ import (
 // osac.notification.<kind>.<name>.
 var notificationKindSegments = map[privatev1.NotificationKind]string{
 	privatev1.NotificationKind_NOTIFICATION_KIND_EVENT:        "event",
+	privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA:        "quota",
+	privatev1.NotificationKind_NOTIFICATION_KIND_BILLING:      "billing",
 	privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT: "announcement",
 }
+
+// notificationSeveritySegments maps NotificationSeverity to the CloudEvent
+// severity attribute values (info | warning | critical).
+var notificationSeveritySegments = map[privatev1.NotificationSeverity]string{
+	privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO:     notificationSeverityInfo,
+	privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING:  notificationSeverityWarning,
+	privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_CRITICAL: notificationSeverityCritical,
+}
+
+// notificationScopeSegments maps NotificationScope to the announcement
+// CloudEvent scope values the recipient resolver understands.
+var notificationScopeSegments = map[privatev1.NotificationScope]string{
+	privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT:   "tenant",
+	privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM: "platform",
+}
+
+// announcementLinkReferenceCode is the SQLSTATE the announcement linkage
+// trigger raises when the link names no live master announcement: a master
+// deleted while the pipeline is still creating copies. The DAO translates the
+// same code to reference errors.
+const announcementLinkReferenceCode = "Z0002"
 
 // notificationTypePattern is osac.notification.<kind>.<name> with a nonempty
 // lowercase name of letters, digits, and underscores.
@@ -57,6 +82,7 @@ var _ privatev1.NotificationsServer = (*PrivateNotificationsServer)(nil)
 type PrivateNotificationsServer struct {
 	privatev1.UnimplementedNotificationsServer
 
+	logger  *slog.Logger
 	generic *GenericServer[*privatev1.Notification]
 }
 
@@ -113,18 +139,22 @@ func (b *PrivateNotificationsServerBuilder) Build() (result *PrivateNotification
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
+		SetAllowOrder(true).
 		AddAllowedTenants(auth.SharedTenant).
 		Build()
 	if err != nil {
 		return
 	}
-	result = &PrivateNotificationsServer{generic: generic}
+	result = &PrivateNotificationsServer{logger: b.logger, generic: generic}
 	return
 }
 
 // List returns notifications visible under tenancy rules.
 func (s *PrivateNotificationsServer) List(ctx context.Context,
 	request *privatev1.NotificationsListRequest) (response *privatev1.NotificationsListResponse, err error) {
+	if request.GetOrder() == "" {
+		request.SetOrder("metadata.creation_timestamp desc")
+	}
 	err = s.generic.List(ctx, request, &response)
 	return
 }
@@ -137,22 +167,205 @@ func (s *PrivateNotificationsServer) Get(ctx context.Context,
 }
 
 // Create stores a notification after validating kind/severity and inbox or announcement rules.
+// A master announcement enqueues one announcement-kind CloudEvent to the notification
+// outbox in the same transaction; the notification pipeline resolves its recipients and
+// creates the per-user copies asynchronously. A copy create carrying the pipeline's
+// announcement master id stores the copy and its notification_announcement_copies link
+// row in one transaction.
 func (s *PrivateNotificationsServer) Create(ctx context.Context,
 	request *privatev1.NotificationsCreateRequest) (response *privatev1.NotificationsCreateResponse, err error) {
 	if request.GetObject() == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
-	if err = s.validateCreate(request.GetObject()); err != nil {
+	if err = s.validateCreate(request.GetObject(), request.GetAnnouncementMasterId()); err != nil {
 		return nil, err
 	}
 	// Apply ownership and state defaults on the request before GenericServer assigns
 	// creator/tenant. Candidate preparation cannot change tenant afterward.
 	s.applyCreateDefaults(request.GetObject())
 	err = s.generic.Create(ctx, request, &response)
-	return
+	if err != nil {
+		return nil, err
+	}
+	if isDryRun(ctx) {
+		return response, nil
+	}
+	object := response.GetObject()
+	if object.GetSpec().GetKind() != privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+		return response, nil
+	}
+	if request.GetAnnouncementMasterId() == "" {
+		// Only a master enqueues: a copy arrives carrying the master id.
+		if err = s.enqueueAnnouncement(ctx, object); err != nil {
+			return nil, err
+		}
+		return response, nil
+	}
+	// A pipeline copy: link it to its master in the copy's own transaction, so
+	// the link can never point at a copy the pipeline did not store.
+	if err = s.linkAnnouncementCopy(ctx,
+		request.GetAnnouncementMasterId(), object.GetId(), object.GetMetadata().GetTenant()); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
-func (s *PrivateNotificationsServer) validateCreate(object *privatev1.Notification) error {
+// enqueueAnnouncement writes one announcement-kind CloudEvent to the
+// notification outbox, in the master's create transaction. The event carries
+// the master's content plus the envelope (master id and scope) the pipeline
+// needs to resolve recipients and link the copies it creates. The event has no
+// recipients of its own and never matches webhook subscriptions: the
+// announcement reaches users through their copies, not through tenant routes.
+func (s *PrivateNotificationsServer) enqueueAnnouncement(
+	ctx context.Context, master *privatev1.Notification) error {
+	typeName, err := s.notificationTypeName(master.GetSpec().GetType())
+	if err != nil {
+		return err
+	}
+	severity, err := s.notificationSeveritySegment(master.GetSpec().GetSeverity())
+	if err != nil {
+		return err
+	}
+	scope, err := s.notificationScopeSegment(master.GetSpec().GetScope())
+	if err != nil {
+		return err
+	}
+	return enqueueNotificationOutbox(ctx, master.GetMetadata().GetTenant(), notificationOutboxPayload{
+		Kind:               notificationKindAnnouncement,
+		TypeName:           typeName,
+		Severity:           severity,
+		Title:              master.GetSpec().GetTitle(),
+		Description:        master.GetSpec().GetDescription(),
+		MatchSubscriptions: false,
+		Announcement: &notificationOutboxAnnouncement{
+			MasterID: master.GetId(),
+			Scope:    scope,
+		},
+		Resource: s.notificationResource(master.GetSpec().GetObject()),
+		Details:  master.GetSpec().GetDetails(),
+	})
+}
+
+// notificationTypeName returns the <name> segment of an already-validated
+// osac.notification.<kind>.<name> type.
+func (s *PrivateNotificationsServer) notificationTypeName(typeValue string) (string, error) {
+	matches := notificationTypePattern.FindStringSubmatch(typeValue)
+	if matches == nil {
+		return "", fmt.Errorf("notification type %q does not match osac.notification.<kind>.<name>", typeValue)
+	}
+	return matches[2], nil
+}
+
+// notificationSeveritySegment returns the CloudEvent severity attribute of a severity.
+func (s *PrivateNotificationsServer) notificationSeveritySegment(
+	severity privatev1.NotificationSeverity) (string, error) {
+	segment, ok := notificationSeveritySegments[severity]
+	if !ok {
+		return "", fmt.Errorf("unsupported notification severity %v", severity)
+	}
+	return segment, nil
+}
+
+// notificationScopeSegment returns the CloudEvent scope value of an announcement scope.
+func (s *PrivateNotificationsServer) notificationScopeSegment(
+	scope privatev1.NotificationScope) (string, error) {
+	segment, ok := notificationScopeSegments[scope]
+	if !ok {
+		return "", fmt.Errorf("unsupported notification scope %v", scope)
+	}
+	return segment, nil
+}
+
+// notificationResource converts a notification object reference into the
+// CloudEvent data.resource shape, keeping the tenant the master's typed
+// reference carries. The pipeline restores that tenant on each copy, so a
+// copy of a platform announcement — an event riding the shared tenant —
+// still points at the tenant the master's reference named. Lifecycle
+// producers emit id-only references; their copies fall back to the event
+// tenant.
+func (s *PrivateNotificationsServer) notificationResource(
+	object *privatev1.NotificationObjectReference) *NotificationResource {
+	switch {
+	case object.GetCluster() != nil:
+		return &NotificationResource{
+			Cluster: &NotificationLocalRef{
+				ID: object.GetCluster().GetId(), Tenant: object.GetCluster().GetTenant(),
+			},
+		}
+	case object.GetComputeInstance() != nil:
+		return &NotificationResource{
+			ComputeInstance: &NotificationLocalRef{
+				ID: object.GetComputeInstance().GetId(), Tenant: object.GetComputeInstance().GetTenant(),
+			},
+		}
+	case object.GetBareMetalInstance() != nil:
+		return &NotificationResource{
+			BareMetalInstance: &NotificationLocalRef{
+				ID: object.GetBareMetalInstance().GetId(), Tenant: object.GetBareMetalInstance().GetTenant(),
+			},
+		}
+	case object.GetSubnet() != nil:
+		return &NotificationResource{
+			Subnet: &NotificationLocalRef{
+				ID: object.GetSubnet().GetId(), Tenant: object.GetSubnet().GetTenant(),
+			},
+		}
+	case object.GetVirtualNetwork() != nil:
+		return &NotificationResource{
+			VirtualNetwork: &NotificationLocalRef{
+				ID: object.GetVirtualNetwork().GetId(), Tenant: object.GetVirtualNetwork().GetTenant(),
+			},
+		}
+	case object.GetExternalIp() != nil:
+		return &NotificationResource{
+			ExternalIP: &NotificationLocalRef{
+				ID: object.GetExternalIp().GetId(), Tenant: object.GetExternalIp().GetTenant(),
+			},
+		}
+	default:
+		return nil
+	}
+}
+
+// linkAnnouncementCopy stores the master↔copy link in the
+// notification_announcement_copies helper table, in the same transaction as
+// the copy it belongs to. The table's insert trigger rejects a link whose
+// master is not a live master announcement, or whose copy is not a live
+// announcement copy in the linked tenant; that rejection — a master deleted
+// while the pipeline is still creating copies — is terminal for the fan-out,
+// so it surfaces as NotFound with the cause logged.
+func (s *PrivateNotificationsServer) linkAnnouncementCopy(
+	ctx context.Context, masterID, copyID, tenant string) error {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		insert into notification_announcement_copies (master_id, copy_id, tenant)
+		values ($1, $2, $3)`, masterID, copyID, tenant)
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == announcementLinkReferenceCode {
+		s.logger.ErrorContext(ctx, "Announcement copy linkage rejected by the database",
+			slog.String("master_id", masterID),
+			slog.String("copy_id", copyID),
+			slog.String("tenant", tenant),
+			slog.Any("error", err),
+		)
+		return grpcstatus.Error(grpccodes.NotFound, pgErr.Message)
+	}
+	return fmt.Errorf("link announcement copy %s to master %s: %w", copyID, masterID, err)
+}
+
+// validateCreate enforces the shape of every stored notification. Announcements
+// come in exactly two shapes: a master (no recipient) created by an admin, and
+// a per-user copy the notification pipeline creates carrying the master id on
+// the request. Callers other than the pipeline never create copies, so an
+// announcement with a recipient and no master id is rejected.
+func (s *PrivateNotificationsServer) validateCreate(
+	object *privatev1.Notification, announcementMasterID string) error {
 	spec := object.GetSpec()
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
@@ -170,18 +383,42 @@ func (s *PrivateNotificationsServer) validateCreate(object *privatev1.Notificati
 		return err
 	}
 
+	if announcementMasterID != "" && spec.GetKind() != privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+		return grpcstatus.Error(grpccodes.InvalidArgument,
+			"field 'announcement_master_id' is only valid for announcements")
+	}
+
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
 		if spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED {
 			return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.scope' is required for announcements")
 		}
-		if spec.GetRecipientId() != "" {
-			return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.recipient_id")
-		}
 		if spec.GetSource() != "" {
 			return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.source")
 		}
-		if spec.GetState() != privatev1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED {
-			return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.state")
+		if announcementMasterID == "" {
+			if spec.GetRecipientId() != "" {
+				return grpcstatus.Error(grpccodes.InvalidArgument,
+					"announcements must not set spec.recipient_id; the pipeline creates the copies")
+			}
+			// A master announcement: no recipient, created by an admin under a
+			// caller-chosen name, so a retried create lands on the same row.
+			if spec.GetState() != privatev1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED {
+				return grpcstatus.Error(grpccodes.InvalidArgument, "announcements must not set spec.state")
+			}
+			if object.GetMetadata().GetName() == "" {
+				return grpcstatus.Error(grpccodes.InvalidArgument,
+					"field 'metadata.name' is required for announcements")
+			}
+			return nil
+		}
+		// A pipeline copy: it must look like a normal inbox row.
+		if spec.GetRecipientId() == "" {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"field 'spec.recipient_id' is required for announcement copies")
+		}
+		if spec.GetState() == privatev1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"field 'spec.state' is required for announcement copies")
 		}
 		return nil
 	}
@@ -226,11 +463,14 @@ func validateNotificationType(kind privatev1.NotificationKind, typeValue string)
 }
 
 // applyCreateDefaults sets platform announcement tenant and inbox unread state on the
-// request object before GenericServer create preparation.
+// request object before GenericServer create preparation. A copy keeps the
+// recipient's tenant the pipeline assigned: the platform default would move it
+// to the shared tenant, where its recipient could not update it.
 func (s *PrivateNotificationsServer) applyCreateDefaults(object *privatev1.Notification) {
 	spec := object.GetSpec()
 	if spec.GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
-		if spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
+		if spec.GetRecipientId() == "" &&
+			spec.GetScope() == privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM {
 			metadata := object.GetMetadata()
 			if metadata == nil {
 				metadata = &privatev1.Metadata{}
@@ -267,7 +507,8 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 		response.SetObject(existing)
 		return response, nil
 	}
-	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT {
+	if existing.GetSpec().GetKind() == privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT &&
+		existing.GetSpec().GetRecipientId() == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "announcements do not support update")
 	}
 	for _, path := range mask.GetPaths() {
@@ -295,9 +536,17 @@ func (s *PrivateNotificationsServer) Update(ctx context.Context,
 	return
 }
 
-// Delete deletes a notification by id.
+// Delete deletes a notification by id. A master announcement takes every
+// copy of it with it: the archive_announcement_copies trigger archives the
+// live linked copies under the master's row lock, in the same statement that
+// archives the master, so a copy the pipeline is linking either commits
+// before the archive and is archived with it, or is rejected by the linkage
+// trigger with Z0002. Archiving a copy removes its link rows the same way.
 func (s *PrivateNotificationsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationsDeleteRequest) (response *privatev1.NotificationsDeleteResponse, err error) {
+	if request.GetId() == "" {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
+	}
 	err = s.generic.Delete(ctx, request, &response)
 	return
 }

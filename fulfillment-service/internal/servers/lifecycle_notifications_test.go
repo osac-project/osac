@@ -152,7 +152,8 @@ var _ = Describe("lifecycle notification recipients", func() {
 		Expect(err).ToNot(HaveOccurred())
 		var payload notificationOutboxPayload
 		Expect(json.Unmarshal(data, &payload)).To(Succeed())
-		return payload.Recipient
+		Expect(payload.Recipients).To(HaveLen(1))
+		return payload.Recipients[0]
 	}
 
 	countOutbox := func() int {
@@ -220,6 +221,44 @@ var _ = Describe("lifecycle notification recipients", func() {
 			Expect(enqueueComputeInstanceLifecycleNotification(txCtx, current, candidate)).To(Succeed())
 		})
 		Expect(readRecipient()).To(Equal("alice"))
+	})
+
+	It("resolves a creator stored as a user id to the login username", func() {
+		// Attribution records the creator as the user's id, whose sanitized
+		// name differs from the login the inbox matches.
+		_, err := pool.Exec(ctx, `
+			insert into users (id, name, tenant, data)
+			values ('user-uuid-1', 'tenant1-admin', $1,
+			jsonb_build_object('spec', jsonb_build_object('username', 'tenant1_admin')))`,
+			tenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		current := privatev1.Cluster_builder{
+			Id: "cluster-2",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:  tenant,
+				Name:    "prod",
+				Creator: "user-uuid-1",
+			}.Build(),
+			Status: privatev1.ClusterStatus_builder{
+				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+			}.Build(),
+		}.Build()
+		candidate := privatev1.Cluster_builder{
+			Id: "cluster-2",
+			Metadata: privatev1.Metadata_builder{
+				Tenant: tenant,
+				Name:   "prod",
+			}.Build(),
+			Status: privatev1.ClusterStatus_builder{
+				State: privatev1.ClusterState_CLUSTER_STATE_READY,
+			}.Build(),
+		}.Build()
+
+		withTx(func(txCtx context.Context) {
+			Expect(enqueueClusterLifecycleNotification(txCtx, current, candidate)).To(Succeed())
+		})
+		Expect(readRecipient()).To(Equal("tenant1_admin"))
 	})
 
 	It("skips enqueue when the stored creator is empty", func() {

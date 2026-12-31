@@ -1011,7 +1011,9 @@ func (t *filterTranslation) translateToLike(funcName string, target ast.Expr, pa
 	} else {
 		buffer.WriteString(targetTr.sql)
 	}
-	buffer.WriteString(" like ")
+	// contains, startsWith and endsWith match case-insensitively: users search
+	// titles like "Quota usage at 90%" with whatever case they type.
+	buffer.WriteString(" ilike ")
 	if pattern.Kind() != ast.LiteralKind {
 		err = fmt.Errorf("argument of the '%s' function must be a string literal", funcName)
 		return
@@ -1281,7 +1283,12 @@ func (t *FilterTranslator) translateSelectJsonField(operandSql string, msgDesc p
 		result.sql = fmt.Sprintf("cast(%s->>%s as double precision)", operandSql, fieldSql)
 		result.kind = filterTranslatorNumericKind
 	case protoreflect.StringKind:
-		result.sql = fmt.Sprintf("%s->>%s", operandSql, fieldSql)
+		// The JSON encoder omits proto3 zero-value strings, so an absent key
+		// must read as the empty string the way CEL does: an implicit-presence
+		// string compares equal to "" even when the key is missing. A bare
+		// ->> yields SQL NULL, and NULL = '' filters the row out of every
+		// equality, including filters like recipient_id == "".
+		result.sql = fmt.Sprintf("coalesce(%s->>%s, '')", operandSql, fieldSql)
 		result.kind = filterTranslatorStringKind
 	case protoreflect.EnumKind:
 		result.sql = fmt.Sprintf("%s->>%s", operandSql, fieldSql)

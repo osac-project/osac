@@ -46,7 +46,9 @@ type NotificationsListRequest struct {
 	Limit *int32 `protobuf:"varint,2,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
 	// CEL expression selecting which notifications to return.
 	Filter *string `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
-	// Ordering of results.
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `metadata.creation_timestamp desc`.
 	Order         *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -174,7 +176,9 @@ type NotificationsListRequest_builder struct {
 	Limit *int32
 	// CEL expression selecting which notifications to return.
 	Filter *string
-	// Ordering of results.
+	// Ordering of results. Supported fields are `id` and
+	// `metadata.creation_timestamp`, with an optional `asc` or `desc` direction.
+	// The default is `metadata.creation_timestamp desc`.
 	Order *string
 }
 

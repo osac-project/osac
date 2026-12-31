@@ -28,14 +28,31 @@ const (
 	// DefaultNotificationTopicPrefix is prepended to the tenant id for notification ingest topics.
 	DefaultNotificationTopicPrefix = "osac.notifications."
 
-	// notificationSource is the CloudEvent source grant-mapped to kind=event.
+	// notificationSource is the CloudEvent source grant-mapped to the v1 producer kinds.
 	notificationSource = "osac-fulfillment"
 
 	// CloudEvent severity attribute values (info | warning | critical).
 	notificationSeverityInfo     = "info"
 	notificationSeverityWarning  = "warning"
 	notificationSeverityCritical = "critical"
+
+	// CloudEvent kind attribute values. The kind is the <kind> segment of
+	// osac.notification.<kind>.<name>.
+	notificationKindEvent        = "event"
+	notificationKindQuota        = "quota"
+	notificationKindBilling      = "billing"
+	notificationKindAnnouncement = "announcement"
 )
+
+// notificationProducerKinds are the kinds fulfillment may publish to Kafka
+// ingest: the event-driven kinds its servers produce, plus the announcement
+// kind a created master announcement enqueues.
+var notificationProducerKinds = map[string]struct{}{
+	notificationKindEvent:        {},
+	notificationKindQuota:        {},
+	notificationKindBilling:      {},
+	notificationKindAnnouncement: {},
+}
 
 // notificationSender is the Kafka produce surface used by NotificationPublisher.
 type notificationSender interface {
@@ -125,7 +142,8 @@ func (b *NotificationPublisherBuilder) Build() (*NotificationPublisher, error) {
 type NotificationEvent struct {
 	ID                 string
 	Tenant             string
-	TypeName           string // <name> in osac.notification.event.<name>
+	Kind               string // event | quota | billing | announcement; empty defaults to event
+	TypeName           string // <name> in osac.notification.<kind>.<name>
 	Severity           string // info | warning | critical
 	Time               time.Time
 	MatchSubscriptions bool
@@ -134,6 +152,7 @@ type NotificationEvent struct {
 	Recipients         []NotificationRecipient
 	Details            map[string]string
 	Resource           *NotificationResource
+	Announcement       *notificationOutboxAnnouncement
 }
 
 // NotificationRecipient is an inbox target.
@@ -143,16 +162,25 @@ type NotificationRecipient struct {
 }
 
 // NotificationResource is an optional typed API object reference for CE data.resource.
-// Only arms emitted by fulfillment lifecycle producers are included.
+// The arms every notification kind can carry are included: the lifecycle
+// producers emit cluster, compute instance, and bare metal instance, and a
+// master announcement can reference any object kind.
 type NotificationResource struct {
 	Cluster           *NotificationLocalRef `json:"cluster,omitempty"`
 	ComputeInstance   *NotificationLocalRef `json:"compute_instance,omitempty"`
 	BareMetalInstance *NotificationLocalRef `json:"bare_metal_instance,omitempty"`
+	Subnet            *NotificationLocalRef `json:"subnet,omitempty"`
+	VirtualNetwork    *NotificationLocalRef `json:"virtual_network,omitempty"`
+	ExternalIP        *NotificationLocalRef `json:"external_ip,omitempty"`
 }
 
-// NotificationLocalRef is a local object id reference.
+// NotificationLocalRef is a local object reference: the object id and, when
+// the reference carries it, the tenant of the referenced object. The tenant
+// is empty when the event's tenant owns the referenced object, which is the
+// case for every lifecycle producer.
 type NotificationLocalRef struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // notificationCloudEvent is the Kafka CloudEvent JSON body for notification ingest.
@@ -171,11 +199,12 @@ type notificationCloudEvent struct {
 }
 
 type notificationEventData struct {
-	Title       string                  `json:"title"`
-	Description string                  `json:"description,omitempty"`
-	Recipients  []NotificationRecipient `json:"recipients,omitempty"`
-	Details     map[string]string       `json:"details,omitempty"`
-	Resource    *NotificationResource   `json:"resource,omitempty"`
+	Title        string                          `json:"title"`
+	Description  string                          `json:"description,omitempty"`
+	Recipients   []NotificationRecipient         `json:"recipients,omitempty"`
+	Details      map[string]string               `json:"details,omitempty"`
+	Resource     *NotificationResource           `json:"resource,omitempty"`
+	Announcement *notificationOutboxAnnouncement `json:"announcement,omitempty"`
 }
 
 // Publish sends one notification CloudEvent.
@@ -195,6 +224,13 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 	if event.TypeName == "" {
 		return fmt.Errorf("type name is required")
 	}
+	kind := event.Kind
+	if kind == "" {
+		kind = notificationKindEvent
+	}
+	if _, ok := notificationProducerKinds[kind]; !ok {
+		return fmt.Errorf("unsupported notification kind %q", kind)
+	}
 	severity := event.Severity
 	if severity == "" {
 		severity = notificationSeverityInfo
@@ -209,23 +245,25 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 		when = time.Now().UTC()
 	}
 
+	eventType := fmt.Sprintf("osac.notification.%s.%s", kind, event.TypeName)
 	body := notificationCloudEvent{
 		SpecVersion:        "1.0",
 		ID:                 event.ID,
 		Source:             notificationSource,
-		Type:               "osac.notification.event." + event.TypeName,
+		Type:               eventType,
 		Time:               when.UTC().Format(time.RFC3339Nano),
 		DataContentType:    "application/json",
 		OsacTenant:         event.Tenant,
-		Kind:               "event",
+		Kind:               kind,
 		Severity:           severity,
 		MatchSubscriptions: event.MatchSubscriptions,
 		Data: notificationEventData{
-			Title:       event.Title,
-			Description: event.Description,
-			Recipients:  event.Recipients,
-			Details:     event.Details,
-			Resource:    event.Resource,
+			Title:        event.Title,
+			Description:  event.Description,
+			Recipients:   event.Recipients,
+			Details:      event.Details,
+			Resource:     event.Resource,
+			Announcement: event.Announcement,
 		},
 	}
 	payload, err := json.Marshal(body)
@@ -248,7 +286,7 @@ func (p *NotificationPublisher) Publish(ctx context.Context, event NotificationE
 	p.logger.InfoContext(ctx, "Published notification CloudEvent",
 		slog.String("topic", topic),
 		slog.String("id", event.ID),
-		slog.String("type", "osac.notification.event."+event.TypeName),
+		slog.String("type", eventType),
 	)
 	return nil
 }

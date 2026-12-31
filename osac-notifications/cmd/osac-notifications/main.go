@@ -154,7 +154,10 @@ func main() {
 
 	deadLetter := dlq.NewKafkaPublisher(producer)
 	intents := intent.NewStore(pool)
-	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn))
+	usersClient := privatev1.NewUsersClient(conn)
+	resolver := grant.NewAnnouncementResolver(usersClient)
+	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn)).
+		WithAnnouncementResolver(resolver)
 	subsClient := privatev1.NewNotificationSubscriptionsClient(conn)
 	deliveriesClient := privatev1.NewNotificationSubscriptionDeliveriesClient(conn)
 	matcher := match.New(logger, subsClient, deliveriesClient)

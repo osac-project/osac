@@ -164,6 +164,20 @@ literal string argument.
 
 `this.metadata.name.contains("test")` is `true` when the name contains `test` anywhere.
 
+String matching in List filters is case-insensitive for every object type: `contains`,
+`startsWith`, and `endsWith` translate to case-insensitive SQL matches, so
+`this.metadata.name.contains("TEST")` matches a row named `test-vm`. Equality comparisons of
+strings stay exact.
+
+## Absent string fields
+
+String fields an object does not set read as the empty string in List filters, for every
+object type. So `this.spec.some_field == ""` matches rows that never set the field, and
+`this.spec.some_field != "value"` also matches them: previously an unset field compared as
+SQL `NULL`, which matched nothing. An absent field and a field explicitly set to `""` are
+indistinguishable in non-optional string fields: the stored JSON omits zero-value strings,
+so `has(this.spec.some_field)` is `false` in both cases.
+
 ## The `has` macro
 
 The `has` macro tests whether a field is present in the object. For most fields it checks whether

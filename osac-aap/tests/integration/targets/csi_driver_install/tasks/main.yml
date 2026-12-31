@@ -47,6 +47,10 @@
         csi_driver_install_chart_registry: >-
           {{ lookup('env', 'CSI_DRIVER_INSTALL_TEST_REGISTRY') | default('oci://ghcr.io/osac-project/charts', true) }}
         csi_driver_install_enabled: true
+        # This file tests install mechanics (chart versions, ownership,
+        # rotation, locks). StorageClass creation has its own scenarios in
+        # local_storage_class.yml, which re-enables it per role call.
+        csi_driver_install_skip_storage_class: true
         # Test 3 and Test 5 exercise product-key routing to Pure and Trident.
         # The servable set derives from this list plus lvms at the use site.
         csi_driver_install_supported_vendors:

@@ -105,6 +105,7 @@
             name: osac.service.csi_driver_install
           vars:
             csi_driver_install_enabled: true
+            csi_driver_install_skip_storage_class: false
 
         - name: Reject unexpected migration success
           ansible.builtin.fail:
@@ -191,6 +192,7 @@
         name: osac.service.csi_driver_install
       vars:
         csi_driver_install_enabled: true
+        csi_driver_install_skip_storage_class: false
 
     - name: Read local-tier StorageClass
       kubernetes.core.k8s_info:
@@ -248,6 +250,7 @@
         name: osac.service.csi_driver_install
       vars:
         csi_driver_install_enabled: true
+        csi_driver_install_skip_storage_class: false
 
     - name: Read local-tier StorageClass after the idempotent re-run
       kubernetes.core.k8s_info:

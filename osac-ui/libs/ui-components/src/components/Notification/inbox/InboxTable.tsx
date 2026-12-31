@@ -33,6 +33,7 @@ import {
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import SeverityLabel from '../SeverityLabel';
 import {
   FILTER_PARAMS,
   SEVERITY_FILTER_TO_ENUM,
@@ -45,7 +46,6 @@ import {
 import InboxRowActions from './InboxRowActions';
 import InboxToolbar from './InboxToolbar';
 import MarkAllAsReadDialog, { useMarkAllAsRead } from './MarkAllAsReadDialog';
-import SeverityLabel from './SeverityLabel';
 
 const TITLE_COLUMN_WIDTH = 50;
 const SEVERITY_COLUMN_WIDTH = 10;

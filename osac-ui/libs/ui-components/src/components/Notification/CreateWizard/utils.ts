@@ -1,11 +1,11 @@
 import type { TFunction } from 'i18next';
 
 import { NotificationSeverity } from '@osac/types';
+import type { SubscriptionMatch } from '@osac/ui-components/components/Notification/notifications';
 import {
   selectableSeverities,
   severityText,
-} from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
-import type { SubscriptionMatch } from '@osac/ui-components/components/Notification/notifications';
+} from '@osac/ui-components/components/Notification/SeverityLabel';
 
 import { SUBSCRIPTION_RESOURCE_TYPES, type SubscriptionWizardValues } from './types';
 

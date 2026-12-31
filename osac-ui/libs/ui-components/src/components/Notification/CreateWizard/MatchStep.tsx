@@ -8,11 +8,11 @@ import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { RadioButtonField } from '@osac/ui-components/components/Form/RadioButtonField';
 import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
+import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
 import {
   selectableSeverities,
   severityText,
-} from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
-import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
+} from '@osac/ui-components/components/Notification/SeverityLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import CelCheatSheet from './CelCheatSheet';

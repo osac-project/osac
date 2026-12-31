@@ -369,6 +369,36 @@ func validateDiskImageImmutability(merged, existing *privatev1.DiskImage, reques
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field '%s' is immutable and cannot be changed", diskImageMinimumBootVolumeSizePath)
 	}
+	// A masked update selecting an immutable leaf path never reaches the merged
+	// object, so the requested value is checked against the stored one directly,
+	// under any spelling accepted by the mask compiler.
+	requestSpec := request.GetObject().GetSpec()
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		switch normalizeFieldMaskPath(path) {
+		case "spec.source_type":
+			if requestSpec.GetSourceType() != existing.GetSpec().GetSourceType() {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"field 'spec.source_type' is immutable and cannot be changed")
+			}
+		case "spec.source_ref":
+			if requestSpec.GetSourceRef() != existing.GetSpec().GetSourceRef() {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"field 'spec.source_ref' is immutable and cannot be changed from '%s' to '%s'",
+					existing.GetSpec().GetSourceRef(), requestSpec.GetSourceRef())
+			}
+		case "spec.guest_os_family":
+			if requestSpec.GetGuestOsFamily() != existing.GetSpec().GetGuestOsFamily() {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"field 'spec.guest_os_family' is immutable and cannot be changed")
+			}
+		case "metadata.name":
+			if request.GetObject().GetMetadata().GetName() != existing.GetMetadata().GetName() {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"field 'name' is immutable and cannot be changed from '%s' to '%s'",
+					existing.GetMetadata().GetName(), request.GetObject().GetMetadata().GetName())
+			}
+		}
+	}
 	if merged.GetSpec().GetSourceType() != existing.GetSpec().GetSourceType() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.source_type' is immutable and cannot be changed")

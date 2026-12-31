@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/project_type.proto.
  */
 export const file_osac_private_v1_project_type: GenFile = /*@__PURE__*/
-  fileDesc("CiJvc2FjL3ByaXZhdGUvdjEvcHJvamVjdF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEigQQKB1Byb2plY3QSCgoCaWQYASABKAkSMwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGFCBrpIA9gBAxIqCgRzcGVjGAMgASgLMhwub3NhYy5wcml2YXRlLnYxLlByb2plY3RTcGVjEjQKBnN0YXR1cxgEIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Qcm9qZWN0U3RhdHVzQgTiQQEDOtICukjOAhrLAgoVcHJvamVjdF9uYW1lX3NlZ21lbnRzEnxwcm9qZWN0IG5hbWUgbXVzdCBiZSBkb3Qtc2VwYXJhdGVkIEROUyBsYWJlbHMgKGVhY2ggc2VnbWVudDogbWF4IDYzIGNoYXJzLCBsb3dlcmNhc2UgYS16LzAtOS9oeXBoZW4sIGFscGhhbnVtZXJpYyBzdGFydC9lbmQpGrMBdGhpcy5tZXRhZGF0YS5uYW1lLnNpemUoKSA9PSAwIHx8IHRoaXMubWV0YWRhdGEubmFtZS5zcGxpdCgnLicpLmFsbChzZWdtZW50LCBzZWdtZW50LnNpemUoKSA+IDAgJiYgc2VnbWVudC5zaXplKCkgPD0gNjMgJiYgc2VnbWVudC5tYXRjaGVzKCdeW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQnKSkiRgoLUHJvamVjdFNwZWMSDQoFdGl0bGUYAiABKAkSGAoLZGVzY3JpcHRpb24YAyABKAlIAIgBAUIOCgxfZGVzY3JpcHRpb24izAEKDVByb2plY3RTdGF0dXMSLAoFc3RhdGUYASABKA4yHS5vc2FjLnByaXZhdGUudjEuUHJvamVjdFN0YXRlEhQKB21lc3NhZ2UYAiABKAlIAIgBARI9Cgpjb25kaXRpb25zGAMgAygLMiEub3NhYy5wcml2YXRlLnYxLlByb2plY3RDb25kaXRpb25CBoq1GAIIARIeCglkbnNfdG9rZW4YBCABKAlCBoq1GAIIAUgBiAEBQgoKCF9tZXNzYWdlQgwKCl9kbnNfdG9rZW4iwwEKEFByb2plY3RDb25kaXRpb24SMwoEdHlwZRgBIAEoDjIlLm9zYWMucHJpdmF0ZS52MS5Qcm9qZWN0Q29uZGl0aW9uVHlwZRIwCgZzdGF0dXMYAiABKA4yIC5vc2FjLnByaXZhdGUudjEuQ29uZGl0aW9uU3RhdHVzEhMKBnJlYXNvbhgDIAEoCUgAiAEBEhQKB21lc3NhZ2UYBCABKAlIAYgBAToGirUYAggBQgkKB19yZWFzb25CCgoIX21lc3NhZ2UquQEKDFByb2plY3RTdGF0ZRIdChlQUk9KRUNUX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVUFJPSkVDVF9TVEFURV9QRU5ESU5HEAESGAoUUFJPSkVDVF9TVEFURV9BQ1RJVkUQAhIYChRQUk9KRUNUX1NUQVRFX0ZBSUxFRBADEhoKFlBST0pFQ1RfU1RBVEVfREVMRVRJTkcQBBIfChtQUk9KRUNUX1NUQVRFX0RFTEVURV9GQUlMRUQQBSqVAQoUUHJvamVjdENvbmRpdGlvblR5cGUSJgoiUFJPSkVDVF9DT05ESVRJT05fVFlQRV9VTlNQRUNJRklFRBAAEiMKH1BST0pFQ1RfQ09ORElUSU9OX1RZUEVfSFVCX1NZTkMQARIoCiRQUk9KRUNUX0NPTkRJVElPTl9UWVBFX0tFWUNMT0FLX1NZTkMQAhoGirUYAggBQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_condition_status_type, file_osac_private_v1_metadata_type]);
+  fileDesc("CiJvc2FjL3ByaXZhdGUvdjEvcHJvamVjdF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEigQQKB1Byb2plY3QSCgoCaWQYASABKAkSMwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGFCBrpIA9gBAxIqCgRzcGVjGAMgASgLMhwub3NhYy5wcml2YXRlLnYxLlByb2plY3RTcGVjEjQKBnN0YXR1cxgEIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Qcm9qZWN0U3RhdHVzQgTiQQEDOtICukjOAhrLAgoVcHJvamVjdF9uYW1lX3NlZ21lbnRzEnxwcm9qZWN0IG5hbWUgbXVzdCBiZSBkb3Qtc2VwYXJhdGVkIEROUyBsYWJlbHMgKGVhY2ggc2VnbWVudDogbWF4IDYzIGNoYXJzLCBsb3dlcmNhc2UgYS16LzAtOS9oeXBoZW4sIGFscGhhbnVtZXJpYyBzdGFydC9lbmQpGrMBdGhpcy5tZXRhZGF0YS5uYW1lLnNpemUoKSA9PSAwIHx8IHRoaXMubWV0YWRhdGEubmFtZS5zcGxpdCgnLicpLmFsbChzZWdtZW50LCBzZWdtZW50LnNpemUoKSA+IDAgJiYgc2VnbWVudC5zaXplKCkgPD0gNjMgJiYgc2VnbWVudC5tYXRjaGVzKCdeW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQnKSkiKgoQUHJvamVjdFJlZmVyZW5jZRIWCgJpZBgBIAEoCUIKukgHcgUQAVoBKiJGCgtQcm9qZWN0U3BlYxINCgV0aXRsZRgCIAEoCRIYCgtkZXNjcmlwdGlvbhgDIAEoCUgAiAEBQg4KDF9kZXNjcmlwdGlvbiLMAQoNUHJvamVjdFN0YXR1cxIsCgVzdGF0ZRgBIAEoDjIdLm9zYWMucHJpdmF0ZS52MS5Qcm9qZWN0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEj0KCmNvbmRpdGlvbnMYAyADKAsyIS5vc2FjLnByaXZhdGUudjEuUHJvamVjdENvbmRpdGlvbkIGirUYAggBEh4KCWRuc190b2tlbhgEIAEoCUIGirUYAggBSAGIAQFCCgoIX21lc3NhZ2VCDAoKX2Ruc190b2tlbiLDAQoQUHJvamVjdENvbmRpdGlvbhIzCgR0eXBlGAEgASgOMiUub3NhYy5wcml2YXRlLnYxLlByb2plY3RDb25kaXRpb25UeXBlEjAKBnN0YXR1cxgCIAEoDjIgLm9zYWMucHJpdmF0ZS52MS5Db25kaXRpb25TdGF0dXMSEwoGcmVhc29uGAMgASgJSACIAQESFAoHbWVzc2FnZRgEIAEoCUgBiAEBOgaKtRgCCAFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSq5AQoMUHJvamVjdFN0YXRlEh0KGVBST0pFQ1RfU1RBVEVfVU5TUEVDSUZJRUQQABIZChVQUk9KRUNUX1NUQVRFX1BFTkRJTkcQARIYChRQUk9KRUNUX1NUQVRFX0FDVElWRRACEhgKFFBST0pFQ1RfU1RBVEVfRkFJTEVEEAMSGgoWUFJPSkVDVF9TVEFURV9ERUxFVElORxAEEh8KG1BST0pFQ1RfU1RBVEVfREVMRVRFX0ZBSUxFRBAFKpUBChRQcm9qZWN0Q29uZGl0aW9uVHlwZRImCiJQUk9KRUNUX0NPTkRJVElPTl9UWVBFX1VOU1BFQ0lGSUVEEAASIwofUFJPSkVDVF9DT05ESVRJT05fVFlQRV9IVUJfU1lOQxABEigKJFBST0pFQ1RfQ09ORElUSU9OX1RZUEVfS0VZQ0xPQUtfU1lOQxACGgaKtRgCCAFCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_condition_status_type, file_osac_private_v1_metadata_type]);
 
 /**
  * A project is a logical grouping of resources.
@@ -93,6 +93,25 @@ export const ProjectSchema: GenMessage<Project> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_project_type, 0);
 
 /**
+ * Identifies a project by its immutable ID, never by a reusable project path.
+ *
+ * @generated from message osac.private.v1.ProjectReference
+ */
+export type ProjectReference = Message<"osac.private.v1.ProjectReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ProjectReference.
+ * Use `create(ProjectReferenceSchema)` to create a new message.
+ */
+export const ProjectReferenceSchema: GenMessage<ProjectReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_project_type, 1);
+
+/**
  * Defines the desired configuration for a Project.
  *
  * The spec contains user-specified parameters that define how the project should be configured. These fields
@@ -124,7 +143,7 @@ export type ProjectSpec = Message<"osac.private.v1.ProjectSpec"> & {
  * Use `create(ProjectSpecSchema)` to create a new message.
  */
 export const ProjectSpecSchema: GenMessage<ProjectSpec> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_project_type, 1);
+  messageDesc(file_osac_private_v1_project_type, 2);
 
 /**
  * Represents the current operational state of a Project.
@@ -196,7 +215,7 @@ export type ProjectStatus = Message<"osac.private.v1.ProjectStatus"> & {
  * Use `create(ProjectStatusSchema)` to create a new message.
  */
 export const ProjectStatusSchema: GenMessage<ProjectStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_project_type, 2);
+  messageDesc(file_osac_private_v1_project_type, 3);
 
 /**
  * Represents a specific aspect of the project's current state.
@@ -251,7 +270,7 @@ export type ProjectCondition = Message<"osac.private.v1.ProjectCondition"> & {
  * Use `create(ProjectConditionSchema)` to create a new message.
  */
 export const ProjectConditionSchema: GenMessage<ProjectCondition> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_project_type, 3);
+  messageDesc(file_osac_private_v1_project_type, 4);
 
 /**
  * Lifecycle states for Project resources.

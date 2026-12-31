@@ -17,10 +17,13 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
+import type { ProjectReference } from "./project_type_pb";
+import { file_osac_private_v1_project_type } from "./project_type_pb";
 import type { RoleReference } from "./role_type_pb";
 import { file_osac_private_v1_role_type } from "./role_type_pb";
 import type { ServiceAccountReference } from "./service_account_type_pb";
@@ -33,7 +36,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/role_binding_type.proto.
  */
 export const file_osac_private_v1_role_binding_type: GenFile = /*@__PURE__*/
-  fileDesc("Cidvc2FjL3ByaXZhdGUvdjEvcm9sZV9iaW5kaW5nX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKwAQoLUm9sZUJpbmRpbmcSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESLgoEc3BlYxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5Sb2xlQmluZGluZ1NwZWMSOAoGc3RhdHVzGAQgASgLMiIub3NhYy5wcml2YXRlLnYxLlJvbGVCaW5kaW5nU3RhdHVzQgTiQQEDIrIBCg9Sb2xlQmluZGluZ1NwZWMSLAoEcm9sZRgBIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Sb2xlUmVmZXJlbmNlEi0KBXVzZXJzGAIgAygLMh4ub3NhYy5wcml2YXRlLnYxLlVzZXJSZWZlcmVuY2USQgoQc2VydmljZV9hY2NvdW50cxgDIAMoCzIoLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFJlZmVyZW5jZSKeAQoRUm9sZUJpbmRpbmdTdGF0dXMSMAoFc3RhdGUYASABKA4yIS5vc2FjLnByaXZhdGUudjEuUm9sZUJpbmRpbmdTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQESNQoFdXNlcnMYAyADKAsyHi5vc2FjLnByaXZhdGUudjEuVXNlclJlZmVyZW5jZUIGirUYAggBQgoKCF9tZXNzYWdlKpMBChBSb2xlQmluZGluZ1N0YXRlEiIKHlJPTEVfQklORElOR19TVEFURV9VTlNQRUNJRklFRBAAEh4KGlJPTEVfQklORElOR19TVEFURV9QRU5ESU5HEAESHAoYUk9MRV9CSU5ESU5HX1NUQVRFX1JFQURZEAISHQoZUk9MRV9CSU5ESU5HX1NUQVRFX0ZBSUxFRBADQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_role_type, file_osac_private_v1_service_account_type, file_osac_private_v1_user_type]);
+  fileDesc("Cidvc2FjL3ByaXZhdGUvdjEvcm9sZV9iaW5kaW5nX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKwAQoLUm9sZUJpbmRpbmcSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESLgoEc3BlYxgDIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5Sb2xlQmluZGluZ1NwZWMSOAoGc3RhdHVzGAQgASgLMiIub3NhYy5wcml2YXRlLnYxLlJvbGVCaW5kaW5nU3RhdHVzQgTiQQEDIsADCg9Sb2xlQmluZGluZ1NwZWMSLAoEcm9sZRgBIAEoCzIeLm9zYWMucHJpdmF0ZS52MS5Sb2xlUmVmZXJlbmNlEi0KBXVzZXJzGAIgAygLMh4ub3NhYy5wcml2YXRlLnYxLlVzZXJSZWZlcmVuY2USQgoQc2VydmljZV9hY2NvdW50cxgDIAMoCzIoLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFJlZmVyZW5jZRIwCgthY2NvdW50X3VzZRgEIAEoCzIbLm9zYWMucHJpdmF0ZS52MS5BY2NvdW50VXNlOtkBukjVARrSAQoncm9sZV9iaW5kaW5nX3NwZWMuYWNjb3VudF91c2VfZXhjbHVzaXZlEj1hY2NvdW50IHVzZSBjYW5ub3QgaW5jbHVkZSBhIHJvbGUsIHVzZXJzLCBvciBzZXJ2aWNlIGFjY291bnRzGmghaGFzKHRoaXMuYWNjb3VudF91c2UpIHx8ICghaGFzKHRoaXMucm9sZSkgJiYgc2l6ZSh0aGlzLnVzZXJzKSA9PSAwICYmIHNpemUodGhpcy5zZXJ2aWNlX2FjY291bnRzKSA9PSAwKSLOAQoKQWNjb3VudFVzZRIXCgZpc3N1ZXIYASABKAlCB7pIBHICEAESHQoHc3ViamVjdBgCIAEoCUIMukgJcgcyAlxTWgEqEkkKD3NlcnZpY2VfYWNjb3VudBgDIAEoCzIoLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFJlZmVyZW5jZUIGukgDyAEBEj0KCHByb2plY3RzGAQgAygLMiEub3NhYy5wcml2YXRlLnYxLlByb2plY3RSZWZlcmVuY2VCCLpIBZIBAggBIp4BChFSb2xlQmluZGluZ1N0YXR1cxIwCgVzdGF0ZRgBIAEoDjIhLm9zYWMucHJpdmF0ZS52MS5Sb2xlQmluZGluZ1N0YXRlEhQKB21lc3NhZ2UYAiABKAlIAIgBARI1CgV1c2VycxgDIAMoCzIeLm9zYWMucHJpdmF0ZS52MS5Vc2VyUmVmZXJlbmNlQgaKtRgCCAFCCgoIX21lc3NhZ2UqkwEKEFJvbGVCaW5kaW5nU3RhdGUSIgoeUk9MRV9CSU5ESU5HX1NUQVRFX1VOU1BFQ0lGSUVEEAASHgoaUk9MRV9CSU5ESU5HX1NUQVRFX1BFTkRJTkcQARIcChhST0xFX0JJTkRJTkdfU1RBVEVfUkVBRFkQAhIdChlST0xFX0JJTkRJTkdfU1RBVEVfRkFJTEVEEANCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_project_type, file_osac_private_v1_role_type, file_osac_private_v1_service_account_type, file_osac_private_v1_user_type]);
 
 /**
  * Represents a binding between a role and a set of subjects.
@@ -114,6 +117,13 @@ export type RoleBindingSpec = Message<"osac.private.v1.RoleBindingSpec"> & {
    * @generated from field: repeated osac.private.v1.ServiceAccountReference service_accounts = 3;
    */
   serviceAccounts: ServiceAccountReference[];
+
+  /**
+   * Allows one provider identity to use the account within the explicitly named projects.
+   *
+   * @generated from field: osac.private.v1.AccountUse account_use = 4;
+   */
+  accountUse?: AccountUse | undefined;
 };
 
 /**
@@ -122,6 +132,44 @@ export type RoleBindingSpec = Message<"osac.private.v1.RoleBindingSpec"> & {
  */
 export const RoleBindingSpecSchema: GenMessage<RoleBindingSpec> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_role_binding_type, 1);
+
+/**
+ * Identity and immutable resource IDs for delegated account use. This grants no VM permissions by itself.
+ *
+ * @generated from message osac.private.v1.AccountUse
+ */
+export type AccountUse = Message<"osac.private.v1.AccountUse"> & {
+  /**
+   * @generated from field: string issuer = 1;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string subject = 2;
+   */
+  subject: string;
+
+  /**
+   * Only the ID of the designated support account is accepted.
+   *
+   * @generated from field: osac.private.v1.ServiceAccountReference service_account = 3;
+   */
+  serviceAccount?: ServiceAccountReference | undefined;
+
+  /**
+   * Exact project scope; no descendants are implied.
+   *
+   * @generated from field: repeated osac.private.v1.ProjectReference projects = 4;
+   */
+  projects: ProjectReference[];
+};
+
+/**
+ * Describes the message osac.private.v1.AccountUse.
+ * Use `create(AccountUseSchema)` to create a new message.
+ */
+export const AccountUseSchema: GenMessage<AccountUse> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_role_binding_type, 2);
 
 /**
  * Current observed state of a role binding, reflecting its synchronization with the underlying authorization system.
@@ -159,7 +207,7 @@ export type RoleBindingStatus = Message<"osac.private.v1.RoleBindingStatus"> & {
  * Use `create(RoleBindingStatusSchema)` to create a new message.
  */
 export const RoleBindingStatusSchema: GenMessage<RoleBindingStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_role_binding_type, 2);
+  messageDesc(file_osac_private_v1_role_binding_type, 3);
 
 /**
  * Synchronization states for RoleBinding objects with the underlying authorization system.

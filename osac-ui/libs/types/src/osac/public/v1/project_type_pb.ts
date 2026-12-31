@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/project_type.proto.
  */
 export const file_osac_public_v1_project_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3B1YmxpYy92MS9wcm9qZWN0X3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIv4DCgdQcm9qZWN0EgoKAmlkGAEgASgJEjIKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGFCBrpIA9gBAxIpCgRzcGVjGAMgASgLMhsub3NhYy5wdWJsaWMudjEuUHJvamVjdFNwZWMSMwoGc3RhdHVzGAQgASgLMh0ub3NhYy5wdWJsaWMudjEuUHJvamVjdFN0YXR1c0IE4kEBAzrSArpIzgIaywIKFXByb2plY3RfbmFtZV9zZWdtZW50cxJ8cHJvamVjdCBuYW1lIG11c3QgYmUgZG90LXNlcGFyYXRlZCBETlMgbGFiZWxzIChlYWNoIHNlZ21lbnQ6IG1heCA2MyBjaGFycywgbG93ZXJjYXNlIGEtei8wLTkvaHlwaGVuLCBhbHBoYW51bWVyaWMgc3RhcnQvZW5kKRqzAXRoaXMubWV0YWRhdGEubmFtZS5zaXplKCkgPT0gMCB8fCB0aGlzLm1ldGFkYXRhLm5hbWUuc3BsaXQoJy4nKS5hbGwoc2VnbWVudCwgc2VnbWVudC5zaXplKCkgPiAwICYmIHNlZ21lbnQuc2l6ZSgpIDw9IDYzICYmIHNlZ21lbnQubWF0Y2hlcygnXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kJykpIkYKC1Byb2plY3RTcGVjEg0KBXRpdGxlGAIgASgJEhgKC2Rlc2NyaXB0aW9uGAMgASgJSACIAQFCDgoMX2Rlc2NyaXB0aW9uIl4KDVByb2plY3RTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnB1YmxpYy52MS5Qcm9qZWN0U3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlKrkBCgxQcm9qZWN0U3RhdGUSHQoZUFJPSkVDVF9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVBST0pFQ1RfU1RBVEVfUEVORElORxABEhgKFFBST0pFQ1RfU1RBVEVfQUNUSVZFEAISGAoUUFJPSkVDVF9TVEFURV9GQUlMRUQQAxIaChZQUk9KRUNUX1NUQVRFX0RFTEVUSU5HEAQSHwobUFJPSkVDVF9TVEFURV9ERUxFVEVfRkFJTEVEEAViBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("CiFvc2FjL3B1YmxpYy92MS9wcm9qZWN0X3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIv4DCgdQcm9qZWN0EgoKAmlkGAEgASgJEjIKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGFCBrpIA9gBAxIpCgRzcGVjGAMgASgLMhsub3NhYy5wdWJsaWMudjEuUHJvamVjdFNwZWMSMwoGc3RhdHVzGAQgASgLMh0ub3NhYy5wdWJsaWMudjEuUHJvamVjdFN0YXR1c0IE4kEBAzrSArpIzgIaywIKFXByb2plY3RfbmFtZV9zZWdtZW50cxJ8cHJvamVjdCBuYW1lIG11c3QgYmUgZG90LXNlcGFyYXRlZCBETlMgbGFiZWxzIChlYWNoIHNlZ21lbnQ6IG1heCA2MyBjaGFycywgbG93ZXJjYXNlIGEtei8wLTkvaHlwaGVuLCBhbHBoYW51bWVyaWMgc3RhcnQvZW5kKRqzAXRoaXMubWV0YWRhdGEubmFtZS5zaXplKCkgPT0gMCB8fCB0aGlzLm1ldGFkYXRhLm5hbWUuc3BsaXQoJy4nKS5hbGwoc2VnbWVudCwgc2VnbWVudC5zaXplKCkgPiAwICYmIHNlZ21lbnQuc2l6ZSgpIDw9IDYzICYmIHNlZ21lbnQubWF0Y2hlcygnXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kJykpIioKEFByb2plY3RSZWZlcmVuY2USFgoCaWQYASABKAlCCrpIB3IFEAFaASoiRgoLUHJvamVjdFNwZWMSDQoFdGl0bGUYAiABKAkSGAoLZGVzY3JpcHRpb24YAyABKAlIAIgBAUIOCgxfZGVzY3JpcHRpb24iXgoNUHJvamVjdFN0YXR1cxIrCgVzdGF0ZRgBIAEoDjIcLm9zYWMucHVibGljLnYxLlByb2plY3RTdGF0ZRIUCgdtZXNzYWdlGAIgASgJSACIAQFCCgoIX21lc3NhZ2UquQEKDFByb2plY3RTdGF0ZRIdChlQUk9KRUNUX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVUFJPSkVDVF9TVEFURV9QRU5ESU5HEAESGAoUUFJPSkVDVF9TVEFURV9BQ1RJVkUQAhIYChRQUk9KRUNUX1NUQVRFX0ZBSUxFRBADEhoKFlBST0pFQ1RfU1RBVEVfREVMRVRJTkcQBBIfChtQUk9KRUNUX1NUQVRFX0RFTEVURV9GQUlMRUQQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * A project is a logical grouping of resources.
@@ -90,6 +90,25 @@ export const ProjectSchema: GenMessage<Project> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_project_type, 0);
 
 /**
+ * Identifies a project by its immutable ID, never by a reusable project path.
+ *
+ * @generated from message osac.public.v1.ProjectReference
+ */
+export type ProjectReference = Message<"osac.public.v1.ProjectReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ProjectReference.
+ * Use `create(ProjectReferenceSchema)` to create a new message.
+ */
+export const ProjectReferenceSchema: GenMessage<ProjectReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_project_type, 1);
+
+/**
  * Defines the desired configuration for a Project.
  *
  * The spec contains user-specified parameters that define how the project should be configured. These fields
@@ -121,7 +140,7 @@ export type ProjectSpec = Message<"osac.public.v1.ProjectSpec"> & {
  * Use `create(ProjectSpecSchema)` to create a new message.
  */
 export const ProjectSpecSchema: GenMessage<ProjectSpec> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_project_type, 1);
+  messageDesc(file_osac_public_v1_project_type, 2);
 
 /**
  * Represents the current operational state of a Project.
@@ -166,7 +185,7 @@ export type ProjectStatus = Message<"osac.public.v1.ProjectStatus"> & {
  * Use `create(ProjectStatusSchema)` to create a new message.
  */
 export const ProjectStatusSchema: GenMessage<ProjectStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_project_type, 2);
+  messageDesc(file_osac_public_v1_project_type, 3);
 
 /**
  * Lifecycle states for Project resources.

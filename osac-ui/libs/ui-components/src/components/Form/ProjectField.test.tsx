@@ -77,7 +77,9 @@ describe('ProjectField', () => {
     await user.click(screen.getByRole('option', { name: 'Root' }));
 
     expect(screen.getByLabelText('formik-value')).toHaveTextContent('""');
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith('');
+    // Re-selecting the current project is not a project change, so no
+    // project-scoped reset callbacks may fire.
+    expect(onSelect).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });

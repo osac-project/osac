@@ -219,6 +219,80 @@ describe('VmCreateWizard', () => {
     expect(screen.queryByText('sg-web')).not.toBeInTheDocument();
   });
 
+  it('keeps networking selections when the same project is selected again', async () => {
+    const projectsWithRoot = [
+      create(ProjectSchema, {
+        id: 'root-project',
+        metadata: { name: '', project: '' },
+        spec: { title: '' },
+        status: { state: ProjectState.ACTIVE },
+      }),
+      ...wizardProjects,
+    ];
+    const { user } = renderWithProviders(
+      <VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: {
+          projects: projectsWithRoot,
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-prod',
+              metadata: { name: 'vn-prod', project: '' },
+              spec: { ipv4Cidr: '10.0.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-project-b',
+              metadata: { name: 'vn-project-b', project: 'project-b' },
+              spec: { ipv4Cidr: '10.1.0.0/16' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          subnets: [
+            create(SubnetSchema, {
+              id: 'subnet-prod',
+              metadata: { name: 'subnet-prod' },
+              spec: { virtualNetwork: { id: 'vn-prod' }, ipv4Cidr: '10.0.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-web',
+              metadata: { name: 'sg-web', project: '' },
+              spec: { virtualNetwork: { id: 'vn-prod' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'networking-vm');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(screen.getByRole('radio', { name: /Custom network/ }));
+    await waitFor(() => expectResourceSelectEnabled(/^Virtual network/));
+    await user.click(screen.getByLabelText(/^Virtual network/));
+    await user.click(await screen.findByRole('option', { name: 'vn-prod' }));
+    await waitFor(() => expect(screen.getByText('sg-web')).toBeInTheDocument());
+
+    // Re-selecting the already selected Root project is not a change.
+    await user.click(screen.getByRole('button', { name: 'General' }));
+    await user.click(await screen.findByLabelText(/^Project/));
+    await user.click(screen.getByRole('option', { name: 'Root' }));
+    await user.click(screen.getByRole('button', { name: 'Networking' }));
+
+    await waitFor(() =>
+      expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue('vn-prod'),
+    );
+    expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-prod');
+    expect(screen.getByText('sg-web')).toBeInTheDocument();
+  });
+
   it('submits the catalog-governed payload and navigates to the new VM on success', async () => {
     const onComputeInstanceCreate = vi.fn(
       (req: { object?: { metadata?: unknown; spec?: unknown } }) => ({

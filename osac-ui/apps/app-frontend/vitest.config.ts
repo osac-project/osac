@@ -29,6 +29,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     passWithNoTests: true,
+    env: { TZ: 'UTC' },
     // Explicit reporters list opts out of Vitest's automatic 'github-actions'
     // reporter (which writes a "Vitest Test Report" job summary) -- Vitest
     // only auto-adds it when `reporters` is left unset.

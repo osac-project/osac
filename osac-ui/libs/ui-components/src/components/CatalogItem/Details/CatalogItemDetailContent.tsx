@@ -21,6 +21,7 @@ import {
   GLOBAL_TENANT_VALUE,
   catalogItemTypeBadgeLabel,
 } from '../../catalog/catalogItemDisplay.ts';
+import CatalogItemPrice from '../../catalog/CatalogItemPrice';
 import { Timestamp } from '../../Primitives/Timestamp';
 interface CatalogItemDetailContentProps {
   item: CatalogItem;
@@ -65,6 +66,7 @@ export const CatalogItemDetailContent = ({
                           </Label>
                         </DescriptionListDescription>
                       </DescriptionListGroup>
+                      <CatalogItemPrice item={item} />
                     </DescriptionList>
                   </StackItem>
                 </Stack>

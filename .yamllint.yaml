@@ -10,6 +10,7 @@ ignore:
   - bare-metal-fulfillment-operator/config/
   - osac-installer/charts/
   - osac-metering/charts/*/templates/
+  - osac-notifications/charts/*/templates/
   - osac-csi-driver/charts/*/templates/
 rules:
   line-length: disable

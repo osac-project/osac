@@ -16,6 +16,7 @@ package cevent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -31,7 +32,11 @@ const (
 	extSeverity           = "severity"
 	extMatchSubscriptions = "osacmatchsubscriptions"
 
-	TopicPrefix = "osac.notifications."
+	// DefaultTopicPrefix is the ingest topic prefix shared with the
+	// fulfillment event publisher and the KafkaUser ACLs. Installations that
+	// override the chart's global.notificationTopicPrefix must pass the same
+	// value to the process (KAFKA_TOPIC_PREFIX).
+	DefaultTopicPrefix = "osac.notifications."
 
 	// Bound id/source so intent inserts stay within the Postgres index limit.
 	MaxIDLen     = 1024
@@ -61,12 +66,20 @@ type GrantChecker interface {
 	Check(source, kind string) error
 }
 
-var (
-	typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
-	// TopicPattern matches ingest topics and excludes DLQ topics
-	// (e.g. osac.notifications.dlq.<tenant>).
-	TopicPattern = regexp.MustCompile(`^osac\.notifications\.[^.]+$`)
-)
+var typePattern = regexp.MustCompile(`^osac\.notification\.([a-z]+)\.([a-z0-9_]+)$`)
+
+// ValidateTopicPrefix returns an error when prefix cannot be used as the
+// ingest topic prefix: it must be non-empty and end with a dot, because the
+// tenant is the single dot-free topic segment that follows it.
+func ValidateTopicPrefix(prefix string) error {
+	switch {
+	case prefix == "":
+		return errors.New("topic prefix is mandatory")
+	case !strings.HasSuffix(prefix, "."):
+		return fmt.Errorf("topic prefix %q must end with a dot", prefix)
+	}
+	return nil
+}
 
 // Recipient is an inbox target from CE data.recipients.
 type Recipient struct {
@@ -125,17 +138,18 @@ type Accepted struct {
 	Payload   json.RawMessage
 }
 
-// TopicMatches reports whether topic is an ingest topic (not DLQ).
-func TopicMatches(topic string) bool {
-	return TopicPattern.MatchString(topic)
+// TopicMatches reports whether topic is an ingest topic (not DLQ) under prefix.
+func TopicMatches(prefix, topic string) bool {
+	tenant, ok := strings.CutPrefix(topic, prefix)
+	return ok && tenant != "" && !strings.Contains(tenant, ".")
 }
 
-// TenantFromTopic extracts the tenant suffix from osac.notifications.<tenant>.
-func TenantFromTopic(topic string) (string, error) {
-	if !strings.HasPrefix(topic, TopicPrefix) {
-		return "", fmt.Errorf("topic %q does not use prefix %q", topic, TopicPrefix)
+// TenantFromTopic extracts the tenant suffix from <prefix><tenant>.
+func TenantFromTopic(prefix, topic string) (string, error) {
+	tenant, ok := strings.CutPrefix(topic, prefix)
+	if !ok {
+		return "", fmt.Errorf("topic %q does not use prefix %q", topic, prefix)
 	}
-	tenant := strings.TrimPrefix(topic, TopicPrefix)
 	if tenant == "" || strings.Contains(tenant, ".") {
 		return "", fmt.Errorf("topic %q is not a single-tenant ingest topic", topic)
 	}
@@ -152,11 +166,11 @@ func Parse(body []byte) (cloudevents.Event, error) {
 }
 
 // Validate checks CE fields against the design Validation (Kafka ingest) rules.
-func Validate(topic string, body []byte, grants GrantChecker) (*Accepted, error) {
-	if !TopicMatches(topic) {
+func Validate(topicPrefix, topic string, body []byte, grants GrantChecker) (*Accepted, error) {
+	if !TopicMatches(topicPrefix, topic) {
 		return nil, fmt.Errorf("topic %q is not an ingest topic", topic)
 	}
-	topicTenant, err := TenantFromTopic(topic)
+	topicTenant, err := TenantFromTopic(topicPrefix, topic)
 	if err != nil {
 		return nil, err
 	}

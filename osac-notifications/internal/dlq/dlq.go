@@ -15,6 +15,7 @@ package dlq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/IBM/sarama"
@@ -31,19 +32,51 @@ type Publisher interface {
 	Publish(ctx context.Context, tenant string, payload []byte, reason string) error
 }
 
-// KafkaPublisher publishes to osac.notifications.dlq.<tenant>.
+// KafkaPublisher publishes rejected or permanently failed events to the
+// tenant DLQ topic <prefix>dlq.<tenant>.
 type KafkaPublisher struct {
-	producer sarama.SyncProducer
+	producer    sarama.SyncProducer
+	topicPrefix string
 }
 
-// NewKafkaPublisher wraps a sync producer.
-func NewKafkaPublisher(producer sarama.SyncProducer) *KafkaPublisher {
-	return &KafkaPublisher{producer: producer}
+// KafkaPublisherBuilder builds a KafkaPublisher.
+type KafkaPublisherBuilder struct {
+	producer    sarama.SyncProducer
+	topicPrefix string
 }
 
-// TopicForTenant returns the DLQ topic for a tenant.
-func TopicForTenant(tenant string) string {
-	return cevent.TopicPrefix + "dlq." + tenant
+// NewKafkaPublisher creates a builder.
+func NewKafkaPublisher() *KafkaPublisherBuilder {
+	return &KafkaPublisherBuilder{}
+}
+
+// SetProducer sets the Kafka sync producer. This is mandatory.
+func (b *KafkaPublisherBuilder) SetProducer(value sarama.SyncProducer) *KafkaPublisherBuilder {
+	b.producer = value
+	return b
+}
+
+// SetTopicPrefix sets the ingest topic prefix used to build DLQ topic names.
+// This is mandatory and must end with a dot.
+func (b *KafkaPublisherBuilder) SetTopicPrefix(value string) *KafkaPublisherBuilder {
+	b.topicPrefix = value
+	return b
+}
+
+// Build creates the publisher.
+func (b *KafkaPublisherBuilder) Build() (*KafkaPublisher, error) {
+	if b.producer == nil {
+		return nil, errors.New("kafka producer is mandatory")
+	}
+	if err := cevent.ValidateTopicPrefix(b.topicPrefix); err != nil {
+		return nil, err
+	}
+	return &KafkaPublisher{producer: b.producer, topicPrefix: b.topicPrefix}, nil
+}
+
+// topicFor returns the DLQ topic for a tenant.
+func (p *KafkaPublisher) topicFor(tenant string) string {
+	return p.topicPrefix + "dlq." + tenant
 }
 
 // Publish sends payload to the tenant DLQ topic with a reason header.
@@ -58,7 +91,7 @@ func (p *KafkaPublisher) Publish(ctx context.Context, tenant string, payload []b
 		return err
 	}
 	msg := &sarama.ProducerMessage{
-		Topic: TopicForTenant(tenant),
+		Topic: p.topicFor(tenant),
 		Value: sarama.ByteEncoder(payload),
 		Headers: []sarama.RecordHeader{{
 			Key:   []byte(headerReason),

@@ -579,8 +579,9 @@ below):
 | 7 | `osac` release | `service.vault.keycloakIssuerUrl` | `https://<kc-host>:8443/realms/osac` |
 | 8 | `osac` release | `service.vault.credentials` | Secret `vault-credentials` (client-secret) |
 | 9 | `osac` release | `ui.auth.oidcIssuerURL` | `https://<kc-host>:8443/realms/osac` — full URL, not tpl-expanded |
-| 10 | ns `osac` | Secrets (yours to create) | rows 3/6/8's Secrets — plus UI-backend / CSI-driver Secrets **only if** your values add credential entries for them; the shape above does not, but §5.3 still assigns their realm clients secrets, so pick values once and keep them consistent |
-| 11 | external Keycloak | realm `osac` | seeded per §5.3, clients matching the Secrets' IDs and secrets |
+| 10 | `osac` release | `notifications.fulfillment.issuerUrl` | `https://<kc-host>:8443/realms/osac` — the always-deployed notifications service needs it; the chart default targets the bundled Keycloak hostname |
+| 11 | ns `osac` | Secrets (yours to create) | rows 3/6/8's Secrets plus `osac-notifications-credentials` (`client-id`/`client-secret`) — the notifications service is always deployed and, with `keycloak.enabled: false`, no `osac-infra` hook creates its credential; plus UI-backend / CSI-driver Secrets **only if** your values add credential entries for them — the shape above does not, but §5.3 still assigns their realm clients secrets, so pick values once and keep them consistent |
+| 12 | external Keycloak | realm `osac` | seeded per §5.3, clients matching the Secrets' IDs and secrets |
 
 `osac-infra` release:
 
@@ -589,8 +590,9 @@ keycloak:
   enabled: false
 ```
 
-`osac` release — the issuer/IdP/UI keys (the bundled path fills these
-with the route hostname; the chart's CI renders exactly this shape):
+`osac` release — the issuer/IdP/UI/notifications keys (the bundled path
+fills these with the route hostname; the chart's CI renders exactly this
+shape):
 
 ```yaml
 service:
@@ -621,6 +623,9 @@ service:
 ui:
   auth:
     oidcIssuerURL: https://<kc-host>:8443/realms/osac   # not tpl-expanded — full URL
+notifications:
+  fulfillment:
+    issuerUrl: https://<kc-host>:8443/realms/osac   # chart default targets the bundled Keycloak hostname
 ```
 
 The fulfillment controller requires `idp.url` + `idp.credentials`; its
@@ -639,14 +644,28 @@ and realm import. Provide them yourself before `helm install`:
      --from-literal=client-secret=<controller-client-secret>
    oc -n osac create secret generic vault-credentials \
      --from-literal=client-secret=<controller-client-secret>
+   oc -n osac create secret generic osac-notifications-credentials \
+     --from-literal=client-id=osac-notifications \
+     --from-literal=client-secret=<notifications-client-secret>
    ```
    (`service.vault.keycloakClientId` is the `osac-controller` client, so
    this is the **same secret** as the one above, not a new one. The
-   UI-backend and CSI-driver Secrets follow the same shape if your
-   values reference them.)
+   notifications Secret is needed on every install — the service is
+   always deployed, and with `keycloak.enabled: false` no `osac-infra`
+   hook creates it; its name and its `client-id`/`client-secret` keys are
+   the ones the chart's `notifications.fulfillment.credentials` values
+   read. The UI-backend and CSI-driver Secrets follow the same shape if
+   your values reference them.)
 2. **The realm** — seed it per §5.3. Its clients must exist with matching
    IDs and secrets, and the controller client needs the realm-management
-   roles `manage-realm`, `manage-users`, `view-realm`, `view-users`.
+   roles `manage-realm`, `manage-users`, `view-realm`, `view-users`. The
+   `osac-notifications` client is confidential with client authentication
+   and service accounts enabled — standard flow, implicit flow, direct
+   access grants, and redirect URIs disabled — plus a client-level
+   audience mapper that adds `osac-api` to access tokens; no realm role is
+   involved (the bundled definition in
+   `osac-installer/charts/osac-infra/files/realm.json` is the reference
+   shape).
 3. **Trust and reachability** — the issuer host's CA in the cluster trust
    bundle (§2.2), and the host resolvable and reachable from pods.
 
@@ -656,8 +675,8 @@ Import the chart's `realm.json` (in the installer at
 `osac-installer/charts/osac-infra/files/realm.json`; copy it out of the
 checkout or read it in place before running the preprocessing below)
 with its `__OSAC_*__` placeholders resolved — the realm admin
-username/password, the admin/controller/CSI-driver/UI-backend client
-secrets, and the UI origin — then apply the post-import fixups
+username/password, the admin/controller/notifications/CSI-driver/UI-backend
+client secrets, and the UI origin — then apply the post-import fixups
 (`profile` and `email` scopes).
 
 In a bundled install the chart does this itself: a
@@ -686,6 +705,7 @@ subs = {
   "__OSAC_REALM_ADMIN_PASSWORD__": "<realm-admin-password>",
   "__OSAC_ADMIN_CLIENT_SECRET__":  "<admin-client-secret>",
   "__OSAC_CONTROLLER_CLIENT_SECRET__": "<controller-client-secret>",
+  "__OSAC_NOTIFICATIONS_CLIENT_SECRET__": "<notifications-client-secret>",
   "__OSAC_CSI_DRIVER_CLIENT_SECRET__": "<csi-driver-client-secret>",
   "__OSAC_UI_BACKEND_CLIENT_SECRET__": "<ui-backend-client-secret>",
   "__OSAC_UI_URL__": UI_ORIGIN,

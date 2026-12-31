@@ -48,6 +48,8 @@ const bootstrapAdminGroup = "admins"
 
 const csiClientID = "osac-csi-driver"
 
+const notificationsClientID = "osac-notifications"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the additional scope of a built-in Role.
 var humanRoleIDs = map[string]string{
@@ -73,16 +75,19 @@ func IsBuiltInHumanRole(key authz.RoleKey, name string) bool {
 }
 
 const (
-	tenantAutomationRoleID    = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
-	csiRoleID                 = "6eafb57d-4344-43fc-86eb-8ce17749f5ec"
-	platformClientRoleID      = "96536f41-0b4b-4b19-a252-80d22fe84e89"
-	emergencyRoleID           = "01a52273-245d-429d-816e-c1bfb6f56a75"
-	aapSecretReaderRoleID     = "4f498ad7-77ae-4b97-b634-f6b6bf046a6a"
-	projectViewerRoleID       = "d39c1a91-3e13-4c8c-a123-75d513f50fab"
-	projectManagerRoleID      = "d6d219c5-6d62-4374-8f38-858692bee191"
-	reflectionRoleID          = "2122939f-a586-499b-bf3d-90f9f10eeb57"
-	managedTenantAdminLimitID = "c1313d76-2d2c-4b99-992d-57615414b927"
-	managedIDPManagerLimitID  = "d426fd26-cf96-43bb-a451-27c066129a0c"
+	tenantAutomationRoleID                      = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
+	csiRoleID                                   = "6eafb57d-4344-43fc-86eb-8ce17749f5ec"
+	notificationsRoleID                         = "9e0a1b2c-3d4e-4f5a-6b7c-8d9e0f1a2b3e"
+	notificationsSecretReaderRoleID             = "5a5b5c5d-6e6f-4a5b-8c5d-9e5f0a5b5c5d"
+	notificationsSubscriptionStatusWriterRoleID = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
+	platformClientRoleID                        = "96536f41-0b4b-4b19-a252-80d22fe84e89"
+	emergencyRoleID                             = "01a52273-245d-429d-816e-c1bfb6f56a75"
+	aapSecretReaderRoleID                       = "4f498ad7-77ae-4b97-b634-f6b6bf046a6a"
+	projectViewerRoleID                         = "d39c1a91-3e13-4c8c-a123-75d513f50fab"
+	projectManagerRoleID                        = "d6d219c5-6d62-4374-8f38-858692bee191"
+	reflectionRoleID                            = "2122939f-a586-499b-bf3d-90f9f10eeb57"
+	managedTenantAdminLimitID                   = "c1313d76-2d2c-4b99-992d-57615414b927"
+	managedIDPManagerLimitID                    = "d426fd26-cf96-43bb-a451-27c066129a0c"
 )
 
 var projectMembershipMethods = collections.NewSet(
@@ -163,6 +168,22 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, subject *authorizationSub
 			subject.addRole(csiRoleID, SystemTenant)
 			subject.addReflectionRole(method)
 		}
+	case e.isNotificationsClient(identity):
+		subject.addRole(notificationsRoleID, SystemTenant)
+		subject.addReflectionRole(method)
+		// The webhook signing-secret read is the client's only Secrets
+		// access. Grant it through a dedicated Role on Secrets/Get alone,
+		// like the AAP reader, so the ingest Role never carries it.
+		if method == privatev1.Secrets_Get_FullMethodName {
+			subject.addRole(notificationsSecretReaderRoleID, SystemTenant)
+		}
+		// The worker's subscription writes are status-only. Grant the
+		// Update method through a dedicated Role assigned on that method
+		// alone, so the ingest Role stays read-only on subscriptions; the
+		// subscription server holds the write to the two status paths.
+		if method == privatev1.NotificationSubscriptions_Update_FullMethodName {
+			subject.addRole(notificationsSubscriptionStatusWriterRoleID, SystemTenant)
+		}
 	default:
 		issuer, err := normalizeIssuerURL(identity.Issuer)
 		if err != nil || e.userRoleResolver == nil || issuer == "" || issuer != e.userRoleIssuer || identity.TokenSubject == "" {
@@ -183,6 +204,24 @@ func (e *RoleEvaluator) isAAPReader(identity *AuthContext) bool {
 	return !identity.ManagedServiceAccountCandidate && e.aapSecretReaderIssuer != "" &&
 		identity.Issuer == e.aapSecretReaderIssuer && identity.ClientID == aapSecretReaderClientID &&
 		matchesClient(identity, aapSecretReaderClientID) && slices.Contains(identity.Audiences, Audience)
+}
+
+// isNotificationsClient validates all claims required by the issuer-bound
+// notifications grants, so a token from another trusted issuer cannot claim
+// the platform-scoped notifications identity. IsNotificationsClient applies
+// the same definition to a request context.
+func (e *RoleEvaluator) isNotificationsClient(identity *AuthContext) bool {
+	return isNotificationsClientIdentity(identity, e.notificationsIssuer)
+}
+
+// isNotificationsClientIdentity is the single definition of the
+// osac-notifications client: the deployment issuer, the service-account
+// client claims, and the API audience, and never a managed service-account
+// candidate.
+func isNotificationsClientIdentity(identity *AuthContext, issuer string) bool {
+	return issuer != "" && !identity.ManagedServiceAccountCandidate &&
+		identity.Issuer == issuer &&
+		matchesClient(identity, notificationsClientID) && slices.Contains(identity.Audiences, Audience)
 }
 
 // matchesClient ties a service-account username to the authorized Keycloak client.

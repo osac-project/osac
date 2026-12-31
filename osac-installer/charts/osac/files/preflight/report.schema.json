@@ -138,7 +138,7 @@
           "description": "Services that need this check. core is always needed.",
           "type": "array",
           "minItems": 1,
-          "items": {"enum": ["core", "vmaas", "caas", "bmaas", "maas", "metering"]}
+          "items": {"enum": ["core", "vmaas", "caas", "bmaas", "maas", "metering", "notifications"]}
         },
         "status": {
           "description": "pass; fail (a required check failed); warn (a warning check failed); unknown (could not be determined, including offline); skipped (not applicable or skipped on purpose, see skipReason).",

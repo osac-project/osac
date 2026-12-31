@@ -31,14 +31,17 @@ SHOW_ONLY_GLOB = "**/workload-db-secrets.yaml"
 
 # (kind, field, name): the resource kind and the metadata field whose value
 # a sibling chart or values file (service.database.connection,
-# metering.database.connection) references by this literal name. "field" is
-# "name" for the Secret's own metadata.name, "secretName" for a
+# metering.database.connection, notifications.database.urlSecret and
+# notifications.database.connection) references by this literal name.
+# "field" is "name" for the Secret's own metadata.name, "secretName" for a
 # Certificate's spec.secretName (the Secret cert-manager creates from it).
 EXPECTED_RESOURCES = (
     ("Secret", "name", "osac-db-config"),
     ("Certificate", "secretName", "osac-db-client-cert"),
     ("Secret", "name", "osac-db-metering-config"),
     ("Certificate", "secretName", "osac-db-metering-client-cert"),
+    ("Secret", "name", "osac-db-notifications-config"),
+    ("Certificate", "secretName", "osac-db-notifications-client-cert"),
 )
 
 

@@ -54,7 +54,7 @@ func validBody(overrides map[string]any) []byte {
 
 var _ = Describe("CloudEvent validation", func() {
 	It("accepts a valid fulfillment event", func() {
-		accepted, err := cevent.Validate("osac.notifications.acme", validBody(nil), grant.DefaultMap)
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(nil), grant.DefaultMap)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(accepted.Tenant).To(Equal("acme"))
 		Expect(accepted.Kind).To(Equal("event"))
@@ -62,7 +62,7 @@ var _ = Describe("CloudEvent validation", func() {
 	})
 
 	It("accepts an announcement carrying its envelope", func() {
-		accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"kind":                   "announcement",
 			"type":                   "osac.notification.announcement.maintenance",
 			"osacmatchsubscriptions": false,
@@ -85,7 +85,7 @@ var _ = Describe("CloudEvent validation", func() {
 
 	DescribeTable("rejects malformed announcements",
 		func(overrides map[string]any, message string) {
-			_, err := cevent.Validate("osac.notifications.acme", validBody(overrides), grant.DefaultMap)
+			_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(overrides), grant.DefaultMap)
 			Expect(err).To(MatchError(ContainSubstring(message)))
 		},
 		Entry("missing envelope", map[string]any{
@@ -139,7 +139,7 @@ var _ = Describe("CloudEvent validation", func() {
 	)
 
 	It("rejects the announcement envelope on another kind", func() {
-		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"data": map[string]any{
 				"title": "Ready",
 				"announcement": map[string]any{
@@ -153,19 +153,19 @@ var _ = Describe("CloudEvent validation", func() {
 	})
 
 	It("rejects oversized id and source", func() {
-		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"id": strings.Repeat("a", cevent.MaxIDLen+1),
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("id exceeds")))
 
-		_, err = cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err = cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"source": strings.Repeat("s", cevent.MaxSourceLen+1),
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("source exceeds")))
 	})
 
 	It("rejects osactenant / topic mismatch", func() {
-		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"osactenant": "other",
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("does not match")))
@@ -173,7 +173,7 @@ var _ = Describe("CloudEvent validation", func() {
 
 	DescribeTable("accepts the v1 producer source/kind grants",
 		func(source, kind, typeValue string) {
-			accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+			accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 				"source": source,
 				"kind":   kind,
 				"type":   typeValue,
@@ -188,7 +188,7 @@ var _ = Describe("CloudEvent validation", func() {
 	)
 
 	It("rejects disallowed source/kind", func() {
-		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"source": "osac-metering",
 			"kind":   "quota",
 			"type":   "osac.notification.quota.warning",
@@ -198,18 +198,34 @@ var _ = Describe("CloudEvent validation", func() {
 	})
 
 	It("rejects DLQ topics", func() {
-		Expect(cevent.TopicMatches("osac.notifications.dlq.acme")).To(BeFalse())
-		Expect(cevent.TopicMatches("osac.notifications.acme")).To(BeTrue())
+		Expect(cevent.TopicMatches(cevent.DefaultTopicPrefix, "osac.notifications.dlq.acme")).To(BeFalse())
+		Expect(cevent.TopicMatches(cevent.DefaultTopicPrefix, "osac.notifications.acme")).To(BeTrue())
+	})
+
+	It("validates the topic prefix shape", func() {
+		Expect(cevent.ValidateTopicPrefix("")).To(MatchError("topic prefix is mandatory"))
+		Expect(cevent.ValidateTopicPrefix("osac.notifications")).To(MatchError(ContainSubstring("must end with a dot")))
+		Expect(cevent.ValidateTopicPrefix("osac.notifications.")).To(Succeed())
+	})
+
+	It("matches topics under a custom prefix without package state", func() {
+		const customPrefix = "custom.notifications."
+		Expect(cevent.TopicMatches(customPrefix, "custom.notifications.acme")).To(BeTrue())
+		Expect(cevent.TopicMatches(customPrefix, "custom.notifications.dlq.acme")).To(BeFalse())
+		Expect(cevent.TopicMatches(customPrefix, "osac.notifications.acme")).To(BeFalse())
+		tenant, err := cevent.TenantFromTopic(customPrefix, "custom.notifications.acme")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tenant).To(Equal("acme"))
 	})
 
 	It("parses osacmatchsubscriptions", func() {
-		accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"osacmatchsubscriptions": "false",
 		}), grant.DefaultMap)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(accepted.MatchSubs).To(BeFalse())
 
-		accepted, err = cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		accepted, err = cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"osacmatchsubscriptions": "tru",
 		}), grant.DefaultMap)
 		Expect(err).ToNot(HaveOccurred())
@@ -217,7 +233,7 @@ var _ = Describe("CloudEvent validation", func() {
 	})
 
 	It("rejects recipient-less events when subscription matching is disabled", func() {
-		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"osacmatchsubscriptions": false,
 			"data": map[string]any{
 				"title": "Ready",
@@ -230,7 +246,7 @@ var _ = Describe("CloudEvent validation", func() {
 	})
 
 	It("accepts recipient-less events when subscription matching is enabled", func() {
-		accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"data": map[string]any{
 				"title": "Quota warning",
 			},
@@ -262,7 +278,7 @@ var _ = Describe("CloudEvent validation", func() {
 	It("rejects payloads containing NUL bytes", func() {
 		body := validBody(nil)
 		body = append(body[:len(body)/2], append([]byte{0}, body[len(body)/2:]...)...)
-		_, err := cevent.Validate("osac.notifications.acme", body, grant.DefaultMap)
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", body, grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("NUL byte")))
 	})
 })

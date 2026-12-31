@@ -1512,14 +1512,14 @@ def _force_cleanup_machine_preterminate_hooks(*, k8s: K8sClient, name: str) -> N
         run_unchecked(*base_args, "annotate", f"machines.cluster.x-k8s.io/{machine_name}", "-n", cp_ns, f"{hook}-")
 
 
-def wait_for_cluster_deleting(*, k8s: K8sClient, name: str) -> None:
+def wait_for_cluster_deleting(*, k8s: K8sClient, name: str, retries: int = 30, delay: int = 5) -> None:
     poll_until(
         fn=lambda: k8s.get_cluster_order_phase(name=name, checked=False),
         # get_cluster_order_phase returns None only for a missing ClusterOrder;
         # an empty phase from an existing object is not a deletion signal.
         until=lambda v: v == "Deleting" or v is None,
-        retries=30,
-        delay=5,
+        retries=retries,
+        delay=delay,
         description=f"{name} ClusterOrder Deleting phase",
         retry_on_error=True,
         resource_kind=WaitResourceKind.CLUSTER_ORDER,

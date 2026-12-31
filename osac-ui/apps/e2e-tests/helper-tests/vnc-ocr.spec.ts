@@ -1,44 +1,39 @@
 import { expect, test } from '@playwright/test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 
-import { readVncText } from '../../../libs/test-utils/src/vnc_ocr';
+import { createVncOcr } from '../../../libs/test-utils/src/vnc_ocr';
 
-const image = Buffer.from('synthetic screenshot');
+test.use({ deviceScaleFactor: 2 });
 
-test('returns OCR text for the screenshot passed to Tesseract', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'osac-ocr-'));
+test('reads guest output from a screenshot using the bundled OCR model', async ({ page }) => {
+  await page.setContent(
+    '<pre style="font: 16px monospace">Fedora Linux\nconsolecheck login:</pre>',
+  );
+  const ocr = createVncOcr();
   try {
-    const executable = path.join(directory, 'tesseract');
-    await writeFile(executable, '#!/bin/sh\n[ "$*" = "stdin stdout --psm 11" ] || exit 2\ncat\n', {
-      mode: 0o700,
+    const screen = await page.locator('pre').screenshot();
+    await expect(ocr.read(screen)).resolves.toContain('consolecheck login:');
+    await page.locator('pre').evaluate((element) => {
+      element.textContent = 'whoami\nconsolecheck';
     });
-    await expect(readVncText(image, { executable })).resolves.toBe('synthetic screenshot');
+    await expect(ocr.read(await page.locator('pre').screenshot())).resolves.toContain(
+      'consolecheck',
+    );
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await ocr.close();
   }
 });
 
-for (const [scenario, script, message] of [
-  ['nonzero exit', 'exit 2', 'Tesseract could not read the VNC canvas.'],
-  ['timeout', 'while :; do :; done', 'Tesseract timed out reading the VNC canvas.'],
-  ['missing binary', '', 'Install Tesseract with English language data for VNC checks.'],
-  ['non-executable binary', 'exit 0', 'Tesseract OCR process failed (EACCES).'],
-] as const) {
-  test(`reports a Tesseract ${scenario}`, async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), 'osac-ocr-'));
-    try {
-      const executable = path.join(directory, 'tesseract');
-      if (script) {
-        const mode = scenario === 'non-executable binary' ? 0o600 : 0o700;
-        await writeFile(executable, `#!/bin/sh\n${script}\n`, { mode });
-      }
-      await expect(
-        readVncText(image, { executable, timeoutMs: scenario === 'timeout' ? 100 : 5_000 }),
-      ).rejects.toThrow(message);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-}
+test('can read a new screenshot after rejecting an unreadable screenshot', async ({ page }) => {
+  const ocr = createVncOcr();
+  try {
+    await expect(ocr.read(Buffer.from('synthetic invalid image'))).rejects.toThrow(
+      'OCR could not read the VNC canvas.',
+    );
+    await page.setContent('<pre style="font: 16px monospace">consolecheck login:</pre>');
+    await expect(ocr.read(await page.locator('pre').screenshot())).resolves.toContain(
+      'consolecheck login:',
+    );
+  } finally {
+    await ocr.close();
+  }
+});

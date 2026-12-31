@@ -203,7 +203,14 @@ export default defineConfig({
       testDir: vmaasDir,
       testMatch: /console\.vm\.spec\.ts/,
       dependencies: ['vmaas-full-flow-pre-resource'],
-      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off', screenshot: 'off' },
+      use: {
+        ...devices['Desktop Chrome'],
+        // Capture the guest's small bitmap console font at a higher resolution.
+        deviceScaleFactor: 2,
+        trace: 'off',
+        video: 'off',
+        screenshot: 'off',
+      },
     },
     {
       name: 'tenant',
@@ -345,8 +352,8 @@ export default defineConfig({
       testDir: vmaasDir,
       testMatch: /$^/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
-      // Console E2E is opt-in because its runner needs OpenSSL and Tesseract,
-      // and its AAP template must support Fulfillment user-data secrets.
+      // Console E2E is opt-in because its AAP template must support
+      // Fulfillment user-data secrets.
       dependencies: ['vmaas_full_happy_basic', 'vmaas-full-resize', 'vmaas-storage'],
     },
     {

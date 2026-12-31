@@ -1,40 +1,73 @@
-import { spawn } from 'node:child_process';
+import { access } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { OEM, PSM, createWorker } from 'tesseract.js';
 
-export const readVncText = async (
-  png: Buffer,
-  { executable = 'tesseract', timeoutMs = 5_000 }: { executable?: string; timeoutMs?: number } = {},
-): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const ocr = spawn(executable, ['stdin', 'stdout', '--psm', '11'], {
-      stdio: ['pipe', 'pipe', 'ignore'],
+const require = createRequire(import.meta.url);
+const modelDirectory = path.join(
+  path.dirname(require.resolve('@tesseract.js-data/eng/package.json')),
+  '4.0.0_best_int',
+);
+
+export const createVncOcr = () => {
+  let worker: ReturnType<typeof createWorker> | undefined;
+  let active: Awaited<ReturnType<typeof createWorker>> | undefined;
+
+  const initialize = async () => {
+    await access(path.join(modelDirectory, 'eng.traineddata.gz'));
+    const instance = await createWorker('eng', OEM.LSTM_ONLY, {
+      langPath: modelDirectory,
+      cacheMethod: 'none',
+      errorHandler: () => {},
     });
-    let output = '';
-    const timeout = setTimeout(() => {
-      ocr.kill('SIGKILL');
-      reject(new Error('Tesseract timed out reading the VNC canvas.'));
-    }, timeoutMs);
-    ocr.stdout.setEncoding('utf8');
-    ocr.stdout.on('data', (chunk: string) => {
-      output += chunk;
-    });
-    ocr.stdin.on('error', () => {});
-    ocr.on('error', (error: NodeJS.ErrnoException) => {
-      clearTimeout(timeout);
-      const code = error.code && /^[A-Z][A-Z0-9_]*$/.test(error.code) ? error.code : 'UNKNOWN';
-      if (!ocr.pid && code === 'ENOENT') {
-        reject(new Error('Install Tesseract with English language data for VNC checks.'));
-      } else {
-        reject(new Error(`Tesseract OCR process failed (${code}).`));
+    try {
+      await instance.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      return instance;
+    } catch (error) {
+      await instance.terminate();
+      throw error;
+    }
+  };
+
+  const close = async () => {
+    const pending = worker;
+    const instance = active;
+    worker = undefined;
+    active = undefined;
+    if (instance) {
+      await instance.terminate();
+    } else if (pending) {
+      // Startup may not finish. Terminate a late worker without blocking cleanup.
+      void pending.then((late) => late.terminate()).catch(() => {});
+    }
+  };
+
+  return {
+    read: async (png: Buffer): Promise<string> => {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      worker ??= initialize();
+      const pending = worker;
+      try {
+        const result = await Promise.race([
+          pending.then((instance) => {
+            if (worker !== pending) {
+              throw new Error('OCR worker closed.');
+            }
+            active = instance;
+            return instance.recognize(png);
+          }),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error('OCR timed out.')), 5_000);
+          }),
+        ]);
+        return result.data.text;
+      } catch {
+        await close();
+        throw new Error('OCR could not read the VNC canvas.');
+      } finally {
+        clearTimeout(timeout);
       }
-    });
-    ocr.on('close', (code) => {
-      clearTimeout(timeout);
-      if (code === 0) {
-        resolve(output);
-      } else {
-        reject(new Error('Tesseract could not read the VNC canvas.'));
-      }
-    });
-    ocr.stdin.end(png);
-  });
+    },
+    close,
+  };
 };

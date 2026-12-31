@@ -1,8 +1,7 @@
 /** Provision and clean up a dedicated guest for each browser console check. */
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -52,8 +51,6 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
       const name = `vm-console-${randomUUID()}`;
       const journal = path.join(tmpdir(), `osac-console-guest-${resolveInstance()}-${name}.json`);
       const password = randomBytes(16).toString('hex');
-      const directory = await mkdtemp(path.join(tmpdir(), 'osac-console-'));
-      const userData = path.join(directory, 'userdata');
       let vmRequested = false;
       let secretRequested = false;
       const resourceExists = async (kind: 'computeinstance' | 'secret') => {
@@ -114,40 +111,42 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
         }
       };
       try {
-        const hash = execFileSync('openssl', ['passwd', '-6', '-stdin'], {
-          input: password + '\n',
-          encoding: 'utf8',
-        }).trim();
-        await writeFile(
-          userData,
-          [
-            '#cloud-config',
-            'users:',
-            `  - name: ${guestUser}`,
-            '    shell: /bin/bash',
-            '    lock_passwd: false',
-            `    passwd: '${hash}'`,
-          ].join('\n'),
-          { mode: 0o600 },
-        );
+        const userData = [
+          '#cloud-config',
+          'users:',
+          `  - name: ${guestUser}`,
+          '    shell: /bin/bash',
+          '    lock_passwd: false',
+          'chpasswd:',
+          '  expire: false',
+          '  users:',
+          `    - name: ${guestUser}`,
+          `      password: ${JSON.stringify(password)}`,
+          '      type: text',
+          '',
+        ].join('\n');
 
         await writeFile(journal, `${JSON.stringify({ tenant, name })}\n`, {
           mode: 0o600,
           flag: 'wx',
         });
         secretRequested = true;
-        const secret = await runOsacCommand([
-          '--tenant',
-          tenant,
-          'create',
-          'secret',
-          '--name',
-          name,
-          '--type',
-          'user-data',
-          '--from-file',
-          `userdata=${userData}`,
-        ]);
+        const secret = await runOsacCommand(
+          [
+            '--tenant',
+            tenant,
+            'create',
+            'secret',
+            '--name',
+            name,
+            '--type',
+            'user-data',
+            '--from-file',
+            'userdata=-',
+          ],
+          undefined,
+          userData,
+        );
         requireCliSuccess(secret, 'Create console VM user-data secret');
 
         vmRequested = true;
@@ -173,13 +172,9 @@ export const consoleTest = test.extend<{ guest: { password: string } }>({
         await waitForVmToBeRunning(page, name);
         await use({ password });
       } finally {
-        try {
-          await cleanup();
-          if (secretRequested) {
-            await rm(journal, { force: true });
-          }
-        } finally {
-          await rm(directory, { recursive: true, force: true });
+        await cleanup();
+        if (secretRequested) {
+          await rm(journal, { force: true });
         }
       }
     },

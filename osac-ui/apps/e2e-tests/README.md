@@ -564,9 +564,9 @@ user-data secret for each test, then deletes both. It uses a fixed ASCII guest
 username and a randomly generated lowercase hexadecimal password. Set
 `tenant_name` in `extravars.yaml` before running the project. It uses the same tenant,
 catalog, disk image, and storage tier setup as the other full VMaaS flows.
-Install OpenSSL and Tesseract with English language data on the Playwright
-runner. The AAP VM template must be configured to read Fulfillment user-data
-secrets.
+The workspace installs the VNC OCR engine and English model with the other
+test dependencies. The AAP VM template must be configured to read Fulfillment
+user-data secrets.
 
 With the VMaaS runner credentials and environment configured, run the console
 project from `osac-ui/`:
@@ -575,8 +575,8 @@ project from `osac-ui/`:
 bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_console
 ```
 
-The console flow runs separately from `vmaas_all` because it needs the tools
-and AAP support above. The runner creates one
+The console flow runs separately from `vmaas_all` because it needs the AAP
+support above. The runner creates one
 `osac-console-guest-<instance>-<vm-name>.json` file per guest in its temporary
 directory. The record contains the tenant and the shared name of the VM and
 its user-data secret. It stays there until cleanup succeeds.

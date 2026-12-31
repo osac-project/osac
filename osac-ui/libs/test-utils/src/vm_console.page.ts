@@ -3,7 +3,7 @@ import { type Page, expect } from '@playwright/test';
 import { stripVTControlCharacters } from 'node:util';
 
 import { pasteConsolePassword } from './general/paste_console_password';
-import { readVncText } from './vnc_ocr';
+import { createVncOcr } from './vnc_ocr';
 import { VmConsolePage, VmDetailsActionButtons } from '../../locators/vms';
 
 export const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
@@ -11,6 +11,7 @@ export const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
     page.context().waitForEvent('page'),
     page.getByRole(...VmDetailsActionButtons.openConsole).click(),
   ]);
+  const ocr = transport === 'vnc' ? createVncOcr() : undefined;
   let output = '';
   viewer.on('websocket', (socket) => {
     if (new URL(socket.url()).pathname.endsWith('/console_sessions/connect')) {
@@ -38,7 +39,13 @@ export const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
     }
 
     return {
-      close: () => viewer.close(),
+      close: async () => {
+        try {
+          await ocr?.close();
+        } finally {
+          await viewer.close();
+        }
+      },
       press: (key: string) => viewer.keyboard.press(key),
       typeLine: async (text: string) => {
         await viewer.keyboard.type(text);
@@ -59,8 +66,7 @@ export const openConsole = async (page: Page, transport: 'serial' | 'vnc') => {
           }
         }
       },
-      read: async () =>
-        transport === 'vnc' ? readVncText(await canvas.screenshot()) : Promise.resolve(output),
+      read: async () => (ocr ? ocr.read(await canvas.screenshot()) : output),
       resetOutput: () => {
         output = '';
       },

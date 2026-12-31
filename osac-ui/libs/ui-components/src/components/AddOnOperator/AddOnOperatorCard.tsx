@@ -33,7 +33,9 @@ const AddOnOperatorCard = ({ operator }: AddOnOperatorCardProps) => {
       actionMenu={<AddOnOperatorPublicationAction operator={operator} variant="switch" />}
     >
       <CardBody>
-        <Content component="p">{operator.description || t('No description available.')}</Content>
+        <Content component="p" className="pf-v6-u-text-break-word">
+          {operator.description || t('No description available.')}
+        </Content>
         <AddOnOperatorFleetSummary operator={operator} />
       </CardBody>
     </ListPageCard>

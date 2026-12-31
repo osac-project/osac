@@ -58,7 +58,7 @@ const AddOnOperatorFleetSummary = ({ operator, clusterTotal }: AddOnOperatorFlee
 
   const total = clusterTotal ?? fleet.data?.total;
   return (
-    <Stack hasGutter>
+    <Stack hasGutter className="pf-v6-u-h-auto">
       <StackItem>
         <Content component="p">
           {t('Fleet')}:{' '}

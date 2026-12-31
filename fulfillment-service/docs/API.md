@@ -780,6 +780,33 @@ For `Get`, `Create`, `Update`, and `Delete`, the `response_body` option is set t
 REST gateway unwraps the response and returns the object directly. For `List`, the full response
 (including `size`, `total`, and `items`) is returned as-is.
 
+### Collection bindings for bulk operations
+
+When `Update` or `Delete` applies to a whole filtered collection instead of one object — notifications
+are the example today — the method adds a collection-level binding with `additional_bindings`. The
+member path keeps the single-object form; the collection path is the bulk form.
+
+- Bulk `Update`: `PATCH /api/.../things` with `body: "*"` and no `response_body` override. The body
+  carries the `filter`, the `update_mask`, and the change, and the response is returned as-is, so it
+  reports the affected `count` and carries no object.
+- Bulk `Delete`: `DELETE /api/.../things` with the `filter` as a query parameter, the same way `List`
+  carries its filter. The response reports the deleted `count`.
+
+```protobuf
+rpc Update(NotificationsUpdateRequest) returns (NotificationsUpdateResponse) {
+  option (google.api.http) = {
+    patch: "/api/private/v1/notifications/{object.id}"
+    body: "object"
+    response_body: "object"
+    // The collection path is the bulk form.
+    additional_bindings {
+      patch: "/api/private/v1/notifications"
+      body: "*"
+    }
+  };
+}
+```
+
 ## Enums
 
 Every enum must start with an `_UNSPECIFIED = 0` value.

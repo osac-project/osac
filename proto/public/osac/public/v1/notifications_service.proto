@@ -68,18 +68,36 @@ message NotificationsUpdateRequest {
   google.protobuf.FieldMask update_mask = 2;
 
   // Reject the update with ABORTED when metadata.version does not match the stored version.
+  // Ignored when `filter` is set: bulk mode has no single version to compare.
   bool lock = 3;
+
+  // CEL expression selecting which notifications to update. When set, the
+  // masked change applies to every notification matching the filter within
+  // the caller's visibility, and the response reports the updated count
+  // instead of an object.
+  optional string filter = 4;
 }
 
 message NotificationsUpdateResponse {
   Notification object = 1;
+
+  // Number of notifications updated when the request sets `filter`. Unset otherwise.
+  int32 count = 2;
 }
 
 message NotificationsDeleteRequest {
   string id = 1;
+
+  // CEL expression selecting which notifications to delete. When set, every
+  // notification matching the filter within the caller's visibility is
+  // deleted, and the response reports the deleted count.
+  optional string filter = 2;
 }
 
-message NotificationsDeleteResponse {}
+message NotificationsDeleteResponse {
+  // Number of notifications deleted when the request sets `filter`. Unset otherwise.
+  int32 count = 1;
+}
 
 // Manages durable inbox notifications and announcements.
 service Notifications {
@@ -105,17 +123,37 @@ service Notifications {
     };
   }
 
-  // Updates an event-driven inbox item. Only spec.state is mutable.
+  // Updates an event-driven inbox item. Only spec.state is mutable. With a
+  // filter, the masked change applies to every matching notification.
   rpc Update(NotificationsUpdateRequest) returns (NotificationsUpdateResponse) {
     option (google.api.http) = {
+      // The member path is the single-object form.
       patch: "/api/fulfillment/v1/notifications/{object.id}"
       body: "object"
       response_body: "object"
+      // The collection path is the bulk form: the body carries the filter, the
+      // mask and the change, and the response reports the updated `count`
+      // instead of an object.
+      additional_bindings {
+        patch: "/api/fulfillment/v1/notifications"
+        body: "*"
+      }
     };
   }
 
-  // Deletes the caller's inbox item or an announcement per role rules.
+  // Deletes the caller's inbox item or an announcement per role rules. With a
+  // filter, every matching notification within the caller's visibility is
+  // deleted in one call.
   rpc Delete(NotificationsDeleteRequest) returns (NotificationsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/fulfillment/v1/notifications/{id}"};
+    option (google.api.http) = {
+      // The member path is the single-object form.
+      delete: "/api/fulfillment/v1/notifications/{id}"
+      // The collection path is the bulk form: the `filter` query parameter
+      // selects what to delete, the way List carries its filter, and the
+      // response reports the deleted `count`.
+      additional_bindings {
+        delete: "/api/fulfillment/v1/notifications"
+      }
+    };
   }
 }

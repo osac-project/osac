@@ -316,9 +316,21 @@ import {
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
+/**
+ * The caller the mock authenticates as for the Notifications service,
+ * mirroring the auth subject the real server derives its per-caller List,
+ * Update, and Delete scope from: own rows are those addressed to the caller,
+ * and only the admins who manage an announcement's scope see its master row.
+ */
 export type NotificationsCaller = {
+  /** Login username; own rows are those with spec.recipientId === username. */
   username: string;
+  /** Platform admins additionally see platform-scope master announcements. */
   isPlatformAdmin?: boolean;
+  /**
+   * Tenants where the caller holds the tenant-admin role; those admins
+   * additionally see tenant-scope master announcements of these tenants.
+   */
   tenantAdminTenants?: readonly string[];
 };
 
@@ -361,6 +373,7 @@ export type MockApiFixtures = {
   externalIpAttachments?: ExternalIPAttachment[];
   volumes?: Volume[];
   notifications?: Notification[];
+  /** Required for every Notifications call that is not overridden: it scopes rows per caller. */
   notificationsCaller?: NotificationsCaller;
   quotaDefaultLimits?: QuotaDefaultLimit[];
   quotaLimits?: QuotaLimit[];
@@ -496,6 +509,7 @@ const matchesMetadataProjectFilter = (
   return equalityMatch ? JSON.parse(equalityMatch[1]) === (project ?? '') : true;
 };
 
+/** The `osac.openshift.io/default` label filter shared by the tenant default queries. */
 const matchesDefaultLabelFilter = (
   filter: string | undefined,
   labels: Record<string, string> | undefined,
@@ -612,7 +626,8 @@ const matchesClusterVersionActiveFilter = (
   if (!filter.includes('this.spec.state')) {
     return true;
   }
-
+  // The all-states filter enumerates every state, including OBSOLETE — no filtering
+  // applied (mirrors the backend: referencing every state defeats the default hiding).
   if (filter.includes(`== ${ClusterVersionState.OBSOLETE}`) || filter.includes(' in [')) {
     return true;
   }
@@ -1052,6 +1067,9 @@ export const createMockConnectTransport = (
   const notificationsCaller = fixtures.notificationsCaller;
   const requireNotificationsCaller = (): NotificationsCaller => {
     if (!notificationsCaller) {
+      // The real server derives the caller from the authenticated session; the
+      // mock cannot scope rows without the equivalent fixture, so it fails loud
+      // instead of guessing.
       throw new ConnectError(
         'the notificationsCaller fixture is required to call the Notifications service',
         Code.Unauthenticated,
@@ -1059,6 +1077,7 @@ export const createMockConnectTransport = (
     }
     return notificationsCaller;
   };
+  /** Live copies of each master announcement, by master id; the public spec cannot express the link. */
   const announcementCopies = new Map<string, string[]>();
   let notificationIdCounter = 0;
   const allocateNotificationId = () => {
@@ -1069,6 +1088,8 @@ export const createMockConnectTransport = (
     } while (notifications.some((notification) => notification.id === id));
     return id;
   };
+  // Numeric CEL matchers must not see text inside string literals, otherwise a
+  // title search for "this.spec.kind == 1" would filter on the kind.
   const withoutStringLiterals = (filter: string) => filter.replace(/"(?:\\.|[^"\\])*"/g, '""');
   const compareNotifications = (left: Notification, right: Notification) => {
     const leftTimestamp = left.metadata?.creationTimestamp;
@@ -1085,10 +1106,14 @@ export const createMockConnectTransport = (
     }
     return left.id.localeCompare(right.id);
   };
-  // Masters never match a bulk op; only the single-object delete removes them.
+  // Mirrors the server's master-announcement predicate: announcement rows
+  // without a recipient. Bulk operations never match them; only the
+  // single-object delete may remove them, together with their copies.
   const isMasterAnnouncement = (notification: Notification): boolean =>
     notification.spec?.kind === NotificationKind.ANNOUNCEMENT &&
     (notification.spec?.recipientId ?? '') === '';
+  // Announcement rows of a scope the caller manages: platform scope needs a
+  // platform admin, tenant scope a tenant admin of the announcement's tenant.
   const announcementInCallerScope = (caller: NotificationsCaller, notification: Notification) => {
     if (notification.spec?.scope === NotificationScope.PLATFORM) {
       return caller.isPlatformAdmin === true;
@@ -1098,6 +1123,8 @@ export const createMockConnectTransport = (
       (caller.tenantAdminTenants ?? []).includes(notification.metadata?.tenant ?? '')
     );
   };
+  // Mirrors visibilityFilterForCaller: own rows for everyone, master
+  // announcements only for the admin class that manages their scope.
   const callerCanSee = (caller: NotificationsCaller, notification: Notification): boolean => {
     if (notification.spec?.recipientId === caller.username) {
       return true;
@@ -1107,6 +1134,11 @@ export const createMockConnectTransport = (
     }
     return announcementInCallerScope(caller, notification);
   };
+  // Mirrors the server's bulk composition (listFilterForCaller's recipient
+  // clause): own rows for everyone, plus EVERY announcement-kind row of a
+  // scope the caller manages — masters and other recipients' copies alike.
+  // The mark-all predicate must pin spec.recipient_id itself; an unpinned
+  // bulk filter fans out tenant-wide through this arm.
   const callerSeesInBulk = (caller: NotificationsCaller, notification: Notification): boolean => {
     if (notification.spec?.recipientId === caller.username) {
       return true;
@@ -1169,12 +1201,24 @@ export const createMockConnectTransport = (
     if (/this\.spec\.recipient_id == ""/.test(rawFilter) && notification.spec?.recipientId) {
       return false;
     }
-    const search = rawFilter.match(/this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\)/);
-    if (search && !(notification.spec?.title ?? '').includes(JSON.parse(search[1]) as string)) {
-      return false;
+    const search = rawFilter.match(
+      /\(this\.spec\.title\.contains\(("(?:\\.|[^"\\])*")\) \|\| this\.spec\.description\.contains\(("(?:\\.|[^"\\])*")\)\)/,
+    );
+    if (search) {
+      const titleNeedle = JSON.parse(search[1]) as string;
+      const descriptionNeedle = JSON.parse(search[2]) as string;
+      const hit =
+        (notification.spec?.title ?? '').includes(titleNeedle) ||
+        (notification.spec?.description ?? '').includes(descriptionNeedle);
+      if (!hit) {
+        return false;
+      }
     }
     return true;
   };
+  // Mirrors the server's List ordering: only id and metadata.creation_timestamp
+  // are orderable, the empty order falls back to the DAO's default (id asc),
+  // and the id tiebreak follows the requested direction like the SQL clause.
   const orderNotifications = (items: Notification[], order: string): Notification[] => {
     const tokens = order.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) {
@@ -1197,8 +1241,14 @@ export const createMockConnectTransport = (
       descending ? compare(right, left) : compare(left, right),
     );
   };
+  // Mirrors announcementCopyName: a deterministic name per (master, user); the
+  // mock spells it out instead of hashing.
   const announcementCopyName = (masterID: string, username: string, tenant: string) =>
     `n-${masterID}-${username}-${tenant}`;
+  // Mirrors fanOutAnnouncement: one copy per live username — every user of the
+  // master's tenant for tenant scope, every user for platform scope (the mock
+  // has no shared or system tenants to exclude). Copies carry the recipient,
+  // start unread, and live in the recipient's tenant.
   const fanOutAnnouncement = (master: Notification): void => {
     const platform = master.spec?.scope !== NotificationScope.TENANT;
     const seen = new Set<string>();
@@ -1212,6 +1262,8 @@ export const createMockConnectTransport = (
       }
       seen.add(username);
       const tenant = user.metadata?.tenant ?? '';
+      // clone() deep-copies the nested spec and metadata; create() alone would
+      // share them with the master.
       const copy = clone(NotificationSchema, master);
       copy.id = allocateNotificationId();
       if (!copy.metadata || !copy.spec) {
@@ -1227,6 +1279,7 @@ export const createMockConnectTransport = (
       announcementCopies.set(master.id, copies);
     }
   };
+  // Mirrors the delete cascade: removing a master removes its copies with it.
   const removeNotification = (notification: Notification): void => {
     const index = notifications.indexOf(notification);
     if (index === -1) {
@@ -1342,6 +1395,9 @@ export const createMockConnectTransport = (
             );
           }
           const offset = Math.max(req.offset ?? 0, 0);
+          // The server's GenericDAO serves its default page of 100 for a zero or
+          // unset limit; it also clamps larger requests at 1000, which no UI
+          // query reaches, so the mock serves what is asked.
           const limit = !req.limit ? 100 : req.limit;
           items = items.slice(offset, offset + limit);
           return { items, size: items.length, total };
@@ -1378,6 +1434,11 @@ export const createMockConnectTransport = (
               Code.InvalidArgument,
             );
           }
+          // Announcement manage rights, mirroring validatePublicCreate: platform
+          // scope needs a platform admin, tenant scope a tenant admin of the
+          // announcement's tenant. The server resolves an empty tenant to the
+          // caller's default tenant; the mock uses the caller's first admin
+          // tenant, and pins it on the master like the server does.
           let pinnedTenant: string | undefined;
           if (scope === NotificationScope.PLATFORM) {
             if (!caller.isPlatformAdmin) {
@@ -1388,6 +1449,9 @@ export const createMockConnectTransport = (
             }
           } else {
             const adminTenants = caller.tenantAdminTenants ?? [];
+            // An unset tenant parses as the empty string; the server resolves
+            // it to the caller's default tenant, the mock to their first admin
+            // tenant.
             const requestedTenant = req.object.metadata?.tenant ?? '';
             const tenant = requestedTenant === '' ? adminTenants[0] : requestedTenant;
             if (!tenant || !adminTenants.includes(tenant)) {
@@ -1409,6 +1473,8 @@ export const createMockConnectTransport = (
             master.metadata.tenant = pinnedTenant;
           }
           notifications.push(master);
+          // Create-time fan-out: one unread copy per recipient, in the same
+          // transaction, so every user gets their own row.
           fanOutAnnouncement(master);
           return { object: master };
         },
@@ -1418,6 +1484,9 @@ export const createMockConnectTransport = (
           }
           const caller = requireNotificationsCaller();
           if (req.filter) {
+            // Bulk mode, mirroring the private bulk update: only spec.state is
+            // masked, master announcements never match, and the response
+            // reports the updated count.
             const paths = req.updateMask?.paths ?? [];
             if (paths.length === 0) {
               throw new ConnectError(
@@ -1442,6 +1511,7 @@ export const createMockConnectTransport = (
             );
             for (const notification of matching) {
               const index = notifications.indexOf(notification);
+              // clone() keeps the stored row and the caller's fixture intact.
               const updated = clone(NotificationSchema, notification);
               if (updated.spec) {
                 updated.spec.state = state;
@@ -1475,6 +1545,7 @@ export const createMockConnectTransport = (
           ) {
             throw new ConnectError("field 'spec.state' is required", Code.InvalidArgument);
           }
+          // clone() keeps the stored row and the caller's fixture intact.
           const updated = clone(NotificationSchema, notifications[index]);
           for (const path of req.updateMask?.paths ?? []) {
             if (path !== 'spec.state') {
@@ -1493,6 +1564,8 @@ export const createMockConnectTransport = (
           }
           const caller = requireNotificationsCaller();
           if (req.filter) {
+            // Bulk mode, mirroring the private bulk delete: masters never
+            // match, and the response reports the deleted count.
             const matching = notifications.filter(
               (notification) =>
                 callerSeesInBulk(caller, notification) &&
@@ -1517,6 +1590,7 @@ export const createMockConnectTransport = (
           if (!callerCanSee(caller, target)) {
             throw new ConnectError(`object with identifier '${req.id}' not found`, Code.NotFound);
           }
+          // A master takes its copies with it; a recipient's copy is theirs alone.
           removeNotification(target);
           return {};
         },

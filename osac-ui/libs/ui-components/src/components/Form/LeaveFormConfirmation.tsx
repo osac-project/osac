@@ -12,7 +12,13 @@ import { useFormikContext } from 'formik';
 
 import { useTranslation } from '../../hooks/useTranslation';
 
-/** Blocks navigation while the form is dirty; a save in flight cannot be interrupted. */
+/**
+ * Placed inside a <Formik> tree, blocks React Router navigation when the form is
+ * dirty, including while a save is in flight. A save in progress shows a
+ * "Saving in progress" modal and proceeds once the save finishes; otherwise a
+ * confirmation modal lets the user either discard changes and proceed or stay
+ * on the page.
+ */
 const LeaveFormConfirmation = () => {
   const { t } = useTranslation();
   const { dirty, isSubmitting } = useFormikContext();

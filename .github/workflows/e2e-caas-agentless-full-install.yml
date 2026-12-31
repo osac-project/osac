@@ -35,8 +35,7 @@ jobs:
       id-token: write
       checks: write
       pull-requests: read
-    # Fail closed until the merged osac-test-infra workflow has a full SHA.
-    uses: osac-project/osac-test-infra/.github/workflows/e2e-caas-agentless-full-install.yml@PIN_TO_MERGED_INFRA_SHA
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-caas-agentless-full-install.yml@main
     with:
       osac-repository: ${{ inputs.repo }}
       osac-sha: ${{ inputs.sha }}

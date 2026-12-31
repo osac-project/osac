@@ -21,7 +21,6 @@ import { getActiveClusterUpgrade } from '../ListPage/clusterDisplay';
 
 interface ClusterVersionControlsProps {
   cluster: Cluster;
-  readOnly?: boolean;
   upgradeAdmissionStale?: boolean;
 }
 
@@ -44,7 +43,6 @@ const countCurrentWorkerNodes = (cluster: Cluster): number => {
 
 const ClusterVersionControls = ({
   cluster,
-  readOnly = false,
   upgradeAdmissionStale,
 }: ClusterVersionControlsProps) => {
   const { t } = useTranslation();
@@ -53,7 +51,6 @@ const ClusterVersionControls = ({
   const dialogOpen = openClusterId === cluster.id;
   const configuredVersionId = cluster.spec?.version?.id;
   const hideUpgradeControls =
-    readOnly ||
     cluster.status?.state === ClusterState.FAILED ||
     cluster.status?.state === ClusterState.DELETING ||
     cluster.status?.state === ClusterState.DELETE_FAILED;

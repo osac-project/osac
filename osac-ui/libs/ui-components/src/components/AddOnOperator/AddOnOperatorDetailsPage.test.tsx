@@ -11,7 +11,6 @@ import {
   type ClustersListRequest,
 } from '@osac/types';
 import { AddOnOperatorSchema } from '@osac/types/private';
-import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
 import type { MockTransportOverrides } from '@osac/ui-components/test-utils/createMockConnectTransport';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -159,7 +158,6 @@ describe('Add-on operator cluster health', () => {
           path="/admin/infrastructure/add-on-operators/:operatorId"
           element={<AddOnOperatorDetailsPage />}
         />
-        <Route path="/clusters/*" element={<ClusterRoutes />} />
       </Routes>,
       {
         routerEntries: ['/admin/infrastructure/add-on-operators/gpu-id'],
@@ -168,7 +166,7 @@ describe('Add-on operator cluster health', () => {
       },
     );
 
-  it('uses authorized totals and opens a later failed row and its read-only cluster detail', async () => {
+  it('shows authorized totals and lets admins inspect a later failure in the table', async () => {
     const list = vi.fn(({ filter, limit, offset = 0 }: ClustersListRequest) => {
       if (!filter?.includes('this.spec.add_on_operators.items.exists(ref, ref.id == "gpu-id"')) {
         throw new ConnectError('missing fleet filter', Code.InvalidArgument);
@@ -182,26 +180,22 @@ describe('Add-on operator cluster health', () => {
         total: matching.length,
       };
     });
-    const get = vi.fn(({ id }: { id: string }) => ({
-      object: clusters.find((cluster) => cluster.id === id),
-    }));
-    const { user } = renderFleet({ onClusterList: list, onClusterGet: get });
+    const { user } = renderFleet({ onClusterList: list });
 
     const tab = await screen.findByRole('tab', { name: 'Cluster health' });
     expect(list).not.toHaveBeenCalled();
     tab.focus();
     await user.keyboard('{Enter}');
 
-    expect(
-      await screen.findByRole('table', { name: 'Clusters using GPU Operator' }),
-    ).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Clusters using GPU Operator' });
+    expect(within(table).queryAllByRole('link')).toHaveLength(0);
     expect(await screen.findByText('1 Failed')).toBeInTheDocument();
     expect(screen.getByText('10 Installed')).toBeInTheDocument();
     expect(screen.getByText(/11 clusters/)).toBeInTheDocument();
     expect(
       list.mock.calls.filter(([req]) => req.limit === 0 && !req.filter?.includes('status.state')),
     ).toHaveLength(0);
-    expect(screen.queryByRole('link', { name: 'cluster-11' })).not.toBeInTheDocument();
+    expect(within(table).queryByRole('cell', { name: 'cluster-11' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Publish GPU Operator' })).toHaveLength(1);
     expect(
       list.mock.calls.some(
@@ -214,6 +208,8 @@ describe('Add-on operator cluster health', () => {
     await user.click(screen.getByRole('button', { name: /next page/i }));
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ limit: 10, offset: 10 }));
     const row = await screen.findByRole('row', { name: /cluster-11/ });
+    expect(within(row).getByRole('cell', { name: 'cluster-11' })).toBeInTheDocument();
+    expect(within(row).queryByRole('link')).not.toBeInTheDocument();
     expect(within(row).getByText('tenant-b')).toBeInTheDocument();
     expect(within(row).getByText('GPU catalog')).toBeInTheDocument();
     expect(within(row).getByText('Failed')).toBeInTheDocument();
@@ -227,20 +223,6 @@ describe('Add-on operator cluster health', () => {
     await user.keyboard(' ');
     expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText(reason)).toBeVisible();
-
-    await user.click(within(row).getByRole('link', { name: 'cluster-11' }));
-    expect(
-      await screen.findByRole('heading', { name: 'cluster-11', level: 1 }),
-    ).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Add-on operators' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Add-on operators' })).toHaveAttribute(
-      'href',
-      '/admin/infrastructure/add-on-operators',
-    );
-    expect(screen.getByText(reason)).toBeVisible();
-    expect(get).toHaveBeenCalledWith(expect.objectContaining({ id: 'cluster-11' }));
-    expect(screen.queryByRole('button', { name: 'Download kubeconfig' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upgrade' })).not.toBeInTheDocument();
   });
 
   it('does not issue cluster list or count requests when the server denies access', async () => {

@@ -46,10 +46,7 @@ const AddOnOperatorClusterHealthRow = ({
           )}
         </Td>
         <Td dataLabel={t('Cluster')}>
-          <ResourceNameField
-            resource={cluster}
-            detailsUrl={`/clusters/${encodeURIComponent(cluster.id)}`}
-          />
+          <ResourceNameField resource={cluster} />
         </Td>
         <Td dataLabel={t('Tenant')}>{cluster.metadata?.tenant || '—'}</Td>
         <Td dataLabel={t('Catalog item')}>{catalog?.name || catalog?.id || '—'}</Td>

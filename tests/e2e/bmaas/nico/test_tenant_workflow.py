@@ -146,6 +146,8 @@ def provision(
         assert k8s.get_bmi_hardware_nics(name=cr)
         assert not k8s.get_baremetal_instance_tenant_ip(name=cr)
         allocation = provider.allocation(host, uid, offering)
+        # A fresh BMI in this workflow should use a tenant-owned definition.
+        assert allocation.os_ownership == "tenant"
         address = get_ssh_host(host, parse_ssh_hosts(env("OSAC_BMH_SSH_HOSTS")))
         guests.append({"name": cr, "ssh_host": address})
         with pytest.MonkeyPatch.context() as login:

@@ -6,6 +6,9 @@ CONFIG_DIR="${CONFIG_DIR:-/config}"
 # shellcheck disable=SC1091
 source "${CONFIG_DIR}/settings.env"
 WAIT_FOR_BFD="${WAIT_FOR_BFD:-false}"
+SECONDARY_VTEP_CIDR="${SECONDARY_VTEP_CIDR:-}"
+# Limit of each wait for OpenPERouter; the Job's deadline allows for them.
+OPENPEROUTER_TIMEOUT_SECONDS="${OPENPEROUTER_TIMEOUT_SECONDS:-600}"
 
 wait_until() {
     local timeout_seconds="$1"
@@ -151,7 +154,115 @@ prune_evpn_resources() {
     done <<< "${resources}"
 }
 
+# Apply the Underlay of every node. Fails only when OpenPERouter's admission
+# webhook did not answer, so that the caller repeats it; it then continues at the
+# same node. Any other failure sets rejected_node to the node's index in
+# evpn.nodes. The output of oc can hold node names and addresses, so it is not
+# printed.
+next_node=0
+rejected_node=""
+apply_underlays() {
+    local output
+    while (( next_node < ${#desired_underlay_names[@]} )); do
+        if output="$(awk -v want="${next_node}" \
+            '/^---$/ { document++; next } document + 0 == want' \
+            "${CONFIG_DIR}/underlay.yaml" | oc apply -f - 2>&1)"; then
+            next_node=$((next_node + 1))
+            continue
+        fi
+        if [[ "${output}" == *"failed calling webhook"* ]]; then
+            return 1
+        fi
+        rejected_node="${next_node}"
+        return 0
+    done
+}
+
+# Succeed when every VM-capable node has a working OpenPERouter underlay; else
+# print what is wrong, by the node's index in evpn.nodes. The conditions are those
+# of the openperouter_evpn role's prerequisite check (_node_without_underlay in
+# osac-aap); test-evpn-render.py compares the two.
+underlays_ready() {
+    python3 - "${CONFIG_DIR}/nodes.txt" \
+        <(oc get nodes -l kubevirt.io/schedulable=true -o json) \
+        <(oc get underlays.network.openperouter.io -n openperouter-system -o json) \
+        <(oc get routernodeconfigurationstatuses.network.openperouter.io \
+            -n openperouter-system -o json) <<'PYTHON'
+import json
+import sys
+
+
+def selects(selector, labels):
+    selector = selector or {}
+    operators = {
+        "In": lambda e: labels.get(e["key"]) in e["values"],
+        "NotIn": lambda e: labels.get(e["key"]) not in e["values"],
+        "Exists": lambda e: e["key"] in labels,
+        "DoesNotExist": lambda e: e["key"] not in labels,
+    }
+    return all(
+        labels.get(key) == value
+        for key, value in (selector.get("matchLabels") or {}).items()
+    ) and all(
+        operators[e["operator"]](e) for e in selector.get("matchExpressions") or []
+    )
+
+
+def failed(router):
+    status = router.get("status") or {}
+    resources = status.get("failedResources") or []
+    ready = next(
+        (c for c in status.get("conditions") or [] if c["type"] == "Ready"), {}
+    )
+    return any(r.get("kind") == "Underlay" for r in resources) or (
+        ready.get("status") == "False"
+        and (not resources or ready.get("reason") == "UnderlayFailed")
+    )
+
+
+with open(sys.argv[1]) as file:
+    configured = {name: index for index, name in enumerate(file.read().split("\n"))}
+nodes, underlays, statuses = (
+    json.load(open(path))["items"] for path in sys.argv[2:]
+)
+routers = {router["metadata"]["name"]: router for router in statuses}
+problems = []
+missing = False
+for node in nodes:
+    name, labels = node["metadata"]["name"], node["metadata"].get("labels") or {}
+    if not any(selects(u["spec"].get("nodeSelector"), labels) for u in underlays):
+        problem = "no Underlay selects the node by its label kubernetes.io/hostname"
+    elif name not in routers:
+        problem = "OpenPERouter reports no status"
+    elif failed(routers[name]):
+        problem = "OpenPERouter reports a failed underlay"
+    else:
+        continue
+    if name in configured:
+        problems.append(f"evpn.nodes: node index {configured[name]}: {problem}")
+    else:
+        missing = True
+if missing:
+    problems.append(
+        "evpn.nodes: a VM-capable node is missing; list the VM-capable nodes with:"
+        " oc get nodes -l kubevirt.io/schedulable=true"
+    )
+print(*problems, sep="\n")
+sys.exit(bool(problems))
+PYTHON
+}
+
 echo "Checking EVPN cluster prerequisites"
+if [[ -n "${SECONDARY_VTEP_CIDR}" ]] && ! python3 -c '
+import ipaddress
+import sys
+
+first, second = (ipaddress.ip_network(cidr, strict=False) for cidr in sys.argv[1:])
+sys.exit(first.overlaps(second))' "${SECONDARY_VTEP_CIDR}" "${VTEP_CIDR}"; then
+    echo "ERROR: evpn.secondaryVtepCIDR and evpn.vtepCIDR overlap" >&2
+    echo "No cluster configuration was changed" >&2
+    exit 1
+fi
 network_type="$(oc get network.operator.openshift.io cluster \
     -o jsonpath='{.spec.defaultNetwork.type}' 2>/dev/null || true)"
 if [[ "${network_type}" != "OVNKubernetes" ]]; then
@@ -256,6 +367,48 @@ if [[ "${WAIT_FOR_ESTABLISHED}" == "true" ]]; then
             exit 1
         fi
     done < "${CONFIG_DIR}/peers.txt"
+fi
+
+underlay_crd=underlays.network.openperouter.io
+status_crd=routernodeconfigurationstatuses.network.openperouter.io
+declare -a desired_underlay_names=()
+if [[ -n "${SECONDARY_VTEP_CIDR}" ]]; then
+    echo "Applying per-node OpenPERouter underlays"
+    if ! wait_until "${OPENPEROUTER_TIMEOUT_SECONDS}" "OpenPERouter's API" \
+        oc get crd "${underlay_crd}" "${status_crd}"; then
+        echo "evpn.secondaryVtepCIDR needs OpenPERouter; install it on this cluster" >&2
+        exit 1
+    fi
+    oc wait --for=condition=Established \
+        "crd/${underlay_crd}" "crd/${status_crd}" --timeout=300s
+    while IFS= read -r node_name || [[ -n "${node_name:-}" ]]; do
+        [[ -z "${node_name}" ]] && continue
+        desired_underlay_names+=("osac-secondary-${node_name}")
+    done < "${CONFIG_DIR}/nodes.txt"
+    if ! wait_until "${OPENPEROUTER_TIMEOUT_SECONDS}" \
+        "OpenPERouter's admission webhook to answer" apply_underlays; then
+        echo "Check OpenPERouter: oc -n openperouter-system get pods" >&2
+        exit 1
+    fi
+    if [[ -n "${rejected_node}" ]]; then
+        echo "ERROR: evpn.nodes: node index ${rejected_node}: the OpenPERouter Underlay could not be applied; the reason can hold configured values and is not printed" >&2
+        echo "Check that no other Underlay selects the node: oc -n openperouter-system get underlays -o yaml" >&2
+        exit 1
+    fi
+fi
+
+# A cluster that does not serve OpenPERouter's API has no Underlay to prune.
+served_underlay_crd="$(oc get crd "${underlay_crd}" --ignore-not-found -o name)"
+if [[ -n "${served_underlay_crd}" ]]; then
+    prune_evpn_resources "${underlay_crd}" openperouter-system \
+        "Underlay" "${desired_underlay_names[@]}"
+fi
+
+if [[ -n "${SECONDARY_VTEP_CIDR}" ]] && ! wait_until "${OPENPEROUTER_TIMEOUT_SECONDS}" \
+    "a working OpenPERouter underlay on every VM-capable node" underlays_ready; then
+    underlays_ready >&2 || true
+    echo "Check OpenPERouter: oc -n openperouter-system get pods,routernodeconfigurationstatuses" >&2
+    exit 1
 fi
 
 echo "EVPN host networking is configured. RouteAdvertisements may show ConfigurationPending until OSAC creates the first CUDN; that is expected."

@@ -159,6 +159,11 @@ evpn:
   configureClusterNetwork: true
   # [REQUIRED when enabled] Range holding every node's VTEP IP.
   vtepCIDR: ""
+  # Set to prepare every node for the secondary Kubernetes Manager
+  # openperouter_evpn as well, with nodes[].secondaryUplinks. OpenPERouter must
+  # be installed already. It gives each node of the cluster, control plane
+  # included, one address of this range; the range must not overlap vtepCIDR.
+  secondaryVtepCIDR: ""
   bgp:
     # [REQUIRED when enabled] Node ASN; a node can override it.
     asn: 0
@@ -198,6 +203,11 @@ evpn:
   #         role: backup           # active or backup
   #         unnumbered: true       # use FRR's interface-based BGP neighbor
   #         peerASN: 4200300003    # peerAddress and address are omitted
+  #     secondaryUplinks:         # required with secondaryVtepCIDR; one entry
+  #       - interface: ens8       # NIC or VF only for OpenPERouter, MTU >= 1550
+  #         address: 169.254.134.1/31
+  #         peerAddress: 169.254.134.0
+  #         peerASN: 4200300001
   nodes: []
 
 mce:

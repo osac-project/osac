@@ -590,6 +590,46 @@ When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
 default), the configure-EVPN hook waits for `bfdStatus: Up` in addition to
 `bgpStatus: Established`.
 
+To prepare the same nodes for the secondary Kubernetes Manager
+`openperouter_evpn`, set `evpn.secondaryVtepCIDR` and give every node one
+`secondaryUplinks` entry. The node ASN is `evpn.bgp.asn` on every node, so
+`evpn.nodes[].asn` cannot differ from it:
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  secondaryVtepCIDR: 10.200.254.0/24   # must not overlap vtepCIDR
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:
+        - interface: ens6
+          address: 169.254.133.1/31
+          peerAddress: 169.254.133.0
+          peerASN: 4200300001
+      secondaryUplinks:
+        - interface: ens8              # NIC or VF only for OpenPERouter
+          address: 169.254.134.1/31
+          peerAddress: 169.254.134.0
+          peerASN: 4200300001
+```
+
+Install OpenPERouter first, set the MTU of the `secondaryUplinks` interface to at
+least 1550, and list every node that runs VMs. The configure-EVPN hook then
+applies one OpenPERouter `Underlay`, `osac-secondary-<node>`, per node and waits
+until no VM-capable node has a missing or failed underlay. It does not check
+OpenPERouter's BGP sessions. Add `evpn.secondaryVtepCIDR` and the subnets of the
+`secondaryUplinks` to `global.networking.excludedIpv4Cidrs`, so that no tenant
+network overlaps them. To add, change or remove a node, change its entry
+and run the installation again, or `scripts/setup-remote-cluster.sh prepare` with
+`EVPN_VALUES` for a remote cluster. To remove the underlays, clear
+`evpn.secondaryVtepCIDR` and every `secondaryUplinks` while `evpn.enabled` is
+still true: with `evpn.enabled: false` the hook does not run.
+
 The Netris fabric side stays external: the fabric admin configures the links,
 VTEP range, and switch-side node ASN. VMs use the cluster DNS that
 OVN-Kubernetes DHCP gives on the primary network, and OSAC configures no

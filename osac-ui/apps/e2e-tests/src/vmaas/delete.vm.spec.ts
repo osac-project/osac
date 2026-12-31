@@ -8,7 +8,17 @@ import {
   readTenantCredentials,
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
-import { catalogTestRunId, tenantNameOrSkip, vmTestName } from '../shared/test_data';
+import { catalogTestRunId, tenantNameOrSkip, vmHappyFlow, vmTestName } from '../shared/test_data';
+
+test.beforeAll(() => {
+  // This spec is the final test of the happy-flow project as well as standalone teardown.
+  if (test.info().project.metadata.requiresVmHappyFlow === true && !vmHappyFlow) {
+    throw new Error(
+      'The full VM happy flow requires CLI and SSH checks. Use run-ui-e2e.sh with ' +
+        '--tag=vmaas_full_happy_basic or select --project=vmaas_full_happy_basic in Playwright.',
+    );
+  }
+});
 
 test(`deletes VM ${vmTestName}`, async ({ page }) => {
   test.setTimeout(300_000);

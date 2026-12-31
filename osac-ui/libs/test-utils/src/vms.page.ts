@@ -3,6 +3,10 @@ import { type Locator, type Page, errors, expect } from '@playwright/test';
 import { confirmDetailDeletion, getTableRowByCellText } from './general/row_assertions';
 import { openMainPageOption } from './main.page';
 import { VmDetailsActionButtons, VmDetailsPage, VmsMainPage } from '../../locators/vms';
+import { type CreatedVm, getVmExternalIp } from '../../osac-cli/src/compute_instance';
+
+const vmListUnassignedExternalIp = '—';
+const legacyDetailsUnassignedExternalIp = '-';
 
 /** Escape a value before placing it in an exact-match regular expression. */
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -127,10 +131,52 @@ export const expectVmToBeRunning = async (
   page: Page,
   name: string,
   timeout = 15_000,
-): Promise<void> => {
+): Promise<Locator> => {
   await selectVmListView(page);
   const row = await expectVmToExist(page, name, timeout);
   await expect(row.locator(...VmsMainPage.vmStatusCell)).toHaveText('Running', { timeout });
+  return row;
+};
+
+/** Wait for the displayed external IP to agree with the CLI or the unassigned placeholder. */
+const expectExternalIp = async (
+  readDisplayed: () => Promise<string>,
+  tenantName: string,
+  vm: CreatedVm,
+  placeholder: string,
+  timeout: number,
+): Promise<string | undefined> => {
+  let expected = vm.externalIp;
+  await expect
+    .poll(
+      async () => {
+        // Either side can show the assignment first. Keep the first verified CLI address.
+        expected ??= await getVmExternalIp(tenantName, vm);
+        const displayed = await readDisplayed();
+        const target = expected ?? placeholder;
+        return displayed === target ? null : { displayed, expected: target };
+      },
+      { timeout, message: `External IP for '${vm.name}' should match the CLI` },
+    )
+    .toBeNull();
+  return expected;
+};
+
+/** Compare the VM row with the CLI and return the verified external IP, if assigned. */
+export const expectCreatedVmInList = async (
+  row: Locator,
+  tenantName: string,
+  vm: CreatedVm,
+  timeout = 60_000,
+): Promise<string | undefined> => {
+  await expect(row.locator(...VmsMainPage.instanceTypeCell)).toHaveText(vm.instanceType, {
+    timeout,
+  });
+  await expect(row.locator(...VmsMainPage.diskImageCell)).toHaveText(vm.diskImage, { timeout });
+  const external = row.locator(...VmsMainPage.externalIpCell);
+  await expect(external).toBeVisible({ timeout });
+  const readDisplayed = async () => (await external.innerText({ timeout })).trim();
+  return expectExternalIp(readDisplayed, tenantName, vm, vmListUnassignedExternalIp, timeout);
 };
 
 /** Verify the VM details route and title. */
@@ -231,6 +277,35 @@ const detailValue = (page: Page, label: string): Locator =>
     .filter({ hasText: exactText(label) })
     .locator('..')
     .locator('dd');
+
+/** Compare the VM configuration and assigned addresses with the CLI response. */
+export const expectCreatedVmDetails = async (
+  page: Page,
+  tenantName: string,
+  vm: CreatedVm,
+  timeout = 15_000,
+): Promise<void> => {
+  const { instanceType, diskImage, internalIp } = vm;
+  await expect(detailValue(page, 'Instance type')).toHaveText(instanceType, { timeout });
+  await expect(detailValue(page, 'Disk image')).toHaveText(diskImage, { timeout });
+  const internal = page.locator(...VmDetailsPage.internalIpCell);
+  await expect(internal).toBeVisible({ timeout });
+  await expect(internal).toHaveText(internalIp, { timeout });
+  const external = detailValue(page, 'External IP');
+  await expect(external).toBeVisible({ timeout });
+  const value = external.locator(...VmDetailsPage.externalIpValue);
+  // Older deployments lack the ID and either omit the value or show a dash when unassigned.
+  // Remove the legacy selector and dash handling once all tested deployments ship external-ip-value.
+  const legacyUi = (await value.count()) === 0;
+  const visibleValue = (
+    legacyUi ? external.locator(...VmDetailsPage.legacyExternalIpValue) : value
+  ).filter({ visible: true });
+  const readDisplayed = async () => {
+    const text = (await visibleValue.allInnerTexts()).join(' ').trim();
+    return legacyUi && text === legacyDetailsUnassignedExternalIp ? '' : text;
+  };
+  await expectExternalIp(readDisplayed, tenantName, vm, '', timeout);
+};
 
 /** Verify the instance type and the sizing values shown on the VM details page. */
 export const getVmConfiguration = async (page: Page): Promise<VmResizeTarget> => ({

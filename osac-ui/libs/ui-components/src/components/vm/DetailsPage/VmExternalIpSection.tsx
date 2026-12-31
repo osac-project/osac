@@ -73,9 +73,9 @@ const VmExternalIpSection = ({ vm }: VmExternalIpSectionProps) => {
         <DescriptionListTerm>{t('External IP')}</DescriptionListTerm>
         <DescriptionListDescription>
           <Flex flexWrap={{ default: 'wrap' }} gap={{ default: 'gapSm' }}>
-            {isLoading || hasExternalIp ? (
-              <FlexItem>{isLoading ? t('Loading') : externalIp}</FlexItem>
-            ) : null}
+            <FlexItem id="external-ip-value" hidden={!isLoading && !hasExternalIp}>
+              {isLoading ? t('Loading') : externalIp}
+            </FlexItem>
             <FlexItem>
               <Flex gap={{ default: 'gapSm' }} flexWrap={{ default: 'wrap' }}>
                 {isFailed ? (

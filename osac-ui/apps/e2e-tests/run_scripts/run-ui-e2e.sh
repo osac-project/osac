@@ -284,6 +284,23 @@ case "$OSAC_VM_FLOW_MODE" in
   *) fail "OSAC_VM_FLOW_MODE/--mode must be create, delete, or full." ;;
 esac
 
+if [[ "$OSAC_VM_FLOW_MODE" == full &&
+      ( "$FLOW_TAG" == vmaas_full_happy_basic || "$FLOW_TAG" == vmaas_all ) &&
+      "$PW_PROJECT" == "$flow_project" ]]; then
+  export OSAC_VM_HAPPY_FLOW=1
+  if [[ "$PW_LIST" == false ]]; then
+    [[ -f "${OSAC_VM_KUBECONFIG:-}" && -r "${OSAC_VM_KUBECONFIG:-}" ]] ||
+      fail "Set OSAC_VM_KUBECONFIG to a readable kubeconfig file for VM SSH."
+    if [[ -n "${OSAC_HUB_KUBECONFIG:-}" ]]; then
+      [[ -f "$OSAC_HUB_KUBECONFIG" && -r "$OSAC_HUB_KUBECONFIG" ]] ||
+        fail "OSAC_HUB_KUBECONFIG must point to a readable kubeconfig file for VM SSH."
+    fi
+    for binary in oc virtctl ssh; do
+      command -v "$binary" >/dev/null 2>&1 || fail "VM SSH requires '${binary}' on PATH."
+    done
+  fi
+fi
+
 needs_flow_setup=false
 case "$PW_TEST_PATH" in
   *vmaas*|*e2e-tests*|generic|generic/*|*/generic|*/generic/*) needs_flow_setup=true ;;

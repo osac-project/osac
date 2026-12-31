@@ -57,7 +57,7 @@ describe('VmExternalIpSection', () => {
     renderWithProviders(<VmExternalIpSection vm={vm} />);
 
     expect(screen.getByText('External IP')).toBeInTheDocument();
-    expect(screen.getByText('203.0.113.1')).toBeInTheDocument();
+    expect(screen.getByText('203.0.113.1', { selector: '#external-ip-value' })).toBeVisible();
     expect(screen.getByText('External IP attachment failed')).toBeInTheDocument();
     expect(screen.getByText('external IP binding failed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
@@ -68,7 +68,7 @@ describe('VmExternalIpSection', () => {
   it('renders Attach when the running VM has no external IP', () => {
     setAttachment([]);
 
-    renderWithProviders(
+    const { container } = renderWithProviders(
       <VmExternalIpSection
         vm={
           {
@@ -79,6 +79,9 @@ describe('VmExternalIpSection', () => {
       />,
     );
 
+    const value = container.querySelector('#external-ip-value');
+    expect(value).toBeEmptyDOMElement();
+    expect(value).not.toBeVisible();
     expect(screen.queryByText('-')).not.toBeInTheDocument();
     const attachButton = screen.getByRole('button', { name: 'Attach external IP' });
     expect(attachButton).toBeEnabled();

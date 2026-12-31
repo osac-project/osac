@@ -11,6 +11,7 @@ import {
   readVmaasFullFlowRunState,
   writeVmaasFullFlowRunState,
 } from '../e2e-tests/src/shared/run_state';
+import { requestsVmProject } from '../e2e-tests/src/shared/vm_projects';
 
 const baseURL = process.env.OSAC_UI_BASE_URL;
 if (!baseURL) {
@@ -40,12 +41,9 @@ if (flowMode !== 'create' && flowMode !== 'delete' && flowMode !== 'full') {
   throw new Error('OSAC_VM_FLOW_MODE must be create, delete, or full.');
 }
 
-const allFullFlowsProjectRequested = process.argv.some((argument) =>
-  argument.includes('vmaas-all-full-flows'),
-);
-const fullHappyFlowProjectRequested = process.argv.some(
-  (argument) => argument.includes('vmaas_full_happy_basic') || allFullFlowsProjectRequested,
-);
+const allFullFlowsProjectRequested = requestsVmProject(process.argv, 'vmaas-all-full-flows');
+const fullHappyFlowProjectRequested =
+  allFullFlowsProjectRequested || requestsVmProject(process.argv, 'vmaas_full_happy_basic');
 const fullFlowProjectRequested = process.argv.some(
   (argument) =>
     argument.includes('vmaas-full-flow') ||
@@ -53,6 +51,15 @@ const fullFlowProjectRequested = process.argv.some(
     argument.includes('vm-flow'),
 );
 const fullFlowDeletionRequested = flowMode === 'delete' && fullFlowProjectRequested;
+
+// The runner sets the flag explicitly. Infer it for direct --project runs and
+// leave it available to the shared tenant setup and VM creation workers.
+if (process.argv.some((arg) => arg === '--project' || arg.startsWith('--project='))) {
+  process.env.OSAC_VM_HAPPY_FLOW =
+    flowMode === 'full' && fullHappyFlowProjectRequested
+      ? (process.env.OSAC_VM_HAPPY_FLOW ?? '1')
+      : '0';
+}
 
 const hasExplicitRunState =
   Boolean(process.env.OSAC_CATALOG_TEST_RUN_ID) &&
@@ -312,6 +319,7 @@ export default defineConfig({
       name: 'vmaas_full_happy_basic',
       testDir: vmaasDir,
       testMatch: /delete\.vm\.spec\.ts/,
+      metadata: { requiresVmHappyFlow: flowMode === 'full' },
       fullyParallel: false,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: flowMode === 'full' ? ['vm-flow'] : [],

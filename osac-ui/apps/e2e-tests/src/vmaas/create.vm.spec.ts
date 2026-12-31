@@ -1,9 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { access } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
 
 import { submitRunVm } from './vm_run';
+import { expectVmSshLogin, vmSshContext } from './vm_ssh';
 import { VmCreatePage } from '../../../../libs/locators/vms';
-import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceCatalogItem,
+  expectComputeInstanceCreation,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import {
   launchCatalogItem,
   openCatalogItemDetails,
@@ -18,9 +22,11 @@ import {
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
-  expectVmDetailsPage,
+  expectCreatedVmDetails,
+  expectCreatedVmInList,
   expectVmDetailsToBeRunning,
   expectVmToBeRunning,
+  getVmDetailsId,
   openVmDetailsPage,
   openVmsPage,
   waitForVmToBeRunning,
@@ -32,14 +38,29 @@ import {
   instanceTypeTestData,
   storageTierTestData,
   tenantNameOrSkip,
+  vmHappyFlow,
+  vmSshKeyFile,
   vmTestName,
 } from '../shared/test_data';
 
 const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
 
+test.afterEach(async () => {
+  if (!vmSshKeyFile) {
+    return;
+  }
+  const { status, retry, project } = test.info();
+  // Playwright retries this test without rerunning tenant setup.
+  if ((status === 'failed' || status === 'timedOut') && retry < project.retries) {
+    return;
+  }
+  await rm(vmSshKeyFile, { force: true });
+});
+
 test('tenant creates a VM from the published catalog item', async ({ page }) => {
-  test.setTimeout(900_000);
+  // Allow 300 s for creation and verification, plus 120 s for SSH login retries in the happy flow.
+  test.setTimeout(vmHappyFlow ? 300_000 + 120_000 : 900_000);
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('catalog-launch', 'Skipped: tenant_name is not configured.');
@@ -56,6 +77,13 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     );
     return;
   }
+
+  const sshKeyFile = vmSshKeyFile;
+  const ssh = sshKeyFile
+    ? await testStep('catalog-launch', 'Check the VM SSH prerequisites', () =>
+        vmSshContext(sshKeyFile),
+      )
+    : undefined;
 
   logProgress('catalog-launch', `Starting flow for "${catalogTestData.name}".`);
   const tenantCredentials = await testStep(
@@ -179,17 +207,43 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
   );
 
   await testStep('catalog-launch', `Verify the VM "${vmName}" reaches Running`, () =>
-    waitForVmToBeRunning(page, vmName, 600_000),
+    waitForVmToBeRunning(page, vmName, vmHappyFlow ? 180_000 : 600_000),
   );
+
+  const vm = vmHappyFlow
+    ? await testStep(
+        'catalog-launch',
+        'Verify VM configuration, status and IPs through the CLI',
+        () =>
+          expectComputeInstanceCreation(tenantName, {
+            id: getVmDetailsId(page),
+            name: vmName,
+            instanceType: instanceTypeTestData.name,
+            diskImage: catalogTestData.fields.diskImage.name,
+          }),
+      )
+    : undefined;
 
   await testStep('catalog-launch', `Verify the VM "${vmName}" appears in the VM list`, async () => {
     await openVmsPage(page);
-    await expectVmToBeRunning(page, vmName, 60_000);
+    const row = await expectVmToBeRunning(page, vmName, 60_000);
+    if (vm) {
+      vm.externalIp = await expectCreatedVmInList(row, tenantName, vm);
+    }
   });
 
   await testStep('catalog-launch', `Verify the VM "${vmName}" details page`, async () => {
     await openVmDetailsPage(page, vmName);
-    await expectVmDetailsPage(page, vmName);
     await expectVmDetailsToBeRunning(page);
+    if (vm) {
+      expect(getVmDetailsId(page)).toBe(vm.id);
+      await expectCreatedVmDetails(page, tenantName, vm);
+    }
   });
+
+  if (vm && ssh) {
+    await testStep('catalog-launch', 'Log in to the VM with the registered SSH key', () =>
+      expectVmSshLogin(vm.id, ssh),
+    );
+  }
 });

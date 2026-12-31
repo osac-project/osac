@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { execFile } from 'node:child_process';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
-import { access, readFile, stat } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { withGeneratedSshKeyPair } from '../../../libs/test-utils/src/ssh_key_pair';
 
@@ -44,3 +46,50 @@ for (const fail of [false, true]) {
     await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 }
+
+test.describe('retained OpenSSH private key', () => {
+  let directory: string;
+  let destination: string;
+
+  test.beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'osac-retained-key-test-'));
+    destination = path.join(directory, 'id_ed25519');
+  });
+
+  test.afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  for (const fail of [false, true]) {
+    test(`saves the OpenSSH key before registration and handles ${fail ? 'failure' : 'success'}`, async () => {
+      const action = withGeneratedSshKeyPair(
+        async ({ publicKey }) => {
+          expect((await stat(destination)).mode & 0o777).toBe(0o600);
+          const { stdout } = await promisify(execFile)('ssh-keygen', ['-y', '-f', destination]);
+          expect(stdout.trim().split(' ').slice(0, 2)).toEqual(publicKey.split(' ').slice(0, 2));
+          if (fail) {
+            throw new Error('Simulated registration failure');
+          }
+        },
+        { retainPrivateKeyAt: destination },
+      );
+      if (fail) {
+        await expect(action).rejects.toThrow('Simulated registration failure');
+        await expect(access(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+      } else {
+        await action;
+        await access(destination);
+      }
+    });
+  }
+
+  test('leaves an existing private key alone and does not register a new one', async () => {
+    await writeFile(destination, 'existing key', { mode: 0o600 });
+    await expect(
+      withGeneratedSshKeyPair(() => Promise.reject(new Error('Registration should not run')), {
+        retainPrivateKeyAt: destination,
+      }),
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(destination, 'utf8')).toBe('existing key');
+  });
+});

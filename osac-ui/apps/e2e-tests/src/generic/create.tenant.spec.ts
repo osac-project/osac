@@ -29,6 +29,7 @@ import {
   storageTierTestData,
   tenantNameOrSkip,
   tenantPassword,
+  vmSshKeyFile,
 } from '../shared/test_data';
 import { prepareVmTenant } from '../shared/vm_tenant_setup';
 
@@ -85,7 +86,8 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     () => expectTenantToBeSynced(page, configuredTenantName),
   );
 
-  if (test.info().project.name === 'vmaas-full-flow-pre-resource-base') {
+  const vmTenant = test.info().project.name === 'vmaas-full-flow-pre-resource-base';
+  if (vmTenant) {
     await testStep(
       'tenant-create',
       'Prepare VM quota and wait for default networking',
@@ -172,17 +174,19 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   await testStep(
     'tenant-create',
     `Create SSH public-key Secret for tenant "${configuredTenantName}"`,
-    async () => {
-      await markSshKeyCreationStarted(catalogTestRunId);
-      await withGeneratedSshKeyPair(({ publicKey }) =>
-        createSshKey(
-          page,
-          configuredTenantName,
-          `${configuredTenantName}-${catalogTestRunId}-ssh-key`,
-          publicKey,
-          (key) => writeSshKeyRunState(catalogTestRunId, key),
-        ),
-      );
-    },
+    () =>
+      withGeneratedSshKeyPair(
+        async ({ publicKey }) => {
+          await markSshKeyCreationStarted(catalogTestRunId);
+          await createSshKey(
+            page,
+            configuredTenantName,
+            `${configuredTenantName}-${catalogTestRunId}-ssh-key`,
+            publicKey,
+            (key) => writeSshKeyRunState(catalogTestRunId, key),
+          );
+        },
+        { retainPrivateKeyAt: vmTenant ? vmSshKeyFile : undefined },
+      ),
   );
 });

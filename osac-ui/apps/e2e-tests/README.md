@@ -537,8 +537,7 @@ The full flow verifies that the default tenants are `Synced`, creates a tenant,
 and reads its break-glass credentials from the tenant details page. Test code
 generates an ephemeral Ed25519 pair and registers its public key through
 **Secrets → Create secret → SSH public key → Enter value**. File upload is not
-covered. Both local key files are removed in `finally`, even if
-browser setup fails. Guest SSH connectivity is not tested.
+covered. The temporary key files are removed even if browser setup fails.
 
 VM creation selects the key in the default project. The wizard sends a name-only
 reference; the test verifies the persisted VM reference and details-page link to
@@ -556,3 +555,26 @@ creation without a recorded key retain resources for verified manual recovery.
 When run state proves key creation never started, tenant cleanup can proceed
 after verifying that no tenant VMs exist. Legacy state without this marker is
 treated as unknown and retains the tenant.
+
+### VM happy flow
+
+`vmaas_full_happy_basic` (included in `vmaas_all`) runs VM-01 and VM-02 on one
+UI-created VM. It compares the list and details with the CLI, checks the internal
+IPv4 and any assigned external IPv4, then runs `whoami` over SSH through
+`virtctl port-forward`. Login works without an external IP.
+
+The [runner image](container/README.md) includes `oc`, `virtctl`, `ssh` and
+`ssh-keygen`. Use dedicated TLS-verified kubeconfigs with scoped permissions:
+
+- `OSAC_VM_KUBECONFIG`: grant `get` on `virtualmachines/portforward` in the
+  `subresources.kubevirt.io` API group, scoped to the test VM namespaces.
+  KubeVirt resolves the backing VM instance on the server.
+- `OSAC_HUB_KUBECONFIG`: grant `list` on `computeinstances.osac.openshift.io`
+  in the `osac` namespace. The runner looks up the ComputeInstance by UUID
+  label. If this variable is unset, `OSAC_VM_KUBECONFIG` must also have this
+  permission.
+- `OSAC_VM_SSH_USER`: guest account (default `fedora`).
+
+SSH uses the key registered through the tenant Secrets UI and pins the first host key across login retries.
+The private key stays beside the tenant credentials until the final creation
+attempt finishes. Tenant cleanup also removes it.

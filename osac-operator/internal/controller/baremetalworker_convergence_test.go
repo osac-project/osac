@@ -340,6 +340,34 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(err).NotTo(HaveOccurred())
 		return result
 	}
+	It("expires a persisted registration deadline with fractional provisioning time", func() {
+		r.NetworkingProvisioningEnabled = false
+		worker := provision()
+		latest := getOrder()
+		latest.Spec.SupportsAutomaticCaaSEndpoints = true
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+
+		start := metav1.NewTime(time.Now().Truncate(time.Second).Add(-time.Hour))
+		latest.Status.Workers[0].AttemptStartedAt = &start
+		apimeta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
+			Type: string(api.ClusterOrderConditionManagementPublicationReady), Status: metav1.ConditionTrue,
+			Reason: "Published", LastTransitionTime: start,
+		})
+		Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
+		fc.bmis[worker.Instance.ID].SetStatus(privatev1.BareMetalInstanceStatus_builder{
+			Conditions: []*privatev1.BareMetalInstanceCondition{privatev1.BareMetalInstanceCondition_builder{
+				Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+				Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				LastTransitionTime: timestamppb.New(start.Add(750 * time.Millisecond)),
+			}.Build()},
+		}.Build())
+
+		step()
+		Expect(getOrder().Status.Workers[0].RegistrationDeadline).NotTo(BeNil())
+		step()
+		Expect(getOrder().Status.Workers[0].LastFailureReason).To(Equal("AgentRegistrationTimeout"))
+	})
+
 	makeRetryDue := func() {
 		GinkgoHelper()
 		latest := getOrder()

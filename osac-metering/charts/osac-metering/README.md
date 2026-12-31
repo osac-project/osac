@@ -12,6 +12,12 @@ See `values.yaml`. The notable groups:
 - `readers` — outside systems allowed to read every tenant's heartbeat topics.
 - `echoAdapter.enabled`, `m360Adapter.enabled` — the provider adapters.
 - `database.connection` — the projected secret holding the database URL.
+- `database.pool` — pgxpool limits for that URL, `maxConns` (default `10`,
+  per replica) and `maxConnIdleTime` (default `5m`). The umbrella installer
+  chart renders them into the `osac-db-metering-config` URL; standalone
+  installs put `pool_*` params in their own URL. Changing the values rolls
+  the Deployment through the `checksum/database-pool` pod annotation, so
+  the service restarts and reads the new URL.
 
 ## Reader grants
 

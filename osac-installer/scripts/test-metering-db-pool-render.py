@@ -8,7 +8,9 @@ umbrella chart renders metering.database.pool into pool_max_conns and
 pool_max_conn_idle_time URL params; this test pins that the defaults reach
 the osac-db-metering-config URL, that operator overrides flow through,
 that the schema rejects out-of-bounds values, and that the fulfillment
-URL stays untouched.
+URL stays untouched. It also pins the rollout contract: the metering pod
+template hashes the pool values into a checksum annotation, so an upgrade
+that changes the limits rolls the pod and the service re-reads the URL.
 """
 
 from __future__ import annotations
@@ -44,6 +46,18 @@ def secret_url(docs: list[str], name: str) -> str:
         f"Secret {name}",
     )
     return yaml.safe_load(doc)["stringData"]["url"]
+
+
+def pod_template_annotations(docs: list[str]) -> dict[str, str]:
+    doc = select_one(
+        docs,
+        lambda doc: "# Source: osac/charts/metering/templates/deployment.yaml\n" in doc,
+        "metering Deployment",
+    )
+    metadata = yaml.safe_load(doc)["spec"]["template"]["metadata"]
+    annotations = metadata.get("annotations")
+    assert annotations is not None, "metering pod template has no annotations"
+    return annotations
 
 
 def check_default_params_in_metering_url() -> None:
@@ -82,9 +96,28 @@ def check_schema_rejects_out_of_bounds() -> None:
         raise AssertionError(f"schema accepted invalid value: {bad}")
 
 
+def check_pod_template_carries_pool_checksum() -> None:
+    ann = pod_template_annotations(render_with([]))
+    assert "checksum/database-pool" in ann, ann
+
+
+def check_checksum_tracks_each_pool_value() -> None:
+    base = pod_template_annotations(render_with([]))
+    conns = pod_template_annotations(
+        render_with(["--set", "metering.database.pool.maxConns=7"])
+    )
+    idle = pod_template_annotations(
+        render_with(["--set-string", "metering.database.pool.maxConnIdleTime=2m"])
+    )
+    assert base["checksum/database-pool"] != conns["checksum/database-pool"]
+    assert base["checksum/database-pool"] != idle["checksum/database-pool"]
+
+
 if __name__ == "__main__":
     check_default_params_in_metering_url()
     check_override_reaches_metering_url()
     check_fulfillment_url_has_no_pool_params()
     check_schema_rejects_out_of_bounds()
+    check_pod_template_carries_pool_checksum()
+    check_checksum_tracks_each_pool_value()
     print("Metering DB pool render checks passed.")

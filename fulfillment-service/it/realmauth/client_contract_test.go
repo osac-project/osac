@@ -44,6 +44,12 @@ func contractFor(clientID string) clientContract {
 	case "osac-csi-driver":
 		c.subject = "e6f7a8b9-c0d1-4e2f-3a4b-6789abcdef01"
 		c.realmRoles = []string{"osac-csi-driver"}
+	case "osac-notifications":
+		// The osac-api default scope is what puts the evaluator-required audience into the token.
+		c.subject = "5d8e9f0a-1b2c-4d3e-5f6a-7b8c9d0e1f2a"
+		c.audiences = []string{"osac-api", "account"}
+		c.realmRoles = []string{"default-roles-my realm", "offline_access", "uma_authorization"}
+		c.clientRoles = map[string][]string{"account": {"view-profile", "manage-account", "manage-account-links"}}
 	case "osac-ui-backend":
 		c.subject = "47dc1206-1ee4-4105-a1ea-0af2b4f1d44d"
 	case "osac-controller", "osac-admin":

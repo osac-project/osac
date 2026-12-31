@@ -1330,7 +1330,8 @@
         "profile",
         "roles",
         "basic",
-        "email"
+        "email",
+        "osac-api"
       ],
       "optionalClientScopes": [
         "address",

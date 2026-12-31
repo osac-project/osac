@@ -2112,6 +2112,10 @@ service-account-idp-render-test: helm-infra-deps helm-osac-deps ## Check service
 metering-auth-render-test: helm-deps ## Check metering service-account auth renders in supported profiles
 	python3 scripts/test-metering-auth-render.py
 
+.PHONY: metering-db-pool-render-test
+metering-db-pool-render-test: helm-deps ## Check the metering DB pool limits render into the DB URL secret
+	uv run --project .. python scripts/test-metering-db-pool-render.py
+
 .PHONY: event-publisher-render-test
 event-publisher-render-test: helm-deps ## Check the event publisher and metering topic wiring renders
 	python3 scripts/test-event-publisher-render.py
@@ -2193,7 +2197,7 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test gatewayapi-listener-parity-test openbao-security-context-test notifications-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test metering-db-pool-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test gatewayapi-listener-parity-test openbao-security-context-test notifications-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
 	@for d in values/*/; do \

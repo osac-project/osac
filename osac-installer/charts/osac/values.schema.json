@@ -2484,6 +2484,27 @@
             "connection": {
               "type": "array",
               "description": "Database connection volume sources (secret or configMap references)"
+            },
+            "pool": {
+              "type": "object",
+              "description": "pgxpool limits rendered into the metering database URL. pgxpool defaults MaxConns to max(4, NumCPU), which follows the node's CPU count rather than the container limit and can exhaust the shared PostgreSQL server's connection budget (OSAC-9765). maxConns is per metering replica; keep the sum over all OSAC services under the server's max_connections",
+              "properties": {
+                "maxConns": {
+                  "type": "integer",
+                  "description": "Pool ceiling per metering replica against the shared PostgreSQL server's connection budget",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "default": 10
+                },
+                "maxConnIdleTime": {
+                  "type": "string",
+                  "description": "How long an idle pooled connection is kept before pgxpool closes it, as a Go duration string pgxpool parses (for example 5m or 30s)",
+                  "pattern": "^([1-9][0-9]*(\\.[0-9]+)?(ms|s|m|h))+$",
+                  "default": "5m"
+                }
+              },
+              "required": ["maxConns", "maxConnIdleTime"],
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

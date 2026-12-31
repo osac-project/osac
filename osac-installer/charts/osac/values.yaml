@@ -676,6 +676,15 @@ metering:
           param: sslkey
         - key: ca.crt
           param: sslrootcert
+    # pgxpool limits rendered into the metering DB URL by
+    # workload-db-secrets. pgxpool defaults MaxConns to max(4, NumCPU),
+    # which follows the node's CPU count, not the container limit, and can
+    # exhaust the shared PostgreSQL server (OSAC-9765). maxConns is per
+    # replica; keep the sum over all OSAC services under the server's
+    # max_connections.
+    pool:
+      maxConns: 10
+      maxConnIdleTime: "5m"
 
 # --- Notifications ---
 # Always deployed, like metering: the fulfillment event publisher writes

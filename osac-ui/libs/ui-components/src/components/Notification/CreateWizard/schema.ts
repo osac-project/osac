@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
 
+import type { ResourceSelectValue } from '@osac/ui-components/components/Form/ResourceSelectField';
 import type { SubscriptionResourceType } from '@osac/ui-components/components/Notification/notifications';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
@@ -24,7 +25,7 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
       then: (schema) => schema.required(t('Pick a resource type.')),
       otherwise: (schema) => schema.notRequired(),
     }),
-    resource: Yup.mixed().when('mode', {
+    resource: Yup.mixed<ResourceSelectValue>().when('mode', {
       is: 'resource',
       then: (schema) =>
         schema.test('resource-selected', t('Pick a resource.'), (value) =>
@@ -47,8 +48,10 @@ export const getSubscriptionWizardSchema = (t: TFunction) =>
   });
 
 type SubscriptionWizardErrors = Partial<
-  Record<'name' | 'target' | 'category' | 'resourceType' | 'resource' | 'advancedFilter', string>
->;
+  Record<'name' | 'target' | 'category' | 'resourceType' | 'advancedFilter', string>
+> & {
+  resource?: unknown;
+};
 
 export const subscriptionStepHasErrors = (
   stepId: string,

@@ -16,11 +16,14 @@ package servers
 import (
 	"context"
 	"errors"
+	"slices"
 
+	"buf.build/go/protovalidate"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -274,19 +277,69 @@ var _ = Describe("Batched attachment SecurityGroup resolution", func() {
 		Expect(result.securityGroups).To(BeEmpty())
 	})
 
-	It("locks resolved groups together and preserves attachment order", func() {
-		vn := seedVirtualNetwork(testTenant, "10.10.0.0/16", privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY, nil)
-		first := seedSecurityGroup(vn, "alpha", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil)
-		second := seedSecurityGroup(vn, "beta", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil)
-		result := &networkAttachmentResolution{securityGroups: []*privatev1.SecurityGroup{second, first}}
-		guards := &networkingGuards{securityGroups: fixtureDAO[*privatev1.SecurityGroup]()}
+	It("locks the resources of every attachment and keeps the attachment order", func() {
+		var attachments []*networkAttachmentResolution
+		var expected []string
+		for _, cidr := range []string{"10.10.0.0/16", "10.11.0.0/16"} {
+			vn := seedVirtualNetwork(testTenant, cidr, privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY, nil)
+			attachment := &networkAttachmentResolution{
+				subnet: seedSubnet(vn, "", cidr, privatev1.SubnetState_SUBNET_STATE_READY, nil),
+				securityGroups: []*privatev1.SecurityGroup{
+					seedSecurityGroup(vn, "", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil),
+					seedSecurityGroup(vn, "", privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil),
+				},
+			}
+			slices.Reverse(attachment.securityGroups)
+			attachments = append(attachments, attachment)
+		}
+		slices.Reverse(attachments)
+		for _, attachment := range attachments {
+			expected = append(append(expected, attachment.subnet.GetId()), attachment.securityGroupIDs()...)
+		}
+		guards := &networkingGuards{
+			subnets:        fixtureDAO[*privatev1.Subnet](),
+			securityGroups: fixtureDAO[*privatev1.SecurityGroup](),
+		}
 
-		Expect(lockAttachmentSecurityGroups(ctx, guards, result)).To(Succeed())
-		Expect(result.securityGroupIDs()).To(Equal([]string{second.GetId(), first.GetId()}))
-		Expect(result.securityGroups[0].GetMetadata().GetName()).To(Equal("beta"))
-		Expect(result.securityGroups[1].GetMetadata().GetName()).To(Equal("alpha"))
+		Expect(lockNetworkAttachments(ctx, guards, attachments)).To(Succeed())
+		var locked []string
+		for _, attachment := range attachments {
+			locked = append(append(locked, attachment.subnet.GetId()), attachment.securityGroupIDs()...)
+		}
+		Expect(locked).To(Equal(expected))
+
+		By("failing when a record is gone")
+		_, err := fixtureDAO[*privatev1.Subnet]().Delete().SetId(attachments[1].subnet.GetId()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(grpcstatus.Code(lockNetworkAttachments(ctx, guards, attachments))).To(Equal(grpccodes.NotFound))
 	})
 })
+
+var _ = DescribeTable("ComputeInstance network attachment limit of the API",
+	func(count int, valid bool) {
+		validator, err := protovalidate.New()
+		Expect(err).ToNot(HaveOccurred())
+		private := make([]*privatev1.ComputeNetworkAttachment, count)
+		public := make([]*publicv1.ComputeNetworkAttachment, count)
+		for i := range count {
+			private[i] = &privatev1.ComputeNetworkAttachment{}
+			public[i] = &publicv1.ComputeNetworkAttachment{}
+		}
+		for _, spec := range []proto.Message{
+			privatev1.ComputeInstanceSpec_builder{NetworkAttachments: private}.Build(),
+			publicv1.ComputeInstanceSpec_builder{NetworkAttachments: public}.Build(),
+		} {
+			err := validator.Validate(spec)
+			if valid {
+				Expect(err).ToNot(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("at most 8 network attachments are supported")))
+			}
+		}
+	},
+	Entry("accepts eight", 8, true),
+	Entry("rejects nine", 9, false),
+)
 
 var _ = Describe("Network attachment Subnet resolution", func() {
 	It("reports a deleting tenant default referenced from another project", func() {
@@ -459,35 +512,64 @@ var _ = Describe("Network attachment default networking readiness gate", func() 
 		settings = NetworkingSettings{ProvisioningEnabled: true}
 	})
 
-	It("does not gate a supplied reference to the tenant defaults", func() {
-		result, err := resolveNetworkAttachment(ctx, logger, guards, settings, networkAttachmentRequest{
+	resolve := func(attachments ...*privatev1.ComputeNetworkAttachment) ([]*networkAttachmentResolution, error) {
+		return resolveComputeNetworkAttachments(ctx, logger, guards, settings, networkAttachmentRequest{
 			tenant:            testTenant,
 			project:           "another-project",
 			subnetsDao:        fixtureDAO[*privatev1.Subnet](),
 			securityGroupsDao: fixtureDAO[*privatev1.SecurityGroup](),
-			subnet:            privatev1.SubnetLocalReference_builder{Id: defaults.subnetID}.Build(),
-			securityGroups: []*privatev1.SecurityGroupLocalReference{
-				privatev1.SecurityGroupLocalReference_builder{Id: defaults.securityGroupID}.Build(),
+		}, attachments)
+	}
+	attachment := func(subnetID, securityGroupID string) *privatev1.ComputeNetworkAttachment {
+		return privatev1.ComputeNetworkAttachment_builder{
+			Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+			SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+				privatev1.SecurityGroupLocalReference_builder{Id: securityGroupID}.Build(),
 			},
-			source: "spec.network_attachments[0]",
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.usedDefaults).To(BeFalse())
-		Expect(result.subnet.GetId()).To(Equal(defaults.subnetID))
-		Expect(result.securityGroupIDs()).To(Equal([]string{defaults.securityGroupID}))
-	})
+		}.Build()
+	}
+	secondaryAttachment := func() *privatev1.ComputeNetworkAttachment {
+		seedProject("another-project")
+		vn := seedSecondaryVirtualNetwork(testTenant, "10.40.0.0/16",
+			privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+		return attachment(
+			seedSubnetInProject("another-project", vn, "", "10.40.1.0/24",
+				privatev1.SubnetState_SUBNET_STATE_READY, nil).GetId(),
+			seedSecurityGroupInProject("another-project", vn, "",
+				privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, nil).GetId())
+	}
 
-	It("gates an omitted attachment filled from the tenant defaults", func() {
-		_, err := resolveNetworkAttachment(ctx, logger, guards, settings, networkAttachmentRequest{
-			tenant:            testTenant,
-			project:           "another-project",
-			subnetsDao:        fixtureDAO[*privatev1.Subnet](),
-			securityGroupsDao: fixtureDAO[*privatev1.SecurityGroup](),
-			source:            "spec.network_attachments[0]",
-		})
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-		Expect(grpcstatus.Convert(err).Message()).To(Equal(tenantDefaultNetworkingPendingMessage))
-	})
+	DescribeTable("does not gate a supplied reference to the tenant defaults",
+		func(withSecondary bool) {
+			attachments := []*privatev1.ComputeNetworkAttachment{
+				attachment(defaults.subnetID, defaults.securityGroupID),
+			}
+			if withSecondary {
+				attachments = append(attachments, secondaryAttachment())
+			}
+			result, err := resolve(attachments...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(HaveLen(len(attachments)))
+			Expect(result[0].usedDefaults).To(BeFalse())
+			Expect(result[0].subnet.GetId()).To(Equal(defaults.subnetID))
+			Expect(result[0].securityGroupIDs()).To(Equal([]string{defaults.securityGroupID}))
+		},
+		Entry("alone", false),
+		Entry("next to a secondary attachment", true),
+	)
+
+	DescribeTable("gates a primary attachment filled from the tenant defaults",
+		func(withSecondary bool) {
+			var attachments []*privatev1.ComputeNetworkAttachment
+			if withSecondary {
+				attachments = append(attachments, secondaryAttachment())
+			}
+			_, err := resolve(attachments...)
+			expectStatus(err, grpccodes.FailedPrecondition, tenantDefaultNetworkingPendingMessage)
+		},
+		Entry("for an omitted list", false),
+		Entry("for a list with only a secondary attachment", true),
+	)
 
 	It("reports a tenant that doesn't exist", func() {
 		err := requireDefaultNetworkingReady(ctx, fixtureDAO[*privatev1.Tenant](), "missing-tenant")

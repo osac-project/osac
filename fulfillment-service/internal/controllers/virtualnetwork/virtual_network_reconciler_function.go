@@ -483,7 +483,13 @@ func (t *task) setPending(err error) {
 // buildSpec constructs the spec for the Kubernetes VirtualNetwork object based on the
 // virtual network from the database.
 func (t *task) buildSpec() osacv1alpha1.VirtualNetworkSpec {
-	spec := osacv1alpha1.VirtualNetworkSpec{}
+	spec := osacv1alpha1.VirtualNetworkSpec{
+		InterfaceRole: osacv1alpha1.InterfaceRolePrimary,
+	}
+	if t.virtualNetwork.GetSpec().GetInterfaceRole() ==
+		privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY {
+		spec.InterfaceRole = osacv1alpha1.InterfaceRoleSecondary
+	}
 
 	// Add IPv4 CIDR if present:
 	if t.virtualNetwork.GetSpec().HasIpv4Cidr() {

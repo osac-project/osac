@@ -3082,6 +3082,38 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(status.Message()).To(ContainSubstring("at most one network attachment"))
 		})
 
+		DescribeTable("Rejects a Subnet of a VirtualNetwork with interface role secondary",
+			func(securityGroups ...string) {
+				vn := seedSecondaryVirtualNetwork(testTenant, "10.200.0.0/16",
+					privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY)
+				subnet := seedSubnet(vn, "oob", "10.200.5.0/24", privatev1.SubnetState_SUBNET_STATE_READY, nil)
+				attachment := privatev1.BareMetalNetworkAttachment_builder{
+					Subnet:    privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
+					Interface: strPtr("data-0"),
+				}.Build()
+				for _, id := range securityGroups {
+					attachment.SetSecurityGroups(append(attachment.GetSecurityGroups(),
+						privatev1.SecurityGroupLocalReference_builder{Id: id}.Build()))
+				}
+				_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+					Object: privatev1.BareMetalInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "test-secondary-role"}.Build(),
+						Spec: privatev1.BareMetalInstanceSpec_builder{
+							DiskImage:          privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+							CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catIDWithType}.Build(),
+							UserDataSource:     privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+							NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{attachment},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				expectStatus(err, grpccodes.InvalidArgument, "Subnet "+subnet.GetId()+
+					" belongs to a VirtualNetwork with interface role secondary; "+
+					"only ComputeInstance secondary interfaces can use it")
+			},
+			Entry("with SecurityGroups", "sg-1"),
+			Entry("without SecurityGroups"),
+		)
+
 		It("Rejects single attachment with primary false", func() {
 			_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{

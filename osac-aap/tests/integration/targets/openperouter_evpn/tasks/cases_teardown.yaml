@@ -1,0 +1,59 @@
+---
+# The deletes of a network in the order OSAC runs them: the last attachment, the
+# SecurityGroups, the Subnets, the VirtualNetwork.
+- name: Attach the last VM
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm1.attach }}"]}
+
+- name: Detach it
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: ["{{ ope_at.vm1.detach }}"]}
+
+- name: Name the deletes
+  ansible.builtin.set_fact:
+    ope_deletes: >-
+      {{ ope_deletes | default({}) | combine({item.0: (ope_deletes | default({}))[item.0] | default([]) + [{
+           'label': item.0 ~ '-' ~ _index, 'expect': 'success', 'job': ope_jobs[item.0] | combine(item.1)}]}) }}
+  loop: >-
+    {{ ['delete_security_group'] | product(ope_group_jobs) | list + ['delete_subnet'] | product(ope_subnet_jobs) | list }}
+  loop_control: {index_var: _index, label: "{{ item.0 }}"}
+
+- name: Delete the SecurityGroups
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: "{{ ope_deletes.delete_security_group }}"}
+
+- name: Check the detached VM had left nothing for the SecurityGroups to remove
+  ansible.builtin.assert:
+    that: ope_writes | select('search', 'namespaces/|multi-networkpolicies/') | length == 0
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Delete the Subnets
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars: {ope_batch: "{{ ope_deletes.delete_subnet }}"}
+
+- name: Check the detached VM had left nothing for the Subnets to remove
+  ansible.builtin.assert:
+    that: ope_writes | select('search', 'namespaces/|multi-networkpolicies/') | length == 0
+    fail_msg: "{{ ope_writes }}"
+    quiet: true
+
+- name: Delete the VirtualNetwork
+  ansible.builtin.include_tasks: run_batch.yaml
+  vars:
+    ope_batch: [{label: vna-delete, expect: success, job: "{{ ope_jobs.delete_virtual_network | combine(ope_vna_job) }}"}]
+
+- name: Read what is left
+  ansible.builtin.include_tasks: read_objects.yaml
+
+- name: Read the rules that are left
+  ansible.builtin.include_tasks: read_security_groups.yaml
+
+- name: Check nothing of the network is left
+  vars:
+    _names: "{{ ope_objects | map(attribute='metadata.name') | list + ope_maps.keys() | list }}"
+    _ids: "{{ ope_vna_subnets | map(attribute='id') | list + ope_vna_groups + [ope_id.vna] }}"
+  ansible.builtin.assert:
+    that: _names | select('search', _ids | join('|')) | length == 0
+    fail_msg: "{{ _names }}"
+    quiet: true

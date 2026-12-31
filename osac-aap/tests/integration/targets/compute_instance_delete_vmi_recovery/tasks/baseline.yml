@@ -66,6 +66,16 @@
     guest_os_family: linux
     compute_instance:
       spec: {}
+    vm_network_labels:
+      osac.openshift.io/compute-instance-id: 3c0b9d2e-3333-4a5b-9c7d-2e4f6a8b0c12
+    # Importer pods CDI left behind, for this VM and for another one.
+    _s1_importer_pods:
+      - name: importer-prime-vmi-recovery-normal
+        instance_id: 3c0b9d2e-3333-4a5b-9c7d-2e4f6a8b0c12
+        remaining: 0
+      - name: importer-prime-vmi-recovery-other
+        instance_id: 3c0b9d2e-4444-4a5b-9c7d-2e4f6a8b0c12
+        remaining: 1
   tasks:
     - name: "S1: Run test with cleanup"
       block:
@@ -84,6 +94,12 @@
             - api: kubevirt.io/v1
               kind: VirtualMachineInstance
               name: "{{ compute_instance_name }}"
+            - api: v1
+              kind: Pod
+              name: importer-prime-vmi-recovery-normal
+            - api: v1
+              kind: Pod
+              name: importer-prime-vmi-recovery-other
           failed_when: false
 
         - name: "S1: Create minimal VM fixture"
@@ -107,6 +123,31 @@
                       resources:
                         requests:
                           memory: 128Mi
+
+        - name: "S1: Create leftover importer pods"
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: "{{ item.name }}"
+                namespace: >-
+                  {{
+                  compute_instance_target_namespace
+                  }}
+                labels:
+                  cdi.kubevirt.io: importer
+                  osac.openshift.io/compute-instance-id: >-
+                    {{ item.instance_id }}
+              spec:
+                # Never scheduled: no image is pulled.
+                nodeSelector:
+                  osac.openshift.io/no-such-node: "true"
+                containers:
+                  - name: importer
+                    image: importer.invalid/importer
+          loop: "{{ _s1_importer_pods }}"
 
         - name: "S1: Verify VM present, VMI absent"
           kubernetes.core.k8s_info:
@@ -150,6 +191,23 @@
             - api: kubevirt.io/v1
               kind: VirtualMachineInstance
 
+        - name: >-
+            S1: Verify only this VM's importer pod is
+            gone
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Pod
+            name: "{{ item.name }}"
+            namespace: >-
+              {{ compute_instance_target_namespace }}
+          register: _s1_importers
+          until: >-
+            _s1_importers.resources | length
+            == item.remaining
+          retries: 6
+          delay: 5
+          loop: "{{ _s1_importer_pods }}"
+
         - name: "S1: Assert normal cleanup succeeded"
           ansible.builtin.debug:
             msg: >-
@@ -174,6 +232,12 @@
             - api: kubevirt.io/v1
               kind: VirtualMachineInstance
               name: "{{ compute_instance_name }}"
+            - api: v1
+              kind: Pod
+              name: importer-prime-vmi-recovery-normal
+            - api: v1
+              kind: Pod
+              name: importer-prime-vmi-recovery-other
           failed_when: false
 
 # ============================================================

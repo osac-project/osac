@@ -35,6 +35,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/priceestimate"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/role"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/rolebinding"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
@@ -101,6 +102,7 @@ spec: {}
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
 		Entry("identityprovider", identityprovider.Cmd, (*publicv1.IdentityProvider)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
+		Entry("priceestimate", priceestimate.Cmd, (*publicv1.PriceEstimate)(nil)),
 		Entry("role", role.Cmd, (*publicv1.Role)(nil)),
 		Entry("rolebinding", rolebinding.Cmd, (*publicv1.RoleBinding)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
@@ -135,6 +137,7 @@ spec: {}
 				"hub",
 				"identityprovider",
 				"natgateway",
+				"priceestimate",
 				"role",
 				"rolebinding",
 				"virtualnetwork",

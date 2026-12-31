@@ -104,7 +104,7 @@ var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), func() {
 		template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
 		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
 			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
-			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			Published: true,
 			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 				BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{

@@ -15,12 +15,16 @@
 - name: Prepare the cluster
   ansible.builtin.include_tasks: prepare_cluster.yaml
 
-# cases_virtual_network.yaml and cases_subnet.yaml have the other two.
+# The other tasks have cases of their own. The attachment gets past the
+# prerequisites and stops at the namespace, which no primary interface made yet.
 - name: Attach a VM and create a SecurityGroup on the prepared cluster
   ansible.builtin.include_tasks: run_batch.yaml
   vars:
     ope_batch:
-      - {label: ready-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment }}"}
+      - label: ready-attach
+        expect: retryable
+        error: "Namespace osac-vn-{{ ope_id.primary_vn }} does not exist or is being deleted on cluster {{ ope_cluster }}"
+        job: "{{ ope_jobs.apply_network_attachment }}"
       - {label: ready-sg, expect: success, job: "{{ ope_jobs.create_security_group }}"}
 
 - name: Check they wrote only the rules of the SecurityGroup
@@ -35,13 +39,6 @@
     quiet: true
   loop: "{{ ope_outputs }}"
   loop_control: {label: "{{ ope_namespace }}"}
-
-- name: Attach to a static Subnet on the prepared cluster
-  ansible.builtin.include_tasks: run_batch.yaml
-  vars:
-    _static: {vm_services: {dhcp: none, default_route: false}}
-    ope_batch:
-      - {label: ready-static-attach, expect: success, job: "{{ ope_jobs.apply_network_attachment | combine(_static) }}"}
 
 - name: Refuse to run this target on the cluster it is now using
   ansible.builtin.include_tasks: refuse_used_cluster.yaml
@@ -113,6 +110,16 @@
             def: >-
               {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'},
                                     'status': {'conditions': [{'type': 'Ready', 'status': 'False', 'reason': 'UnderlayFailed'}]}}) }}
+      # What OpenPERouter reports when the underlay's device is missing.
+      - label: node-wide-failure
+        error: "{{ _not_ready }}ope-node-a"
+        break:
+          - state: patched
+            def: >-
+              {{ _router | combine({'metadata': {'name': 'ope-node-a', 'namespace': 'openperouter-system'},
+                                    'status': {'conditions': [{'type': 'Ready', 'status': 'False', 'reason': 'ConfigurationFailed',
+                                                               'message': 'failed to setup underlay: link not found'}],
+                                               'failedResources': []}}) }}
       - label: underlay-in-failed-resources
         error: "{{ _not_ready }}ope-node-b"
         break:

@@ -187,3 +187,76 @@ also be unique per release).
 {{- define "fulfillment-api.gatewaySecretName" -}}
 {{- printf "fulfillment-api-tls-%s" .Release.Namespace -}}
 {{- end -}}
+
+{{/*
+Exposure mode for the internal hostname under driver=gatewayapi: "shared"
+keeps it on the public Gateway (single-network installs only), "split"
+serves it from a dedicated private Gateway. Split mode requires
+ingress.gatewayapi.internalGateway.gatewayClassName; rendering fails
+without it so the internal hostname is never silently served from the
+public Gateway. Called from templates gated on driver=gatewayapi.
+*/}}
+{{- define "fulfillment-gatewayapi.internalMode" -}}
+{{- if not .Values.ingress.gatewayapi.internalSharedIngress -}}
+{{- $class := required "ingress.gatewayapi.internalGateway.gatewayClassName is required when ingress.driver=gatewayapi: the internal hostname must be served by a private Gateway backed by a provider-network-only load balancer, never the public one (single-network labs may set ingress.gatewayapi.internalSharedIngress=true instead; see the README)" .Values.ingress.gatewayapi.internalGateway.gatewayClassName -}}
+{{- if eq $class .Values.ingress.gatewayapi.gatewayClassName -}}
+{{- fail "ingress.gatewayapi.internalGateway.gatewayClassName must differ from ingress.gatewayapi.gatewayClassName: a private Gateway on the public class would be reachable from outside the provider network" -}}
+{{- end -}}
+{{- if eq (include "fulfillment-internal-gateway.name" .) (include "fulfillment-api.gatewayName" .) -}}
+{{- fail "ingress.gatewayapi.internalGateway.name must differ from the public Gateway name: one Gateway object cannot carry both listener sets" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.ingress.gatewayapi.internalSharedIngress -}}
+shared
+{{- else -}}
+split
+{{- end -}}
+{{- end -}}
+
+{{/*
+Identity of the dedicated private Gateway (split mode). Defaults keep the
+release namespace in the name so two gatewayapi releases cannot fight over
+the same object, mirroring fulfillment-api.gatewayName.
+*/}}
+{{- define "fulfillment-internal-gateway.name" -}}
+{{- .Values.ingress.gatewayapi.internalGateway.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
+{{- end -}}
+
+{{/*
+Namespace of the private Gateway. Defaults to the shared gatewayNamespace so
+both Gateways can reference the same frontend TLS Secret; any other value
+renders a second Certificate copy in that namespace.
+*/}}
+{{- define "fulfillment-internal-gateway.namespace" -}}
+{{- .Values.ingress.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+
+{{/*
+In-cluster "host:port" of the private Gateway's Service (split mode).
+Defaults to the CIO Service naming <name>-<class>.<namespace>.svc:443;
+Gateway controllers that name it differently need the
+ingress.gatewayapi.internalGateway.serviceDns override.
+*/}}
+{{- define "fulfillment-internal-gateway.serviceDns" -}}
+{{- .Values.ingress.gatewayapi.internalGateway.serviceDns | default (printf "%s-%s.%s.svc:443" (include "fulfillment-internal-gateway.name" .) .Values.ingress.gatewayapi.internalGateway.gatewayClassName (include "fulfillment-internal-gateway.namespace" .)) -}}
+{{- end -}}
+
+{{/*
+Hostname-only form for Certificate SANs (SANs carry no port).
+*/}}
+{{- define "fulfillment-internal-gateway.serviceHost" -}}
+{{- regexReplaceAll ":[0-9]+$" (include "fulfillment-internal-gateway.serviceDns" .) "" -}}
+{{- end -}}
+
+{{/*
+Dial target for the controller, REST gateway and MCP server. Split mode
+dials the private Gateway's Service, shared mode the public one. Only
+valid under driver=gatewayapi.
+*/}}
+{{- define "fulfillment-api.callerGatewayServiceDns" -}}
+{{- if eq (include "fulfillment-gatewayapi.internalMode" .) "split" -}}
+{{- include "fulfillment-internal-gateway.serviceDns" . -}}
+{{- else -}}
+{{- include "fulfillment-api.gatewayServiceDns" . -}}
+{{- end -}}
+{{- end -}}

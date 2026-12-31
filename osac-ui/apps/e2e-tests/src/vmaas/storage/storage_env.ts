@@ -3,9 +3,13 @@
  *
  * The Playwright configuration generates the run-scoped variables at startup
  * (per-run UUIDs and the run directory); the caller supplies the deployment
- * and identity-provider credentials. When a setting is missing the suite
- * skips its storage tests with an explanation rather than failing halfway
- * through provisioning — check the skipped-test reason if nothing ran.
+ * and identity-provider credentials. Missing settings are handled by role:
+ * the run-scoped configuration and provider-admin credentials are hard
+ * requirements, so requireStoragePrerequisiteSettings throws when one is
+ * absent — provisioning refuses to guess — while incomplete deployment or
+ * identity-provider credentials make the tenant provisioning skip the
+ * suite's tests with an explanation instead of failing halfway through
+ * setup. Check the skipped-test reason if nothing ran.
  *
  * Generated per run by playwright.config.ts (never set by hand):
  *   OSAC_STORAGE_E2E_RUN_DIR       directory for this run's journals
@@ -18,7 +22,7 @@
  *   OSAC_STORAGE_E2E_TIER          the deployment's ready LVMS tier
  *                                  (extravars key storage_e2e.tier)
  *
- * Required from the environment (the suite skips without them):
+ * Required from the environment:
  *   OSAC_UI_BASE_URL               the deployed UI, e.g. https://osac-ui-osac.apps…
  *   OSAC_ADMIN_USERNAME            provider-admin browser login
  *   OSAC_ADMIN_PASSWORD            provider-admin browser login

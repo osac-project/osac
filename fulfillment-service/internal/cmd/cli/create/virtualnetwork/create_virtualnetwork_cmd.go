@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/netutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -27,6 +28,11 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+var interfaceRoleMap = map[string]publicv1.VirtualNetworkInterfaceRole{
+	"primary":   publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY,
+	"secondary": publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+}
 
 func Cmd() *cobra.Command {
 	runner := &runnerContext{}
@@ -53,13 +59,20 @@ func Cmd() *cobra.Command {
 		"",
 		ipv4CidrFlagHelp,
 	)
+	flags.StringVar(
+		&runner.args.interfaceRole,
+		"interface-role",
+		"primary",
+		interfaceRoleFlagHelp,
+	)
 	return result
 }
 
 type runnerContext struct {
 	args struct {
-		name     string
-		ipv4Cidr string
+		name          string
+		ipv4Cidr      string
+		interfaceRole string
 	}
 	logger   *slog.Logger
 	console  *terminal.Console
@@ -80,6 +93,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err := netutil.ValidateIPv4CIDR(c.args.ipv4Cidr); err != nil {
 		return err
 	}
+	interfaceRole, err := fieldutil.ParseEnum(c.args.interfaceRole, interfaceRoleMap, "interface-role")
+	if err != nil {
+		return err
+	}
 
 	conn, err := c.settings.Connect(ctx, cmd.Flags())
 	if err != nil {
@@ -89,7 +106,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewVirtualNetworksClient(conn)
 
-	spec := publicv1.VirtualNetworkSpec_builder{}
+	spec := publicv1.VirtualNetworkSpec_builder{InterfaceRole: interfaceRole}
 	if c.args.ipv4Cidr != "" {
 		spec.Ipv4Cidr = &c.args.ipv4Cidr
 	}
@@ -119,6 +136,16 @@ To create a virtual network:
 {{ bt 3 }}shell
 {{ binary }} create virtualnetwork --name my-network --ipv4-cidr 10.0.0.0/16
 {{ bt 3 }}
+
+To create a virtual network for the secondary interfaces of compute instances,
+for example a management or storage network:
+
+{{ bt 3 }}shell
+{{ binary }} create virtualnetwork --name oob --ipv4-cidr 10.200.5.0/24 --interface-role secondary
+{{ bt 3 }}
+
+The {{ bt }}get capabilities{{ bt }} command shows whether the deployment
+offers secondary interfaces.
 `
 
 const nameFlagHelp = `
@@ -128,4 +155,9 @@ _NAME_ - Name of the virtual network.
 const ipv4CidrFlagHelp = `
 _CIDR_ - IPv4 CIDR block for this network, for example
 {{ bt }}10.0.0.0/16{{ bt }}.
+`
+
+const interfaceRoleFlagHelp = `
+_ROLE_ - Compute instance interfaces that this network serves:
+{{ bt }}primary{{ bt }} or {{ bt }}secondary{{ bt }}. It can't be changed later.
 `

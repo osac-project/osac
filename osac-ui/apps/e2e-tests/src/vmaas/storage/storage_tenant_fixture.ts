@@ -1,3 +1,19 @@
+/**
+ * The suite's provisioning: one run-owned tenant, one non-admin user, one
+ * SSH-key secret.
+ *
+ * Owns the full lifecycle so every test gets a fresh tenant and nothing is
+ * ever shared between runs. Every state change is journaled (see
+ * storage_journal.ts) before it is attempted and after it settles, so an
+ * interrupted test always leaves a record naming exactly what exists.
+ * Cleanup refuses to guess: it verifies each resource still matches its
+ * journal before deleting it, and accepts only a confirmed not_found as
+ * proof of deletion. No credentials are journaled.
+ *
+ * Consumed by storage_session.ts; provisioning and cleanup drive a deployed
+ * cluster and identity provider, so they have no hermetic helper spec.
+ */
+
 import { type Browser, type BrowserContext, type Page, expect } from '@playwright/test';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 
@@ -22,21 +38,11 @@ import {
 } from '../../../../../libs/test-utils/src/tenants.page';
 import { prepareVmTenant, readOwnedTenant } from '../../shared/vm_tenant_setup';
 
-/**
- * The suite's provisioning: one run-owned tenant, one non-admin user, one
- * SSH-key secret. Owns the full lifecycle so every test gets a fresh tenant
- * and nothing is ever shared between runs.
- *
- * Every state change is journaled (see `storage_journal.ts`) before it is
- * attempted and after it settles, so an interrupted test always leaves a
- * record naming exactly what exists. Cleanup refuses to guess: it verifies
- * each resource still matches its journal before deleting it and accepts only
- * a confirmed not_found as proof of deletion. No credentials are journaled.
- */
-
 const privateTenants = '/api/fulfillment/osac.private.v1.Tenants';
 const privateUsers = '/api/fulfillment/osac.private.v1.Users';
 const publicSecrets = '/api/fulfillment/osac.public.v1.Secrets';
+// Log prefix for fixture provisioning and teardown, so the fixture's own
+// progress lines read distinctly from the journeys' 'vm-storage' flow.
 const flow = 'vm-storage-fixture';
 // Teardown waits: on a freshly deployed cluster AAP's delete jobs run cold
 // (delete-tenant-cluster-storage observed at 269 s, the whole tenant chain
@@ -140,11 +146,11 @@ export class StorageTenantFixture {
   }
 
   /**
-   * Provision the tenant through the provider UI: create it, wait for SYNCED,
+   * Create the tenant through the provider UI: submit it, wait for SYNCED,
    * then run the VM preparation (quota and network defaults) that lets the
    * tenant's user create VMs on the configured storage tier.
    */
-  private async provisionTenant(): Promise<void> {
+  private async createTenant(): Promise<void> {
     this.adminContext = await this.browser.newContext({
       baseURL: this.settings.baseURL,
       ignoreHTTPSErrors: this.settings.ignoreHTTPSErrors,
@@ -175,19 +181,19 @@ export class StorageTenantFixture {
   }
 
   /**
-   * Provision the non-admin user through the Keycloak Admin API (the same
+   * Create the non-admin user through the Keycloak Admin API (the same
    * path OSAC itself uses — the Users API only links existing identities),
    * log them in through the real UI, and capture the JIT-created OSAC user
    * record so cleanup can delete exactly that user.
    */
-  private async provisionUser(): Promise<StorageUserCredentials> {
+  private async createUser(): Promise<StorageUserCredentials> {
     this.identityProvider = await StorageIdentityProvider.create(
       this.settings.idpURL,
       this.settings.idpUsername,
       this.settings.idpPassword,
       this.settings.ignoreHTTPSErrors,
     );
-    // provisionTenant ran before this method, so the tenant exists; the
+    // createTenant ran before this method, so the tenant exists; the
     // guard keeps that invariant compiler-checked instead of asserted.
     const tenant = this.tenant;
     if (!tenant) {
@@ -221,8 +227,8 @@ export class StorageTenantFixture {
    * Register the tenant's SSH public key as a secret so VM creation can
    * select it in the wizard. The key is throwaway; nothing private is kept.
    */
-  private async provisionSecret(): Promise<void> {
-    // provisionUser ran before this method, so the tenant exists; the guard
+  private async createSshKey(): Promise<void> {
+    // createUser ran before this method, so the tenant exists; the guard
     // keeps the invariant compiler-checked for the ownership check below.
     const tenant = this.tenant;
     if (!tenant) {
@@ -331,9 +337,9 @@ export class StorageTenantFixture {
    */
   async setup(): Promise<StorageUserCredentials> {
     await this.record(true);
-    await this.provisionTenant();
-    const credentials = await this.provisionUser();
-    await this.provisionSecret();
+    await this.createTenant();
+    const credentials = await this.createUser();
+    await this.createSshKey();
     return credentials;
   }
 

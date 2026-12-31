@@ -33,15 +33,14 @@ import {
 } from './registration_hold';
 import { parseConnectObject, waitForVerifiedAbsence } from './storage_api';
 import { journalPath, writeJournal } from './storage_journal';
-import { takeTenants } from './storage_session';
+import { finishOwnedTenants } from './storage_session';
 import { type RegisteredVolumeRow } from './storage_ui';
 import { type StorageVmConfig, waitForRegisteredVolumes } from './storage_vm_flow';
 import {
   type ComputeConditionRecord,
   type ComputeRecord,
-  deleteOwnedVm,
+  finishOwnedVms,
   readVm,
-  takeVmOwnerships,
   volumeApi,
 } from './storage_vm_ownership';
 import { connectRequest } from '../../../../../libs/test-utils/src/general/connect';
@@ -178,8 +177,8 @@ const provisionedConditionType = 'COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED';
 const conditionStatusFalse = 'CONDITION_STATUS_FALSE';
 const registrationPendingReason = 'VolumeRegistrationPending';
 
-// The pending poll must survive a full VM start before the controller first
-// attempts disk registration.
+// The fixture publishes pending before workload creation. Allow reconciliation
+// to bind the newly created public VM and publish that condition.
 const pendingPollTimeout = 180_000;
 // Stability window: several distinct API samples over 10 s (6 samples with a
 // 2 s cadence span exactly ten seconds) must all keep reporting the pending
@@ -314,7 +313,9 @@ export const releaseHoldAndRecordBootVolume = async (
   const page = requireSessionPage(run);
   await testStep(flow, 'Release the registration hold', () => hold.release());
   const volumes = await testStep(flow, 'Verify the boot Volume registers', () =>
-    waitForRegisteredVolumes(page, vmId, 0, config),
+    // The merged fixture gates before workload creation, not just the Volume
+    // write: allow the normal 300s VM startup plus 180s registration budget.
+    waitForRegisteredVolumes(page, vmId, 0, config, 480_000),
   );
   // Journal the observed IDs before any UI assertion can fail, so a later
   // failure still leaves a verifiable cleanup trail.
@@ -479,8 +480,8 @@ export const finishRegistrationHoldRun = async (
 ): Promise<void> => {
   const errors: unknown[] = [];
   // Run one named teardown step, collecting its failure so the phases after
-  // it still run: release happens even when the VM deletion before it
-  // failed, and the tenant phase always runs.
+  // it still run: VM cleanup is attempted even when release failed, and the
+  // tenant phase always runs (retaining resources after any uncertainty).
   const attempt = async (stepName: string, action: () => Promise<void>): Promise<void> => {
     try {
       await testStep(flow, stepName, action);
@@ -504,22 +505,14 @@ export const finishRegistrationHoldRun = async (
     }
 
     // (b) Delete each run-owned VM newest-first by its recorded identity;
-    // deleteOwnedVm re-verifies ownership and confirms the VM itself is
+    // finishOwnedVms re-verifies ownership and confirms the VM itself is
     // absent from the public API.
-    let vmsDeleted = true;
+    const vmErrors: unknown[] = [];
+    const finishedVms = await finishOwnedVms(flow, vmErrors);
+    errors.push(...vmErrors);
+    const vmsDeleted = vmErrors.length === 0;
     const scopes: TenantVolumeScope[] = [];
-    for (const record of takeVmOwnerships()) {
-      try {
-        await testStep(
-          flow,
-          `Delete the run-owned VM "${record.vmName}" and confirm its absence`,
-          () => deleteOwnedVm(record),
-        );
-      } catch (error) {
-        vmsDeleted = false;
-        errors.push(error);
-        continue;
-      }
+    for (const record of finishedVms) {
       // The Volume oracle's scope is the whole single-use tenant/project the
       // server recorded for the VM, never what the wizard displayed. One
       // scope per distinct tenant/project is enough: every Volume in it is
@@ -586,23 +579,7 @@ export const finishRegistrationHoldRun = async (
 
   // (e) Tenant cleanup as in the registered-storage suite: retained
   // whenever anything above is uncertain, with the recovery journal printed.
-  const ownedTenants = takeTenants();
-  const retainTenants = errors.length > 0;
-  for (const tenant of ownedTenants) {
-    try {
-      if (retainTenants) {
-        process.stderr.write(`Tenant retained for recovery: ${tenant.journal}\n`);
-        await tenant.dispose();
-      } else {
-        await testStep(flow, `Delete the run-owned tenant "${tenant.name}"`, () =>
-          tenant.cleanup(),
-        );
-      }
-    } catch (error) {
-      process.stderr.write(`Tenant recovery record: ${tenant.journal}\n`);
-      errors.push(error);
-    }
-  }
+  await finishOwnedTenants(flow, errors);
 
   if (errors.length) {
     throw new AggregateError(errors, 'One or more registration-hold cleanup operations failed.');

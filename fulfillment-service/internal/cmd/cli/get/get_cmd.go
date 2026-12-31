@@ -197,7 +197,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 //  2. The output format is specified as yaml or json
 //  3. The resource type is configured to use Get for structured output
 //
-// We fetch the objects individually via Get to obtain the full representation.
+// We fetch each matching List result via Get to obtain its full representation.
 //
 // Otherwise, we fetch the objects via List.
 // This can result in partial data for resources like secrets where the data field is redacted

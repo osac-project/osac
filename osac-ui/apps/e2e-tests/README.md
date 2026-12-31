@@ -477,8 +477,9 @@ Not run, not a successful assertion.
 
 The opt-in `vmaas-storage-registration-hold` project covers the
 `VolumeRegistrationPending` scenario of TC-UI-03 (OSAC-9419). It arms a
-test-owned registration barrier that holds the run-owned VM's first disk
-before its Volume ID is recorded, verifies through the tenant public API that
+test-owned registration barrier from merged PR #3341 that holds the run-owned
+VM before workload creation (not just before recording its first Volume ID),
+verifies through the tenant public API that
 the VM reports an empty `status.volumes` and a PROVISIONED=False condition
 with reason `VolumeRegistrationPending`, and checks that the Storage section
 shows `Storage (0)`, the `Volume registration pending` message, no volumes
@@ -486,8 +487,11 @@ table and the matching Conditions row. The same held VM drives the
 zero-registered-volume variant of TC-UI-06: its delete confirmation carries
 no disk-count sentence, only the compute-instance warning, and cancelling
 keeps the pending Storage section. Releasing the barrier lets the real
-controller register the boot Volume, which the API and the `Storage (1)`
-table must then both show.
+controller provision the VM and register the boot Volume, which the API and
+the `Storage (1)` table must then both show. The post-release API poll allows
+the normal five-minute startup plus three-minute registration budgets. The
+zero-disk warning uses the merged PR #3496 UI behavior; this flow does not
+depend on the separate fixture-consumer draft PR #3532.
 
 Arming the barrier restarts the fulfillment controller on the target cluster,
 so the flow only runs against an authorized, fully isolated disposable
@@ -562,7 +566,7 @@ pnpm --filter @osac/e2e-tests exec playwright install chromium
 pnpm --filter @osac/e2e-tests run test:helpers
 ```
 
-These tests do not replace the deployed UI journeys below.
+These helper tests are not run in CI and do not replace the deployed UI journeys below.
 
 Run the container and runner support tests from `osac-ui/` without a cluster:
 
@@ -612,7 +616,26 @@ pnpm lint
 pnpm test
 ```
 
-The full flow verifies that the default tenants are `Synced`, then creates a
-tenant and reads its break-glass credentials from the tenant details page.
-Teardown uses the recorded tenant identity to clean up a tenant created by this
-run if credential setup fails.
+The full flow verifies that the default tenants are `Synced`, creates a tenant,
+and reads its break-glass credentials from the tenant details page. Test code
+generates an ephemeral Ed25519 pair and registers its public key through
+**Secrets → Create secret → SSH public key → Enter value**. File upload is not
+covered. Both local key files are removed in `finally`, even if
+browser setup fails. Guest SSH connectivity is not tested.
+
+VM creation selects the key in the default project. The wizard sends a name-only
+reference; the test verifies the persisted VM reference and details-page link to
+its Secret ID. Teardown verifies
+recorded VM identities before deletion. Before deleting the SSH-key Secret and
+tenant, it checks that no tenant VM remains, including resize consumers. If any
+VM is still present or terminating, cleanup retains the Secret and tenant for
+recovery rather than waiting for those VMs.
+
+Keep the original run state for split create/delete invocations: alongside the
+tenant identity, per-run `.ssh-key` and `.vm-<name>` files under the system
+temporary directory contain identities only, never key material. Missing or
+mismatched ownership, failed lookups, incomplete VM cleanup, or an attempted key
+creation without a recorded key retain resources for verified manual recovery.
+When run state proves key creation never started, tenant cleanup can proceed
+after verifying that no tenant VMs exist. Legacy state without this marker is
+treated as unknown and retains the tenant.

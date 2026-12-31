@@ -50,6 +50,7 @@ handoff_helm_args=(
     --set "operator.aap.tokenSecret.name=${token_secret}"
     --set-string "operator.aap.url=http://osac-aap-recorder.${NS}.svc.cluster.local:8080/api"
     --set operator.aap.statusPollInterval=1s
+    --set global.ingressDriver=
     --set operator.fulfillment.serverAddress=
     --set service.enabled=false
     --set hubAccess.enabled=false

@@ -82,7 +82,11 @@ const (
 	msgWaitingForPhysicalSlot = "waiting for another physical attachment task of the Fabric Manager to finish"
 	msgWaitingForEndpoint     = "waiting for the target endpoint address"
 	msgWaitingForVMAddress    = "waiting for the VM address"
+	msgWaitingForVMNamespace  = "waiting for the namespace of the VM's primary interface"
 	msgWaitingForL3VNI        = "waiting for the VirtualNetwork's l3_vni"
+	msgNoSecondaryManager     = "the NetworkClass has no secondary Kubernetes Manager for a VirtualNetwork with interface role secondary"
+	msgNoSecondaryCluster     = "the secondary Kubernetes Manager has no recorded cluster to run its tasks on"
+	msgStaticNeedsSecondary   = "static addressing is only for Subnets of a VirtualNetwork with interface role secondary"
 	msgEastWestNotEnabled     = "east-west Ethernet is not enabled for this deployment"
 )
 
@@ -372,13 +376,42 @@ func parentSnapshot(obj client.Object, kind string, spec any, field string, stat
 }
 
 // virtualNetworkStatus is the status of the virtual_network parent snapshot
-// of the Subnet and NetworkAttachment inputs: the recorded l3Vni (EP #427),
-// or nil when none was recorded.
+// of the Subnet and NetworkAttachment inputs, and of the resource snapshot of
+// the Kubernetes VirtualNetwork tasks: the recorded l3Vni (EP #427), or nil
+// when none was recorded.
 func virtualNetworkStatus(vn *v1alpha1.VirtualNetwork) map[string]any {
 	if vn.Status.L3VNI == 0 {
 		return nil
 	}
 	return map[string]any{"l3Vni": vn.Status.L3VNI}
+}
+
+// roleManagers returns the NetworkClass managers a VirtualNetwork of the
+// interface role records: kubernetes is the Kubernetes Manager of that role,
+// absent when the NetworkClass selects none (contract §4.1).
+func roleManagers(managers *v1alpha1.NetworkManagers, role v1alpha1.InterfaceRole) *v1alpha1.NetworkManagers {
+	if managers == nil || role != v1alpha1.InterfaceRoleSecondary {
+		return managers
+	}
+	return &v1alpha1.NetworkManagers{Fabric: managers.Fabric, Kubernetes: managers.SecondaryKubernetes}
+}
+
+// virtualNetworkVMServices are the VM services of a VirtualNetwork's own tasks,
+// its SecurityGroups and its DHCP Subnets (contract §4.5).
+func virtualNetworkVMServices(vn *v1alpha1.VirtualNetwork) *v1alpha1.VMServices {
+	return &v1alpha1.VMServices{
+		DHCP:         v1alpha1.VMDHCPKubernetes,
+		DefaultRoute: vn.Spec.InterfaceRole != v1alpha1.InterfaceRoleSecondary,
+	}
+}
+
+// withVMServices adds the vm_services launch key when obj records a Kubernetes
+// Manager; without one the Fabric Manager serves everything (contract §4.5).
+func withVMServices(obj networkResource, vars map[string]any, services *v1alpha1.VMServices) map[string]any {
+	if services == nil || !hasKubernetes(obj) {
+		return vars
+	}
+	return networktask.WithLaunchKeys(vars, map[string]any{"vm_services": networktask.VMServicesVars(services)})
 }
 
 // taskRequest builds the Request of a manager task of a networking CR.

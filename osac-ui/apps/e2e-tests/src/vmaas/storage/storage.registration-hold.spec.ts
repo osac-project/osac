@@ -73,12 +73,12 @@ const flow = 'vm-storage-hold';
 
 // Worst case: tenant provisioning ~5min + arm/ready 3.5min + UI create ~3min
 // + bind 1min + pending poll 3min + stability 10s + pending UI ~1min +
-// delete-dialog checks 30s + release 1min + registration poll 3min +
+// delete-dialog checks 30s + release 1min + startup/registration poll 8min +
 // registered UI ~1min + teardown: VM delete 3min + volume inventory 3min +
 // volume absence 3min + hold cleanup retry 3.5min + tenant cleanup 10min
-// ≈ 41.5min of stacked ceilings; in practice phases overlap and finish far
+// ≈ 46.5min of stacked ceilings; in practice phases overlap and finish far
 // sooner.
-const lifecycleTimeout = 2_490_000;
+const lifecycleTimeout = 2_790_000;
 
 /** One attempt's explicit run state, drained by finishRegistrationHoldRun. */
 let run: ReturnType<typeof createRegistrationHoldRun> | undefined;

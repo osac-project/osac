@@ -725,9 +725,9 @@ def test_vm_create_rejects_foreign_windows_user_data_secret_references(
     vm_name = unique_name("e2e-win-iso-vm")
     targets["vm_names"].append(vm_name)
     spec: dict[str, Any] = {
-        "template": {"name": vm_template, "shared": True},
+        "template": {"name": vm_template, "tenant": "shared"},
         "disk_image": {"name": windows_disk_image},
-        "instance_type": {"name": default_instance_type},
+        "instance_type": {"name": default_instance_type, "tenant": "shared"},
         "boot_disk": {"storage_tier": {"name": default_storage_tier}},
         "network_attachments": [
             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}

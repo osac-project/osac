@@ -19,9 +19,9 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,6 +64,10 @@ const (
 	wireBMI            = "b2c3d4e5-6f70-4182-93a4-b5c6d7e8f901"
 	wirePhysicalVN     = "d4e5f607-8192-4a3b-8c1d-2e3f4a5b6c7d"
 	wirePhysicalSubnet = "c3d4e5f6-7081-4293-a4b5-c6d7e8f90123"
+	wireSecondaryVN    = "e5f60718-92a3-4b4c-8d1e-3f4a5b6c7d8e"
+	wireSecondarySub   = "f6071829-a3b4-4c5d-9e2f-4a5b6c7d8e9f"
+	wireStaticSubnet   = "07182930-b4c5-4d6e-8f3a-5b6c7d8e9fa0"
+	wireTwoNICVM       = "18293a4b-c5d6-4e7f-9a4b-6c7d8e9fa0b1"
 	wireSG             = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2e"
 )
 
@@ -87,7 +91,7 @@ func newWireGolden(ns string) *wireGolden {
 // register replaces obj's name by name and its UID by a fixed canonical UUID.
 func (g *wireGolden) register(obj client.Object, name string, uidSuffix int) {
 	g.subs[obj.GetName()] = name
-	g.subs[string(obj.GetUID())] = "00000000-0000-4000-8000-" + strings.Repeat("0", 11) + string(rune('0'+uidSuffix))
+	g.subs[string(obj.GetUID())] = fmt.Sprintf("00000000-0000-4000-8000-%012d", uidSuffix)
 }
 
 func (g *wireGolden) normalise(value any) any {
@@ -154,6 +158,15 @@ func wireResult(task, manager string, variant ...string) string {
 	data, err := os.ReadFile(filepath.Join(wireGoldenDir, "results", filename))
 	Expect(err).NotTo(HaveOccurred())
 	return string(data)
+}
+
+// wireVMNamespace creates the namespace of the VM in the result goldens, once per suite run.
+func wireVMNamespace() string {
+	GinkgoHelper()
+	name := "osac-vn-" + wireVN
+	Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name,
+		Labels: map[string]string{networktask.TenantAnnotation: "tenant-a"}}}))).To(Succeed())
+	return name
 }
 
 var _ = Describe("Operator and AAP wire contract goldens", func() {
@@ -234,24 +247,9 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 
 		// NetworkAttachment of the VM: Kubernetes apply returns the VM
 		// namespace, then the Fabric apply carries the VM address.
-		na := &v1alpha1.NetworkAttachment{
-			ObjectMeta: metav1.ObjectMeta{Name: "computeinstance-" + wireVM, Namespace: ns,
-				Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"}},
-			Spec: v1alpha1.NetworkAttachmentSpec{
-				Target:         v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetComputeInstance, ID: wireVM},
-				Subnet:         wireSubnet,
-				Interface:      v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay},
-				SecurityGroups: []string{wireSG},
-			},
-		}
-		Expect(k8sClient.Create(ctx, na)).To(Succeed())
+		na := h.vmAttachment(wireVM, "", wireSubnet, wireSG)
 		g.register(na, "computeinstance-"+wireVM, 6)
-		vmNamespace := "osac-vn-" + wireVN
-		err := k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: vmNamespace,
-			Labels: map[string]string{networktask.TenantAnnotation: "tenant-a"}}})
-		if err != nil {
-			Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
-		}
+		vmNamespace := wireVMNamespace()
 		reconcileNet(attachments, na)
 		g.expectLaunch(h, networktask.ApplyNetworkAttachment, netK8s)
 		h.aap.finish(networktask.ApplyNetworkAttachment, netK8s, "successful", wireResult(networktask.ApplyNetworkAttachment, netK8s))
@@ -333,8 +331,8 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 			task string
 			drop []string
 		}{
-			{vn, networktask.CreateVirtualNetwork, []string{"network_type"}},
-			{subnet, networktask.CreateSubnet, []string{"network_type", "network_segment"}},
+			{vn, networktask.CreateVirtualNetwork, []string{"network_type", "vm_services"}},
+			{subnet, networktask.CreateSubnet, []string{"network_type", "network_segment", "vm_services"}},
 		} {
 			input := taskInput(stored.obj)
 			launch := h.aap.latest(stored.task, netFabric).vars
@@ -349,4 +347,55 @@ var _ = Describe("Operator and AAP wire contract goldens", func() {
 		}
 	})
 
+	It("launches the golden inputs of a secondary-role VirtualNetwork, its Subnets and a VM's secondary interface", func() {
+		h := newNetHarness(true)
+		g := newWireGolden(h.ns)
+		h.secondaryNetworkClass()
+		vns := &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		subnets := &SubnetReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+
+		vn := h.roleVirtualNetwork(wireSecondaryVN, v1alpha1.InterfaceRoleSecondary, "10.200.0.0/16")
+		g.register(vn, "vn-e5f60718", 10)
+		reconcileNet(vns, vn)
+		g.expectLaunchVariant(h, networktask.CreateVirtualNetwork, netFabric, "secondary")
+		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", wireResult(networktask.CreateVirtualNetwork, netFabric))
+		reconcileNet(vns, vn)
+		h.aap.succeed(networktask.CreateVirtualNetwork, netK8s)
+		reconcileNet(vns, vn)
+
+		dhcp := h.subnet(wireSecondarySub, wireSecondaryVN, "10.200.1.0/24", testPlan)
+		g.register(dhcp, "subnet-f6071829", 11)
+		reconcileNet(subnets, dhcp)
+		g.expectLaunchVariant(h, networktask.CreateSubnet, netFabric, "secondary")
+		h.aap.finish(networktask.CreateSubnet, netFabric, "successful", wireResult(networktask.CreateSubnet, netFabric))
+		reconcileNet(subnets, dhcp)
+		h.aap.succeed(networktask.CreateSubnet, netK8s)
+		reconcileNet(subnets, dhcp)
+
+		static := h.staticSubnet(wireStaticSubnet, wireSecondaryVN, "10.200.5.0/24", testPlan)
+		g.register(static, "subnet-07182930", 12)
+		reconcileNet(subnets, static)
+		g.expectLaunchVariant(h, networktask.CreateSubnet, netFabric, "static")
+
+		// The VM's secondary interface on the DHCP Subnet: its Kubernetes input
+		// has the namespace of the primary interface, its Fabric input the address.
+		attachments := &NetworkAttachmentReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		vmNamespace := wireVMNamespace()
+		primary := h.vmAttachment(wireTwoNICVM, "", wireSubnet, wireSG)
+		primary.Status.VMAttachment = &v1alpha1.NetworkAttachmentVMAttachment{Namespace: vmNamespace}
+		Expect(k8sClient.Status().Update(ctx, primary)).To(Succeed())
+		vm := h.computeInstance(wireTwoNICVM, wireSubnet, "")
+		na := h.vmAttachment(wireTwoNICVM, "net1", wireSecondarySub, wireSG)
+		g.register(na, na.Name, 13)
+		reconcileNet(attachments, na)
+		g.expectLaunchVariant(h, networktask.ApplyNetworkAttachment, netK8s, "secondary")
+		network := "osac-sn-" + wireSecondarySub
+		networkDefinition(vmNamespace, network)
+		h.aap.finish(networktask.ApplyNetworkAttachment, netK8s, "successful", wireResult(networktask.ApplyNetworkAttachment, netK8s, "secondary"))
+		reconcileNet(attachments, na)
+		Expect(na.Status.VMAttachment).To(Equal(&v1alpha1.NetworkAttachmentVMAttachment{Namespace: vmNamespace, Network: network}))
+		h.setVMAddress(vm, wireSecondarySub, "10.200.1.17")
+		reconcileNet(attachments, na)
+		g.expectLaunchVariant(h, networktask.ApplyNetworkAttachment, netFabric, "secondary")
+	})
 })

@@ -51,6 +51,7 @@ service-specific `netris.yaml` after the base instance values:
 | `values/vmaas-ci/netris.yaml` | Netris + CUDN EVPN overlay for VMaaS CI |
 | `values/vmaas-ci/source-csi-driver.yaml` | Hub csi-driver chart from the installed checkout; the Makefile adds it to vmaas-ci source installs, not `OSAC_CHART_OCI_REF` ones |
 | `values/bmaas-ci/netris.yaml` | Netris overlay for BMaaS CI (no Kubernetes Manager) |
+| `values/caas-ci/netris.yaml` | Netris + CUDN EVPN overlay for CaaS CI |
 | `values/full-ci/netris.yaml` | Netris + CUDN EVPN overlay for full and stretched CI |
 
 ## AgentlessNet VirtualNetwork namespace profile

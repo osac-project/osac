@@ -13,13 +13,18 @@ Admin endpoints, in the style of fixtures/netris/fake_netris.py:
   GET  /__admin/calls          the request log [method, path]
   POST /__admin/calls/clear    empty the request log
   POST /__admin/faults         add a fault: {"key": "METHOD path", "status",
-                               "reason", "message", "sticky", "mode"}; mode is
-                               "respond" (default: answer a Kubernetes Status
-                               with `status`, nothing reaches the API server)
-                               or "drop" (reset the connection without an
-                               answer). A key may use * as a wildcard. Without
+                               "reason", "message", "sticky", "skip", "mode"};
+                               mode is "respond" (default: answer a Kubernetes
+                               Status with `status`, nothing reaches the API
+                               server), "drop" (reset the connection without an
+                               answer) or "hold" (keep the request until
+                               /__admin/release). A key may use * as a wildcard.
+                               The first `skip` matching requests pass. Without
                                "sticky" a fault fires once.
   POST /__admin/faults/clear   drop all faults
+  GET  /__admin/held           the requests on hold [method, path]
+  POST /__admin/release        forward the requests on hold or, with a body
+                               {"status", "reason", "message"}, answer them so
   POST /__admin/shutdown       stop the proxy
 
 Command line:
@@ -103,6 +108,13 @@ class Handler(BaseHTTPRequestHandler):
                 srv.faults.append(body)
             elif action == "faults/clear":
                 srv.faults.clear()
+            elif action == "held":
+                return self._reply(200, [hold["request"] for hold in srv.held])
+            elif action == "release":
+                for hold in srv.held:
+                    hold["answer"] = body
+                    hold["released"].set()
+                srv.held.clear()
             elif action == "shutdown":
                 threading.Thread(target=srv.shutdown, daemon=True).start()
             else:
@@ -116,10 +128,21 @@ class Handler(BaseHTTPRequestHandler):
             srv.calls.append([self.command, path])
             for fault in srv.faults:
                 if fnmatch.fnmatchcase(key, fault["key"]):
+                    if fault.get("skip", 0) > 0:
+                        fault["skip"] -= 1
+                        continue
                     if not fault.get("sticky"):
                         srv.faults.remove(fault)
                     return fault
         return None
+
+    def _hold(self, path: str) -> dict | None:
+        """Wait for the release; the fault to answer with, or None to forward the request."""
+        hold = {"request": [self.command, path], "released": threading.Event(), "answer": {}}
+        with self.server.lock:
+            self.server.held.append(hold)
+        hold["released"].wait()
+        return hold["answer"] or None
 
     def _handle(self) -> None:
         size = int(self.headers.get("Content-Length", "0"))
@@ -128,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/__admin/"):
             return self._admin(path[len("/__admin/"):], json.loads(body or b"{}"))
         fault = self._take_fault(path)
+        if fault and fault.get("mode") == "hold":
+            fault = self._hold(path)
         if fault:
             if fault.get("mode") == "drop":
                 return self._drop()
@@ -166,6 +191,7 @@ class Proxy(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.calls: list[list[str]] = []
         self.faults: list[dict] = []
+        self.held: list[dict] = []
 
 
 def main() -> int:

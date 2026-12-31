@@ -94,8 +94,8 @@ class InventoryBackend(Protocol):
         """Wait until the inventory assigned a host; return the BMH ref."""
         ...
 
-    def count_available(self) -> int:
-        """Return how many hosts are free for allocation right now."""
+    def count_available(self, *, host_selector: dict[str, str] | None = None) -> int:
+        """Return how many hosts are free for allocation right now, only those ``host_selector`` matches when given."""
         ...
 
     def default_host_selector(self) -> dict[str, str]:
@@ -158,9 +158,9 @@ class Metal3Inventory:
         assert bmh_ns == self.bmh_namespace, f"BMH landed in {bmh_ns}, expected {self.bmh_namespace}"
         return HostRef(namespace=bmh_ns, name=bmh_name)
 
-    def count_available(self) -> int:
+    def count_available(self, *, host_selector: dict[str, str] | None = None) -> int:
         return self.k8s.count_bmhs_by_provisioning_state(
-            bmh_namespace=self.bmh_namespace, states={"available", "ready"}
+            bmh_namespace=self.bmh_namespace, states={"available", "ready"}, labels=host_selector
         )
 
     def default_host_selector(self) -> dict[str, str]:
@@ -244,7 +244,7 @@ class NetBoxInventory:
         )
         return HostRef(namespace=bmh_ns, name=bmh_name)
 
-    def count_available(self) -> int:
+    def count_available(self, *, host_selector: dict[str, str] | None = None) -> int:
         # Free-device query convention plus the suite's host selector: count
         # only what the operator can allocate to the suite's instance type
         # (it queries the selector's custom fields as cf_<key>). Counting a
@@ -253,7 +253,7 @@ class NetBoxInventory:
         custom_fields: dict[str, Any] = {
             "osac_managed": True,
             "osac_instance_id__empty": True,
-            **self.default_host_selector(),
+            **(host_selector or self.default_host_selector()),
         }
         return len(self.netbox.list_devices(status="staged", custom_fields=custom_fields))
 

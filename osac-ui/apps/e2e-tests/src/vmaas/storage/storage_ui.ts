@@ -1,14 +1,24 @@
+/**
+ * Page helpers for the read-only Storage section of the VM details page, for
+ * the wizard's guest-OS card, and for the delete dialog's attached-disk
+ * warning.
+ *
+ * One helper per user-visible behavior, each asserting its own outcome, so
+ * the spec reads like the manual test case. The Storage section is located
+ * through its `Storage (N)` heading (the count is dynamic) and scoped to the
+ * section that owns the volumes table, so pager and read-only assertions
+ * cannot drift onto another part of the page.
+ *
+ * Consumed by the registered-storage and registration-hold journeys and the
+ * wizard helper. Pending-state selectors have hermetic regression coverage
+ * in helper-tests/storage-pending-section.helper.spec.ts; a deployed run is
+ * still required to prove actual UI/API behavior.
+ */
+
 import { type Page, expect } from '@playwright/test';
 
 import type { VolumeRecord } from './storage_vm_ownership';
 import { VmCreatePage, VmDetailsPage, VmStorageSection } from '../../../../../libs/locators/vms';
-
-/**
- * Page helpers for the read-only Storage section of the VM details page,
- * for the wizard's guest-OS card, and for the delete dialog's attached-disk
- * warning. One helper per user-visible behavior, each asserting its own
- * outcome, so the spec reads like the manual test case.
- */
 
 /**
  * The Storage section heading counts the registered disks (`Storage (N)`),
@@ -102,25 +112,18 @@ export const expectStorageSection = async (
 };
 
 /**
- * Assert the Storage section of a VM whose boot-disk registration is held
- * (TC-UI-03): `Storage (0)`, the `Volume registration pending` empty state
- * instead of the volumes table, and a PROVISIONED condition row whose status
- * is False with the pending reason. The spec checks the same state through
- * the public API first; this helper proves what the details page renders.
+ * Assert TC-UI-03's held state: no registered disks, a pending empty state,
+ * and the same PROVISIONED=False reason the tenant API oracle observed.
  */
 export const expectRegistrationPendingStorage = async (page: Page): Promise<void> => {
   const { heading, section } = storageSection(page, 0);
   await expect(heading).toBeVisible();
   await expect(section.getByRole(...VmStorageSection.registrationPendingHeading)).toBeVisible();
   await expect(section.getByRole(...VmStorageSection.volumesGrid)).toHaveCount(0);
-  // The conditions grid below the disks stays available and must carry the
-  // pending condition the API oracle already verified.
+  // Conditions remain visible below storage. The inner text locator must be
+  // page-rooted because filter({ has }) resolves it relative to each row.
   const conditions = section.getByRole(...VmStorageSection.conditionsGrid);
   await expect(conditions).toBeVisible();
-  // filter({ has }) resolves the inner locator relative to each candidate
-  // row, so it must stay a single-step, page-rooted text locator — a
-  // grid-scoped locator here would look for a grid inside every row and
-  // match nothing (expectVolumeRows uses the same page-rooted pattern).
   const provisionedRow = conditions
     .getByRole('row')
     .filter({ has: page.getByText(...VmStorageSection.conditionTypeProvisioned) });
@@ -131,11 +134,7 @@ export const expectRegistrationPendingStorage = async (page: Page): Promise<void
   );
 };
 
-/**
- * Assert the pending empty state is gone once a disk registers: with the
- * volumes table on the page, the `Volume registration pending` heading must
- * no longer render anywhere.
- */
+/** Assert registration replaces the pending empty state, not just the count. */
 export const expectRegistrationPendingGone = async (page: Page): Promise<void> => {
   await expect(page.getByRole(...VmStorageSection.registrationPendingHeading)).toHaveCount(0);
 };
@@ -155,16 +154,14 @@ export const openStorageHelp = async (page: Page): Promise<void> => {
 /**
  * Assert the open delete dialog's warning states exactly `diskCount`
  * attached disks as a count (TC-UI-04, TC-UI-06): the number must follow
- * the VM's registered volumes, never a hardcoded disk list. With zero
- * registered volumes the dialog carries no disk-count sentence at all —
- * only the compute-instance warning (the zero-volume TC-UI-06 variant).
+ * the VM's registered volumes, never a hardcoded disk list. Zero registered
+ * volumes must show only the compute-instance warning, with no disk sentence.
  */
 export const expectDeleteWarning = async (page: Page, diskCount: number): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
   const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
-  // The matcher tuple accepts both sentence variants, so pin the exact text:
-  // for zero volumes the disk-count sentence must be absent, not merely
-  // uncounted.
+  // The locator accepts both variants; pin the exact zero-volume text so an
+  // erroneous disk-count sentence cannot pass just because it contains zero.
   if (diskCount === 0) {
     await expect(warning).toHaveText(
       'This permanently deletes the compute instance. This action cannot be undone.',

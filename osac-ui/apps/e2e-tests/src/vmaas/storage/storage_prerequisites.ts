@@ -1,23 +1,29 @@
+/**
+ * Run-owned storage prerequisites: the instance type, disk image and catalog
+ * item the storage suite's VMs are launched from, plus the journal that
+ * makes their cleanup verifiable.
+ *
+ * Everything is scoped to the run's directory (OSAC_STORAGE_E2E_RUN_DIR)
+ * and names carry the run token, so two runs can never adopt or delete each
+ * other's resources. The suite runs even when the provider admin cannot
+ * read the private API: the first listing failure is journaled as "blocked"
+ * and every storage test then skips with an explanation, instead of failing
+ * halfway through setup.
+ *
+ * Consumed by the storage-prerequisites create/delete specs (the dependency
+ * projects for vmaas-storage); the blocked gate and the teardown journaling
+ * are pinned by helper-tests/storage-prerequisites.helper.spec.ts.
+ */
+
 import { type Page } from '@playwright/test';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
+import { waitForVerifiedAbsence } from './storage_api';
 import { requireStoragePrerequisiteSettings } from './storage_env';
 import { writeJournal } from './storage_journal';
 import { connectPost } from '../../../../../libs/test-utils/src/general/connect';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
-
-/**
- * Run-owned storage prerequisites: the instance type, disk image and catalog
- * item the storage suite's VMs are launched from, plus the journal that makes
- * their cleanup verifiable. Everything is scoped to the run's directory
- * (OSAC_STORAGE_E2E_RUN_DIR) and names carry the run token, so two runs can
- * never adopt or delete each other's resources.
- *
- * The suite runs even when the provider admin cannot read the private API:
- * the first listing failure is journaled as "blocked" and every storage test
- * then skips with an explanation, instead of failing halfway through setup.
- */
 
 interface Resource {
   id?: string;
@@ -45,7 +51,7 @@ interface Journal {
 const publicApi = '/api/fulfillment/osac.public.v1';
 const privateApi = '/api/fulfillment/osac.private.v1';
 
-const settings = requireStoragePrerequisiteSettings;
+const requireSettings = requireStoragePrerequisiteSettings;
 
 const journalPath = (directory: string) => path.join(directory, 'prerequisites.json');
 
@@ -112,7 +118,7 @@ const createResource = async (
  * treat that as a skip, not a failure.
  */
 export const createStoragePrerequisites = async (page: Page): Promise<void> => {
-  const config = settings();
+  const config = requireSettings();
   // The run directory is created fresh per run; a surviving journal from an
   // earlier attempt makes the initial write fail loudly instead of being
   // silently overwritten.
@@ -233,11 +239,6 @@ export const createStoragePrerequisites = async (page: Page): Promise<void> => {
  * Refuse teardown while any run-owned workload journal is unfinished: a
  * pending tenant, an undeleted VM, or a user without its tenant all mean
  * recovery is still needed and the prerequisites must stay put.
- *
- * Exported for its hermetic regression tests: every non-tenant
- * `-ownership.json` file in the run directory is treated as a VM journal
- * requiring state === 'deleted', so companion journals (for example the
- * registration-hold run's `-volumes.json`) must not carry that suffix.
  */
 export const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
   for (const file of await readdir(directory)) {
@@ -272,7 +273,7 @@ export const verifyNoOwnedWorkloads = async (directory: string): Promise<void> =
 
 /** Check the run journal before skipping dependent tests or teardown. */
 export const storagePrerequisitesBlocked = async (): Promise<boolean> => {
-  const config = settings();
+  const config = requireSettings();
   const journal = JSON.parse(await readFile(journalPath(config.runDir), 'utf8')) as Journal;
   // A journal from another run must never gate this one; refuse instead.
   if (journal.runToken !== config.runToken || !Array.isArray(journal.resources)) {
@@ -290,9 +291,15 @@ export const storagePrerequisitesBlocked = async (): Promise<boolean> => {
   return true;
 };
 
-/** Delete the run's prerequisites in reverse creation order. */
+/**
+ * Delete the run's prerequisites in reverse creation order. Each deletion is
+ * journaled as delete-pending before the Delete request is sent and recorded
+ * as deleted only after the same service verifies the resource is gone, so
+ * an interrupted teardown always leaves a record naming exactly what may
+ * remain — never a silent gap.
+ */
 export const deleteStoragePrerequisites = async (page: Page): Promise<void> => {
-  const config = settings();
+  const config = requireSettings();
   const journal = JSON.parse(await readFile(journalPath(config.runDir), 'utf8')) as Journal;
   // Only this run's journal may be cleaned up, and only when no operation is
   // uncertain — a delete-pending resource keeps everything for recovery.
@@ -306,7 +313,8 @@ export const deleteStoragePrerequisites = async (page: Page): Promise<void> => {
   await openAndLogin(page, '/', config.username, config.password, 'admin');
   // Reverse order unwinds the dependency chain: catalog item, then image,
   // then instance type — each re-verified against its journal before the
-  // delete, and each journaled as deleted only after the delete was sent.
+  // delete, journaled as delete-pending before the request, and recorded
+  // as deleted only after the API confirms the resource is gone.
   for (const owned of [...journal.resources].reverse()) {
     if (owned.state === 'deleted') {
       continue;
@@ -332,7 +340,21 @@ export const deleteStoragePrerequisites = async (page: Page): Promise<void> => {
     ) {
       throw new Error('Prerequisite identity changed; cleanup refused.');
     }
+    // The pending state is journaled before the request is sent: a lost
+    // Delete response leaves a record saying exactly that, never an
+    // ambiguous gap between "created" and "deleted".
+    owned.state = 'delete-pending';
+    await save(config.runDir, journal);
     await connectPost(page, `${owned.service}/Delete`, { id: owned.id });
+    // A Delete response can arrive while finalizers still keep the resource
+    // present. Only a verified not_found from the same service proves the
+    // deletion finished, so the deleted state is journaled last.
+    await waitForVerifiedAbsence(
+      page,
+      `${owned.service}/Get`,
+      owned.id,
+      `Prerequisite "${owned.name}"`,
+    );
     owned.state = 'deleted';
     await save(config.runDir, journal);
   }

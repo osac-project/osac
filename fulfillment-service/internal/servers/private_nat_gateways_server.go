@@ -218,7 +218,7 @@ func (s *PrivateNATGatewaysServer) prepareCreate(ctx context.Context, natGateway
 	tenant := metadata.GetTenant()
 	virtualNetwork, err := lockParentVirtualNetwork(ctx, s.guards, s.virtualNetworksDao,
 		natGateway.GetSpec().GetVirtualNetwork().GetId(), natGateway.GetSpec().GetVirtualNetwork().GetName(),
-		metadata)
+		metadata, "a NATGateway needs a VirtualNetwork with interface role primary")
 	if err != nil {
 		return err
 	}

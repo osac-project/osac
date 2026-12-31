@@ -405,7 +405,9 @@ func (s *Stub) rateCardCurrencies(id string, query url.Values) (int, any) {
 	}
 	page, _ := strconv.Atoi(query.Get("page"))
 	page = max(page, 0)
-	start := min(page, len(currencies)) * size
+	// Clamp the index before multiplying so a huge page number cannot overflow, and again afterwards so a page
+	// past the end yields an empty page rather than a negative capacity.
+	start := min(min(page, len(currencies))*size, len(currencies))
 	end := min(start+size, len(currencies))
 	content := make([]map[string]any, 0, end-start)
 	for _, currency := range currencies[start:end] {

@@ -19,11 +19,15 @@ class RegistrationHoldTagTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.output = self.root / "args"
+        self.hold_kubeconfig_output = self.root / "hold-kubeconfig"
         self.stub("oc", "exit 1")
         self.stub("curl", "printf 200")
         self.stub(
             "pnpm",
-            'if [[ " $* " == *" test "* ]]; then printf "%s\\n" "$@" > "$TEST_ARGS"; fi',
+            'if [[ " $* " == *" test "* ]]; then\n'
+            '  printf "%s\\n" "$@" > "$TEST_ARGS"\n'
+            '  printf "%s" "${OSAC_REGISTRATION_HOLD_KUBECONFIG:-}" > "$TEST_HOLD_KUBECONFIG"\n'
+            'fi',
         )
         # The runner probes the CLI login with coreutils timeout, which macOS
         # does not ship; the stub drops the duration and runs the command.
@@ -61,6 +65,7 @@ class RegistrationHoldTagTests(unittest.TestCase):
             OSAC_UI_BASE_URL="http://localhost:5173",
             OSAC_CLI_PATH="/usr/bin/true",
             TEST_ARGS=str(self.output),
+            TEST_HOLD_KUBECONFIG=str(self.hold_kubeconfig_output),
         )
         env.update(env_overrides)
         command = ["bash", str(RUNNER)]
@@ -164,6 +169,33 @@ class RegistrationHoldTagTests(unittest.TestCase):
         args = self.output.read_text().splitlines()
         self.assertIn("--project=vmaas-all-full-flows", args)
         self.assertNotIn("--project=vmaas-storage-registration-hold", args)
+
+    def test_exports_the_original_kubeconfig_fallback_to_playwright(self):
+        """The runner unsets KUBECONFIG; the fixture still needs its explicit target."""
+        result = self.run_runner(
+            f"--admin-password-file={self.password_file}",
+            "--allow-root-e2e",
+            KUBECONFIG=str(self.kubeconfig),
+            OSAC_REGISTRATION_HOLD_BIN=str(self.hold_bin),
+            OSAC_REGISTRATION_HOLD_CONTEXT="test-context",
+            **self.IDP,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hold_kubeconfig_output.read_text(), str(self.kubeconfig))
+
+    def test_explicit_fixture_kubeconfig_wins_over_the_runner_kubeconfig(self):
+        """Route-discovery credentials must never replace an explicit fixture target."""
+        result = self.run_runner(
+            f"--admin-password-file={self.password_file}",
+            "--allow-root-e2e",
+            KUBECONFIG=str(self.root / "other-kubeconfig"),
+            OSAC_REGISTRATION_HOLD_KUBECONFIG=str(self.kubeconfig),
+            OSAC_REGISTRATION_HOLD_BIN=str(self.hold_bin),
+            OSAC_REGISTRATION_HOLD_CONTEXT="test-context",
+            **self.IDP,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hold_kubeconfig_output.read_text(), str(self.kubeconfig))
 
 
 if __name__ == "__main__":

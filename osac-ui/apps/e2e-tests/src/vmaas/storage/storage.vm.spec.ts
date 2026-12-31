@@ -2,7 +2,7 @@ import { type BrowserContext, expect, test } from '@playwright/test';
 
 import { verifyIsolation } from './storage_isolation';
 import { storageBlockedReason, storagePrerequisitesBlocked } from './storage_prerequisites';
-import { provisionTenant, takeTenants } from './storage_session';
+import { finishOwnedTenants, provisionTenant } from './storage_session';
 import {
   cancelVmDeletion,
   closeStorageHelp,
@@ -11,7 +11,7 @@ import {
   openStorageHelp,
 } from './storage_ui';
 import { type RegisteredStorage, createRegisteredStorageVm } from './storage_vm_flow';
-import { deleteOwnedVm, findVm, recordVm, takeVmOwnerships } from './storage_vm_ownership';
+import { confirmVmAbsent, finishOwnedVms, recordVm } from './storage_vm_ownership';
 import { VmDetailsPage } from '../../../../../libs/locators/vms';
 import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import {
@@ -43,6 +43,28 @@ import {
  * creation order and then their tenants; any failure keeps the journals
  * (printed to stderr) and retains the tenants for recovery — an uncertain
  * deletion is never guessed at by name.
+ *
+ * Run state and who drains it: besides this file's run object (the flow tag
+ * and the isolation test's second browser context), the run's state lives
+ * in the VM registry (storage_vm_ownership.ts) and the tenant registry
+ * (storage_session.ts). afterEach is the only drainer of both registries:
+ * it unwinds the VMs through finishOwnedVms and the tenants through
+ * finishOwnedTenants, newest-first, retaining the tenants whenever
+ * anything failed, since deleting a tenant with uncertain state destroys
+ * evidence.
+ *
+ * Module map (one line per helper module):
+ * - storage_env → the environment contract
+ * - storage_journal → atomic run-scoped journals
+ * - storage_api → Connect-body rules + verified absence
+ * - storage_session → tenant registry + provisioning + tenant teardown
+ * - storage_tenant_fixture → tenant/user/SSH-key lifecycle
+ * - storage_identity → Keycloak provisioning
+ * - storage_prerequisites → catalog/image/type + the blocked gate
+ * - storage_vm_ownership → VM journal + guarded delete + VM teardown
+ * - storage_vm_flow → the wizard + registered-volume oracle
+ * - storage_ui → Storage-section page helpers
+ * - storage_isolation → the TC-UI-05 matrix
  */
 
 /** Flow tag shared by every journey in this suite, for step and log prefixes. */
@@ -65,33 +87,13 @@ test.beforeEach(async () => {
  * recovery — an uncertain deletion must never be guessed at by name.
  */
 test.afterEach(async () => {
-  // VMs first: a tenant cannot be deleted while its VMs exist.
-  const records = takeVmOwnerships();
   const errors: unknown[] = [];
-  for (const record of records) {
-    try {
-      await deleteOwnedVm(record);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  // Tenants only when every VM cleanup succeeded; otherwise keep them for a
-  // human, since deleting a tenant with uncertain state destroys evidence.
-  const ownedTenants = takeTenants();
-  const retainTenants = errors.length > 0;
-  for (const tenant of ownedTenants) {
-    try {
-      if (retainTenants) {
-        process.stderr.write(`Tenant retained for recovery: ${tenant.journal}\n`);
-        await tenant.dispose();
-      } else {
-        await tenant.cleanup();
-      }
-    } catch (error) {
-      process.stderr.write(`Tenant recovery record: ${tenant.journal}\n`);
-      errors.push(error);
-    }
-  }
+  // VMs first: a tenant cannot be deleted while its VMs exist.
+  await finishOwnedVms(flow, errors);
+  // Tenants only when every VM cleanup succeeded; finishOwnedTenants keeps
+  // them for a human when anything failed, since deleting a tenant with
+  // uncertain state destroys evidence.
+  await finishOwnedTenants(flow, errors);
   // The isolation test's second session goes away with its context.
   try {
     await secondContext?.close();
@@ -106,9 +108,9 @@ test.afterEach(async () => {
 });
 
 /**
- * Journey: a one-disk VM's Storage table matches its public API records
- * (TC-UI-01), survives a reload, and is read-only with an explanatory help
- * dialog (TC-UI-02).
+ * Journey: a VM with its boot disk plus one additional disk has a Storage
+ * table that matches its public API records (TC-UI-01), survives a reload,
+ * and is read-only with an explanatory help dialog (TC-UI-02).
  */
 test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', async ({
   page,
@@ -116,7 +118,8 @@ test('TC-UI-01, TC-UI-02 Show registered VM disks and read-only storage help', a
 }) => {
   // 2 × lifecycleTimeout = 1200s: provisioning + VM start 300s + volume registration 180s.
   test.setTimeout(lifecycleTimeout * 2);
-  // One VM with only its boot disk: the simplest table that must be right.
+  // Boot disk plus one additional disk: the smallest table where a boot
+  // row and a non-boot row must both be right.
   const config = await provisionTenant(browser, page, flow);
   const registered = await createRegisteredStorageVm(page, 1, config, flow);
   await testStep(flow, 'Verify the Storage section matches the API records', async () => {
@@ -161,8 +164,12 @@ test('TC-UI-04 Paginate six registered VM disks', async ({ page, browser }) => {
  * and through direct API calls — while its own keeps working.
  */
 test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page, browser }) => {
-  // 1200s: 2 × (VM start 300s + volume registration 180s) + two tenant provisions.
-  test.setTimeout(1_200_000);
+  // 5 × lifecycleTimeout = 3000s: 1200s of provisioning (2 × (VM start
+  // 300s + volume registration 180s) + two tenant provisions) plus the
+  // afterEach teardown, which runs inside this test's budget: two tenant
+  // cleanups (600s each, storage_tenant_fixture's cleanupTimeout) and two
+  // VM cleanups (180s each, confirmVmAbsent's poll) = 1560s, with margin.
+  test.setTimeout(lifecycleTimeout * 5);
   const baseURL = process.env.OSAC_UI_BASE_URL;
   if (!baseURL) {
     throw new Error('The UI base URL is required for the second browser context.');
@@ -238,9 +245,8 @@ test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page,
  * disk names (TC-UI-06). Cancel leaves the VM and its storage visible;
  * confirm removes the VM from the tenant's list. The zero-registered-volume
  * variant runs in the opt-in registration-hold journey
- * (storage.registration-hold.spec.ts), which holds a VM without volumes
- * through the OSAC-9440 fixture; it is Not run when that fixture is not
- * configured for the deployment.
+ * (storage.registration-hold.spec.ts), using the OSAC-9440 fixture; it is
+ * Not run when that fixture is not configured for the deployment.
  */
 test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) => {
   // 2 × lifecycleTimeout = 1200s: VM start 300s + registration 180s + delete poll 180s.
@@ -283,15 +289,7 @@ test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) =
     // The UI list no longer shows the VM; also verify through the tenant
     // public API that the ComputeInstance is confirmed absent before the
     // scenario's deletion is recorded as complete.
-    await expect
-      .poll(
-        async () => ((await findVm(page, registered.vmId)) === undefined ? 'absent' : 'present'),
-        {
-          timeout: 180_000,
-          intervals: [1_000, 2_000, 5_000],
-        },
-      )
-      .toBe('absent');
+    await confirmVmAbsent(page, registered.vmId);
   });
   await testStep(flow, 'Record the completed deletion', () => recordCompletedDeletion(registered));
 });

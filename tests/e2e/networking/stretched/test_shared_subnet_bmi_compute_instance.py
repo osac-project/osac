@@ -17,6 +17,7 @@ from tests.e2e.core.helpers import (
     wait_for_cr,
     wait_for_deletion,
     wait_for_grpc_subnet_ready,
+    wait_for_grpc_virtual_network_ready,
     wait_for_provision,
     wait_for_running,
     wait_for_security_group_cr,
@@ -93,6 +94,7 @@ def test_bmi_and_compute_instance_reach_each_other_on_shared_subnet(
         virtual_network_id = grpc.create_virtual_network(name=virtual_network_name, ipv4_cidr=virtual_network_cidr)
         virtual_network_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr)
+        wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
 
         subnet_id = grpc.create_subnet(name=subnet_name, virtual_network=virtual_network_id, ipv4_cidr=subnet_cidr)
         subnet_cr = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_id)

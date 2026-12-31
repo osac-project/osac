@@ -1,25 +1,34 @@
+/**
+ * Run-owned identity for a VM the storage suite creates.
+ *
+ * The ownership journal is written before the create request is sent and
+ * after every state change, so an interrupted test always leaves a record
+ * naming exactly what may be cleaned up — cleanup deletes only what this
+ * run recorded, never a same-named resource from another run. Deletion is
+ * guarded: an uncertain creation outcome fails loudly for manual
+ * inspection, the VM is opened by its ID (never by name), and only a
+ * verified not_found records a deletion. finishOwnedVms is the single owner
+ * of the VM teardown: afterEach drains the registry through it,
+ * newest-first, collecting failures instead of throwing.
+ *
+ * Consumed by storage.vm.spec.ts, storage_vm_flow.ts and storage_isolation.ts;
+ * the lookup and guarded delete are pinned by
+ * helper-tests/storage-vm-cleanup.helper.spec.ts.
+ */
+
 import { type Page, expect } from '@playwright/test';
 
 import { assertVerifiedNotFound, parseConnectObject } from './storage_api';
 import { journalPath, writeJournal } from './storage_journal';
 import { connectPost, connectRequest } from '../../../../../libs/test-utils/src/general/connect';
+import { testStep } from '../../../../../libs/test-utils/src/general/test_progress';
 import {
   deleteVm,
   expectVmDetailsPage,
   isVmDeleting,
 } from '../../../../../libs/test-utils/src/vms.page';
 
-/**
- * Run-owned identity for a VM the storage suite creates, journaled so cleanup
- * deletes only what this run recorded — never a same-named resource from
- * another run. The journal is written before the create request is sent and
- * after every state change, so an interrupted test always leaves a record
- * naming exactly what may be cleaned up.
- *
- * This module also owns the API-verified VM lookup and the guarded cleanup, so
- * those safety rules can be regression-tested against mocked pages
- * (helper-tests/storage-vm-cleanup.helper.spec.ts).
- */
+/** One run-owned VM as cleanup sees it: identity plus its journal state. */
 export interface VmOwnership {
   page: Page;
   vmName: string;
@@ -35,11 +44,7 @@ export interface VmOwnership {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
-/**
- * One condition of a ComputeInstance as the tenant public API returns it: the
- * type and status arrive as their JSON enum NAME strings and the reason as the
- * plain string the fulfillment controller set.
- */
+/** One public condition; enum fields carry their Connect JSON name strings. */
 export interface ComputeConditionRecord {
   type?: string;
   status?: string;
@@ -167,6 +172,21 @@ export const readVolume = async (page: Page, id: string): Promise<VolumeRecord> 
 };
 
 /**
+ * Poll the tenant public API until it verifies the VM is gone: only a
+ * confirmed not_found counts as absence (see findVm); any other answer
+ * fails the poll. Deleting is asynchronous, so a deletion may be recorded
+ * as complete only after this returns.
+ */
+export const confirmVmAbsent = async (page: Page, vmId: string): Promise<void> => {
+  await expect
+    .poll(async () => ((await findVm(page, vmId)) === undefined ? 'absent' : 'present'), {
+      timeout: 180_000,
+      intervals: [1_000, 2_000, 5_000],
+    })
+    .toBe('absent');
+};
+
+/**
  * Delete a run-owned VM. A record whose creation outcome is uncertain keeps
  * its journal and fails cleanup for manual inspection; a VM the scenario
  * already deleted is confirmed absent and recorded as deleted so a stale
@@ -237,11 +257,30 @@ export const deleteOwnedVm = async (record: VmOwnership): Promise<void> => {
   }
   // Deletion is asynchronous; only a verified not_found from the API proves
   // it finished, so the journal is written last.
-  await expect
-    .poll(async () => ((await findVm(page, vmId)) === undefined ? 'absent' : 'present'), {
-      timeout: 180_000,
-      intervals: [1_000, 2_000, 5_000],
-    })
-    .toBe('absent');
+  await confirmVmAbsent(page, vmId);
   await recordVm(record, 'deleted');
+};
+
+/**
+ * Drain the VM registry for afterEach: delete each run-owned VM
+ * newest-first as a reported step, through the same guarded deleteOwnedVm
+ * the scenario itself uses. A failure is collected into `errors` for the
+ * caller to report — the record keeps its journal and its tenant is
+ * retained — so this never throws. Returns the records whose cleanup
+ * finished; a record whose create click never happened completes without
+ * ever having created anything.
+ */
+export const finishOwnedVms = async (flow: string, errors: unknown[]): Promise<VmOwnership[]> => {
+  const finished: VmOwnership[] = [];
+  for (const record of takeVmOwnerships()) {
+    try {
+      await testStep(flow, `Delete the run-owned VM "${record.vmName}"`, () =>
+        deleteOwnedVm(record),
+      );
+      finished.push(record);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  return finished;
 };

@@ -54,6 +54,10 @@ import (
 // services. Removing child registrations selects generic dispatch only;
 // unrelated child commands remain registered in production.
 func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
+	return executeGenericGetWithPrivateAndProject(true, "p2-project", invoke, args...)
+}
+
+func executeGenericGetWithPrivateAndProject(private bool, project string, invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
 	server := testing.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		defer GinkgoRecover()
 		path, ok := grpc.MethodFromServerStream(stream)
@@ -80,10 +84,13 @@ func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, 
 	Expect(err).NotTo(HaveOccurred())
 	settings.SetAddress(server.Address())
 	settings.SetPlaintext(true)
-	settings.SetPrivate(true)
+	settings.SetPrivate(private)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ctx = config.ProjectIntoContext(config.TenantIntoContext(ctx, "p2-tenant"), "p2-project")
+	ctx = config.TenantIntoContext(ctx, "p2-tenant")
+	if project != "" {
+		ctx = config.ProjectIntoContext(ctx, project)
+	}
 	ctx = logging.LoggerIntoContext(terminal.ConsoleIntoContext(config.SettingsIntoContext(ctx, settings), console), logger)
 	command := Cmd()
 	root := &cobra.Command{Use: "osac", SilenceErrors: true, SilenceUsage: true}
@@ -401,6 +408,97 @@ var _ = Describe("Get command", func() {
 			Entry("explicit filter", []string{"--filter=true"}), Entry("explicit false watch", []string{"--watch=false"}),
 			Entry("watch", []string{"--watch"}), Entry("invalid format", []string{"--output=invalid"}),
 		)
+	})
+
+	DescribeTable("returns an empty JSON list when the tenant Secret lookup has no matches",
+		func(key string) {
+			var listCalls atomic.Int32
+			stdout, err := executeGenericGetWithPrivateAndProject(false, "", func(method string, _, _ proto.Message) error {
+				if method != "/osac.public.v1.Secrets/List" {
+					return fmt.Errorf("unexpected RPC %s", method)
+				}
+				listCalls.Add(1)
+				return nil
+			}, "secrets", key, "--output=json")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(listCalls.Load()).To(Equal(int32(1)))
+			Expect(stdout).To(MatchJSON(`[]`))
+		},
+		Entry("missing name", "missing-secret"),
+		Entry("hidden protected Secret ID", "protected-secret-id"),
+	)
+
+	It("fetches only listed Secrets when some requested keys are absent", func() {
+		var listCalls atomic.Int32
+		var getIDs []string
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "p2-project", func(method string, request, response proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				listCalls.Add(1)
+				return protojson.Unmarshal([]byte(`{"items":[{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"}}]}`), response)
+			case "/osac.public.v1.Secrets/Get":
+				idField := request.ProtoReflect().Descriptor().Fields().ByName("id")
+				id := request.ProtoReflect().Get(idField).String()
+				getIDs = append(getIDs, id)
+				if id != "visible-secret-id" {
+					return fmt.Errorf("unexpected Secret Get for %q", id)
+				}
+				return protojson.Unmarshal([]byte(`{"object":{"id":"visible-secret-id","metadata":{"tenant":"p2-tenant","project":"p2-project","name":"visible-secret"},"data":{"payload":"eA=="}}}`), response)
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "visible-secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listCalls.Load()).To(Equal(int32(1)))
+		Expect(getIDs).To(Equal([]string{"visible-secret-id"}))
+		Expect(stdout).To(ContainSubstring("visible-secret-id"))
+		Expect(stdout).To(ContainSubstring(`"eA=="`))
+		Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
+	})
+
+	It("does not fall back to backend Get when the user supplied a CEL filter", func() {
+		var getCalls atomic.Int32
+		var listFilter string
+		stdout, err := executeGenericGetWithPrivateAndProject(false, "", func(method string, request, _ proto.Message) error {
+			switch method {
+			case "/osac.public.v1.Secrets/List":
+				filterField := request.ProtoReflect().Descriptor().Fields().ByName("filter")
+				listFilter = request.ProtoReflect().Get(filterField).String()
+				return nil
+			case "/osac.public.v1.Secrets/Get":
+				getCalls.Add(1)
+				return grpcstatus.Error(codes.NotFound, "unexpected Secret Get")
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--filter=this.metadata.name == \"named\"", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listFilter).To(ContainSubstring(`this.id in ["protected-secret-id"]`))
+		Expect(listFilter).To(ContainSubstring(`this.metadata.name == "named"`))
+		Expect(getCalls.Load()).To(BeZero())
+		Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
+	})
+
+	It("keeps private Secret Get scoped to List results", func() {
+		var getCalls atomic.Int32
+		stdout, err := executeGenericGetWithPrivateAndProject(true, "p2-project", func(method string, _, _ proto.Message) error {
+			switch method {
+			case "/osac.private.v1.Secrets/List":
+				return nil
+			case "/osac.private.v1.Secrets/Get":
+				getCalls.Add(1)
+				return grpcstatus.Error(codes.NotFound, "unexpected private Secret Get")
+			default:
+				return fmt.Errorf("unexpected RPC %s", method)
+			}
+		}, "secret", "protected-secret-id", "--output=json")
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(getCalls.Load()).To(BeZero())
+		Expect(stdout).NotTo(ContainSubstring("protected-secret-id"))
 	})
 
 	DescribeTable("singleton structured output has truthful shape",

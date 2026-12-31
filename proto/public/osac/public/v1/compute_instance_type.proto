@@ -46,9 +46,9 @@ message ComputeInstance {
 // The spec contains the details of a compute instance as desired by the user.
 message ComputeInstanceSpec {
   option (buf.validate.message).cel = {
-    id: "compute_instance_single_attachment"
-    message: "at most one network attachment is supported"
-    expression: "this.network_attachments.size() <= 1"
+    id: "compute_instance_max_attachments"
+    message: "at most 8 network attachments are supported"
+    expression: "this.network_attachments.size() <= 8"
   };
 
   // Reference to the compute instance template. Either `template` or `catalog_item` is required on create.
@@ -148,10 +148,19 @@ message ComputeInstanceSpec {
   reserved 12, 13;
   reserved "subnet", "security_groups";
 
-  // Optional. Clients may omit this field or send an empty list to request
-  // the tenant's default Subnet and SecurityGroup. At most one network
-  // attachment is accepted. The complete attachment, including Subnet and
-  // SecurityGroup references, is immutable after creation.
+  // Optional. The network interfaces of the compute instance, at most 8.
+  //
+  // Exactly one attachment uses a VirtualNetwork with interface role primary. It is the primary
+  // interface, and it is always stored first. When the request has none, the tenant's default Subnet
+  // and SecurityGroup are added as the primary attachment, so clients may omit this field or send an
+  // empty list to request the defaults.
+  //
+  // Every other attachment is a secondary interface, on a VirtualNetwork with interface role secondary.
+  // It needs explicit SecurityGroups. Secondary attachments keep the order of the request.
+  //
+  // Each attachment uses a different VirtualNetwork, and the CIDRs of their Subnets don't overlap.
+  //
+  // The complete list, including Subnet and SecurityGroup references, is immutable after creation.
   repeated ComputeNetworkAttachment network_attachments = 14 [(google.api.field_behavior) = IMMUTABLE];
 
   // Reference to a compute instance catalog item. Mutually exclusive with template on Create; retained as immutable provenance afterward.
@@ -516,10 +525,8 @@ message ComputeInstanceReference {
   string id = 1;
   string name = 2;
   string project = 3;
-  bool shared = 4;
-  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
-  // the legacy shared selector can select the shared tenant.
-  string tenant = 5;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used.
+  string tenant = 4;
 }
 
 // Local reference to a ComputeInstance resource.

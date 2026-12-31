@@ -839,6 +839,7 @@ var _ = Describe("NetworkAttachment controller", func() {
 		Expect(apply.vars["target"]).To(Equal(map[string]any{"kind": "BareMetalInstance", "id": bmiID, "host_name": "rack1-node3"}))
 		Expect(path(apply.vars, "network_attachment", "interface")).To(Equal(map[string]any{
 			"type": "physical", "name": "data-0", "mac_address": "aa:bb:cc:dd:ee:ff"}))
+		Expect(apply.vars["vm_services"]).To(Equal(vmServicesKey("kubernetes", true)))
 		h.aap.succeed(networktask.ApplyNetworkAttachment, netFabric)
 		result, _ := reconcileNet(r, na)
 		expectReady(na, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
@@ -850,6 +851,7 @@ var _ = Describe("NetworkAttachment controller", func() {
 		Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
 		reconcileNet(r, na)
 		Expect(h.aap.tasks(bmiID)).To(Equal([]string{"apply_network_attachment/fabric", "query_dhcp_lease/fabric"}))
+		Expect(h.aap.latest(networktask.QueryDHCPLease, netFabric).vars["vm_services"]).To(Equal(vmServicesKey("kubernetes", true)))
 		h.aap.finish(networktask.QueryDHCPLease, netFabric, "failed", `{"osac_error": {"message": "no lease yet", "retryable": true}}`)
 		result, _ = reconcileNet(r, na)
 		Expect(result.RequeueAfter).To(Equal(30 * time.Second))
@@ -1009,5 +1011,6 @@ var _ = Describe("NetworkAttachment controller", func() {
 		deleteNet(na)
 		reconcileNet(r, na)
 		Expect(h.aap.tasks(bmiID)[2]).To(Equal("delete_network_attachment/fabric"))
+		Expect(h.aap.latest(networktask.DeleteNetworkAttachment, netFabric).vars["vm_services"]).To(Equal(vmServicesKey("kubernetes", true)))
 	})
 })

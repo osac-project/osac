@@ -60,6 +60,12 @@ func Cmd() *cobra.Command {
 		"",
 		ipv4CidrFlagHelp,
 	)
+	flags.BoolVar(
+		&runner.args.static,
+		"static",
+		false,
+		staticFlagHelp,
+	)
 	return result
 }
 
@@ -68,6 +74,7 @@ type runnerContext struct {
 		name           string
 		virtualNetwork string
 		ipv4Cidr       string
+		static         bool
 	}
 	logger   *slog.Logger
 	console  *terminal.Console
@@ -121,6 +128,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if c.args.ipv4Cidr != "" {
 		spec.Ipv4Cidr = &c.args.ipv4Cidr
 	}
+	if c.args.static {
+		spec.Ipv4AddressAssignment = publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+	}
 	subnet := publicv1.Subnet_builder{
 		Metadata: metautil.ForCreate(ctx, c.args.name).Build(),
 		Spec:     spec.Build(),
@@ -147,6 +157,13 @@ To create a subnet:
 {{ bt 3 }}shell
 {{ binary }} create subnet --name my-subnet --virtual-network vnet-abc123 --ipv4-cidr 10.0.1.0/24
 {{ bt 3 }}
+
+To create a subnet without DHCP in a virtual network with interface role
+{{ bt }}secondary{{ bt }}:
+
+{{ bt 3 }}shell
+{{ binary }} create subnet --name oob-static --virtual-network oob --ipv4-cidr 10.200.5.0/25 --static
+{{ bt 3 }}
 `
 
 const nameFlagHelp = `
@@ -160,4 +177,10 @@ _ID|NAME_ - ID or name of the parent virtual network.
 const ipv4CidrFlagHelp = `
 _CIDR_ - IPv4 CIDR block for this subnet, for example
 {{ bt }}10.0.1.0/24{{ bt }}.
+`
+
+const staticFlagHelp = `
+_BOOL_ - Assign no addresses on this subnet: set the address of each interface
+inside the guest. Only for a virtual network with interface role
+{{ bt }}secondary{{ bt }}. The default is DHCP.
 `

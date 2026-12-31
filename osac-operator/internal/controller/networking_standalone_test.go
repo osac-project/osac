@@ -78,6 +78,8 @@ func (h *netHarness) standaloneNetworkClass() {
 		"the standalone registration must resolve: %v", nc.Status.Conditions)
 	Expect(nc.Status.NetworkManagers).To(Equal(standaloneManagers()))
 	Expect(nc.Status.NetworkType).To(BeEmpty())
+	Expect(nc.Status.SecurityGroupICMP).To(Equal(ptr.To(false)),
+		"the standalone registration declares no security_group_icmp capability")
 }
 
 // standaloneVirtualNetwork is a Ready VirtualNetwork with the Kubernetes
@@ -155,6 +157,31 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 		expectReady(subnet, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
 	})
 
+	It("records the owner and sibling VM eligibility of the Kubernetes create", func() {
+		r := &SubnetReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		h.standaloneVirtualNetwork("vn-1")
+		owner := h.subnet("sn-owner", "vn-1", "10.0.1.0/24", v1alpha1.SubnetAddressPlan{Overlay: 16})
+		reconcileNet(r, owner)
+		Expect(h.aap.tasks("sn-owner")).To(Equal([]string{"create_subnet/kubernetes"}))
+		h.aap.finish(networktask.CreateSubnet, netK8s, "successful",
+			`{"osac_result":{"compute_instance_supported":true,"compute_instance_unsupported_reason":""}}`)
+		reconcileNet(r, owner)
+		expectReady(owner, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+		Expect(owner.Status.ComputeInstanceSupported).To(Equal(ptr.To(true)))
+		Expect(owner.Status.ComputeInstanceUnsupportedReason).To(BeEmpty())
+
+		sibling := h.subnet("sn-sibling", "vn-1", "10.0.2.0/24", v1alpha1.SubnetAddressPlan{Overlay: 16})
+		reconcileNet(r, sibling)
+		Expect(h.aap.tasks("sn-sibling")).To(Equal([]string{"create_subnet/kubernetes"}))
+		h.aap.finish(networktask.CreateSubnet, netK8s, "successful",
+			`{"osac_result":{"compute_instance_supported":false,"compute_instance_unsupported_reason":"k8s_only supports VMs only on its VirtualNetwork owner Subnet"}}`)
+		reconcileNet(r, sibling)
+		expectReady(sibling, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+		Expect(sibling.Status.ComputeInstanceSupported).To(Equal(ptr.To(false)))
+		Expect(sibling.Status.ComputeInstanceUnsupportedReason).To(Equal(
+			"k8s_only supports VMs only on its VirtualNetwork owner Subnet"))
+	})
+
 	It("creates the SecurityGroup on Kubernetes only", func() {
 		r := &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
 		h.standaloneVirtualNetwork("vn-1")
@@ -188,17 +215,7 @@ var _ = Describe("Standalone Kubernetes Manager dispatch (OSAC-7848)", func() {
 		h.standaloneSubnet("sn-1", "vn-1")
 		ciID := h.ns + "-ci"
 		h.computeInstance(ciID, "sn-1", "")
-		na := &v1alpha1.NetworkAttachment{
-			ObjectMeta: metav1.ObjectMeta{Name: "computeinstance-" + ciID, Namespace: h.ns,
-				Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"}},
-			Spec: v1alpha1.NetworkAttachmentSpec{
-				Target:         v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetComputeInstance, ID: ciID},
-				Subnet:         "sn-1",
-				SecurityGroups: []string{"sg-1"},
-				Interface:      v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay},
-			},
-		}
-		Expect(k8sClient.Create(ctx, na)).To(Succeed())
+		na := h.vmAttachment(ciID, "", "sn-1", "sg-1")
 		reconcileNet(r, na)
 		Expect(na.Status.NetworkManagers).To(Equal(standaloneManagers()))
 		Expect(h.aap.tasks(ciID)).To(Equal([]string{"apply_network_attachment/kubernetes"}))

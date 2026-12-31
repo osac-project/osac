@@ -296,6 +296,9 @@ if [[ "$FLOW_TAG" == full_vm_registration_hold && "$PW_LIST" == false ]]; then
   hold_kubeconfig="${OSAC_REGISTRATION_HOLD_KUBECONFIG:-$KUBECONFIG_PATH}"
   [[ -n "$hold_kubeconfig" && -f "$hold_kubeconfig" ]] ||
     fail "The registration-hold flow needs a kubeconfig: set OSAC_REGISTRATION_HOLD_KUBECONFIG or KUBECONFIG."
+  # KUBECONFIG was deliberately unset above. Preserve the explicitly selected
+  # fixture target for Playwright, before route discovery can choose another.
+  export OSAC_REGISTRATION_HOLD_KUBECONFIG="$hold_kubeconfig"
   [[ -n "${OSAC_REGISTRATION_HOLD_CONTEXT:-}" ]] ||
     fail "Set OSAC_REGISTRATION_HOLD_CONTEXT to the explicit kubeconfig context for the registration-hold fixture."
   # The journey provisions a tenant member through the identity provider,

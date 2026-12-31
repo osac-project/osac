@@ -84,13 +84,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	RenderSubnet(c.console, matched)
-
-	return nil
+	return RenderSubnet(c.console, matched)
 }
 
 // RenderSubnet writes a formatted description of s to w.
-func RenderSubnet(w io.Writer, s *publicv1.Subnet) {
+func RenderSubnet(w io.Writer, s *publicv1.Subnet) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
 	name := "-"
@@ -103,6 +101,13 @@ func RenderSubnet(w io.Writer, s *publicv1.Subnet) {
 		ipv4Cidr = v
 	}
 
+	// A server that doesn't know the assignment has only DHCP subnets.
+	addressAssignment := "DHCP"
+	if s.GetSpec().GetIpv4AddressAssignment() ==
+		publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+		addressAssignment = "STATIC"
+	}
+
 	state := "-"
 	message := "-"
 	if s.GetStatus() != nil {
@@ -112,19 +117,33 @@ func RenderSubnet(w io.Writer, s *publicv1.Subnet) {
 		}
 	}
 
-	fmt.Fprintf(writer, "ID:\t%s\n", s.GetId())
-	fmt.Fprintf(writer, "Name:\t%s\n", name)
-	fmt.Fprintf(writer, "Virtual Network:\t%s\n", s.GetSpec().GetVirtualNetwork())
-	fmt.Fprintf(writer, "IPv4 CIDR:\t%s\n", ipv4Cidr)
-	fmt.Fprintf(writer, "State:\t%s\n", state)
-	fmt.Fprintf(writer, "Message:\t%s\n", message)
 	vmSupported := "unknown"
 	if s.GetStatus().HasComputeInstanceSupported() {
 		vmSupported = fmt.Sprint(s.GetStatus().GetComputeInstanceSupported())
 	}
-	fmt.Fprintf(writer, "VM supported:\t%s\n", vmSupported)
-	fmt.Fprintf(writer, "VM support reason:\t%s\n", s.GetStatus().GetComputeInstanceUnsupportedReason())
-	writer.Flush()
+
+	for _, field := range []struct {
+		name  string
+		value any
+	}{
+		{"ID", s.GetId()},
+		{"Name", name},
+		{"Virtual Network", s.GetSpec().GetVirtualNetwork()},
+		{"IPv4 CIDR", ipv4Cidr},
+		{"Address assignment", addressAssignment},
+		{"State", state},
+		{"Message", message},
+		{"VM supported", vmSupported},
+		{"VM support reason", s.GetStatus().GetComputeInstanceUnsupportedReason()},
+	} {
+		if _, err := fmt.Fprintf(writer, "%s:\t%v\n", field.name, field.value); err != nil {
+			return fmt.Errorf("failed to render subnet %s: %w", field.name, err)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("failed to flush subnet output: %w", err)
+	}
+	return nil
 }
 
 const shortHelp = "Describe a subnet"

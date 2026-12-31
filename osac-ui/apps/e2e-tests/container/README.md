@@ -177,8 +177,8 @@ podman run --rm \
 
 The `full_vm_registration_hold` tag runs the held VM registration journey: it
 arms the fulfillment-service `registration-pause` fixture, which restarts the
-fulfillment controller with one extra startup argument so the initial Volume
-registration of one run-owned VM stays pending, verifies the pending state in
+fulfillment controller with one extra startup argument so one run-owned VM
+stays pending before workload creation, verifies the pending state in
 the UI and the zero-disk delete warning on the same held VM, then releases
 the hold and removes the fixture. The flow is **opt-in
 and not part of `vmaas_all`**: it restarts the fulfillment controller twice on
@@ -193,17 +193,26 @@ controller must already include the fixture's support. The runner image needs
 no Go toolchain because the binary is mounted, like the `osac` CLI:
 
 ```bash
-mkdir -p ./out
+# FIXTURE_OUTPUT_DIR is an absolute private directory outside this checkout.
+mkdir -p "$FIXTURE_OUTPUT_DIR"
 cd fulfillment-service
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-  -o ../out/registration-hold-fixture ./it/fixtures/registration-pause/cmd
+  -o "$FIXTURE_OUTPUT_DIR/registration-hold-fixture" ./it/fixtures/registration-pause/cmd
 ```
 
 The binary is statically linked, so it runs unchanged inside the UBI 9 image.
-Keep the built binary and the whole `out/` directory outside the repository.
+Keep the built binary outside the repository. Use a `GOARCH` matching the
+runner image (`amd64` above), and return to the repository root before running
+the container command below. No Containerfile change or Go toolchain inside
+the runner is needed; build the runner from this PR's committed sources and
+mount the matching fixture binary. The deployed controller must contain
+merged PR #3341, and the deployed UI must contain the zero-disk warning from
+merged PR #3496; draft consumer PR #3532 is not a dependency.
 
 Extend the normal run with a read-only mount for the fixture binary next to
-the `osac` CLI mount, plus the fixture environment. The full command:
+the `osac` CLI mount, plus the fixture environment. `FIXTURE_CONTEXT` names
+the explicitly approved kubeconfig context; `FRESH_UNUSED_INDEX` is a fresh
+positive instance index. The full command:
 
 ```bash
 podman run --rm \
@@ -213,15 +222,18 @@ podman run --rm \
   -v "$container_kubeconfig":/work/kubeconfig:ro,Z \
   -v "$password_file":/work/admin-password:ro,Z \
   -v "$cli_file":/work/osac-cli:ro,Z \
-  -v ./out/registration-hold-fixture:/work/registration-hold-fixture:ro,Z \
+  -v "$FIXTURE_OUTPUT_DIR/registration-hold-fixture":/work/registration-hold-fixture:ro,Z \
   -v "$tenant_credentials_dir":/work/tenant-credentials:Z \
   -v ./test-output:/tmp/test-output:Z \
   -e KUBECONFIG=/work/kubeconfig \
   -e OSAC_REGISTRATION_HOLD_BIN=/work/registration-hold-fixture \
-  -e OSAC_REGISTRATION_HOLD_CONTEXT=<explicit-context-in-that-kubeconfig> \
+  -e OSAC_REGISTRATION_HOLD_CONTEXT="$FIXTURE_CONTEXT" \
+  -e OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES=10 \
   -e OSAC_REGISTRATION_HOLD_JOURNAL_DIR=/work/tenant-credentials \
+  --env-file "$private_storage_env_file" \
   osac-ui-e2e \
   --tag=full_vm_registration_hold \
+  --instance="$FRESH_UNUSED_INDEX" \
   --ignore-tls \
   --admin-password-file=/work/admin-password
 ```
@@ -238,6 +250,7 @@ podman run --rm \
 | `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`)            |
 | `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 3..10 (default `8`; use `10` when rollouts are slow) |
 
+The `private_storage_env_file` above is a private file outside the repository.
 The journey also provisions a tenant member through the identity provider, like
 the VM storage suite, so it needs `OSAC_STORAGE_E2E_IDP_URL`,
 `OSAC_STORAGE_E2E_IDP_ADMIN_USERNAME` and `OSAC_STORAGE_E2E_IDP_ADMIN_PASSWORD`
@@ -416,12 +429,22 @@ the first attempt left behind.
   failed run can leave resources behind, and `create_*` flows keep them.
   Delete flows differ: `delete_instance_type` uses an indexed name and can
   operate in a new container, but may create the object if it is absent. Full
-  VM-flow deletion relies on run-specific state in `/tmp` or the original run
-  IDs, and tenant deletion needs its credential file in the private mount.
-  `--rm` discards other files stored in the container. Inspect the specific flow and its dependencies before
-  using a `delete_*` tag for cleanup. Otherwise, identify and delete only the
-  leftover test resources using an authenticated CLI or API (see
-  [Before a run](#before-a-run)).
+  VM-flow deletion requires the original run IDs **and** run-owned tenant,
+  SSH-key, and VM identity files; preserve the catalog ownership marker too.
+  These files normally live in `/tmp`: `osac-vmaas-full-flow-state-<instance>.json`,
+  `osac-vmaas-tenant-<instance>-<catalog-run-id>.json` and its `.ssh-key` and
+  `.vm-<name>` siblings, and `osac-catalog-<name>-<catalog-run-id>.created`.
+  Preserve them privately before the original container is removed and restore
+  them to the cleanup container's temporary directory. Alternatively, before
+  creation mount a private writable directory at `/work/run-state` and set
+  `TMPDIR=/work/run-state`; mount it and set `TMPDIR` again for cleanup. Use
+  the original `--instance` and run IDs (or the saved full-flow state file).
+  Run IDs alone cannot authorize VM deletion. Tenant cleanup also needs its
+  credential file in the private mount. Without a persistent state mount,
+  `--rm` discards files left in `/tmp`. Inspect the specific flow and its
+  dependencies before using a `delete_*` tag. If required state is unavailable,
+  identify and delete only verified test-owned resources using an authenticated
+  CLI or API (see [Before a run](#before-a-run)).
 - **Duration:** about 6 minutes for `vmaas_full_happy_basic` and about
   8 to 9 minutes for `full_vm_power` on a lab deployment, plus the image
   build.

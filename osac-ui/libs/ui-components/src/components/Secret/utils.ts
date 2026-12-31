@@ -2,6 +2,14 @@ import type { TFunction } from 'i18next';
 
 import { SecretType } from '@osac/types';
 
+export const isUserDataSecret = (type: SecretType) =>
+  type === SecretType.USER_DATA || type === SecretType.WINDOWS_USER_DATA;
+
+export const getSecretEditDisabledReason = (t: TFunction, type: SecretType) =>
+  isUserDataSecret(type)
+    ? t('User data cannot be modified after creation. To change it, create a new secret.')
+    : undefined;
+
 export const TYPE_FILTER_VALUES = [
   'kubeconfig',
   'opaque',

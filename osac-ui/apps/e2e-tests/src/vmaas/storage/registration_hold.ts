@@ -331,7 +331,7 @@ export class RegistrationHold {
   }
 
   /**
-   * install plus a bounded retry of ready (default deadline 120 s, 3 s
+   * install plus a bounded retry of ready (default deadline 180 s, 3 s
    * interval). Never returns an armed hold without a successful ready. On
    * any failure after install started it attempts release and cleanup via
    * the journal and rethrows the original failure.

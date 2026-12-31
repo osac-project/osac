@@ -1,3 +1,18 @@
+/**
+ * The VM create wizard and the registered-volume oracle.
+ *
+ * createRegisteredStorageVm launches one run-owned VM from the run's catalog
+ * item, waits until every disk is registered as a Volume, and returns the
+ * facts the Storage-section checks compare against. Every phase is a
+ * reported step, so a failure names the phase that broke, and the ownership
+ * journal is written before the create click so cleanup never has to guess
+ * what may exist.
+ *
+ * Consumed by storage.vm.spec.ts and storage_isolation.ts (through
+ * RegisteredStorage); the wizard needs a deployed UI, so it has no hermetic
+ * helper spec.
+ */
+
 import { type Page, type Response, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
@@ -61,8 +76,7 @@ const vmStartupTimeout = 300_000;
 /**
  * A unique VM name per run: names are reused across runs while IDs are not,
  * so the random suffix keeps a leftover VM from ever colliding with one.
- * Exported because the registration-hold journey must fix the name before it
- * arms its fixture, which happens before the wizard creates the VM.
+ * Exported so the hold journey can arm for the exact name before creation.
  */
 export const storageVmName = (): string =>
   `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -83,7 +97,7 @@ export const createRegisteredStorageVm = async (
   const owned = createVmOwnership(page, vmName, config.tenant);
 
   await testStep(progressLabel, `Launch VM "${vmName}" with ${additionalDisks + 1} disks`, () =>
-    launchStorageVm(page, vmName, additionalDisks, config, owned),
+    launchStorageVm(page, vmName, additionalDisks, config, owned, progressLabel),
   );
 
   await expectVmDetailsPage(page, vmName);
@@ -117,8 +131,9 @@ export const createRegisteredStorageVm = async (
 
 /**
  * Create one VM through the wizard: open it, fill every step, and submit with
- * the ownership journal recording what the server committed. Split in three
- * so each reads as one phase of the manual test case.
+ * the ownership journal recording what the server committed. Each phase is
+ * its own reported step, so the report narrates open, fill and submit like
+ * the manual test case.
  */
 const launchStorageVm = async (
   page: Page,
@@ -126,10 +141,17 @@ const launchStorageVm = async (
   additionalDisks: number,
   config: StorageVmConfig,
   owned: VmOwnership,
+  progressLabel: string,
 ): Promise<void> => {
-  await openCreateWizard(page, config);
-  await fillCreateWizard(page, vmName, additionalDisks, config);
-  await submitCreate(page, vmName, config, owned);
+  await testStep(progressLabel, 'Open the create wizard for the run-owned catalog item', () =>
+    openCreateWizard(page, config),
+  );
+  await testStep(progressLabel, 'Fill the wizard steps for the run-owned VM', () =>
+    fillCreateWizard(page, vmName, additionalDisks, config),
+  );
+  await testStep(progressLabel, 'Submit the wizard and record the VM identity', () =>
+    submitCreate(page, vmName, config, owned),
+  );
 };
 
 /** Log in as the tenant user if needed and start the run's catalog item. */
@@ -143,6 +165,22 @@ const openCreateWizard = async (page: Page, config: StorageVmConfig): Promise<vo
   await openCatalogPage(page);
   await openCatalogItemDetails(page, config.catalog);
   await launchCatalogItem(page, config.catalog);
+};
+
+/**
+ * Select the wizard's SSH key: the fixture's throwaway key when it registered
+ * one, otherwise any secret except the placeholder. The pattern fallback
+ * keeps a fixture-less local run working instead of selecting "No secret
+ * available".
+ */
+const selectSshKey = async (page: Page, config: StorageVmConfig): Promise<void> => {
+  await selectOption(
+    page,
+    VmCreatePage.sshPublicKey,
+    config.sshKey ?? /^(?!No secret available$).+$/,
+    0,
+    Boolean(config.sshKey),
+  );
 };
 
 /** Fill every wizard step up to, but not including, the Create click. */
@@ -189,15 +227,9 @@ const fillCreateWizard = async (
   await expect(page.locator(...VmCreatePage.useTenantDefaultNetwork)).toBeChecked();
   await page.getByRole(...VmCreatePage.next).click();
 
-  // Step 6: SSH key. Prefer the fixture's throwaway key; the pattern accepts
-  // any other secret if the fixture could not register one.
-  await selectOption(
-    page,
-    VmCreatePage.sshPublicKey,
-    config.sshKey ?? /^(?!No secret available$).+$/,
-    0,
-    Boolean(config.sshKey),
-  );
+  // Step 6: SSH key — the fixture's throwaway key when present, any other
+  // secret otherwise.
+  await selectSshKey(page, config);
   await page.getByRole(...VmCreatePage.next).click();
 };
 
@@ -303,16 +335,11 @@ const recordCreatedIdentity = async (
 };
 
 /**
- * Launch one run-owned boot-only VM and return as soon as the server's
- * identity for it is recorded — without waiting for it to run or for its boot
- * disk to register. The registration-hold journey (OSAC-9419) needs this gap:
- * it binds its fixture between the create and the first Volume registration,
- * so the VM must exist while `status.volumes` is still empty.
- *
- * The caller fixes the VM name (see `storageVmName`) because the hold is armed
- * for that exact name before the wizard runs. The returned `volumes`,
- * `volumeIds` and `volumeNames` are empty; the caller fills them with
- * `waitForRegisteredVolumes` once registration completes.
+ * Launch a boot-only VM without waiting for registration. The hold journey
+ * arms for the supplied name first, then binds the fixture to the recorded
+ * public ID. The shared wizard still journals ownership before submission
+ * and reports each phase; returned volume collections stay empty until the
+ * caller releases the hold and invokes waitForRegisteredVolumes.
  */
 export const launchBootOnlyStorageVm = async (
   page: Page,
@@ -322,12 +349,11 @@ export const launchBootOnlyStorageVm = async (
 ): Promise<RegisteredStorage> => {
   const owned = createVmOwnership(page, vmName, config.tenant);
   await testStep(progressLabel, `Launch VM "${vmName}" with its boot disk`, () =>
-    launchStorageVm(page, vmName, 0, config, owned),
+    launchStorageVm(page, vmName, 0, config, owned, progressLabel),
   );
   await expectVmDetailsPage(page, vmName);
-  // The launch step guarantees the ID exists (it throws otherwise), but the
-  // type system cannot see across the step boundary — re-derive it locally so
-  // the compiler enforces the same guarantee for the return.
+  // Re-check the recorded identity locally: the type system cannot carry
+  // submitCreate's guarantee across the reported step boundary.
   const vmId = owned.vmId;
   if (!vmId) {
     throw new Error('The launched VM has no recorded ID.');
@@ -347,17 +373,21 @@ export const launchBootOnlyStorageVm = async (
  * Wait until the public API reports every disk as a registered volume, then
  * read each Volume through the same tenant API. What the UI shows must match
  * these records exactly, so they are the oracle for the Storage section.
- */ export const waitForRegisteredVolumes = async (
-  page: Parameters<typeof readVm>[0],
+ * timeoutMs normally covers registration after Running; the hold journey
+ * includes VM startup too because its fixture gates workload creation.
+ */
+export const waitForRegisteredVolumes = async (
+  page: Page,
   vmId: string,
   additionalDisks: number,
   config: StorageVmConfig,
+  timeoutMs = 180_000,
 ) => {
   // Volume registration lags the VM's Running state; poll until every disk
   // the wizard requested has a Volume ID behind it.
   await expect
     .poll(async () => (await readVm(page, vmId)).status?.volumes?.length ?? 0, {
-      timeout: 180_000,
+      timeout: timeoutMs,
       intervals: [1_000, 2_000, 5_000],
     })
     .toBe(additionalDisks + 1);

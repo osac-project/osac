@@ -24,8 +24,12 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -71,6 +75,11 @@ func TestLayout(t *testing.T) {
 			!reflect.DeepEqual(ipam.PhysicalIPv4CIDRs, tc.physical) || !reflect.DeepEqual(ipam.LBVIPIPv4CIDRs, tc.lbVip) {
 			t.Fatalf("plan %+v: got %+v", tc.plan, ipam)
 		}
+	}
+	static, err := StaticLayout("10.0.1.0/24")
+	if err != nil || !reflect.DeepEqual(static, &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.1",
+		OverlayIPv4CIDRs: []string{"10.0.1.0/24"}, PhysicalIPv4CIDRs: []string{}, LBVIPIPv4CIDRs: []string{}}) {
+		t.Fatalf("static: %+v %v", static, err)
 	}
 	ipam, err := Layout("10.0.1.0/26", v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4})
 	if err != nil || !reflect.DeepEqual(ipam.LBVIPIPv4CIDRs, []string{"10.0.1.48/28"}) {
@@ -259,30 +268,109 @@ func TestParseExternalIP(t *testing.T) {
 func TestParseVMAttachment(t *testing.T) {
 	scheme := testScheme(t)
 	_ = corev1.AddToScheme(scheme)
+	nad := func(name string) *unstructured.Unstructured {
+		nad := &unstructured.Unstructured{}
+		nad.SetAPIVersion("k8s.cni.cncf.io/v1")
+		nad.SetKind("NetworkAttachmentDefinition")
+		nad.SetNamespace("osac-vn-1")
+		nad.SetName(name)
+		return nad
+	}
+	now := metav1.Now()
+	terminating := nad("osac-sn-4")
+	terminating.SetDeletionTimestamp(&now)
+	terminating.SetFinalizers([]string{"test/hold"})
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		&corev1.Namespace{Name: "osac-net-1", Labels: map[string]string{TenantAnnotation: "tenant-a"}},
+		&corev1.Namespace{Name: "osac-vn-1", Labels: map[string]string{TenantAnnotation: "tenant-a"}},
+		&corev1.Namespace{Name: "osac-vn-2", Labels: map[string]string{TenantAnnotation: "tenant-a"}},
+		&corev1.Namespace{Name: "osac-vn-3", Labels: map[string]string{TenantAnnotation: "tenant-a"},
+			DeletionTimestamp: &now, Finalizers: []string{"test/hold"}},
 		&corev1.Namespace{Name: "unlabelled"},
+		nad("osac-sn-2"), terminating,
 	).Build()
-	var reader client.Reader = c
-	ctx := context.Background()
-	if a, err := ParseVMAttachment(ctx, reader, result(t, `{"vm_attachment":{"namespace":"osac-net-1"}}`), "tenant-a"); err != nil || a.Namespace != "osac-net-1" {
-		t.Fatal(a, err)
+	const primary, secondary = "", "osac-vn-1" // the vm_namespace of the input
+	for _, tc := range []struct {
+		name, raw, tenant, vmNamespace string
+		want                           v1alpha1.NetworkAttachmentVMAttachment
+		reject, retry                  string
+	}{
+		{name: "primary", raw: `{"namespace":"osac-vn-1"}`, vmNamespace: primary,
+			want: v1alpha1.NetworkAttachmentVMAttachment{Namespace: "osac-vn-1"}},
+		{name: "secondary", raw: `{"namespace":"osac-vn-1","network":"osac-sn-2"}`, vmNamespace: secondary,
+			want: v1alpha1.NetworkAttachmentVMAttachment{Namespace: "osac-vn-1", Network: "osac-sn-2"}},
+		{name: "no namespace", raw: `{}`, reject: "vm_attachment must have exactly the keys namespace"},
+		{name: "missing namespace", raw: `{"namespace":"missing"}`, reject: "vm_attachment namespace missing does not exist"},
+		{name: "unlabelled namespace", raw: `{"namespace":"unlabelled"}`,
+			reject: "vm_attachment namespace unlabelled is not labelled osac.openshift.io/tenant with the tenant"},
+		{name: "namespace of another tenant", raw: `{"namespace":"osac-vn-1"}`, tenant: "tenant-b",
+			reject: "vm_attachment namespace osac-vn-1 is not labelled osac.openshift.io/tenant with the tenant"},
+		{name: "namespace that is being deleted", raw: `{"namespace":"osac-vn-3"}`,
+			retry: "vm_attachment namespace osac-vn-3 is being deleted"},
+		{name: "network that is being deleted", raw: `{"namespace":"osac-vn-1","network":"osac-sn-4"}`, vmNamespace: secondary,
+			retry: "vm_attachment network osac-sn-4 in namespace osac-vn-1 is being deleted"},
+		{name: "network on a primary interface", raw: `{"namespace":"osac-vn-1","network":"osac-sn-2"}`, vmNamespace: primary,
+			reject: "vm_attachment must have exactly the keys namespace"},
+		{name: "undefined key", raw: `{"namespace":"osac-vn-1","network":"osac-sn-2","binding":{}}`, vmNamespace: secondary,
+			reject: "vm_attachment must have exactly the keys namespace, network"},
+		{name: "no network on a secondary interface", raw: `{"namespace":"osac-vn-1"}`, vmNamespace: secondary,
+			reject: "vm_attachment must have exactly the keys namespace, network"},
+		{name: "another namespace of the tenant", raw: `{"namespace":"osac-vn-2","network":"osac-sn-2"}`, vmNamespace: secondary,
+			reject: "vm_attachment.namespace osac-vn-2 is not the namespace of the VM's primary interface"},
+		{name: "network that does not exist", raw: `{"namespace":"osac-vn-1","network":"osac-sn-3"}`, vmNamespace: secondary,
+			reject: "vm_attachment network osac-sn-3 does not exist in namespace osac-vn-1"},
+		{name: "network that is not a string", raw: `{"namespace":"osac-vn-1","network":5}`, vmNamespace: secondary,
+			reject: "vm_attachment.network must be the name of a NetworkAttachmentDefinition"},
+		{name: "empty network", raw: `{"namespace":"osac-vn-1","network":""}`, vmNamespace: secondary,
+			reject: "vm_attachment.network must be the name of a NetworkAttachmentDefinition"},
+		// Multus reads <namespace>/<name> as a network of that other namespace.
+		{name: "network of another namespace", raw: `{"namespace":"osac-vn-1","network":"osac-vn-2/osac-sn-2"}`, vmNamespace: secondary,
+			reject: "vm_attachment.network must be the name of a NetworkAttachmentDefinition"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tenant := tc.tenant
+			if tenant == "" {
+				tenant = "tenant-a"
+			}
+			got, err := ParseVMAttachment(context.Background(), c, result(t, `{"vm_attachment":`+tc.raw+`}`), tenant, tc.vmNamespace)
+			if tc.reject != "" {
+				expectReject(t, err, tc.reject)
+				return
+			}
+			if tc.retry != "" {
+				var retry *RetryError
+				if !errors.As(err, &retry) || retry.Reason != tc.retry {
+					t.Fatalf("got %v, want a RetryError %q", err, tc.retry)
+				}
+				return
+			}
+			if err != nil || *got != tc.want {
+				t.Fatal(got, err)
+			}
+		})
 	}
-	cases := map[string]string{
-		`{"vm_attachment":{}}`:                                       "vm_attachment must have exactly the keys namespace",
-		`{"vm_attachment":{"namespace":"missing"}}`:                  "vm_attachment namespace missing does not exist",
-		`{"vm_attachment":{"namespace":"unlabelled"}}`:               "vm_attachment namespace unlabelled is not labelled osac.openshift.io/tenant with the tenant",
-		`{"vm_attachment":{"namespace":"osac-net-1","network":"x"}}`: "vm_attachment must have exactly the keys namespace",
-		`{"vm_attachment":{"namespace":"osac-net-1"},"labels":{}}`:   `undefined output "labels"`,
-	}
-	for raw, reason := range cases {
-		_, err := ParseVMAttachment(ctx, reader, result(t, raw), "tenant-a")
-		expectReject(t, err, reason)
-	}
-	_, err := ParseVMAttachment(ctx, reader, result(t, `{"vm_attachment":{"namespace":"osac-net-1"}}`), "tenant-b")
-	expectReject(t, err, "vm_attachment namespace osac-net-1 is not labelled osac.openshift.io/tenant with the tenant")
-	_, err = ParseVMAttachment(ctx, reader, result(t, `{"vm_attachment":{"namespace":"unlabelled"}}`), "")
+	_, err := ParseVMAttachment(context.Background(), c, result(t, `{"vm_attachment":{"namespace":"osac-vn-1"},"labels":{}}`), "tenant-a", primary)
+	expectReject(t, err, `undefined output "labels"`)
+	_, err = ParseVMAttachment(context.Background(), c, result(t, `{"vm_attachment":{"namespace":"unlabelled"}}`), "", primary)
 	expectReject(t, err, "the NetworkAttachment has no tenant")
+
+	// A cluster without the CRD has no such network. Any other read error is
+	// returned instead of rejecting the result, so the read is repeated.
+	readError := func(failure error) error {
+		failing := interceptor.NewClient(c, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key.Name == "osac-sn-2" {
+				return failure
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}})
+		_, err := ParseVMAttachment(context.Background(), failing, result(t, `{"vm_attachment":{"namespace":"osac-vn-1","network":"osac-sn-2"}}`), "tenant-a", secondary)
+		return err
+	}
+	expectReject(t, readError(&meta.NoKindMatchError{GroupKind: networkAttachmentDefinitionGVK.GroupKind()}),
+		"vm_attachment network osac-sn-2 does not exist in namespace osac-vn-1")
+	down := errors.New("connection refused")
+	if err := readError(down); !errors.Is(err, down) {
+		t.Fatalf("a failed read must not reject the result: %v", err)
+	}
 }
 
 func TestSnapshotAndInput(t *testing.T) {
@@ -329,6 +417,16 @@ func TestSnapshotAndInput(t *testing.T) {
 	vars := WithLaunchKeys(loaded, map[string]any{"network_type": "evpn"})
 	if vars["network_type"] != "evpn" || loaded["network_type"] != nil {
 		t.Fatal("launch keys leaked into the stored input")
+	}
+	withStatus := WithResourceStatus(loaded, map[string]any{"l3Vni": 20001})
+	if got := withStatus["resource"].(map[string]any); got["id"] != "g1" || !reflect.DeepEqual(got["status"], map[string]any{"l3Vni": 20001}) {
+		t.Fatalf("resource %v", got)
+	}
+	if _, leaked := loaded["resource"].(map[string]any)["status"]; leaked {
+		t.Fatal("the resource status leaked into the stored input")
+	}
+	if got := WithResourceStatus(loaded, nil); !reflect.DeepEqual(got, loaded) {
+		t.Fatalf("an empty status changed the input: %v", got)
 	}
 }
 

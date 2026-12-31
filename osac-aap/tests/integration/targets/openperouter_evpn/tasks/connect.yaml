@@ -79,6 +79,17 @@
   poll: 0
   changed_when: false
 
+- name: Start the NetworkAttachmentDefinition controller
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ (playbook_dir ~ '/../files/nad_controller.py') | realpath }}"
+      - --kubeconfig
+      - "{{ sft.root }}/remote-access"
+  async: 3600
+  poll: 0
+  changed_when: false
+
 - name: Start the proxy
   ansible.builtin.command:
     argv:

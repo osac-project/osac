@@ -327,3 +327,25 @@ ConfigMap, so validation and protection must use the same name.
 {{- index $config "NETRIS_CA_CONFIGMAP" | toString -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Dial URL for the create-network-class hook and the AAP config-as-code
+reader. The gatewayapi driver dials the Gateway's own Service (the
+private one in split mode), other drivers the internal listener URL.
+An explicit value at the call site always overrides.
+*/}}
+{{- define "osac.fulfillmentApiUrl" -}}
+{{- if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
+{{- $igw := .Values.global.gatewayapi.internalGateway -}}
+{{- if and $igw.gatewayClassName (not .Values.global.gatewayapi.internalSharedIngress) -}}
+{{- $name := $igw.name | default (printf "osac-internal-gateway-%s" .Release.Namespace) -}}
+{{- $dns := $igw.serviceDns | default (printf "%s-%s.%s.svc:443" $name $igw.gatewayClassName ($igw.namespace | default .Values.global.gatewayapi.gatewayNamespace)) -}}
+{{- printf "https://%s" $dns -}}
+{{- else -}}
+{{- $gw := .Values.global.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- printf "https://%s-%s.%s.svc:443" $gw .Values.global.gatewayapi.gatewayClassName .Values.global.gatewayapi.gatewayNamespace -}}
+{{- end -}}
+{{- else -}}
+{{- printf "https://fulfillment-internal-api:8001" -}}
+{{- end -}}
+{{- end -}}

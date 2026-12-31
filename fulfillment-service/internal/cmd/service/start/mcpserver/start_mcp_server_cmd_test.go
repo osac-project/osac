@@ -572,7 +572,7 @@ func expectComputeInstanceCreateSchema(schema any) {
 	// Check the advertised item shape, not only the outer array type.
 	attachments, ok := properties["network_attachments"].(map[string]any)
 	Expect(ok).To(BeTrue())
-	Expect(attachments["description"]).To(ContainSubstring("maximum one"))
+	Expect(attachments["description"]).To(ContainSubstring("at most 8 attachments"))
 	Expect(attachments["description"]).To(ContainSubstring("subnet_id"))
 	item, ok := attachments["items"].(map[string]any)
 	Expect(ok).To(BeTrue())

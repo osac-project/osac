@@ -185,7 +185,8 @@ const createCelBuilder = <T>(root = 'this'): CelBuilder<T> => {
   const builder: CelBuilder<T> = {
     field: <Path extends CelFieldPath<T>>(path: Path): CelField<T, CelFieldValue<T, Path>> =>
       new CelField(`${root}.${toSnakeCase(path)}`),
-    has: <Path extends CelFieldPath<T>>(path: Path) => asFilter(`has(${root}.${toSnakeCase(path)})`),
+    has: <Path extends CelFieldPath<T>>(path: Path) =>
+      asFilter(`has(${root}.${toSnakeCase(path)})`),
     notHas: <Path extends CelFieldPath<T>>(path: Path) =>
       asFilter(`!has(${root}.${toSnakeCase(path)})`),
     and: (...predicates) => {

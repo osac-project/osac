@@ -136,7 +136,7 @@ describe('Add-on operator cluster health', () => {
       id: `cluster-${index + 1}`,
       metadata: { name: `cluster-${index + 1}`, tenant: index === 10 ? 'tenant-b' : 'tenant-a' },
       spec: {
-        addOnOperators: [{ id: operator.id, name: operator.metadata?.name }],
+        addOnOperators: { items: [{ id: operator.id, name: operator.metadata?.name }] },
         catalogItem: { id: 'gpu-catalog', name: 'GPU catalog' },
       },
       status: {
@@ -170,7 +170,7 @@ describe('Add-on operator cluster health', () => {
 
   it('uses authorized totals and opens a later failed row and its read-only cluster detail', async () => {
     const list = vi.fn(({ filter, limit, offset = 0 }: ClustersListRequest) => {
-      if (!filter?.includes('this.spec.add_on_operators.exists(ref, ref.id == "gpu-id"')) {
+      if (!filter?.includes('this.spec.add_on_operators.items.exists(ref, ref.id == "gpu-id"')) {
         throw new ConnectError('missing fleet filter', Code.InvalidArgument);
       }
       const state = filter.match(/status.state == (\d)/)?.[1];

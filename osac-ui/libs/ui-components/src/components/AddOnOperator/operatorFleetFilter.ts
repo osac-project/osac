@@ -4,7 +4,7 @@ import { cel } from '@osac/ui-components/api/cel';
 
 export const operatorFleetFilter = (operator: AddOnOperator, state?: AddOnOperatorInstallState) =>
   cel<Cluster>((filter) => {
-    const references = filter.field('spec.addOnOperators');
+    const references = filter.field('spec.addOnOperators.items');
     const selected = references.some((ref) => ref.field('id').equals(operator.id), 'ref');
 
     if (state === undefined) {

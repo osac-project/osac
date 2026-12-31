@@ -22,7 +22,8 @@ const AddOnOperatorClusterHealthRow = ({
   const [expanded, setExpanded] = useState(false);
   const name = cluster.metadata?.name || cluster.id;
   const operatorName = operator.metadata?.name;
-  const references = cluster.spec?.addOnOperators.filter((ref) => ref.name === operatorName) ?? [];
+  const references =
+    cluster.spec?.addOnOperators?.items.filter((ref) => ref.name === operatorName) ?? [];
   const status =
     operatorName && references.length === 1 && references[0].id === operator.id
       ? cluster.status?.addOnOperators.find((item) => item.name === operatorName)

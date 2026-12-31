@@ -14,8 +14,10 @@ language governing permissions and limitations under the License.
 package computeinstance
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -81,7 +84,37 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return renderComputeInstance(c.console, matched)
+	// The subnets only add details to the interface table, so the instance is shown without them too.
+	subnets, err := attachedSubnets(ctx, publicv1.NewSubnetsClient(conn), matched)
+	if err != nil {
+		c.console.Errorf(ctx, "Warning: %v\n", err)
+	}
+
+	return renderComputeInstance(c.console, matched, subnets)
+}
+
+// attachedSubnets returns the subnets of the network attachments of a compute instance, by ID.
+func attachedSubnets(ctx context.Context, client publicv1.SubnetsClient, ci *publicv1.ComputeInstance) (
+	map[string]*publicv1.Subnet, error) {
+	attachments := ci.GetSpec().GetNetworkAttachments()
+	if len(attachments) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(attachments))
+	for i, attachment := range attachments {
+		ids[i] = strconv.Quote(attachment.GetSubnet().GetId())
+	}
+	response, err := client.List(ctx, publicv1.SubnetsListRequest_builder{
+		Filter: new(fmt.Sprintf("this.id in [%s]", strings.Join(ids, ", "))),
+	}.Build())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the subnets of the compute instance: %w", err)
+	}
+	subnets := make(map[string]*publicv1.Subnet, len(attachments))
+	for _, subnet := range response.GetItems() {
+		subnets[subnet.GetId()] = subnet
+	}
+	return subnets, nil
 }
 
 func displayNameOrID(name, id string) string {
@@ -94,42 +127,44 @@ func displayNameOrID(name, id string) string {
 	return "-"
 }
 
-func collectIPs(getIP func(int) string, n int) []string {
-	ips := make([]string, 0, n)
-	seen := map[string]struct{}{}
-	for i := 0; i < n; i++ {
-		ip := getIP(i)
-		if ip == "" {
-			continue
-		}
-		if _, ok := seen[ip]; ok {
-			continue
-		}
-		seen[ip] = struct{}{}
-		ips = append(ips, ip)
+// renderInterfaces writes one row per interface of the compute instance, in stored order: the primary interface first.
+func renderInterfaces(w io.Writer, ci *publicv1.ComputeInstance, subnets map[string]*publicv1.Subnet) error {
+	attachments := ci.GetSpec().GetNetworkAttachments()
+	if len(attachments) == 0 {
+		return nil
 	}
-	return ips
+	if _, err := fmt.Fprintf(w, "\nInterfaces:\n"); err != nil {
+		return err
+	}
+	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(writer, "  NAME\tROLE\tVIRTUAL NETWORK\tSUBNET\tADDRESS"); err != nil {
+		return err
+	}
+	statuses := ci.GetStatus().GetComputeNetworkAttachmentStatuses()
+	for i, attachment := range attachments {
+		name, role, address := "tenant", "primary", utils.PrimaryIPAddress(ci.GetStatus())
+		if i > 0 {
+			name, role, address = fmt.Sprintf("net%d", i), "secondary", ""
+			if i < len(statuses) {
+				address = statuses[i].GetIpAddress()
+			}
+		}
+		subnet := subnets[attachment.GetSubnet().GetId()]
+		if subnet.GetSpec().GetIpv4AddressAssignment() ==
+			publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+			address = "set in guest"
+		}
+		network := subnet.GetSpec().GetVirtualNetwork()
+		if _, err := fmt.Fprintf(writer, "  %s\t%s\t%s\t%s\t%s\n", name, role,
+			displayNameOrID(network.GetName(), network.GetId()),
+			displayNameOrID(attachment.GetSubnet().GetName(), attachment.GetSubnet().GetId()), address); err != nil {
+			return err
+		}
+	}
+	return writer.Flush()
 }
 
-func displayInternalIPs(status *publicv1.ComputeInstanceStatus) string {
-	if status == nil {
-		return "-"
-	}
-	// Prefer tenant subnet attachment IPs when present (matches UI). Fall back
-	// to status.interfaces for default/pod-network installs with no attachment IP.
-	attachments := status.GetComputeNetworkAttachmentStatuses()
-	ips := collectIPs(func(i int) string { return attachments[i].GetIpAddress() }, len(attachments))
-	if len(ips) == 0 {
-		ifaces := status.GetInterfaces()
-		ips = collectIPs(func(i int) string { return ifaces[i].GetIpAddress() }, len(ifaces))
-	}
-	if len(ips) == 0 {
-		return "-"
-	}
-	return strings.Join(ips, ", ")
-}
-
-func renderComputeInstance(w io.Writer, ci *publicv1.ComputeInstance) error {
+func renderComputeInstance(w io.Writer, ci *publicv1.ComputeInstance, subnets map[string]*publicv1.Subnet) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
 	name := displayNameOrID(ci.GetMetadata().GetName(), "")
@@ -147,7 +182,7 @@ func renderComputeInstance(w io.Writer, ci *publicv1.ComputeInstance) error {
 			diskImage = displayNameOrID(ref.GetName(), ref.GetId())
 		}
 	}
-	internalIP := displayInternalIPs(ci.Status)
+	internalIP := displayNameOrID(utils.PrimaryIPAddress(ci.Status), "")
 	externalIP := "-"
 	if ci.Status != nil {
 		if ip := ci.Status.GetExternalIpAddress(); ip != "" {
@@ -216,7 +251,10 @@ func renderComputeInstance(w io.Writer, ci *publicv1.ComputeInstance) error {
 			}
 		}
 	}
-	return writer.Flush()
+	if err := writer.Flush(); err != nil {
+		return err
+	}
+	return renderInterfaces(w, ci, subnets)
 }
 
 const shortHelp = `Describe a compute instance`
@@ -226,6 +264,17 @@ Describe a compute instance, including provisioning retry and the latest failure
 
 {{ bt 3 }}shell
 {{ binary }} describe computeinstance my-vm
+{{ bt 3 }}
+
+The interfaces of the instance follow its fields, the primary one first. An address is empty until it is
+known. On a static subnet it is set inside the guest, and OSAC does not know it:
+
+{{ bt 3 }}text
+Interfaces:
+  NAME    ROLE       VIRTUAL NETWORK  SUBNET      ADDRESS
+  tenant  primary    my-network       my-subnet   10.0.0.5
+  net1    secondary  storage          storage-a   10.200.1.9
+  net2    secondary  management       management  set in guest
 {{ bt 3 }}
 
 During retry backoff ({{ bt }}RetryScheduled{{ bt }}), the additional rows can look like:

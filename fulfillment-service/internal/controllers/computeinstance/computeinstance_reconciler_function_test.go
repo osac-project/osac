@@ -5016,6 +5016,41 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		Expect(created.Items[0].Spec.NetworkAttachments[0].SubnetRef).To(Equal("test-subnet"))
 	})
 
+	It("copies every network attachment into the CR in stored order", func() {
+		mockInstanceTypesClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.InstanceTypesGetResponse_builder{
+				Object: privatev1.InstanceType_builder{
+					Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 4, MemoryGib: 8}.Build(),
+				}.Build(),
+			}.Build(), nil)
+		computeInstance := newComputeInstance()
+		attachment := func(subnet string, groups ...string) *privatev1.ComputeNetworkAttachment {
+			references := make([]*privatev1.SecurityGroupLocalReference, len(groups))
+			for i, group := range groups {
+				references[i] = &privatev1.SecurityGroupLocalReference{Id: group, Name: group + "-name"}
+			}
+			return privatev1.ComputeNetworkAttachment_builder{
+				Subnet: &privatev1.SubnetLocalReference{Id: subnet, Name: subnet + "-name"}, SecurityGroups: references,
+			}.Build()
+		}
+		computeInstance.GetSpec().SetNetworkAttachments([]*privatev1.ComputeNetworkAttachment{
+			attachment("subnet-z", "sg-1"), attachment("subnet-a", "sg-3", "sg-2"), attachment("subnet-m", "sg-4"),
+		})
+
+		f, fakeClient := newTestHarness(interceptor.Funcs{})
+		Expect(f.run(ctx, computeInstance)).To(Succeed())
+
+		created := &osacv1alpha1.ComputeInstanceList{}
+		Expect(fakeClient.List(ctx, created)).To(Succeed())
+		Expect(created.Items).To(HaveLen(1))
+		Expect(created.Items[0].Spec.NetworkAttachments).To(Equal([]osacv1alpha1.ComputeNetworkAttachment{
+			{SubnetRef: "subnet-z", SecurityGroupRefs: []string{"sg-1"}},
+			{SubnetRef: "subnet-a", SecurityGroupRefs: []string{"sg-3", "sg-2"}},
+			{SubnetRef: "subnet-m", SecurityGroupRefs: []string{"sg-4"}},
+		}))
+	})
+
 	It("should still return transient errors from K8s Create", func() {
 		mockInstanceTypesClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).

@@ -1,0 +1,113 @@
+---
+# A VM with a primary and two secondary interfaces: the VM role runs twice for each guest OS family.
+- name: Compute Instance Create - Hosts for a VM with secondary interfaces
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # The role keeps its state in host facts, so each guest OS family gets its own host.
+    - name: Add one host per guest OS family
+      ansible.builtin.add_host:
+        name: "{{ item }}-guest"
+        groups: secondary_interface_guests
+        ansible_connection: local
+        test_guest_os_family: "{{ item }}"
+      loop: [linux, windows]
+
+- name: Compute Instance Create - VM with secondary interfaces
+  hosts: secondary_interface_guests
+  gather_facts: false
+  serial: 1
+  vars_files:
+    - ../../../common_vars.yml
+  vars:
+    compute_instance: >-
+      {{ lookup('file', playbook_dir ~ '/../../../fixtures/computeinstance-test.yaml') | from_yaml
+         | combine({'metadata': {'name': compute_instance_name}, 'spec': {'guestOSFamily': test_guest_os_family}},
+                   recursive=true) }}
+    compute_instance_name: "test-vm-secondary-{{ test_guest_os_family }}"
+    template_parameters: {}
+    osac_job_vars:
+      vm_network:
+        namespace: test-subnet
+        networks:
+          - {name: tenant, pod: {}}
+          - {name: net1, multus: {networkName: osac-sn-storage}}
+          - {name: net2, multus: {networkName: osac-sn-management}}
+        interfaces:
+          - {name: tenant, binding: {name: l2bridge}}
+          - {name: net1, bridge: {}}
+          - {name: net2, bridge: {}}
+        labels: {osac.openshift.io/compute-instance-id: 3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12}
+    tenant_storage_class_tenant_name: test-tenant
+    tenant_storage_class_storage_classes:
+      - {name: test-storage-class, tier: local}
+    # No KubeVirt runs here, so the VM never becomes ready.
+    create_step_wait_annotate_override:
+      name: osac.workflows.workflow_helpers
+      tasks_from: noop.yml
+
+  tasks:
+    - name: Create the VM, run the role again and compare
+      block:
+        - name: Create the VM
+          ansible.builtin.include_role:
+            name: osac.templates.ocp_virt_vm
+            tasks_from: create.yaml
+
+        - name: Read the created VM
+          kubernetes.core.k8s_info:
+            api_version: kubevirt.io/v1
+            kind: VirtualMachine
+            name: "{{ compute_instance_name }}"
+            namespace: test-subnet
+          register: created_vm
+
+        - name: Run the role again on the existing VM
+          ansible.builtin.include_role:
+            name: osac.templates.ocp_virt_vm
+            tasks_from: create.yaml
+
+        - name: Read the VM after the second run
+          kubernetes.core.k8s_info:
+            api_version: kubevirt.io/v1
+            kind: VirtualMachine
+            name: "{{ compute_instance_name }}"
+            namespace: test-subnet
+          register: rerun_vm
+
+        # The comparison also shows that the role sets no macAddress.
+        - name: Verify that the VM has exactly the networks and interfaces of vm_network after both runs
+          ansible.builtin.assert:
+            that:
+              - item.resources | length == 1
+              - item.resources[0].spec.template.spec.networks == osac_job_vars.vm_network.networks
+              - item.resources[0].spec.template.spec.domain.devices.interfaces == osac_job_vars.vm_network.interfaces
+              - >-
+                item.resources[0].spec.template.metadata.labels['osac.openshift.io/compute-instance-id']
+                == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
+          loop: ["{{ created_vm }}", "{{ rerun_vm }}"]
+          loop_control:
+            label: "{{ compute_instance_name }}"
+
+        - name: Verify that the second run kept the VM unchanged
+          ansible.builtin.assert:
+            that:
+              - rerun_vm.resources[0].metadata.uid == created_vm.resources[0].metadata.uid
+              - rerun_vm.resources[0].metadata.generation == created_vm.resources[0].metadata.generation
+      always:
+        - name: Remove the VM
+          kubernetes.core.k8s:
+            api_version: kubevirt.io/v1
+            kind: VirtualMachine
+            name: "{{ compute_instance_name }}"
+            namespace: test-subnet
+            state: absent
+
+        - name: Remove its root disk
+          kubernetes.core.k8s:
+            api_version: cdi.kubevirt.io/v1beta1
+            kind: DataVolume
+            name: "{{ compute_instance_name }}-root-disk"
+            namespace: test-subnet
+            state: absent

@@ -27,6 +27,14 @@ project and ComputeInstance ID annotations on each DataVolume.
 `tenant_annotation_validation` verifies that resource creation
 rejects missing or empty tenant annotations before contacting Kubernetes.
 
+`secondary_interfaces` runs the VM role twice for a Linux and a Windows VM with
+two Multus interfaces. The VM must have exactly the networks and interfaces of
+`vm_network` after both runs, without a MAC address, and the second run must not
+change it. No KubeVirt or KubeMacPool runs: that KubeVirt admits these interfaces,
+and that KubeMacPool's webhook keeps the MAC address of an interface that a rerun
+sends without one, is not proven here
+([OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850)).
+
 `user_data_sources` runs the VM role against Kind for inline and
 Fulfillment-backed Linux and Windows user data. Synthetic HTTPS Keycloak and
 Fulfillment endpoints record the calls, including zero calls for inline data.

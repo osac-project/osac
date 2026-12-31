@@ -66,6 +66,7 @@ def definition(payload, **overrides):
         **data,
         "id": str(uuid.uuid4()),
         "tenantId": TENANT,
+        "infrastructureProviderId": None,
         "status": "Ready",
         "siteAssociations": [site_association(site, "Synced") for site in payload["siteIds"]],
         **overrides,

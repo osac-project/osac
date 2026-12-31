@@ -345,7 +345,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
   `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
-  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-caas-netris.yml`,
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-caas-netris.yml`, `e2e-pr-caas-vm-netris.yml`,
   `e2e-pr-vmaas-netris-vast.yml`, `e2e-pr-gatewayapi.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
@@ -370,7 +370,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
   `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
   `/test vmaas-netris-vast` starts that suite with the lab VAST appliance;
-  `/test caas-netris` starts the CaaS Netris suite.
+  `/test caas-netris` runs CaaS with bare-metal workers. `/test caas-vm-netris` runs the VM worker suite on a 112 GiB hub only when requested.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group

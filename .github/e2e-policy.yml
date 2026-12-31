@@ -113,6 +113,12 @@ jobs:
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
     filters_any: [networking, shared, lab-common, vmaas, netris, cudn-evpn]
+  e2e-caas-vm-netris:
+    kind: e2e
+    check: "E2E / CaaS VM Netris Full Install"
+    suite: caas-vm-netris
+    workflow: e2e-pr-caas-vm-netris.yml
+    manual_only: true
   e2e-caas-netris:
     kind: e2e
     check: "E2E / CaaS Netris Full Install"

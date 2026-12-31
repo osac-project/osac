@@ -80,8 +80,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_defaults | default(false) | bool
@@ -151,8 +151,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
     expected_registry_source:
       registry:
         url: "docker://quay.io/containerdisks/fedora:latest"
@@ -222,8 +222,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_validation_valid | default(false) | bool
@@ -294,8 +294,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_windows_requires_image | default(false) | bool
@@ -353,8 +353,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_windows_with_image | default(false) | bool
@@ -397,8 +397,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_unknown_os_fallback | default(false) | bool
@@ -451,8 +451,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_sg_labels | default(false) | bool
@@ -497,15 +497,15 @@
             osac_job_vars:
               vm_network:
                 namespace: tenant-a-subnet-1
-                networks: [{name: tenant, pod: {}}]
-                interfaces: [{name: tenant, binding: {name: l2bridge}}]
+                networks: [{name: primary, pod: {}}]
+                interfaces: [{name: primary, binding: {name: l2bridge}}]
                 labels: {osac.openshift.io/compute-instance-id: 3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12}
 
         - name: Verify the resolved network
           ansible.builtin.assert:
             that:
               - compute_instance_target_namespace == 'tenant-a-subnet-1'
-              - vm_network_networks[0].name == 'tenant'
+              - vm_network_networks[0].name == 'primary'
               - vm_network_interfaces[0].binding.name == 'l2bridge'
               - vm_network_labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
 
@@ -550,8 +550,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_missing_vcpus_fails | default(false) | bool
@@ -603,8 +603,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_gpu_single | default(false) | bool
@@ -668,8 +668,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_gpu_many | default(false) | bool
@@ -725,8 +725,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_create_no_gpu | default(false) | bool
@@ -778,8 +778,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_linux_userdata_no_extraction | default(false) | bool
@@ -844,8 +844,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_windows_userdata_sysprep | default(false) | bool
@@ -925,8 +925,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_windows_no_userdata | default(false) | bool
@@ -1002,8 +1002,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_linux_userdata_cloudinit | default(false) | bool or test_linux_userdata_and_ssh_key | default(false) | bool
@@ -1142,8 +1142,8 @@
 
   vars:
     compute_instance_label: "osac.openshift.io/computeinstance"
-    vm_network_networks: [{name: tenant, pod: {}}]
-    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+    vm_network_networks: [{name: primary, pod: {}}]
+    vm_network_interfaces: [{name: primary, binding: {name: l2bridge}}]
 
   tasks:
     - when: test_linux_ssh_key_only_configdrive | default(false) | bool

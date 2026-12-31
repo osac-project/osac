@@ -357,6 +357,37 @@ if grep -Fq 'kubectl get clusteruserdefinednetwork' <<<"$provision_tenant_script
   exit 1
 fi
 
+# The admin-binding dial must follow the same routing as the grpcurl
+# dial: under gatewayapi it connects to the Gateway's own Service while
+# TLS presents the internal hostname (SERVER_NAME), or it would hit the
+# selectorless legacy Service and drop the Fulfillment connection.
+if ! grep -Fq 'CONNECT_TO="${INTERNAL_ADDRESS}"' <<<"$provision_tenant_script" \
+  || ! grep -Fq -- '"${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"' <<<"$provision_tenant_script" \
+  || ! grep -Fq 'os.environ.get("CONNECT_TO"' <<<"$chart_render"; then
+  echo "the dev-full tenant admin binding must dial the Gateway Service under gatewayapi" >&2
+  exit 1
+fi
+# The bind hostname expansion must yield the exact hostname in both
+# modes: the gatewayapi SNI hostname and the legacy fallback.
+expanded_host() {
+  SERVER_NAME="$1" INTERNAL_SVC=fulfillment-internal-api NS=osac \
+    bash -c 'printf "%s" "${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"'
+}
+if [[ "$(expanded_host "int.example")" != "int.example" ]] \
+  || [[ "$(expanded_host "")" != "fulfillment-internal-api.osac.svc.cluster.local" ]]; then
+  echo "the dev-full tenant admin binding hostname expansion is malformed" >&2
+  exit 1
+fi
+gatewayapi_hook_render=$(helm template test charts/osac-devstack --namespace osac \
+  "${profile_values[@]}" --set global.ingressDriver=gatewayapi \
+  --set global.gatewayapi.gatewayName=osac-gateway-osac \
+  --show-only templates/hooks/provision-tenant.yaml)
+if ! grep -Fq 'name: SERVER_NAME' <<<"$gatewayapi_hook_render" \
+  || ! grep -Fq 'name: INTERNAL_ADDRESS' <<<"$gatewayapi_hook_render"; then
+  echo "the dev-full tenant hook must pass the gatewayapi dial env to its scripts" >&2
+  exit 1
+fi
+
 if ! grep -Fq -- '"-expand-headers"' <<<"$chart_render" \
   || ! grep -Fq 'authorization: Bearer ${FULFILLMENT_TOKEN}' <<<"$chart_render" \
   || ! grep -Fq 'kubectl -n "${NS}" delete secret "${TOKEN_SECRET_NAME}"' <<<"$chart_render"; then

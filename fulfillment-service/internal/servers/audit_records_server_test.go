@@ -47,6 +47,81 @@ var _ = Describe("AuditRecordsServer", func() {
 		seedRecord(id, owner, record)
 	}
 
+	It("preserves a mixed audit page before and after Secret deletion", func() {
+		_, err := suiteTx.Exec(ctx, `insert into projects (id, name, tenant, project, data)
+			values ('audit-project', 'application', $1, '', '{}')`, testTenant)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = suiteTx.Exec(ctx, `insert into secrets (id, name, tenant, project, data)
+			values ('secret-id', 'ssh-key', $1, 'application', '{}')`, testTenant)
+		Expect(err).ToNot(HaveOccurred())
+		seed("a-ordinary", testTenant, "ordinary-request", "create")
+		record := &privatev1.AuditRecord{}
+		record.SetSecret(&privatev1.SecretReference{
+			Id: "secret-id", Name: "ssh-key", Tenant: testTenant, Project: "application",
+		})
+		seedRecord("b-secret", testTenant, record)
+		var original, stored []byte
+		Expect(suiteTx.QueryRow(ctx, `select data from audit_records where id = 'b-secret'`).
+			Scan(&original)).To(Succeed())
+		server, err := NewAuditRecordsServer().SetLogger(logger).Build()
+		Expect(err).ToNot(HaveOccurred())
+		caller := auth.ContextWithSubject(ctx, &auth.Subject{User: "reader", Tenant: testTenant})
+
+		for _, deleted := range []bool{false, true} {
+			if deleted {
+				_, err = suiteTx.Exec(ctx, `delete from secrets where id = 'secret-id'`)
+				Expect(err).ToNot(HaveOccurred())
+			}
+			response, err := server.List(caller, &publicv1.AuditRecordsListRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetSize()).To(Equal(int32(2)))
+			Expect(response.GetTotal()).To(Equal(int32(2)))
+			Expect(response.GetItems()).To(HaveLen(2))
+			Expect(response.GetItems()[0].GetId()).To(Equal("a-ordinary"))
+			Expect(response.GetItems()[0].GetRequestId()).To(Equal("ordinary-request"))
+			Expect(response.GetItems()[1].GetId()).To(Equal("b-secret"))
+			Expect(proto.Equal(response.GetItems()[1].GetSecret(), &publicv1.SecretReference{
+				Id: "secret-id", Name: "ssh-key", Tenant: testTenant, Project: "application",
+			})).To(BeTrue())
+		}
+		Expect(suiteTx.QueryRow(ctx, `select data from audit_records where id = 'b-secret'`).
+			Scan(&stored)).To(Succeed())
+		Expect(stored).To(Equal(original))
+	})
+
+	DescribeTable("preserves Secret snapshots without access to the live Secret table",
+		func(ref *privatev1.SecretReference, expected *publicv1.SecretReference) {
+			record := &privatev1.AuditRecord{}
+			record.SetSecret(ref)
+			seedRecord("snapshot", testTenant, record)
+			_, err := suiteTx.Exec(ctx, `alter table secrets rename to unavailable_secrets`)
+			Expect(err).ToNot(HaveOccurred())
+			server, err := NewAuditRecordsServer().SetLogger(logger).Build()
+			Expect(err).ToNot(HaveOccurred())
+			for _, subject := range []*auth.Subject{
+				{User: "tenant-reader", Tenant: testTenant},
+				{User: "platform-reader", Tenant: "system", PlatformScoped: true},
+			} {
+				response, err := server.List(auth.ContextWithSubject(ctx, subject), &publicv1.AuditRecordsListRequest{})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetItems()).To(HaveLen(1))
+				Expect(proto.Equal(response.GetItems()[0].GetSecret(), expected)).To(BeTrue())
+			}
+		},
+		Entry("system tenant",
+			&privatev1.SecretReference{Id: "system-id", Name: "system-secret", Tenant: "system"},
+			&publicv1.SecretReference{Id: "system-id", Name: "system-secret", Tenant: "system"}),
+		Entry("tenant system project",
+			&privatev1.SecretReference{Id: "protected-id", Name: "protected-secret", Tenant: testTenant, Project: "system"},
+			&publicv1.SecretReference{Id: "protected-id", Name: "protected-secret", Tenant: testTenant, Project: "system"}),
+		Entry("ID only",
+			&privatev1.SecretReference{Id: "secret-id"},
+			&publicv1.SecretReference{Id: "secret-id"}),
+		Entry("name only",
+			&privatev1.SecretReference{Name: "historical-name"},
+			&publicv1.SecretReference{Name: "historical-name"}),
+	)
+
 	DescribeTable("preserves stored actor snapshots in public responses",
 		func(actor *privatev1.AuditActor, expected *publicv1.AuditActor) {
 			record := &privatev1.AuditRecord{}
@@ -112,7 +187,7 @@ var _ = Describe("AuditRecordsServer", func() {
 		),
 	)
 
-	It("preserves an authorized actor without exposing system targets or another tenant's records", func() {
+	It("preserves actor and system target snapshots without exposing another tenant's audit records", func() {
 		record := &privatev1.AuditRecord{}
 		record.SetActor(&privatev1.AuditActor{Subject: &privatev1.AuditActor_User{
 			User: &privatev1.UserReference{Name: "platform-worker", Tenant: "system"},
@@ -135,9 +210,9 @@ var _ = Describe("AuditRecordsServer", func() {
 		Expect(item.GetActor().GetUser().GetName()).To(Equal("platform-worker"))
 		Expect(item.GetActor().GetUser().GetTenant()).To(Equal("system"))
 		Expect(item.GetTargetUser()).ToNot(BeNil())
-		Expect(item.GetTargetUser().GetId()).To(BeEmpty())
-		Expect(item.GetTargetUser().GetName()).To(BeEmpty())
-		Expect(item.GetTargetUser().GetTenant()).To(BeEmpty())
+		Expect(item.GetTargetUser().GetId()).To(Equal("protected-user-id"))
+		Expect(item.GetTargetUser().GetName()).To(Equal("protected-user"))
+		Expect(item.GetTargetUser().GetTenant()).To(Equal("system"))
 
 		response, err = server.List(caller, &publicv1.AuditRecordsListRequest{
 			Filter: proto.String(`this.metadata.tenant == 'other-tenant'`),

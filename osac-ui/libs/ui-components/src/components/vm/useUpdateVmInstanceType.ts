@@ -15,15 +15,25 @@ export const useUpdateVmInstanceType = () => {
   const { addToast } = useToast();
   const updateVm = useUpdateResource(ComputeInstances);
 
+  // The server resolves a tenant-omitted reference in the owner's tenant, so a
+  // shared instance type must be referenced with its tenant explicitly or the
+  // update is rejected with "reference must belong to the selected tenant"
+  // (OSAC-9772).
   const updateInstanceType = async (
     vm: ComputeInstance,
     instanceTypeId: string,
     instanceTypeLabel: string,
+    instanceTypeTenant?: string,
   ): Promise<void> => {
     const response = await updateVm.mutateAsync({
       object: {
         id: vm.id,
-        spec: { instanceType: { id: instanceTypeId } },
+        spec: {
+          instanceType: {
+            id: instanceTypeId,
+            ...(instanceTypeTenant ? { tenant: instanceTypeTenant } : {}),
+          },
+        },
       },
       updateMask: { paths: [...INSTANCE_TYPE_UPDATE_MASK] },
     });

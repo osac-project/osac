@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.vmaas.stack import ready_nat_gateway
 from tests.e2e.vmaas.sanity.test_console import _create_ticket, _ws_connect, _ws_recv, _ws_url
 
 pytestmark = pytest.mark.sanity
@@ -74,6 +75,32 @@ def _wait_for_first_boot_banner(
     )
 
 
+@pytest.fixture
+def internet_access(
+    request: pytest.FixtureRequest, grpc: GRPCClient, k8s_hub_client: K8sClient, networking_provisioning_enabled: bool
+) -> Iterator[None]:
+    """Give the shared test network a NATGateway when provider networking is enabled.
+
+    CDI downloads an HTTP image from a pod in the VM namespace. With provider networking that
+    pod is on the tenant network, which has no way out without a NATGateway.
+    """
+    if not networking_provisioning_enabled:
+        yield
+        return
+    pool: str | None = request.getfixturevalue("shared_external_ip_pool")
+    if pool is None:
+        pytest.skip("an HTTP image needs a NATGateway, and OSAC_EXTERNAL_IP_POOL_CIDR is not set")
+    network: dict[str, str] = request.getfixturevalue("default_networking")
+    with ready_nat_gateway(
+        grpc=grpc,
+        k8s=k8s_hub_client,
+        name=unique_name("e2e-image-nat"),
+        pool_id=pool,
+        virtual_network_id=network["virtual_network_id"],
+    ):
+        yield
+
+
 # Follow upstream updates within each guest's release series or stream.
 IMAGES = [
     pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, None, id="ubuntu-24.04-cloud-init"),
@@ -108,6 +135,8 @@ def test_compute_instance_applies_user_data(
     request: pytest.FixtureRequest,
 ) -> None:
     is_http = sha256_digest is not None
+    if is_http:
+        request.getfixturevalue("internet_access")
     image = unique_name("e2e-image")
     image_id = grpc.create_disk_image(
         name=image,
@@ -141,7 +170,8 @@ def test_compute_instance_applies_user_data(
 
     request.addfinalizer(delete_instance)
     cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance)
-    wait_for_running(k8s=k8s_hub_client, name=cr)
+    # The download took 4 to 10 minutes on Netris. CDI starts it again when the connection breaks.
+    wait_for_running(k8s=k8s_hub_client, name=cr, retries=150 if is_http else 90)
     # The console resolver reads Fulfillment state, which can lag the hub CR.
     poll_until(
         fn=lambda: grpc.get_compute_instance(ci_id=instance)["object"].get("status", {}).get("state"),

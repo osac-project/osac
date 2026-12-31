@@ -106,6 +106,7 @@ const EditInstanceTypeModal = ({ vm, onClose }: EditInstanceTypeModalProps) => {
         vm,
         values.instanceType.id,
         values.instanceType.name || values.instanceType.id,
+        values.instanceType.tenant,
       );
       onClose();
     } catch (error) {

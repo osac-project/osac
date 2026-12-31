@@ -351,8 +351,8 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Expect(launch.label).To(Equal("osac-provision-none-" + f.id + "-1"))
 		Expect(launch.vars["vm_network"]).To(Equal(map[string]any{
 			"namespace":  vmNamespace,
-			"networks":   []any{map[string]any{"name": "tenant", "pod": map[string]any{}}},
-			"interfaces": []any{map[string]any{"name": "tenant", "binding": map[string]any{"name": "l2bridge"}}},
+			"networks":   []any{map[string]any{"name": "primary", "pod": map[string]any{}}},
+			"interfaces": []any{map[string]any{"name": "primary", "binding": map[string]any{"name": "l2bridge"}}},
 			"labels":     map[string]any{computeInstanceIDVMLabel: f.id},
 		}))
 		Expect(launch.vars).To(HaveKey("resource"))
@@ -362,13 +362,13 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		vmi := createVM(f, vmNamespace, kubevirtv1.Running,
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "guest", MAC: "02:00:00:00:00:01", IPs: []string{"10.9.0.40"}},
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "secondary", MAC: "02:00:00:00:00:03", IPs: []string{"10.9.0.200", "10.9.0.30", "10.9.0.31"}},
-			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", MAC: "02:00:00:00:00:02", IPs: []string{"fd00::5", "10.9.0.200", "10.9.0.20"}},
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "primary", MAC: "02:00:00:00:00:02", IPs: []string{"fd00::5", "10.9.0.200", "10.9.0.20"}},
 		)
-		vmi.Spec.Domain.Devices.Interfaces = []kubevirtv1.Interface{{Name: "tenant"}, {Name: "secondary"}}
+		vmi.Spec.Domain.Devices.Interfaces = []kubevirtv1.Interface{{Name: "primary"}, {Name: "secondary"}}
 		Expect(k8sClient.Update(ctx, vmi)).To(Succeed())
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			g.Expect(ci.Status.Interfaces).To(Equal([]osacv1alpha1.ComputeInstanceInterfaceStatus{
-				{Name: "tenant", IPAddress: "10.9.0.20", MACAddress: "02:00:00:00:00:02"},
+				{Name: "primary", IPAddress: "10.9.0.20", MACAddress: "02:00:00:00:00:02"},
 				{Name: "secondary", IPAddress: "10.9.0.30", MACAddress: "02:00:00:00:00:03"},
 			}))
 			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{
@@ -422,14 +422,14 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		f.aap.finish(computeInstanceProvisionTask, "successful", "")
 		createVM(f, vmNamespace, kubevirtv1.Running,
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{MAC: "02:00:00:00:00:01"},
-			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", MAC: "02:AA:00:00:00:02", IPs: []string{"10.9.0.200"}})
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "primary", MAC: "02:AA:00:00:00:02", IPs: []string{"10.9.0.200"}})
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
 			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonWaitingForIPAddress))
 			g.Expect(c.Message).To(ContainSubstring("10.9.0.0/25"))
 			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(BeEmpty())
 			g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{
-				Name: "tenant", MACAddress: "02:aa:00:00:00:02",
+				Name: "primary", MACAddress: "02:aa:00:00:00:02",
 			}))
 		})
 
@@ -469,7 +469,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 	})
 
 	Describe("a guest address with no known Subnet range", func() {
-		// runningVMWith drives a VM whose tenant interface reports address and
+		// runningVMWith drives a VM whose primary interface reports address and
 		// whose Subnet is prepared by subnet (nil: no Subnet exists).
 		runningVMWith := func(name, address string, subnet func(f *ciFixture)) *ciFixture {
 			GinkgoHelper()
@@ -488,7 +488,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			})
 			f.aap.finish(computeInstanceProvisionTask, "successful", "")
 			createVM(f, vmNamespace, kubevirtv1.Running,
-				kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", IPs: []string{address}})
+				kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "primary", IPs: []string{address}})
 			return f
 		}
 
@@ -535,7 +535,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			f := runningVMWith("vmaas-blip", "10.9.0.20", func(f *ciFixture) { createSubnet(f, []string{"10.9.0.0/25"}) })
 			setAttachmentStatus(f, attached("vmaas-blip-net", metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "tenant", IPAddress: "10.9.0.20"}))
+				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "primary", IPAddress: "10.9.0.20"}))
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 			})
 
@@ -557,7 +557,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			Consistently(func(g Gomega) {
 				res, _ := f.r.Reconcile(ctx, request(f.key))
 				ci := mustGetCI(f.key)
-				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "tenant", IPAddress: "10.9.0.20"}))
+				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "primary", IPAddress: "10.9.0.20"}))
 				g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(HaveLen(1))
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady).Status).To(Equal(metav1.ConditionTrue))
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
@@ -595,11 +595,11 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: "vmaas-range-net", Name: f.key.Name}, vmi); err != nil {
 					return err
 				}
-				vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{{Name: "tenant", IPs: []string{"10.9.0.20"}}}
+				vmi.Status.Interfaces = []kubevirtv1.VirtualMachineInstanceNetworkInterface{{Name: "primary", IPs: []string{"10.9.0.20"}}}
 				return k8sClient.Update(ctx, vmi)
 			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "tenant", IPAddress: "10.9.0.20"}))
+				g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{Name: "primary", IPAddress: "10.9.0.20"}))
 			})
 		})
 	})
@@ -681,7 +681,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			})
 			f.aap.finish(computeInstanceProvisionTask, "successful", "")
 			createVM(f, vmNamespace, kubevirtv1.Running,
-				kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", IPs: []string{"10.9.0.20"}})
+				kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "primary", IPs: []string{"10.9.0.20"}})
 			setAttachmentStatus(f, attached(vmNamespace, metav1.ConditionTrue, osacv1alpha1.ReasonSucceeded, ""))
 			reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
@@ -1049,7 +1049,7 @@ func networkJob(ci *osacv1alpha1.ComputeInstance, task string) *osacv1alpha1.Net
 
 var _ = Describe("ComputeInstance address selection", func() {
 	iface := kubevirtv1.VirtualMachineInstanceNetworkInterface{
-		Name: "tenant", IP: "10.9.0.30", IPs: []string{"fd00::1", "010.9.0.3", "192.0.2.1", "10.9.0.21"},
+		Name: "primary", IP: "10.9.0.30", IPs: []string{"fd00::1", "010.9.0.3", "192.0.2.1", "10.9.0.21"},
 	}
 
 	It("takes the first canonical IPv4 address in the range", func() {

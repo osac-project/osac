@@ -9,9 +9,10 @@
  * section that owns the volumes table, so pager and read-only assertions
  * cannot drift onto another part of the page.
  *
- * Consumed by storage.vm.spec.ts and storage_vm_flow.ts; the helpers wrap
- * locators only a deployed UI can render, so they have no hermetic helper
- * spec.
+ * Consumed by the registered-storage and registration-hold journeys and the
+ * wizard helper. Pending-state selectors have hermetic regression coverage
+ * in helper-tests/storage-pending-section.helper.spec.ts; a deployed run is
+ * still required to prove actual UI/API behavior.
  */
 
 import { type Page, expect } from '@playwright/test';
@@ -111,6 +112,34 @@ export const expectStorageSection = async (
 };
 
 /**
+ * Assert TC-UI-03's held state: no registered disks, a pending empty state,
+ * and the same PROVISIONED=False reason the tenant API oracle observed.
+ */
+export const expectRegistrationPendingStorage = async (page: Page): Promise<void> => {
+  const { heading, section } = storageSection(page, 0);
+  await expect(heading).toBeVisible();
+  await expect(section.getByRole(...VmStorageSection.registrationPendingHeading)).toBeVisible();
+  await expect(section.getByRole(...VmStorageSection.volumesGrid)).toHaveCount(0);
+  // Conditions remain visible below storage. The inner text locator must be
+  // page-rooted because filter({ has }) resolves it relative to each row.
+  const conditions = section.getByRole(...VmStorageSection.conditionsGrid);
+  await expect(conditions).toBeVisible();
+  const provisionedRow = conditions
+    .getByRole('row')
+    .filter({ has: page.getByText(...VmStorageSection.conditionTypeProvisioned) });
+  await expect(provisionedRow).toHaveCount(1);
+  await expect(provisionedRow.getByText(...VmStorageSection.conditionStatusFalse)).toBeVisible();
+  await expect(provisionedRow.locator(...VmStorageSection.conditionReasonCell)).toHaveText(
+    'VolumeRegistrationPending',
+  );
+};
+
+/** Assert registration replaces the pending empty state, not just the count. */
+export const expectRegistrationPendingGone = async (page: Page): Promise<void> => {
+  await expect(page.getByRole(...VmStorageSection.registrationPendingHeading)).toHaveCount(0);
+};
+
+/**
  * Open the Storage help dialog and assert it explains the read-only disk
  * lifecycle (TC-UI-02). The dialog is left open; the caller closes it.
  */
@@ -125,11 +154,21 @@ export const openStorageHelp = async (page: Page): Promise<void> => {
 /**
  * Assert the open delete dialog's warning states exactly `diskCount`
  * attached disks as a count (TC-UI-04, TC-UI-06): the number must follow
- * the VM's registered volumes, never a hardcoded disk list.
+ * the VM's registered volumes, never a hardcoded disk list. Zero registered
+ * volumes must show only the compute-instance warning, with no disk sentence.
  */
 export const expectDeleteWarning = async (page: Page, diskCount: number): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
-  await expect(deleteDialog.getByText(...VmDetailsPage.deleteWarning)).toHaveText(
+  const warning = deleteDialog.getByText(...VmDetailsPage.deleteWarning);
+  // The locator accepts both variants; pin the exact zero-volume text so an
+  // erroneous disk-count sentence cannot pass just because it contains zero.
+  if (diskCount === 0) {
+    await expect(warning).toHaveText(
+      'This permanently deletes the compute instance. This action cannot be undone.',
+    );
+    return;
+  }
+  await expect(warning).toHaveText(
     `This also permanently deletes ${diskCount} attached disks. This action cannot be undone.`,
   );
 };

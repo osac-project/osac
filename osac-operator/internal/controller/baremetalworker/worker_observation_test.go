@@ -232,7 +232,7 @@ var _ = It("keeps identical BM and VM names, IDs and attachment keys separate", 
 	}.Build()}.Build())
 	vm := ownedComputeFixture(co, "same-name", "same-id")
 	vm.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
-		privatev1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", MacAddress: "02:00:00:00:00:02"}.Build(),
+		privatev1.ComputeInstanceInterfaceStatus_builder{Name: "primary", MacAddress: "02:00:00:00:00:02"}.Build(),
 	})
 	observed := indexWorkerBMIs(r, co, []*privatev1.BareMetalInstance{bmi})
 	observed.instances[v1alpha1.WorkerKindComputeInstance] = indexWorkerComputes(r, vm).instances[v1alpha1.WorkerKindComputeInstance]

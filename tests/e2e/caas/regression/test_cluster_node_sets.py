@@ -39,7 +39,7 @@ from tests.e2e.core.osac_cli import OsacCLI
 
 logger = logging.getLogger(__name__)
 
-pytestmark = pytest.mark.regression
+pytestmark = [pytest.mark.regression, pytest.mark.xdist_group("caas-node-sets")]
 
 
 def _delete_cluster_and_wait(
@@ -181,7 +181,7 @@ def test_cluster_create_with_two_node_sets(
     operator_names = ("node-feature-discovery", "nvidia-gpu")
     requested_operator_names = ("nvidia-gpu",)
     operator_specs, publication_states, _ = _ensure_published_operators(private_cli, private_grpc, operator_names)
-    instance_types = {"compute": "ci-worker-bm", "gpu": "ci-worker-bm-gpu"}
+    instance_types = {"compute": "ci-worker-bm-compute", "gpu": "ci-worker-bm-gpu"}
     uuid = ""
     cluster: _ClusterResources | None = None
     created_target_id: str | None = None

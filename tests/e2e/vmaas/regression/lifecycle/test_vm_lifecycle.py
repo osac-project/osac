@@ -155,11 +155,9 @@ def lifecycle_image(private_grpc: GRPCClient) -> Iterator[tuple[str, str]]:
 
 @pytest.fixture
 def lifecycle_network(
-    grpc: GRPCClient, private_grpc: GRPCClient, k8s_hub_client: K8sClient, networking_provisioning_enabled: bool
+    grpc: GRPCClient, private_grpc: GRPCClient, k8s_hub_client: K8sClient
 ) -> Iterator[LifecycleNetwork]:
     """Create the VM's network dependencies and remove them in reverse order."""
-    if networking_provisioning_enabled:
-        pytest.fail("OSAC-6110 requires provider networking to be disabled")
     existing_networks = []
     offset = 0
     while True:
@@ -331,6 +329,7 @@ def _wait_for_cli_state(cli: OsacCLI, ci_id: str, state: str) -> None:
     )
 
 
+@pytest.mark.usefixtures("provider_networking_disabled")
 def test_catalog_vm_stop_start_restart_and_delete(
     lifecycle_vm: LifecycleVM,
     cli: OsacCLI,

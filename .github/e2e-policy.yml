@@ -90,8 +90,8 @@ jobs:
     suite: bmaas-netbox-full
     workflow: e2e-pr-bmaas-netbox-full.yml
     manual_only: true
-  # The BMaaS, VMaaS and CaaS Netris suites (a real lab) run only for changes that can affect them: the `networking` and `shared`
-  # filters of ci-filters.yml and the filters of their service and of the network managers of their lab. Like the others
+  # The BMaaS, VMaaS and CaaS Netris suites (a real lab) run only for changes that can affect them: the `networking`,
+  # `shared` and `lab-common` filters of ci-filters.yml and the filters of their service and of the network managers of their lab. Like the others
   # they count in the E2E check and run in the merge queue; any other change does not run them (`/test bmaas-netris` still does).
   # The stretched suite is started only by hand.
   e2e-bmaas-netris:
@@ -99,7 +99,7 @@ jobs:
     check: "E2E / BMaaS Netris Full Install"
     suite: bmaas-netris
     workflow: e2e-pr-bmaas-netris.yml
-    filters_any: [networking, shared, bmaas, netris]
+    filters_any: [networking, shared, lab-common, bmaas, netris]
   # AgentlessNet provisions a dedicated BMaaS lab and runs only when requested with /test bmaas-agentless.
   e2e-bmaas-agentless:
     kind: e2e
@@ -112,13 +112,19 @@ jobs:
     check: "E2E / VMaaS Netris Full Install"
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
-    filters_any: [networking, shared, vmaas, netris, cudn-evpn]
+    filters_any: [networking, shared, lab-common, vmaas, netris, cudn-evpn]
+  e2e-caas-vm-netris:
+    kind: e2e
+    check: "E2E / CaaS VM Netris Full Install"
+    suite: caas-vm-netris
+    workflow: e2e-pr-caas-vm-netris.yml
+    manual_only: true
   e2e-caas-netris:
     kind: e2e
     check: "E2E / CaaS Netris Full Install"
     suite: caas-netris
     workflow: e2e-pr-caas-netris.yml
-    filters_any: [networking, shared, caas, bmaas, netris, cudn-evpn]  # bmaas: its cluster worker is a bare metal host
+    filters_any: [networking, shared, lab-common, caas, bmaas, netris, cudn-evpn]  # bmaas: its cluster worker is a bare metal host
   # The Gateway API ingress-driver suite (OSAC-8548): installs with INGRESS_DRIVER=gatewayapi
   # instead of the bundled Envoy and runs the ingress-facing sanity selection (JWT auth chain,
   # API contract, self-subject access review) through the gateway. Runs when the change matches

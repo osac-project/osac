@@ -19,7 +19,7 @@ convert it to a draft. The queue runs `CI` and
 ## BMaaS Netris
 
 The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) runs only for changes that can affect it: the policy gives it
-the `networking`, `shared`, `bmaas` and `netris` filters of `filters/ci-filters.yml` (paths kept by hand). For such a change the
+the `networking`, `shared`, `lab-common`, `bmaas` and `netris` filters of `filters/ci-filters.yml` (paths kept by hand). For such a change the
 decision chooses it like any suite, the `E2E` check waits for it and counts it, and the merge queue runs it
 (`e2e-queue.yml`); any other change does not run it.
 Start it by hand on any pull request with the comment `/test bmaas-netris` (any member of the organization, any approval state), or by
@@ -33,7 +33,7 @@ starts it. A new commit does not cancel a run that is already going.
 The CaaS Netris suite provisions a BMaaS-backed CaaS cluster on an explicit tenant VirtualNetwork, Subnet and
 SecurityGroup, then verifies that each worker receives its primary address in that tenant subnet. It uses the `caas-ci`
 profile with `values/caas-ci/netris.yaml` (which sets the AAP poll intervals of the operators to 5s). Like the other
-Netris suites it runs only for changes that can affect it (the `networking`, `shared`, `caas`, `bmaas`, `netris`
+Netris suites it runs only for changes that can affect it (the `networking`, `shared`, `lab-common`, `caas`, `bmaas`, `netris`
 and `cudn-evpn` filters), counts in `E2E` and runs in the merge queue; start it by hand with `/test caas-netris` or its checkbox in the E2E
 comment. It has its own line, `E2E / CaaS Netris Full Install`; the decision runs it through
 `workflows/e2e-pr-caas-netris.yml`, which calls `workflows/e2e-caas-netris-full-install.yml`. It can also be started from
@@ -81,7 +81,9 @@ summary can be read.
 ## Optional: full regression tests on a pull request
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
-regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
+regression every 5 hours on `main`, with each service's applicable reference tests. The Gateway API suite also runs
+scheduled every 5 hours on `main`, installing with `INGRESS_DRIVER=gatewayapi` and running the VMaaS sanity tier
+through the gateway, so driver coverage does not depend on the chart default (OSAC-8428). BMaaS runs its full service root
 serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
@@ -105,7 +107,7 @@ scheduled suites.
 The VMaaS Netris suite uses the `vmaas-ci` profile with `values/vmaas-ci/netris.yaml`
 (which sets the operator's AAP status poll interval to 5s) and the Netris backend of
 osac-test-infra. Like the BMaaS Netris suite it runs only for changes that can affect it (the
-`networking`, `shared`, `vmaas`, `netris` and `cudn-evpn` filters), counts in `E2E` and runs in the merge queue; start it by hand with `/test vmaas-netris` or its checkbox in
+`networking`, `shared`, `lab-common`, `vmaas`, `netris` and `cudn-evpn` filters), counts in `E2E` and runs in the merge queue; start it by hand with `/test vmaas-netris` or its checkbox in
 the pull request comment. The job runs `test_vmaas_networking.py` with `-x`, so it stops at
 the first failed test: `test_00`..`test_13`, and
 the single teardown test `test_14`. Its NAT and ExternalIP tests always run and fail with a
@@ -343,7 +345,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
   `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
-  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-caas-netris.yml`,
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-caas-netris.yml`, `e2e-pr-caas-vm-netris.yml`,
   `e2e-pr-vmaas-netris-vast.yml`, `e2e-pr-gatewayapi.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
@@ -368,7 +370,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
   `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
   `/test vmaas-netris-vast` starts that suite with the lab VAST appliance;
-  `/test caas-netris` starts the CaaS Netris suite.
+  `/test caas-netris` runs CaaS with bare-metal workers. `/test caas-vm-netris` runs the VM worker suite on a 112 GiB hub only when requested.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group

@@ -14,7 +14,7 @@ from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.teardown import teardown_sg, teardown_subnets, teardown_vnet
 
-pytestmark = pytest.mark.regression
+pytestmark = [pytest.mark.regression, pytest.mark.xdist_group("caas-short")]
 
 
 def _wait_for_security_group_api_ready(*, grpc: GRPCClient, security_group_id: str) -> None:
@@ -48,7 +48,7 @@ def test_cluster_create_requires_ready_nat_gateway(
         pytest.skip("Cluster NATGateway readiness is not required when provider networking is disabled")
 
     private_grpc.ensure_bare_metal_instance_type(
-        name="ci-worker-bm", host_label_selector={"osac.openshift.io/host-type": "default"}
+        name="ci-worker-bm-short", host_label_selector={"osac.openshift.io/host-type": "default"}
     )
 
     network = {"vnet_name": unique_name("nat-gate-vnet")}
@@ -74,10 +74,10 @@ def test_cluster_create_requires_ready_nat_gateway(
                 "object": {
                     "metadata": {"name": cluster_name},
                     "spec": {
-                        "template": {"name": cluster_template},
+                        "template": {"name": cluster_template, "tenant": "shared"},
                         "version": {"name": caas_cluster_version["name"]},
                         "node_sets": {
-                            "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
+                            "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm-short"}}}
                         },
                         "pull_secret_secret": {"name": pull_secret_name},
                         "ssh_key": {"name": ssh_key_secret},

@@ -16,8 +16,8 @@
           resource: "{{ test_compute_instance }}"
           vm_network:
             namespace: test-subnet
-            networks: [{name: tenant, pod: {}}]
-            interfaces: [{name: tenant, binding: {name: l2bridge}}]
+            networks: [{name: primary, pod: {}}]
+            interfaces: [{name: primary, binding: {name: l2bridge}}]
             labels: {osac.openshift.io/compute-instance-id: 3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12}
         # Note: delete.yaml doesn't have override hooks yet, so we use noop_template
         # TODO: Refactor ocp_virt_vm delete.yaml to add override points

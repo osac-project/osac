@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -24,6 +25,20 @@ DEFAULT_HOST_LABEL_SELECTOR = {"osac.openshift.io/host-type": "default"}
 QUOTA_DEFAULT_VALUE: int = 10_000
 
 _T = TypeVar("_T")
+
+
+def default_host_network_ports() -> list[dict[str, Any]]:
+    """The ports of a host type that a test creates without naming any.
+
+    A lab whose hosts have other interfaces names its fabric one in OSAC_BMI_NETWORK_INTERFACE.
+    """
+    interface = os.environ.get("OSAC_BMI_NETWORK_INTERFACE", "").strip()
+    if interface:
+        return [{"name": interface, "role": "fabric", "type": "Ethernet", "speed": "100Gbps"}]
+    return [
+        {"name": "ens5", "role": "fabric", "type": "Ethernet", "speed": "10Gbps"},
+        {"name": "ens4", "role": "management", "type": "Ethernet", "speed": "10Gbps"},
+    ]
 
 
 def host_quota_dimension(instance_type: str) -> str:
@@ -845,10 +860,7 @@ class GRPCClient:
     ) -> str:
         """Create a BareMetalInstanceType via the private API."""
         selector = host_label_selector or DEFAULT_HOST_LABEL_SELECTOR
-        ports = network_ports or [
-            {"name": "ens5", "role": "fabric", "type": "Ethernet", "speed": "10Gbps"},
-            {"name": "ens4", "role": "management", "type": "Ethernet", "speed": "10Gbps"},
-        ]
+        ports = network_ports or default_host_network_ports()
         obj: dict[str, Any] = {
             "metadata": {"name": name, "tenant": tenant},
             "spec": {

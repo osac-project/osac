@@ -97,7 +97,7 @@ config-yaml-json:
   - '!bare-metal-fulfillment-operator/**'
 
 # Informational only: nothing reads this filter. The VMaaS, BMaaS and CaaS Netris suites
-# (real EC2/Netris-SDN provisioning) run for the `networking`, `shared`, service and manager filters below instead;
+# (real EC2/Netris-SDN provisioning) run for the `networking`, `shared`, `lab-common`, service and manager filters below instead;
 # stretched connectivity runs only by hand from osac-test-infra. `git grep -il netris` confirms
 # osac-aap/collections/ansible_collections/{netris,agentless_net}/** is the
 # actual Ansible automation those two backends run. tests/e2e/networking/**
@@ -108,11 +108,11 @@ netris-relevant:
   - '{osac-aap/collections/ansible_collections/netris/**,osac-aap/collections/ansible_collections/agentless_net/**,tests/e2e/networking/**,fulfillment-service/**/*network_class*,proto/**/*network_class*}'
 
 # Networking suites that need a real lab (.github/e2e-policy.yml). A suite combines
-# `networking`, `shared`, the filter of its service (`vmaas`, `bmaas` or `caas`) and one filter per network manager of its lab (`netris`,
+# `networking`, `shared`, `lab-common`, the filter of its service (`vmaas`, `bmaas` or `caas`) and one filter per network manager of its lab (`netris`,
 # `cudn-evpn`):
-#   bmaas-netris: networking, shared, bmaas, netris
-#   vmaas-netris: networking, shared, vmaas, netris, cudn-evpn
-#   caas-netris: networking, shared, caas, bmaas, netris, cudn-evpn
+#   bmaas-netris: networking, shared, lab-common, bmaas, netris
+#   vmaas-netris: networking, shared, lab-common, vmaas, netris, cudn-evpn
+#   caas-netris: networking, shared, lab-common, caas, bmaas, netris, cudn-evpn
 # A new backend needs only a filter for its manager. No other job uses these filters: the regular `vmaas`,
 # `bmaas` and `caas` suites run for almost every change (`vmaas-outside-known-safe` and so on).
 #
@@ -274,6 +274,37 @@ shared:
   - '!**/*.md'
   - '!**/*_test.go'
 
+# What every one of these labs installs and runs besides the code above: the installer with the charts it deploys, the build
+# files of the images that the lab builds itself, and the helpers of the tests. The lab installs with its own values and
+# builds the images with its own script, so the regular suites do not show that a change here works in it. Not here: the
+# development stack, chart tests, and the files that belong to one service or network manager.
+lab-common:
+  - "{bare-metal-fulfillment-operator/Containerfile,\
+    fulfillment-service/Containerfile,\
+    fulfillment-service/charts/service/**,\
+    osac-aap/execution-environment/**,\
+    osac-installer/Makefile,\
+    osac-installer/charts/osac/**,\
+    osac-installer/charts/osac-deps/**,\
+    osac-installer/charts/osac-infra/**,\
+    osac-installer/scripts/lib.sh,\
+    osac-metering/adapters/Containerfile.echo-adapter,\
+    osac-metering/charts/osac-metering/**,\
+    osac-metering/metering-service/Containerfile,\
+    osac-notifications/Containerfile,\
+    osac-notifications/charts/osac-notifications/**,\
+    osac-operator/Containerfile,\
+    osac-operator/charts/operator/**,\
+    osac-ui/charts/ui/**,\
+    tests/e2e/core/**,\
+    tests/e2e/storage/setup.py}"
+  - '!**/*.md'
+  - '!osac-installer/charts/*/{ci,tests}/**'
+  - '!osac-installer/charts/osac/values-example.yaml'
+  - '!osac-installer/charts/osac/templates/networking/{agentless-net,cudn-evpn,netris}-registration.yaml'
+  - '!osac-installer/charts/osac-infra/{files/hooks/configure-evpn.sh,templates/evpn.yaml,templates/hooks/configure-evpn.yaml}'
+  - '!tests/e2e/core/test_*.py'
+
 # The main virtual machine code: whole files, because the same controllers and playbooks also attach the networks. Not here:
 # console, disk images and CLI, which only the regular suite needs. Also the networking tests of this
 # service, and the usage rules, because only these tests bill ExternalIPs and NAT gateways.
@@ -284,6 +315,10 @@ vmaas:
     osac-aap/collections/ansible_collections/osac/templates/roles/ocp_virt_vm/**,\
     osac-aap/collections/ansible_collections/osac/workflows/playbooks/compute_instance/**,\
     osac-aap/playbook_osac_*_compute_instance.yml,\
+    osac-csi-driver/charts/csi-driver/**,\
+    osac-installer/values/vmaas-ci/infra.yaml,\
+    osac-installer/values/vmaas-ci/instance.yaml,\
+    osac-installer/values/vmaas-ci/source-csi-driver.yaml,\
     osac-metering/charts/osac-metering/rules/**,\
     osac-metering/metering-service/internal/rules/**,\
     osac-metering/schema/resource.go,\
@@ -326,8 +361,11 @@ bmaas:
     osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_private_network/**,\
     osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_provisioning/**,\
     osac-aap/playbook_osac_*_bare_metal_instance.yml,\
+    osac-installer/values/bmaas-ci/infra.yaml,\
+    osac-installer/values/bmaas-ci/instance.yaml,\
     osac-operator/internal/controller/baremetalinstance_*.go,\
     proto/*/osac/*/v1/*baremetal_instance*.proto,\
+    tests/e2e/bmaas/conftest.py,\
     tests/e2e/networking/bmaas/**}"
   - '!**/*.md'
   - '!**/*_test.go'
@@ -377,6 +415,9 @@ netris:
   - "{.github/workflows/e2e-bmaas-netris-full-install.yml,\
     .github/workflows/e2e-caas-netris-full-install.yml,\
     .github/workflows/e2e-vmaas-netris-full-install.yml,\
+    .github/workflows/e2e-pr-bmaas-netris.yml,\
+    .github/workflows/e2e-pr-caas-netris.yml,\
+    .github/workflows/e2e-pr-vmaas-netris.yml,\
     osac-aap/collections/ansible_collections/netris/**,\
     osac-aap/collections/ansible_collections/osac/templates/plugins/*/netris_*.py,\
     osac-aap/collections/ansible_collections/osac/templates/roles/netris/**,\
@@ -619,7 +660,7 @@ helm-osac-notifications:
 helm-osac-ui:
   - '{osac-ui/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-evpn-render.py,osac-installer/scripts/setup-remote-cluster.sh,osac-aap/collections/ansible_collections/osac/templates/plugins/filter/openperouter_evpn.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,osac-installer/scripts/test-fulfillment-trust-render.py,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-evpn-render.py,osac-installer/scripts/setup-remote-cluster.sh,osac-aap/collections/ansible_collections/osac/templates/plugins/filter/openperouter_evpn.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,osac-installer/scripts/test-fulfillment-trust-render.py,osac-installer/scripts/test-gatewayapi-listener-parity.sh,.github/workflows/helm-lint.yaml}'
 
 # Gates check-generated-code.yaml.
 proto-check:

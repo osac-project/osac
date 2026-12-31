@@ -49,6 +49,16 @@ export const VmStorageSection = {
   conditionsGrid: ['grid', { name: 'Virtual machine conditions', exact: true }],
   actionsColumn: ['columnheader', { name: 'Actions', exact: true }],
   bootDiskLabel: ['Boot disk'],
+  // Empty-state heading the section renders instead of the volumes table while
+  // the PROVISIONED condition reports registration pending
+  // (VmStorageEmptyState.tsx); driven by the registration-hold journey.
+  registrationPendingHeading: ['heading', { name: 'Volume registration pending', exact: true }],
+  // Condition-row contents in the conditions grid below the volumes: the type
+  // cell shows the enum name without its prefix and the status cell shows True
+  // or False as the details page humanizes them (detailFormatters.ts).
+  conditionTypeProvisioned: [/^PROVISIONED$/],
+  conditionStatusFalse: [/^False$/],
+  conditionReasonCell: ['td[data-label="Reason"]'],
   helpButton: ['button', { name: 'Storage help', exact: true }],
   helpDialog: ['dialog', { name: 'Storage', exact: true }],
   pagination: ['.osac-vm-detail-table-pagination'],

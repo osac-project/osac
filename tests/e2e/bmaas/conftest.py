@@ -112,7 +112,7 @@ def test_run_id() -> str:
 
 
 @pytest.fixture(scope="session")
-def ssh_public_key() -> Generator[str, None, None]:
+def bmi_ssh_identity() -> Iterator[Path]:
     with tempfile.TemporaryDirectory() as tmpdir:
         key_path = Path(tmpdir) / "bmi-test-key"
         subprocess.run(
@@ -120,7 +120,12 @@ def ssh_public_key() -> Generator[str, None, None]:
             capture_output=True,
             check=True,
         )
-        yield (key_path.with_suffix(".pub")).read_text().strip()
+        yield key_path
+
+
+@pytest.fixture(scope="session")
+def ssh_public_key(bmi_ssh_identity: Path) -> str:
+    return bmi_ssh_identity.with_suffix(".pub").read_text().strip()
 
 
 @pytest.fixture(scope="session")

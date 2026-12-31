@@ -43,6 +43,10 @@ bundledPostgres:
   database:
     name: service
     user: service
+  # The VMaaS suite with 8 parallel tests uses about 600Mi.
+  resources:
+    limits:
+      memory: 1Gi
 
 # --- Bundled OpenBao ---
 # Bundled OpenBao for testing and CI. Not for production.

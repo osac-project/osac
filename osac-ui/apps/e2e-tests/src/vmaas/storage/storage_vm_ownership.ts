@@ -44,12 +44,20 @@ export interface VmOwnership {
   state: 'create-pending' | 'created' | 'deleted';
 }
 
+/** One public condition; enum fields carry their Connect JSON name strings. */
+export interface ComputeConditionRecord {
+  type?: string;
+  status?: string;
+  reason?: string;
+}
+
 /** The parts of a ComputeInstance the suite reads from the tenant public API. */
 export interface ComputeRecord {
   id?: string;
   metadata?: { name?: string; tenant?: string; project?: string };
   status?: {
     volumes?: { diskKey?: string; volumeId?: string }[];
+    conditions?: ComputeConditionRecord[];
   };
 }
 

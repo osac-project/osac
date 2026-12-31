@@ -344,7 +344,7 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 			APIDNSRecordsPublishedTime: &metav1.Time{Time: now},
 			Jobs:                       []v1alpha1.NetworkJobStatus{{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone, State: v1alpha1.NetworkJobStateSucceeded}},
 		}}
-		ci := readyComputeFixture(co, now, true)
+		ci := readyComputeFixture(co, now.Add(750*time.Millisecond), true)
 		ci.GetStatus().SetInterfaces(nil)
 		computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY).SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
 		worker := v1alpha1.WorkerStatus{Name: "worker", Kind: v1alpha1.WorkerKindComputeInstance, Phase: workerPhaseWaitingForAgent,
@@ -353,10 +353,10 @@ var _ = Describe("ComputeInstance Agent binding", func() {
 		workers, changed, err := r.extendRegistrationDeadlines(ctx, co, []v1alpha1.WorkerStatus{worker}, observed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeTrue())
-		Expect(workers[0].RegistrationDeadline.Time).To(Equal(now.Add(r.AgentRegistrationTimeout)))
+		Expect(workers[0].RegistrationDeadline.Time).To(BeTemporally("==", now.Add(r.AgentRegistrationTimeout)))
 		deadline := workers[0].RegistrationDeadline.DeepCopy()
 		ci.GetStatus().SetInterfaces([]*privatev1.ComputeInstanceInterfaceStatus{
-			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "tenant", MacAddress: proofMAC, IpAddress: proofLease}.Build(),
+			privatev1.ComputeInstanceInterfaceStatus_builder{Name: "primary", MacAddress: proofMAC, IpAddress: proofLease}.Build(),
 		})
 		networkReady := computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY)
 		networkReady.SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_TRUE)

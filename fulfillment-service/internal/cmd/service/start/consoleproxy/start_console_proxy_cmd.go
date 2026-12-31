@@ -290,10 +290,15 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	consoleProxyServer := servers.NewConsoleProxyServer(core)
 	publicv1.RegisterConsoleProxyServer(grpcServer, consoleProxyServer)
 
-	// Create and start the gRPC listener:
+	// Create and start the gRPC listener. Advertise h2 during the TLS
+	// negotiation: gRPC needs HTTP/2, and gateway implementations that
+	// re-encrypt to this backend (BackendTLSPolicy) negotiate the protocol
+	// via ALPN -- without h2 offered they settle on HTTP/1.1 and the gRPC
+	// Connect route through the gateway fails.
 	grpcListener, err := network.NewListener().
 		SetLogger(c.logger).
 		SetFlags(c.flags, network.GrpcListenerName).
+		AddTLSProtocol("h2").
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC listener: %w", err)

@@ -21,6 +21,13 @@ spec:
   selector:
     app: fulfillment-ingress-proxy
 {{- end }}
+{{- /* Under the gatewayapi driver (OpenShift and kind alike) these Services
+     carry NO selector: on OpenShift the installer-managed bridge keeps the
+     legacy names reachable, and on kind every caller dials the Gateway's
+     own Service instead (osac.fulfillmentInternalUrl / the UI derivation).
+     A Service selector cannot cross into the gateway namespace, so
+     selecting the Envoy proxy Pods from here was never possible; a
+     selectorless Service has no endpoints on kind by design. */}}
   ports:
   - name: external-api
     port: 8000

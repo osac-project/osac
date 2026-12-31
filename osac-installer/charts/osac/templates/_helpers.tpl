@@ -349,3 +349,22 @@ An explicit value at the call site always overrides.
 {{- printf "https://fulfillment-internal-api:8001" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Base URL of the internal Fulfillment API for in-cluster jobs and hooks.
+Under the kind gatewayapi driver the api Services are selectorless (the
+installer bridge that serves this name exists only on OpenShift), so
+in-cluster callers dial the stable-named Gateway Service the chart
+renders instead; the gateway-service route carries the private /api
+paths on that hostname. Every other mode keeps the Service URL.
+*/}}
+{{- define "osac.fulfillmentInternalUrl" -}}
+{{- if and (eq .Values.service.ingress.driver "gatewayapi") (eq .Values.service.variant "kind") -}}
+{{- $gw := .Values.service.ingress.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+https://{{ $gw }}-{{ .Values.service.ingress.gatewayapi.gatewayClassName }}.{{ .Values.service.ingress.gatewayapi.gatewayNamespace }}.svc
+{{- else if eq (.Values.global.ingressDriver | default "envoy") "gatewayapi" -}}
+{{- include "osac.fulfillmentApiUrl" . -}}
+{{- else -}}
+https://fulfillment-internal-api:8001
+{{- end -}}
+{{- end -}}

@@ -539,13 +539,13 @@ var _ = Describe("ComputeInstance cleanup", func() {
 			Expect(adopted).To(BeFalse())
 			Expect(r.Get(ctx, client.ObjectKeyFromObject(agent), agent)).To(Succeed())
 		},
-		Entry("tenant interface", true, []string{"default", "tenant"}, "02:00:00:00:00:02", true, false),
-		Entry("default interface", false, []string{"tenant", "default"}, "02:00:00:00:00:02", true, false),
-		Entry("ignores another NIC with provider networking", true, []string{"tenant", "secondary"}, "02:00:00:00:00:02", false, false),
+		Entry("primary interface", true, []string{"default", "primary"}, "02:00:00:00:00:02", true, false),
+		Entry("default interface", false, []string{"primary", "default"}, "02:00:00:00:00:02", true, false),
+		Entry("ignores another NIC with provider networking", true, []string{"primary", "secondary"}, "02:00:00:00:00:02", false, false),
 		Entry("ignores another NIC without provider networking", false, []string{"default", "secondary"}, "02:00:00:00:00:02", false, false),
-		Entry("missing tenant interface", true, []string{"default"}, "02:00:00:00:00:01", false, true),
-		Entry("missing default interface", false, []string{"tenant"}, "02:00:00:00:00:01", false, true),
-		Entry("duplicate tenant interface", true, []string{"tenant", "tenant"}, "02:00:00:00:00:01", false, true),
+		Entry("missing primary interface", true, []string{"default"}, "02:00:00:00:00:01", false, true),
+		Entry("missing default interface", false, []string{"primary"}, "02:00:00:00:00:01", false, true),
+		Entry("duplicate primary interface", true, []string{"primary", "primary"}, "02:00:00:00:00:01", false, true),
 		Entry("duplicate default interface", false, []string{"default", "default"}, "02:00:00:00:00:01", false, true),
 	)
 

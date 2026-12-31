@@ -748,8 +748,8 @@ func (r *BareMetalInstanceReconciler) updateMetadataPreservingStatus(ctx context
 	return nil
 }
 
-// setPendingPower records the outstanding power target so release can wait
-// until the provider can no longer apply the change.
+// setPendingPower records the requested target for diagnostics after an
+// ambiguous provider response. Deletion does not wait on this annotation.
 func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target management.PowerState) error {
 	value := string(target)
 	if bmi.Annotations[PendingPowerAnnotation] == value {

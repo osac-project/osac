@@ -1,3 +1,36 @@
+{{- $secondaryVtepCIDR := .Values.evpn.secondaryVtepCIDR | default "" }}
+{{- if $secondaryVtepCIDR }}
+  {{- if not .Values.evpn.enabled }}
+    {{- fail "evpn.secondaryVtepCIDR: needs evpn.enabled" }}
+  {{- end }}
+  {{- if eq $secondaryVtepCIDR .Values.evpn.vtepCIDR }}
+    {{- fail "evpn.secondaryVtepCIDR: must differ from evpn.vtepCIDR" }}
+  {{- end }}
+{{- end }}
+{{- range $index, $node := .Values.evpn.nodes }}
+  {{- $links := $node.secondaryUplinks | default list }}
+  {{- if $secondaryVtepCIDR }}
+    {{- if ne (len $links) 1 }}
+      {{- fail (printf "evpn.nodes: node index %d needs exactly one secondaryUplinks entry" $index) }}
+    {{- end }}
+    {{- $link := first $links }}
+    {{- range $field := list "interface" "address" "peerAddress" "peerASN" }}
+      {{- if not (hasKey $link $field) }}
+        {{- fail (printf "evpn.nodes: node index %d secondaryUplinks entry requires %s" $index $field) }}
+      {{- end }}
+    {{- end }}
+    {{- range $uplink := $node.uplinks }}
+      {{- if eq $uplink.interface $link.interface }}
+        {{- fail (printf "evpn.nodes: node index %d has its secondaryUplinks interface in uplinks" $index) }}
+      {{- end }}
+    {{- end }}
+    {{- if ne (int64 ($node.asn | default $.Values.evpn.bgp.asn)) (int64 $.Values.evpn.bgp.asn) }}
+      {{- fail (printf "evpn.nodes: node index %d asn must equal evpn.bgp.asn when evpn.secondaryVtepCIDR is set" $index) }}
+    {{- end }}
+  {{- else if $links }}
+    {{- fail (printf "evpn.nodes: node index %d has secondaryUplinks but evpn.secondaryVtepCIDR is empty" $index) }}
+  {{- end }}
+{{- end }}
 {{- if .Values.evpn.enabled }}
 {{- $bfdProfile := .Values.evpn.bgp.bfdProfile | default "" -}}
 {{- if $bfdProfile }}
@@ -92,6 +125,8 @@ data:
     WAIT_FOR_ESTABLISHED={{ .Values.evpn.bgp.waitForEstablished }}
     WAIT_FOR_BFD={{ if $bfdProfile }}true{{ else }}false{{ end }}
     BGP_TIMEOUT_SECONDS={{ int .Values.evpn.bgp.timeoutSeconds }}
+    VTEP_CIDR={{ .Values.evpn.vtepCIDR }}
+    SECONDARY_VTEP_CIDR={{ $secondaryVtepCIDR }}
   nodes.txt: {{ $nodeNames := list }}{{- range .Values.evpn.nodes }}{{- $nodeNames = append $nodeNames .name }}{{- end }}{{ join "\n" $nodeNames | quote }}
   peers.txt: {{ $peerLines := list }}{{- range $node := .Values.evpn.nodes }}{{- range $uplink := $node.uplinks }}{{- $peerID := $uplink.peerAddress | default $uplink.interface }}{{- $peerLines = append $peerLines (printf "%s %s" $node.name $peerID) }}{{- end }}{{- end }}{{ join "\n" $peerLines | quote }}
   cluster-network-patch.json: |
@@ -149,6 +184,15 @@ data:
           type: ethernet
           state: up
       {{- end }}
+    {{- end }}
+    {{- range $link := $node.secondaryUplinks }}
+        - name: {{ $link.interface | quote }}
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
     {{- end }}
         - name: evpn-vtep0
           type: dummy
@@ -336,4 +380,59 @@ data:
             networkSelector:
               matchLabels:
                 evpn: "true"
+{{- /*
+  One Underlay per node, in the order of evpn.nodes: the hook applies them one by
+  one to name a rejected one by its index. OpenPERouter rejects a changed
+  rawConfig under the same interface name, so the name follows what rawConfig
+  has from the values.
+*/}}
+{{- if $secondaryVtepCIDR }}
+  underlay.yaml: |
+    {{- range $nodeIndex, $node := .Values.evpn.nodes }}
+    {{- if $nodeIndex }}
+    ---
+    {{- end }}
+    {{- $link := first $node.secondaryUplinks }}
+    apiVersion: network.openperouter.io/v1alpha1
+    kind: Underlay
+    metadata:
+      name: osac-secondary-{{ $node.name }}
+      namespace: openperouter-system
+      labels:
+        osac.openshift.io/evpn: "true"
+    spec:
+      nodeSelector:
+        matchLabels:
+          kubernetes.io/hostname: {{ $node.name | quote }}
+      asn: {{ int64 $.Values.evpn.bgp.asn }}
+      routerIDCIDR: {{ $secondaryVtepCIDR | quote }}
+      interfaces:
+        - type: CNIDevice
+          cniDevice:
+            type: RawConfig
+            interfaceName: ul-{{ printf "%s/%s" $link.interface $link.address | sha256sum | trunc 8 }}
+            rawConfig:
+              cniVersion: "1.0.0"
+              name: openpe-underlay
+              plugins:
+                - type: macvlan
+                  master: {{ $link.interface | quote }}
+                  mode: bridge
+                  ipam:
+                    type: static
+                    addresses:
+                      - address: {{ $link.address | quote }}
+      neighbors:
+        - address: {{ $link.peerAddress | quote }}
+          asn: {{ int64 $link.peerASN }}
+          addressFamilies:
+            - type: ipv4unicast
+            - type: evpn
+      tunnelEndpoint:
+        cidrs:
+          - {{ $secondaryVtepCIDR | quote }}
+    {{- end }}
+{{- else }}
+  underlay.yaml: ""
+{{- end }}
 {{- end }}

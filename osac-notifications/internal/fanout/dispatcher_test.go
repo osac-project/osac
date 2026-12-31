@@ -80,6 +80,17 @@ var _ = Describe("Dispatcher", func() {
 		Expect(matcher.n).To(Equal(1))
 	})
 
+	It("runs the matcher for recipient-less events without creating inbox rows", func() {
+		client := &dispatcherFakeClient{}
+		matcher := &recordingMatcher{}
+		d := fanout.NewDispatcher(fanout.NewInbox(slog.Default(), client), matcher)
+		accepted := dispatcherAccepted()
+		accepted.Data.Recipients = nil
+		Expect(d.FanOut(context.Background(), accepted)).To(Succeed())
+		Expect(client.n).To(BeZero())
+		Expect(matcher.n).To(Equal(1))
+	})
+
 	It("skips matcher when nil", func() {
 		client := &dispatcherFakeClient{}
 		d := fanout.NewDispatcher(fanout.NewInbox(slog.Default(), client), nil)

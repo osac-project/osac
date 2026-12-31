@@ -106,12 +106,10 @@ func rejectComprehensions(parsed *cel.Ast) error {
 }
 
 // notificationFromAccepted maps a CloudEvent onto a Notification for CEL.
-// Producer kinds are not NotificationKind values. Non-announcement ingest maps
-// to EVENT, and producer kind is filtered via this.spec.type.
 func notificationFromAccepted(accepted *cevent.Accepted) (*privatev1.Notification, error) {
-	kind := privatev1.NotificationKind_NOTIFICATION_KIND_EVENT
-	if accepted.Kind == "announcement" {
-		kind = privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT
+	kind, err := cevent.KindFromSegment(accepted.Kind)
+	if err != nil {
+		return nil, err
 	}
 	severity, err := cevent.SeverityFromSegment(accepted.Severity)
 	if err != nil {

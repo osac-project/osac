@@ -117,3 +117,53 @@ func LoadUserRoleBindings(ctx context.Context, tenants []string, username, subje
 	}
 	return result, rows.Err()
 }
+
+// LoadRoleMemberUsernames returns the login usernames of the users bound to
+// the Role in one tenant. It is the reverse of LoadUserRoleBindings and
+// applies the same predicates: live and enabled users, live bindings, and a
+// role reference that resolves to a live Role of the binding's tenant or of
+// the shared tenant. A disabled user is not a member, matching the
+// authorization decision that grants a Role's permissions only to enabled
+// users. The usernames are distinct and ordered; a Role without members
+// yields an empty list.
+func LoadRoleMemberUsernames(ctx context.Context, tenant, roleID string) (result []string, err error) {
+	tx, err := TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.ReportError(&err)
+
+	rows, err := tx.Query(ctx, `
+		select distinct u.data #>> '{spec,username}'
+		from role_bindings b
+		join active_role_bindings ab on ab.id = b.id
+		join roles r on r.id = b.data #>> '{spec,role,id}'
+			and r.tenant in (b.tenant, 'shared')
+			and r.deletion_timestamp = 'epoch'
+			and exists (select from active_roles ar where ar.id = r.id)
+		cross join lateral jsonb_array_elements(b.data -> 'spec' -> 'users') as user_ref
+		join users u on u.id = user_ref ->> 'id'
+			and u.tenant = b.tenant
+		join active_users au on au.id = u.id
+		where b.tenant = $1
+			and r.id = $2
+			and u.data #>> '{spec,enabled}' = 'true'
+			and u.deletion_timestamp = 'epoch'
+			and b.deletion_timestamp = 'epoch'
+			and coalesce(u.data #>> '{spec,username}', '') <> ''
+		order by 1`, tenant, roleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result = []string{}
+	for rows.Next() {
+		var username string
+		if err = rows.Scan(&username); err != nil {
+			return nil, err
+		}
+		result = append(result, username)
+	}
+	return result, rows.Err()
+}

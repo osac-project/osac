@@ -61,12 +61,95 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(cevent.UserRecipientIDs(accepted.Data.Recipients)).To(Equal([]string{"user-123", "user-456"}))
 	})
 
-	It("rejects announcement kind", func() {
-		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+	It("accepts an announcement carrying its envelope", func() {
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+			"kind":                   "announcement",
+			"type":                   "osac.notification.announcement.maintenance",
+			"osacmatchsubscriptions": false,
+			"data": map[string]any{
+				"title": "Maintenance",
+				"announcement": map[string]any{
+					"master_id": "master-1",
+					"scope":     "tenant",
+				},
+			},
+		}), grant.DefaultMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(accepted.Kind).To(Equal("announcement"))
+		Expect(accepted.MatchSubs).To(BeFalse())
+		Expect(accepted.Data.Announcement).To(Equal(&cevent.Announcement{
+			MasterID: "master-1",
+			Scope:    "tenant",
+		}))
+	})
+
+	DescribeTable("rejects malformed announcements",
+		func(overrides map[string]any, message string) {
+			_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(overrides), grant.DefaultMap)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("missing envelope", map[string]any{
+			"kind":                   "announcement",
+			"type":                   "osac.notification.announcement.maintenance",
+			"osacmatchsubscriptions": false,
+			"data":                   map[string]any{"title": "Maintenance"},
+		}, "data.announcement.master_id is required"),
+		Entry("empty master id", map[string]any{
+			"kind":                   "announcement",
+			"type":                   "osac.notification.announcement.maintenance",
+			"osacmatchsubscriptions": false,
+			"data": map[string]any{
+				"title":        "Maintenance",
+				"announcement": map[string]any{"master_id": "", "scope": "tenant"},
+			},
+		}, "data.announcement.master_id is required"),
+		Entry("unknown scope", map[string]any{
+			"kind":                   "announcement",
+			"type":                   "osac.notification.announcement.maintenance",
+			"osacmatchsubscriptions": false,
+			"data": map[string]any{
+				"title":        "Maintenance",
+				"announcement": map[string]any{"master_id": "master-1", "scope": "everyone"},
+			},
+		}, `data.announcement.scope must be "tenant" or "platform"`),
+		Entry("payload recipients", map[string]any{
+			"kind":                   "announcement",
+			"type":                   "osac.notification.announcement.maintenance",
+			"osacmatchsubscriptions": false,
+			"data": map[string]any{
+				"title":      "Maintenance",
+				"recipients": []map[string]any{{"type": "user", "id": "alice"}},
+				"announcement": map[string]any{
+					"master_id": "master-1",
+					"scope":     "tenant",
+				},
+			},
+		}, "data.recipients must be empty for announcements"),
+		Entry("subscription matching left enabled", map[string]any{
 			"kind": "announcement",
 			"type": "osac.notification.announcement.maintenance",
+			"data": map[string]any{
+				"title": "Maintenance",
+				"announcement": map[string]any{
+					"master_id": "master-1",
+					"scope":     "tenant",
+				},
+			},
+		}, "osacmatchsubscriptions must be false for announcements"),
+	)
+
+	It("rejects the announcement envelope on another kind", func() {
+		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+			"data": map[string]any{
+				"title": "Ready",
+				"announcement": map[string]any{
+					"master_id": "master-1",
+					"scope":     "tenant",
+				},
+			},
 		}), grant.DefaultMap)
-		Expect(err).To(MatchError(ContainSubstring("announcement")))
+		Expect(err).To(MatchError(ContainSubstring(
+			`data.announcement is only valid when the kind is "announcement"`)))
 	})
 
 	It("rejects oversized id and source", func() {
@@ -88,13 +171,30 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(err).To(MatchError(ContainSubstring("does not match")))
 	})
 
+	DescribeTable("accepts the v1 producer source/kind grants",
+		func(source, kind, typeValue string) {
+			accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+				"source": source,
+				"kind":   kind,
+				"type":   typeValue,
+			}), grant.DefaultMap)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(accepted.Kind).To(Equal(kind))
+		},
+		Entry("fulfillment publishes a quota warning",
+			"osac-fulfillment", "quota", "osac.notification.quota.warning"),
+		Entry("billing publishes a billing notice",
+			"osac-billing", "billing", "osac.notification.billing.invoice"),
+	)
+
 	It("rejects disallowed source/kind", func() {
 		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
 			"source": "osac-metering",
-			"kind":   "meter",
-			"type":   "osac.notification.meter.usage",
+			"kind":   "quota",
+			"type":   "osac.notification.quota.warning",
 		}), grant.DefaultMap)
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ContainSubstring(
+			`source "osac-metering" is not allowed to publish kind "quota"`)))
 	})
 
 	It("rejects DLQ topics", func() {
@@ -132,8 +232,9 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(accepted.MatchSubs).To(BeFalse())
 	})
 
-	It("rejects events with no USER recipients", func() {
+	It("rejects recipient-less events when subscription matching is disabled", func() {
 		_, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+			"osacmatchsubscriptions": false,
 			"data": map[string]any{
 				"title": "Ready",
 				"recipients": []map[string]any{
@@ -142,6 +243,17 @@ var _ = Describe("CloudEvent validation", func() {
 			},
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("at least one recipient")))
+	})
+
+	It("accepts recipient-less events when subscription matching is enabled", func() {
+		accepted, err := cevent.Validate(cevent.DefaultTopicPrefix, "osac.notifications.acme", validBody(map[string]any{
+			"data": map[string]any{
+				"title": "Quota warning",
+			},
+		}), grant.DefaultMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(accepted.MatchSubs).To(BeTrue())
+		Expect(cevent.UserRecipientIDs(accepted.Data.Recipients)).To(BeEmpty())
 	})
 
 	It("preserves valid string data_base64 through Parse", func() {

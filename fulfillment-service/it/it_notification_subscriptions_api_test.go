@@ -76,7 +76,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 		got, err := subs.Get(ctx, publicv1.NotificationSubscriptionsGetRequest_builder{Id: id}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got.GetObject().GetSpec().GetChannel().GetTarget()).To(Equal(subscriptionWebhookURL))
-		Expect(got.GetObject().GetStatus().GetSigningSecret().GetId()).To(Equal(ref.GetId()))
+		Expect(got.GetObject().GetStatus().GetSigningSecret()).To(BeNil())
 
 		paused, err := subs.Update(ctx, publicv1.NotificationSubscriptionsUpdateRequest_builder{
 			Object: publicv1.NotificationSubscription_builder{

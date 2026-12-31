@@ -14,6 +14,9 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
@@ -69,20 +72,29 @@ var _ = Describe("Private notifications server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		inboxObject := func(recipient, eventID string) *privatev1.Notification {
+		inboxObjectForKind := func(kind privatev1.NotificationKind, typeValue, recipient, eventID string) *privatev1.Notification {
 			return privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name: "inbox-" + recipient + "-" + eventID,
 				}.Build(),
 				Spec: privatev1.NotificationSpec_builder{
-					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+					Kind:        kind,
 					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
-					Type:        "osac.notification.event.resource_created",
+					Type:        typeValue,
 					Source:      "osac-fulfillment",
 					RecipientId: recipient,
 					Title:       "Resource ready",
 				}.Build(),
 			}.Build()
+		}
+
+		inboxObject := func(recipient, eventID string) *privatev1.Notification {
+			return inboxObjectForKind(
+				privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+				"osac.notification.event.resource_created",
+				recipient,
+				eventID,
+			)
 		}
 
 		announcementObject := func(scope privatev1.NotificationScope, name string) *privatev1.Notification {
@@ -126,6 +138,34 @@ var _ = Describe("Private notifications server", func() {
 
 			_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: createdID}.Build())
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
+		})
+
+		DescribeTable("Creates inbox notifications for every event-driven kind",
+			func(kind privatev1.NotificationKind, typeValue string) {
+				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: inboxObjectForKind(kind, typeValue, "user-1", "evt-kind"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetKind()).To(Equal(kind))
+			},
+			Entry("event", privatev1.NotificationKind_NOTIFICATION_KIND_EVENT,
+				"osac.notification.event.resource_created"),
+			Entry("quota", privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA,
+				"osac.notification.quota.warning"),
+			Entry("billing", privatev1.NotificationKind_NOTIFICATION_KIND_BILLING,
+				"osac.notification.billing.low_balance"),
+		)
+
+		It("Rejects a type segment that does not match the kind", func() {
+			_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+				Object: inboxObjectForKind(
+					privatev1.NotificationKind_NOTIFICATION_KIND_QUOTA,
+					"osac.notification.event.resource_created",
+					"user-1",
+					"evt-mismatch",
+				),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		})
 
 		It("Updates only spec.state on inbox items", func() {
@@ -277,6 +317,9 @@ var _ = Describe("Private notifications server", func() {
 					Title:    "x",
 				}.Build(),
 			}.Build()),
+			// Callers other than the pipeline never create copies: an
+			// announcement carrying a recipient is rejected with and without
+			// an explicit state.
 			Entry("announcement with recipient", privatev1.Notification_builder{
 				Metadata: privatev1.Metadata_builder{Name: "bad-ann-recipient"}.Build(),
 				Spec: privatev1.NotificationSpec_builder{
@@ -286,6 +329,18 @@ var _ = Describe("Private notifications server", func() {
 					Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
 					RecipientId: "user-1",
 					Title:       "x",
+				}.Build(),
+			}.Build()),
+			Entry("announcement with recipient and state", privatev1.Notification_builder{
+				Metadata: privatev1.Metadata_builder{Name: "bad-ann-recipient-state"}.Build(),
+				Spec: privatev1.NotificationSpec_builder{
+					Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+					Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+					Type:        "osac.notification.announcement.maintenance",
+					Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+					RecipientId: "user-1",
+					Title:       "x",
+					State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
 				}.Build(),
 			}.Build()),
 			Entry("announcement with source", privatev1.Notification_builder{
@@ -310,6 +365,425 @@ var _ = Describe("Private notifications server", func() {
 					State:    privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
 				}.Build(),
 			}.Build()),
+			Entry("announcement without a name", privatev1.Notification_builder{
+				Metadata: privatev1.Metadata_builder{Name: ""}.Build(),
+				Spec: privatev1.NotificationSpec_builder{
+					Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+					Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+					Type:     "osac.notification.announcement.maintenance",
+					Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+					Title:    "x",
+				}.Build(),
+			}.Build()),
 		)
+
+		Describe("Announcement pipeline", func() {
+			// insertUser seeds one live human user. The username is the login the
+			// inbox recipient id must carry.
+			insertUser := func(id, username, tenant string) {
+				_, err := suiteTx.Exec(ctx,
+					`insert into users (id, name, tenant, data)
+					values ($1, $1, $2, jsonb_build_object('spec',
+					jsonb_build_object('username', $3::text)))`,
+					id, tenant, username)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			// copyIDs returns the ids of the live copies of the master announcement.
+			copyIDs := func(masterID string) []string {
+				rows, err := suiteTx.Query(ctx, `
+					select n.id
+					from notification_announcement_copies l
+					join notifications n on n.id = l.copy_id
+					where l.master_id = $1
+					  and n.deletion_timestamp = 'epoch'
+					order by n.id`, masterID)
+				Expect(err).ToNot(HaveOccurred())
+				defer rows.Close()
+				var ids []string
+				for rows.Next() {
+					var id string
+					Expect(rows.Scan(&id)).To(Succeed())
+					ids = append(ids, id)
+				}
+				Expect(rows.Err()).To(Succeed())
+				return ids
+			}
+
+			// outboxPayloads returns the outbox rows of a tenant as parsed payloads.
+			outboxPayloads := func(tenant string) []notificationOutboxPayload {
+				rows, err := suiteTx.Query(ctx,
+					`select data from notification_outbox where tenant = $1`, tenant)
+				Expect(err).ToNot(HaveOccurred())
+				defer rows.Close()
+				var payloads []notificationOutboxPayload
+				for rows.Next() {
+					var data []byte
+					Expect(rows.Scan(&data)).To(Succeed())
+					var payload notificationOutboxPayload
+					Expect(json.Unmarshal(data, &payload)).To(Succeed())
+					payloads = append(payloads, payload)
+				}
+				Expect(rows.Err()).To(Succeed())
+				return payloads
+			}
+
+			tenantAnnouncement := func(name string) *privatev1.Notification {
+				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: announcementObject(
+						privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT, name),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
+			// pipelineCopy makes the create call the notification pipeline makes
+			// for one resolved recipient: the copy plus the master id that links
+			// them in the same transaction.
+			pipelineCopy := func(createCtx context.Context,
+				master *privatev1.Notification, username, tenant string) error {
+				_, err := server.Create(createCtx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "copy-" + username + "-" + master.GetId()[:8],
+							Tenant: tenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    master.GetSpec().GetSeverity(),
+							Type:        master.GetSpec().GetType(),
+							Scope:       master.GetSpec().GetScope(),
+							Title:       master.GetSpec().GetTitle(),
+							RecipientId: username,
+							State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+						}.Build(),
+					}.Build(),
+					AnnouncementMasterId: master.GetId(),
+				}.Build())
+				return err
+			}
+
+			It("Enqueues an announcement event instead of creating copies", func() {
+				insertUser("pipeline-user-a", "alice", testTenant)
+				insertUser("pipeline-user-b", "bob", testTenant)
+
+				master := tenantAnnouncement("pipeline-tenant")
+				Expect(master.GetId()).ToNot(BeEmpty())
+
+				payloads := outboxPayloads(testTenant)
+				Expect(payloads).To(HaveLen(1))
+				Expect(payloads[0].Kind).To(Equal("announcement"))
+				Expect(payloads[0].TypeName).To(Equal("maintenance"))
+				Expect(payloads[0].Severity).To(Equal(notificationSeverityInfo))
+				Expect(payloads[0].Title).To(Equal("Maintenance"))
+				Expect(payloads[0].MatchSubscriptions).To(BeFalse())
+				Expect(payloads[0].Recipients).To(BeEmpty())
+				Expect(payloads[0].Announcement).To(Equal(&notificationOutboxAnnouncement{
+					MasterID: master.GetId(),
+					Scope:    "tenant",
+				}))
+
+				// The copies appear only once the pipeline has consumed the
+				// event; the create stored none.
+				Expect(copyIDs(master.GetId())).To(BeEmpty())
+			})
+
+			It("Enqueues a platform announcement on the shared tenant", func() {
+				insertUser("pipeline-user-a", "alice", testTenant)
+
+				response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: announcementObject(
+						privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "pipeline-platform"),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				master := response.GetObject()
+				Expect(master.GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
+
+				payloads := outboxPayloads(auth.SharedTenant)
+				Expect(payloads).To(HaveLen(1))
+				Expect(payloads[0].Kind).To(Equal("announcement"))
+				Expect(payloads[0].Announcement).To(Equal(&notificationOutboxAnnouncement{
+					MasterID: master.GetId(),
+					Scope:    "platform",
+				}))
+			})
+
+			It("Enqueues a platform announcement keeping the master's reference tenant", func() {
+				// A platform master rides the shared tenant, but its reference
+				// can name an object of any tenant: the wire must carry that
+				// tenant, or every copy's reference would resolve nowhere.
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: "platform-object"}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM,
+							Title:    "Maintenance",
+							Object: privatev1.NotificationObjectReference_builder{
+								Cluster: privatev1.ClusterReference_builder{
+									Id:     "cluster-1",
+									Tenant: testTenant,
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				payloads := outboxPayloads(auth.SharedTenant)
+				Expect(payloads).To(HaveLen(1))
+				Expect(payloads[0].Resource).To(Equal(&NotificationResource{
+					Cluster: &NotificationLocalRef{ID: "cluster-1", Tenant: testTenant},
+				}))
+			})
+
+			It("Enqueues an announcement carrying the master's object reference and details", func() {
+				created, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{Name: "pipeline-object"}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_WARNING,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+							Object: privatev1.NotificationObjectReference_builder{
+								Cluster: privatev1.ClusterReference_builder{
+									Id: "cluster-1",
+								}.Build(),
+							}.Build(),
+							Details: map[string]string{"window": "sunday"},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				payloads := outboxPayloads(testTenant)
+				Expect(payloads).To(HaveLen(1))
+				Expect(payloads[0].Severity).To(Equal(notificationSeverityWarning))
+				Expect(payloads[0].Details).To(Equal(map[string]string{"window": "sunday"}))
+				Expect(payloads[0].Resource).To(Equal(&NotificationResource{
+					Cluster: &NotificationLocalRef{ID: "cluster-1"},
+				}))
+				Expect(created.GetObject().GetId()).ToNot(BeEmpty())
+			})
+
+			It("Creates and links one copy per pipeline create", func() {
+				insertUser("link-user-a", "alice", testTenant)
+				master := tenantAnnouncement("pipeline-copy")
+
+				Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+
+				ids := copyIDs(master.GetId())
+				Expect(ids).To(HaveLen(1))
+				fetched, err := server.Get(ctx, privatev1.NotificationsGetRequest_builder{Id: ids[0]}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				copy := fetched.GetObject()
+				Expect(copy.GetMetadata().GetTenant()).To(Equal(testTenant))
+				Expect(copy.GetSpec().GetKind()).To(Equal(
+					privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT))
+				Expect(copy.GetSpec().GetState()).To(Equal(
+					privatev1.NotificationState_NOTIFICATION_STATE_UNREAD))
+				Expect(copy.GetSpec().GetTitle()).To(Equal(master.GetSpec().GetTitle()))
+				Expect(copy.GetSpec().GetRecipientId()).To(Equal("alice"))
+
+				var linkTenant string
+				Expect(suiteTx.QueryRow(ctx, `
+					select tenant from notification_announcement_copies
+					where master_id = $1 and copy_id = $2`,
+					master.GetId(), ids[0]).Scan(&linkTenant)).To(Succeed())
+				Expect(linkTenant).To(Equal(testTenant))
+			})
+
+			It("Rejects an announcement copy without the pipeline master id", func() {
+				insertUser("reject-user-a", "alice", testTenant)
+				master := tenantAnnouncement("pipeline-no-id")
+
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "reject-copy",
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.announcement.maintenance",
+							Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:       "Maintenance",
+							RecipientId: "alice",
+							State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(
+					ContainSubstring("announcements must not set spec.recipient_id"))
+				Expect(copyIDs(master.GetId())).To(BeEmpty())
+			})
+
+			It("Rejects the pipeline master id on an inbox notification", func() {
+				master := tenantAnnouncement("pipeline-inbox-id")
+
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object:               inboxObject("alice", "evt-master-id"),
+					AnnouncementMasterId: master.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(
+					ContainSubstring("field 'announcement_master_id' is only valid for announcements"))
+			})
+
+			It("Rejects a copy whose master does not exist", func() {
+				insertUser("missing-user-a", "alice", testTenant)
+
+				// The savepoint keeps the trigger's rejection from aborting the
+				// spec transaction, the way the pipeline's own transaction would.
+				err := suiteTx.Savepoint(ctx, func(spCtx context.Context) error {
+					_, err := server.Create(spCtx, privatev1.NotificationsCreateRequest_builder{
+						Object: privatev1.Notification_builder{
+							Metadata: privatev1.Metadata_builder{
+								Name:   "missing-master-copy",
+								Tenant: testTenant,
+							}.Build(),
+							Spec: privatev1.NotificationSpec_builder{
+								Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+								Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+								Type:        "osac.notification.announcement.maintenance",
+								Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+								Title:       "Maintenance",
+								RecipientId: "alice",
+								State:       privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+							}.Build(),
+						}.Build(),
+						AnnouncementMasterId: "no-such-master",
+					}.Build())
+					return err
+				})
+				Expect(status.Code(err)).To(Equal(codes.NotFound))
+				Expect(status.Convert(err).Message()).To(
+					Equal("master announcement 'no-such-master' does not exist or is being deleted"))
+
+				var count int
+				Expect(suiteTx.QueryRow(ctx, `
+					select count(*) from notification_announcement_copies
+					where master_id = 'no-such-master'`).Scan(&count)).To(Succeed())
+				Expect(count).To(BeZero())
+			})
+
+			It("Rejects a copy shape the pipeline would never build", func() {
+				master := tenantAnnouncement("pipeline-shape")
+
+				By("rejecting a copy without a state")
+				_, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "shape-copy",
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:        privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity:    privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:        "osac.notification.announcement.maintenance",
+							Scope:       privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:       "Maintenance",
+							RecipientId: "alice",
+						}.Build(),
+					}.Build(),
+					AnnouncementMasterId: master.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(
+					ContainSubstring("field 'spec.state' is required for announcement copies"))
+
+				By("rejecting a pipeline copy without a recipient")
+				_, err = server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+					Object: privatev1.Notification_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   "shape-copy-recipient",
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.NotificationSpec_builder{
+							Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+							Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+							Type:     "osac.notification.announcement.maintenance",
+							Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+							Title:    "Maintenance",
+							State:    privatev1.NotificationState_NOTIFICATION_STATE_UNREAD,
+						}.Build(),
+					}.Build(),
+					AnnouncementMasterId: master.GetId(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(
+					ContainSubstring("field 'spec.recipient_id' is required for announcement copies"))
+
+				By("storing no copy from the refused shapes")
+				Expect(copyIDs(master.GetId())).To(BeEmpty())
+			})
+
+			DescribeTable("Deletes a master announcement together with every copy",
+				func(seed func() *privatev1.Notification, wantCopies int) {
+					master := seed()
+					Expect(copyIDs(master.GetId())).To(HaveLen(wantCopies))
+
+					_, err := server.Delete(ctx, privatev1.NotificationsDeleteRequest_builder{
+						Id: master.GetId(),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+
+					Expect(copyIDs(master.GetId())).To(BeEmpty())
+					// The cascade removes the link rows too, not only the copies.
+					var links int
+					Expect(suiteTx.QueryRow(ctx, `
+						select count(*) from notification_announcement_copies
+						where master_id = $1`, master.GetId()).Scan(&links)).To(Succeed())
+					Expect(links).To(BeZero())
+					_, err = server.Get(ctx, privatev1.NotificationsGetRequest_builder{
+						Id: master.GetId(),
+					}.Build())
+					Expect(status.Code(err)).To(Equal(codes.NotFound))
+				},
+				Entry("a tenant master with one copy", func() *privatev1.Notification {
+					insertUser("delete-user-a", "alice", testTenant)
+					master := tenantAnnouncement("pipeline-delete")
+					Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+					return master
+				}, 1),
+				Entry("a platform master with copies across tenants", func() *privatev1.Notification {
+					insertUser("delete-user-a", "alice", testTenant)
+					createTenant("delete-other-tenant")
+					insertUser("delete-user-c", "carol", "delete-other-tenant")
+
+					response, err := server.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+						Object: announcementObject(
+							privatev1.NotificationScope_NOTIFICATION_SCOPE_PLATFORM, "pipeline-delete-platform"),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					master := response.GetObject()
+					Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+					Expect(pipelineCopy(ctx, master, "carol", "delete-other-tenant")).To(Succeed())
+					return master
+				}, 2),
+			)
+
+			It("Adds no duplicate copies when the pipeline retries a copy", func() {
+				insertUser("retry-user-a", "alice", testTenant)
+				master := tenantAnnouncement("pipeline-retry")
+				Expect(pipelineCopy(ctx, master, "alice", testTenant)).To(Succeed())
+
+				// A retried pipeline create lands on the same deterministic
+				// name; AlreadyExists counts as success and adds no copy. The
+				// savepoint keeps the unique violation from aborting the spec
+				// transaction, the way the pipeline's own transaction would.
+				err := suiteTx.Savepoint(ctx, func(spCtx context.Context) error {
+					return pipelineCopy(spCtx, master, "alice", testTenant)
+				})
+				Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
+				Expect(copyIDs(master.GetId())).To(HaveLen(1))
+			})
+		})
 	})
 })

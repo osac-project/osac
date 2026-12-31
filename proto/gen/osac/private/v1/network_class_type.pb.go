@@ -1259,8 +1259,8 @@ type NetworkManager struct {
 	// Ansible role that implements the manager's tasks.
 	AnsibleRole string `protobuf:"bytes,2,opt,name=ansible_role,json=ansibleRole,proto3" json:"ansible_role,omitempty"`
 	// Name of the registered management hub that hosts the manager's objects. Set for a Kubernetes Manager
-	// that runs without a Fabric Manager: every task of that manager receives it as cluster.id, which selects
-	// the hub's per-cluster credential. Unset otherwise.
+	// that runs without a Fabric Manager and for the secondary Kubernetes Manager: every task of that manager
+	// receives it as cluster.id. Unset otherwise.
 	Cluster       string `protobuf:"bytes,3,opt,name=cluster,proto3" json:"cluster,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1332,8 +1332,8 @@ type NetworkManager_builder struct {
 	// Ansible role that implements the manager's tasks.
 	AnsibleRole string
 	// Name of the registered management hub that hosts the manager's objects. Set for a Kubernetes Manager
-	// that runs without a Fabric Manager: every task of that manager receives it as cluster.id, which selects
-	// the hub's per-cluster credential. Unset otherwise.
+	// that runs without a Fabric Manager and for the secondary Kubernetes Manager: every task of that manager
+	// receives it as cluster.id. Unset otherwise.
 	Cluster string
 }
 

@@ -8,8 +8,8 @@
 # files/status_controller.py the status OVN-Kubernetes and NMState report.
 # The jobs reach the API server through fixtures/kube/fault_proxy.py, whose
 # request log is the audit that a refused task changed nothing. Checks:
-#   - cases_inputs.yaml: invalid inputs, the kubeconfig of cluster.id, the identity
-#     behind it, and an API failure;
+#   - cases_inputs.yaml: invalid inputs, the identity of the job, and an API
+#     failure;
 #   - cases_prerequisites.yaml: every prerequisite missing or broken, their order,
 #     the restore and retry, and deletes on an unprepared cluster;
 #   - cases_virtual_network.yaml, cases_subnet.yaml, cases_subnet_ipam.yaml: the
@@ -42,9 +42,8 @@
       ANSIBLE_PYTHON_INTERPRETER: "{{ ansible_playbook_python }}"
       ANSIBLE_LOCALHOST_WARNING: "False"
       ANSIBLE_INVENTORY_UNPARSED_WARNING: "False"
-      OPE_CLUSTERS_DIR: "{{ sft.root }}/clusters"
-      # A call that does not name the kubeconfig of cluster.id must fail.
-      K8S_AUTH_KUBECONFIG: "{{ sft.root }}/no-default-kubeconfig"
+      # The credential of the jobs, through the proxy.
+      K8S_AUTH_KUBECONFIG: "{{ sft.root }}/clusters/{{ ope_cluster }}"
       KUBECONFIG: "{{ sft.root }}/no-default-kubeconfig"
 
     # Task inputs, shaped as the network manager contract gives them.

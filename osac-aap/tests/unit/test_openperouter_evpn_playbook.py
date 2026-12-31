@@ -1,8 +1,7 @@
 """Run openperouter_evpn through Ansible without a cluster.
 
-The Kind target points the role at a kubeconfig directory of its own; here the
-role keeps its fixed one, and _fail.yaml gets failures an API server cannot be
-made to answer.
+The Kind target runs the role against an API server; here none is reachable, and
+_fail.yaml gets failures an API server cannot be made to answer.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ import json
 import os
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
@@ -22,8 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_openperouter_evpn_role import ROLE, ROOT, job  # noqa: E402
 
 from provisioning_guard_fixture import mock_guard_read  # noqa: E402
-
-CLUSTERS_DIR = "/var/run/secrets/osac/clusters"
 
 
 def run(tmp_path: Path, playbook: Path, *args: str, env: dict | None = None) -> tuple[int, dict]:
@@ -46,12 +42,11 @@ def run_job(tmp_path: Path, job_vars: dict) -> tuple[int, dict]:
     return run(tmp_path, ROOT / "playbook_osac_network_task.yml", "-e", f"@{extra}", env=env)
 
 
-def test_the_kubeconfig_comes_from_the_mounted_cluster_directory(tmp_path: Path) -> None:
-    assert yaml.safe_load((ROLE / "vars/main.yml").read_text())["openperouter_evpn_clusters_dir"] == CLUSTERS_DIR
-    cluster = f"no-such-cluster-{uuid.uuid4()}"
-    rc, stats = run_job(tmp_path, job("create_virtual_network", cluster={"id": cluster}))
+def test_an_unusable_job_credential_is_retryable(tmp_path: Path) -> None:
+    rc, stats = run_job(tmp_path, job("create_virtual_network"))
     assert rc != 0
-    assert stats == {"osac_error": {"message": f"No kubeconfig is available for cluster {cluster}", "retryable": True}}
+    assert stats["osac_error"]["retryable"] is True
+    assert 'step "Ask the cluster who the job authenticates as" failed' in stats["osac_error"]["message"]
 
 
 def test_an_invalid_input_is_published_as_final(tmp_path: Path) -> None:

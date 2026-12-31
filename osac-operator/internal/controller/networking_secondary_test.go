@@ -17,16 +17,19 @@ limitations under the License.
 package controller
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 )
 
-// testSecondaryRef records a cluster, which the NetworkClass controller does not do yet for a secondary manager.
+// testSecondaryRef records a cluster, as the NetworkClass controller does for a secondary manager.
 var testSecondaryRef = &v1alpha1.NetworkManagerRef{
 	Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn", Cluster: "hub-a"}
 
@@ -221,6 +224,26 @@ var _ = Describe("Interface roles and VM services (OSAC-8999)", func() {
 		deleteNet(sn)
 		reconcileNet(subnets, sn)
 		expectLaunch(sn, networktask.DeleteSubnet, netK8s, testSecondaryRef, services)
+	})
+
+	It("retries on the recorded cluster after the NetworkClass is gone", func() {
+		clock := clocktesting.NewFakeClock(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC))
+		h.engine.WithClock(clock)
+		h.secondaryNetworkClass()
+		vn := h.roleVirtualNetwork("vn-1", v1alpha1.InterfaceRoleSecondary, "10.0.0.0/16")
+		reconcileNet(vns, vn)
+		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", `{"osac_result": {"l3_vni": 20001}}`)
+		reconcileNet(vns, vn)
+		h.aap.finish(networktask.CreateVirtualNetwork, netK8s, "failed",
+			`{"osac_error": {"message": "No kubeconfig is available for cluster hub-a", "retryable": true}}`)
+		result, _ := reconcileNet(vns, vn)
+		Expect(k8sClient.Delete(ctx, &v1alpha1.NetworkClass{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: h.ns}})).To(Succeed())
+
+		clock.Step(result.RequeueAfter)
+		reconcileNet(vns, vn)
+		Expect(h.aap.tasks("vn-1")).To(Equal([]string{
+			"create_virtual_network/fabric", "create_virtual_network/kubernetes", "create_virtual_network/kubernetes"}))
+		expectLaunch(vn, networktask.CreateVirtualNetwork, netK8s, testSecondaryRef, vmServicesKey("kubernetes", false))
 	})
 
 	It("fails a secondary-role VirtualNetwork without a job when the NetworkClass has no secondary Kubernetes Manager", func() {

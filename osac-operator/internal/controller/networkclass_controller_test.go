@@ -93,7 +93,8 @@ var _ = Describe("NetworkClass resolution", func() {
 	newClassWithSecondary := func(k8sManager, secondaryManager string) *v1alpha1.NetworkClass {
 		nc := &v1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace,
-				Labels: map[string]string{osacNetworkClassIDLabel: "nc-1"}},
+				Labels:      map[string]string{osacNetworkClassIDLabel: "nc-1"},
+				Annotations: map[string]string{vmClusterAnnotation: "hub"}},
 			Spec: v1alpha1.NetworkClassSpec{
 				FabricManager: "acme_fabric", K8sManager: k8sManager, SecondaryK8sManager: secondaryManager,
 				Defaults:    v1alpha1.NetworkClassDefaults{VirtualNetworkIPv4CIDR: "10.0.0.0/16", SubnetIPv4CIDR: "10.0.1.0/24"},
@@ -271,16 +272,17 @@ var _ = Describe("NetworkClass resolution", func() {
 	})
 
 	Describe("secondary Kubernetes Manager (OSAC-9066)", func() {
-		It("records one Kubernetes Manager per interface role", func() {
+		It("records one Kubernetes Manager per interface role, and the hub only for the secondary one", func() {
 			Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
 			Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
 			Expect(k8sClient.Create(ctx, secondaryRegistration(nil))).To(Succeed())
 			nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
 			Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
 			Expect(nc.Status.NetworkManagers).To(Equal(&v1alpha1.NetworkManagers{
-				Fabric:              &v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "acme.network.fabric"},
-				Kubernetes:          &v1alpha1.NetworkManagerRef{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"},
-				SecondaryKubernetes: &v1alpha1.NetworkManagerRef{Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn"},
+				Fabric:     &v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "acme.network.fabric"},
+				Kubernetes: &v1alpha1.NetworkManagerRef{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"},
+				SecondaryKubernetes: &v1alpha1.NetworkManagerRef{
+					Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn", Cluster: "hub"},
 			}))
 			Expect(nc.Status.NetworkType).To(Equal(v1alpha1.NetworkTypeEVPN))
 			Expect(nc.Status.SecurityGroupICMP).To(Equal(ptr.To(false)))
@@ -344,6 +346,24 @@ var _ = Describe("NetworkClass resolution", func() {
 			Expect(k8sClient.Create(ctx, secondaryRegistration(nil))).To(Succeed())
 			nc = resolve(nc)
 			Expect(nc.Status.NetworkManagers.SecondaryKubernetes.Name).To(Equal("openperouter_evpn"))
+		})
+
+		It("fails without the hub annotation and resolves once it is set", func() {
+			Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+			Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
+			Expect(k8sClient.Create(ctx, secondaryRegistration(nil))).To(Succeed())
+			nc := newClassWithSecondary("cudn_evpn", "openperouter_evpn")
+			nc.Annotations = nil
+			Expect(k8sClient.Update(ctx, nc)).To(Succeed())
+			nc = resolve(nc)
+			expectFailed(nc, "a NetworkClass with a secondary_k8s_manager needs the osac.openshift.io/vm-cluster annotation: "+
+				"it names the cluster that manager's tasks act on")
+
+			nc.Annotations = map[string]string{vmClusterAnnotation: "hub"}
+			Expect(k8sClient.Update(ctx, nc)).To(Succeed())
+			nc = resolve(nc)
+			Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+			Expect(nc.Status.NetworkManagers.SecondaryKubernetes.Cluster).To(Equal("hub"))
 		})
 
 		DescribeTable("rejects a change of secondaryK8sManager",
@@ -585,11 +605,12 @@ var _ = Describe("NetworkClass feedback", func() {
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		Expect(remote.GetStatus().GetNetworkManagers().HasSecondaryKubernetes()).To(BeFalse())
 
-		nc.Status.NetworkManagers.SecondaryKubernetes = &v1alpha1.NetworkManagerRef{Name: "s", AnsibleRole: "osac.b.s"}
+		nc.Status.NetworkManagers.SecondaryKubernetes = &v1alpha1.NetworkManagerRef{Name: "s", AnsibleRole: "osac.b.s", Cluster: "hub"}
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		managers := remote.GetStatus().GetNetworkManagers()
 		Expect(managers.GetKubernetes().GetName()).To(Equal("k"))
 		Expect(managers.GetSecondaryKubernetes().GetName()).To(Equal("s"))
+		Expect(managers.GetSecondaryKubernetes().GetCluster()).To(Equal("hub"))
 		Expect(managers.GetSecondaryKubernetes().GetAnsibleRole()).To(Equal("osac.b.s"))
 	})
 

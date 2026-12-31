@@ -172,14 +172,15 @@ def test_an_input_that_is_no_mapping_is_final() -> None:
 
 
 @pytest.mark.parametrize("username,namespace", [
-    ("system:serviceaccount:osac:osac-remote-access", "osac"),
-    ("system:serviceaccount:osac:default", ""),
-    ("system:serviceaccount::osac-remote-access", ""),
+    ("system:serviceaccount:osac:osac-sa", "osac"),
+    ("system:serviceaccount:osac:customer-aap-sa", "osac"),
+    ("system:serviceaccount::osac-sa", ""),
+    ("system:serviceaccount:osac:", ""),
     ("kubernetes-admin", ""),
     ("", ""),
     (None, ""),
 ])
-def test_the_osac_namespace_is_the_one_of_the_remote_access_account(username, namespace: str) -> None:
+def test_the_osac_namespace_is_the_one_of_the_job_account(username, namespace: str) -> None:
     assert F["osac_namespace"](username) == namespace
 
 

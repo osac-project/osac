@@ -37,6 +37,34 @@ caIssuer:
 
 envoygateway:
   enabled: false
+  # TLS-termination listeners for the fulfillment APIs on the Envoy Gateway
+  # (OSAC-9197 PR 2). Enabled by the installer only for a kind install with
+  # INGRESS_DRIVER=gatewayapi: the platform chart then routes its HTTPRoutes
+  # to these listeners and TLS terminates at the Envoy Gateway with
+  # BackendTLSPolicy re-encryption to the backends, the same shape as the
+  # CIO-managed path on OpenShift. The `tls` listener above stays
+  # passthrough for Keycloak (and the MCP server) either way.
+  fulfillmentListeners:
+    enabled: false
+    # Release namespace of the platform chart whose routes may attach.
+    namespace: osac
+    # Secret holding the frontend certificate. The platform chart issues it
+    # into the gateway namespace (certificate.yaml, name
+    # fulfillment-api-tls-<release-namespace>); this must match.
+    certificateName: ""
+    # Optional extra hostnames for the external/internal listeners. The four
+    # service-name listeners (fulfillment-api, fulfillment-internal-api and
+    # their <namespace>.svc.cluster.local forms) are always rendered; the
+    # `external`/`internal` listeners are added only when these are set and
+    # differ from the service FQDN forms (two listeners may not share a
+    # hostname).
+    externalHostname: ""
+    internalHostname: ""
+    # Hostname of the stable-named Gateway Service the platform chart
+    # renders for the callers (kind equivalent of the CIO's own Service).
+    # When set, an `ext-gw-svc` listener serves it, matching the CIO
+    # Gateway's listener set.
+    gatewayServiceHost: ""
 
 # OpenShift CIO-managed Gateway API (OSAC-7866). Installs the cluster-scoped
 # GatewayClass that activates OpenShift's built-in ingress (embedded Sail/Istio,

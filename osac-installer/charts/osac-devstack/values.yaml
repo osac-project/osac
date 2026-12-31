@@ -1,6 +1,17 @@
 # OSAC dev-full local development stack
 osacNamespace: osac
 kindClusterName: osac-dev
+# Ingress driver globals, always set by the installer
+# (GLOBAL_DRIVER_HELM_ARGS): the UI proxy derives its fulfillment dial
+# URL from them and the catalog seed hook picks its port-forward target
+# (legacy internal-API Service under envoy, the Gateway's own Service
+# under gatewayapi).
+global:
+  ingressDriver: ""
+  gatewayapi:
+    gatewayNamespace: envoy-gateway
+    gatewayClassName: default
+    gatewayName: ""
 # Enabled only by the installer for Apple Silicon dev-full Kind clusters.
 arm64VmCompatibility:
   enabled: false
@@ -72,7 +83,11 @@ ui:
   api:
     fulfillment:
       # The UI proxy requires access to both public and private RPCs.
-      url: "https://fulfillment-internal-api:8001"
+      # Empty derives the dial URL from the global ingress driver
+      # (gatewayapi: the Gateway's own Service, the private one in split
+      # mode; envoy: fulfillment-internal-api:8001). The installer passes
+      # the driver globals to this chart (GLOBAL_DRIVER_HELM_ARGS).
+      url: ""
       certs:
         caBundle:
           configMap: ca-bundle

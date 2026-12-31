@@ -1,0 +1,41 @@
+{{/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+the License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+*/}}
+
+{{- if and (eq .Values.ingress.driver "gatewayapi") (eq .Values.variant "kind") }}
+{{- /* OSAC-9197: on kind the internal callers dial the Gateway's own Service
+with the same <gateway>-<class> derivation as the CIO path on OpenShift.
+Envoy Gateway gives its managed Service a generated name the callers
+cannot derive, so this chart renders a stable-named Service selecting the
+Envoy Gateway proxy Pods. Kubernetes reconciles the endpoints on Pod
+replacement, so no bridge EndpointSlices are involved on kind either. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
+  name: {{ include "fulfillment-api.gatewayServiceName" . }}
+  labels:
+    app.kubernetes.io/name: osac-gateway-service
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: envoy
+    gateway.envoyproxy.io/owning-gateway-name: {{ include "fulfillment-api.gatewayName" . }}
+    gateway.envoyproxy.io/owning-gateway-namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
+  ports:
+  - name: https
+    port: 443
+    # Envoy Gateway's proxy Pods listen on 10443 for the Gateway's HTTPS
+    # listeners (its own Service maps 443 -> 10443 the same way); 443 in the
+    # Pod is not served.
+    targetPort: 10443
+{{- end }}

@@ -97,7 +97,15 @@ printf '%s' "${fulfillment_token}" \
       --from-file=token=/dev/stdin --dry-run=client -o yaml \
   | kubectl -n "${NS}" apply -f - >/dev/null
 unset fulfillment_token
-export POD_NAME="${pod}" TOKEN_SECRET_NAME GRPCURL_IMAGE NS TENANT INTERNAL_SVC INTERNAL_PORT CA_FILE
+export POD_NAME="${pod}" TOKEN_SECRET_NAME GRPCURL_IMAGE NS TENANT CA_FILE
+export INTERNAL_ADDRESS="${INTERNAL_ADDRESS:-${INTERNAL_SVC}.${NS}.svc.cluster.local:${INTERNAL_PORT}}"
+export SERVER_NAME="${SERVER_NAME:-}"
+# The admin-binding curl below follows the same routing as the grpcurl
+# dial: under gatewayapi it connects to the Gateway's Service while TLS
+# presents the internal hostname.
+if [[ -n "${SERVER_NAME}" ]]; then
+  export CONNECT_TO="${INTERNAL_ADDRESS}"
+fi
 pod_manifest=$(python3 - <<'PY'
 import json
 import os
@@ -105,12 +113,19 @@ import os
 namespace = os.environ["NS"]
 pod_name = os.environ["POD_NAME"]
 payload = {"object": {"metadata": {"name": os.environ["TENANT"]}}}
+server_name = os.environ.get("SERVER_NAME", "")
 container_args = [
     "-expand-headers",
     "-cacert", "/etc/ca-bundle/bundle.pem",
+]
+if server_name:
+    # The dial address is the Gateway Service; the SNI selects the
+    # gateway's internal listener serving the internal hostname.
+    container_args += ["-servername", server_name]
+container_args += [
     "-H", "authorization: Bearer ${FULFILLMENT_TOKEN}",
     "-d", json.dumps(payload),
-    f"{os.environ['INTERNAL_SVC']}.{namespace}.svc.cluster.local:{os.environ['INTERNAL_PORT']}",
+    os.environ["INTERNAL_ADDRESS"],
     "osac.private.v1.Tenants/Create",
 ]
 manifest = {
@@ -245,7 +260,7 @@ for u in "${users[@]}"; do
   case "${u}" in
     tenant1_admin|tenant2_admin)
       get_fulfillment_access_token | python3 "/scripts/bind-dev-tenant-admin.py" \
-        "${INTERNAL_SVC}.${NS}.svc.cluster.local" "${INTERNAL_PORT}" "${CA_FILE}" "${TENANT}" "${u}" "${uid}"
+        "${SERVER_NAME:-${INTERNAL_SVC}.${NS}.svc.cluster.local}" "${INTERNAL_PORT}" "${CA_FILE}" "${TENANT}" "${u}" "${uid}"
       ;;
   esac
 done

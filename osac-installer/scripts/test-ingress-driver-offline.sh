@@ -399,10 +399,19 @@ rc=$(uninstall_rc "$WORK/s7" '{"ingress":{"driver":"envoy"}}' "$NO_OC_PATH")
 if ok "$rc"; then pass "7 envoy uninstall succeeds without oc"; else fail "7 envoy uninstall succeeds without oc (rc=$rc)"; fi
 
 rc=$(uninstall_rc "$WORK/s8" '{"ingress":{"driver":"gatewayapi"}}' "$NO_OC_PATH")
-if ! ok "$rc" && grep -q "oc is not available" "$WORK/s8/out.log" \
-   && grep -q "oc delete endpointslice" "$WORK/s8/out.log"; then
-  pass "8 gatewayapi uninstall without oc fails with manual steps"
-else fail "8 gatewayapi uninstall without oc fails with manual steps (rc=$rc)"; fi
+if ok "$rc" && grep -q "delete endpointslice.*fulfillment-api-gateway" "$WORK/s8/logs/kubectl.log"; then
+  pass "8 gatewayapi uninstall without oc removes bridge slices with kubectl"
+else fail "8 gatewayapi uninstall without oc removes bridge slices with kubectl (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 8b
+# Without oc AND kubectl the cleanup cannot run: fail with manual steps.
+mkdir -p "$WORK/bin-neither"
+cp "$WORK/bin-nooc/helm" "$WORK/bin-neither/helm"
+rc=$(uninstall_rc "$WORK/s8b" '{"ingress":{"driver":"gatewayapi"}}' "$WORK/bin-neither:$WORK/essentials")
+if ! ok "$rc" && grep -q "neither oc nor kubectl is available" "$WORK/s8b/out.log" \
+   && grep -q "oc delete endpointslice" "$WORK/s8b/out.log"; then
+  pass "8b gatewayapi uninstall without oc or kubectl fails with manual steps"
+else fail "8b gatewayapi uninstall without oc or kubectl fails with manual steps (rc=$rc)"; fi
 
 rc=$(uninstall_rc "$WORK/s9" '{"ingress":{"driver":"gatewayapi"}}' "$WORK/bin:/usr/bin:/bin")
 if ok "$rc" && grep -q "delete endpointslice.*fulfillment-api-gateway" "$WORK/s9/logs/oc.log"; then

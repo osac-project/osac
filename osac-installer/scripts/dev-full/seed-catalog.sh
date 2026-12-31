@@ -22,8 +22,17 @@ set -euo pipefail
 
 NS="${1:-${NS:-osac}}"
 INTERNAL_SVC="${INTERNAL_SVC:-fulfillment-internal-api}"
+# Namespace of the port-forward target: the release namespace for the
+# legacy Service, the gateway namespace (envoy-gateway) when the
+# gatewayapi driver replaced it (the legacy Service carries no selector
+# there and has no endpoints).
+INTERNAL_SVC_NS="${INTERNAL_SVC_NS:-${NS}}"
 INTERNAL_PORT="${INTERNAL_PORT:-8001}"
 LOCAL_PORT="${LOCAL_PORT:-8001}"
+# SNI hostname for the dial: under gatewayapi the port-forward lands on
+# the Envoy Gateway, whose internal listener matches this hostname (the
+# configured internal hostname, not the Service name).
+INTERNAL_HOST="${INTERNAL_HOST:-${INTERNAL_SVC}.${NS}.svc.cluster.local}"
 AUTH_CA_FILE="${FULFILLMENT_CA_FILE:-}"
 TEMP_AUTH_CA_FILE=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,12 +79,12 @@ printf 'Authorization: Bearer %s\n' "${fulfillment_token}" > "${TOKEN_HEADER_FIL
 unset fulfillment_token
 
 # Port-forward the internal API.
-kubectl -n "${NS}" port-forward "svc/${INTERNAL_SVC}" "${LOCAL_PORT}:${INTERNAL_PORT}" >/dev/null 2>&1 &
+kubectl -n "${INTERNAL_SVC_NS}" port-forward "svc/${INTERNAL_SVC}" "${LOCAL_PORT}:${INTERNAL_PORT}" >/dev/null 2>&1 &
 PF_PID=$!
 sleep 3
 
-API="https://localhost:${LOCAL_PORT}/api/private/v1"
-CURL=(curl -skS --header "@${TOKEN_HEADER_FILE}" -H "Content-Type: application/json")
+API="https://${INTERNAL_HOST}:${LOCAL_PORT}/api/private/v1"
+CURL=(curl -skS --resolve "${INTERNAL_HOST}:${LOCAL_PORT}:127.0.0.1" --noproxy "${INTERNAL_HOST}" --header "@${TOKEN_HEADER_FILE}" -H "Content-Type: application/json")
 
 post() {  # post <path> <json-body>  -> prints response body
   "${CURL[@]}" -X POST "${API}/$1" -d "$2"

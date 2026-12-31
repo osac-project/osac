@@ -60,6 +60,20 @@ spec:
           value: {{ .Values.tenant.keycloak.realm | quote }}
         - name: GRPCURL_IMAGE
           value: "docker.io/fullstorydev/grpcurl:latest"
+        {{- $driver := .Values.global.ingressDriver | default "envoy" }}
+        {{- if eq $driver "gatewayapi" }}
+        {{- /* The legacy internal-API Service carries no selector under the
+             gatewayapi driver, so the in-cluster grpcurl Pod dials the
+             Gateway's own Service with the SNI set to the internal
+             hostname the gateway's internal listener serves. */}}
+        - name: INTERNAL_ADDRESS
+          value: {{ printf "%s-%s.%s.svc:443" .Values.global.gatewayapi.gatewayName .Values.global.gatewayapi.gatewayClassName .Values.global.gatewayapi.gatewayNamespace | quote }}
+        - name: SERVER_NAME
+          value: {{ printf "fulfillment-internal-api.%s.svc.cluster.local" .Values.osacNamespace | quote }}
+        {{- else }}
+        - name: INTERNAL_ADDRESS
+          value: {{ printf "fulfillment-internal-api.%s.svc.cluster.local:%s" .Values.osacNamespace "8001" | quote }}
+        {{- end }}
         - name: CA_FILE
           value: /etc/ca-bundle/bundle.pem
         {{- include "osac-devstack.fulfillmentAuthEnv" . | nindent 8 }}

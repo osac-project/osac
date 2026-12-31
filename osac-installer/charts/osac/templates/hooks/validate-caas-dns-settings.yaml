@@ -139,7 +139,7 @@ spec:
                  and the legacy internal Service of the running envoy or
                  shared-mode release. */}}
             - name: FULFILLMENT_URL
-              value: {{ include "osac.fulfillmentApiUrl" . | quote }}
+              value: {{ include "osac.fulfillmentInternalUrl" . | quote }}
             - name: FULFILLMENT_LEGACY_URL
               value: "https://fulfillment-internal-api:8001"
             - name: FULFILLMENT_CA_FILE

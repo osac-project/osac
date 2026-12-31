@@ -252,7 +252,25 @@ GATEWAY_CLASS_NAME ?= openshift-default
 INTERNAL_GATEWAY_CLASS_NAME ?=
 INTERNAL_GATEWAY_NAME ?=
 INTERNAL_GATEWAY_SERVICE_DNS ?=
-INTERNAL_SHARED_INGRESS ?=
+INTERNAL_SHARED_INGRESS ?= $(if $(filter kind,$(PLATFORM)),true,)
+# On Kind the gatewayapi driver attaches to the Envoy Gateway the infra
+# chart installs (envoy-gateway namespace, Gateway/GatewayClass `default`);
+# the CIO-managed identity above does not exist there. The Envoy Gateway
+# serves TLS termination for the fulfillment APIs on the same Gateway that
+# serves Keycloak passthrough (OSAC-9197 PR 2). Kind is single-network, so
+# the shared-ingress escape hatch is the default there: the private-Gateway
+# split has no private load balancer to attach to.
+ifeq ($(PLATFORM),kind)
+GATEWAY_NAMESPACE = envoy-gateway
+GATEWAY_NAME = default
+GATEWAY_CLASS_NAME = default
+# The infra chart installs Gateway/GatewayClass `default` in
+# envoy-gateway; a command-line GATEWAY_NAME/NAMESPACE/CLASS_NAME would
+# silently point the service chart at a Gateway that does not exist.
+ifneq ($(filter command line,$(origin GATEWAY_NAME) $(origin GATEWAY_NAMESPACE) $(origin GATEWAY_CLASS_NAME)),)
+$(error on kind the gateway identity is the Envoy Gateway the infra chart installs (envoy-gateway/default); GATEWAY_NAME, GATEWAY_NAMESPACE and GATEWAY_CLASS_NAME cannot be overridden)
+endif
+endif
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
 # overlay cannot silently select a different one than the installer acts on
@@ -308,6 +326,12 @@ endif
 # --set value, where make word-splitting never sees it as a word. The
 # searches run on a copy with quote characters removed, so a quoted key
 # (--set-string "service.ingress.driver"=gatewayapi) is caught too.
+# The devstack install (install-devstack) renders the UI proxy and the
+# catalog seed hook, which derive their internal-API dial target from the
+# GLOBAL driver values only (the devstack chart has no fulfillment
+# subchart). Same globals the umbrella passes, minus the service.* side.
+GLOBAL_DRIVER_HELM_ARGS := --set global.ingressDriver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set global.gatewayapi.gatewayName=$(GATEWAY_NAME) --set global.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set global.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+
 EXTRA_HELM_ARGS_PLAIN := $(subst ",,$(subst ',,$(EXTRA_HELM_ARGS)))
 ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error set the ingress driver with INGRESS_DRIVER=, not EXTRA_HELM_ARGS --set service.ingress.driver)
@@ -315,7 +339,9 @@ endif
 ifeq ($(INGRESS_DRIVER),gatewayapi)
 ifneq ($(PLATFORM),)
 ifneq ($(PLATFORM),openshift)
-$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API))
+ifneq ($(PLATFORM),kind)
+$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API) or PLATFORM=kind (Envoy Gateway TLS termination))
+endif
 endif
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
@@ -356,6 +382,11 @@ endif
 # caller data and must never expand into shell code here: lib.sh's
 # reject_gatewayapi_object_assign inspects the split_argv result instead,
 # and every recipe that splits EXTRA_HELM_ARGS before Helm runs calls it.
+ifneq (,$(findstring service.externalHostname=,$(EXTRA_HELM_ARGS_PLAIN))$(findstring service.internalHostname=,$(EXTRA_HELM_ARGS_PLAIN)))
+ifeq ($(PLATFORM),kind)
+$(error set the fulfillment hostnames with the instance values (on kind with INGRESS_DRIVER=gatewayapi, set FULFILLMENT_EXTERNAL_HOSTNAME and FULFILLMENT_INTERNAL_HOSTNAME instead; the installer overrides instance values there), not EXTRA_HELM_ARGS --set service.externalHostname/internalHostname: routes attach listeners only when the infra chart receives the same hostname)
+endif
+endif
 endif
 
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
@@ -497,6 +528,41 @@ INSTANCE_HELM_ARGS := --set-string operator.aap.url=http://awx-service.$(NS).svc
 INFRA_VALUES_EXTRA := -f values/dev/kind-infra-devfull.yaml
 # Keep the OpenShift LVMS operator off on Kind and enable its TopoLVM CSI path.
 INFRA_HELM_ARGS := --set topolvm.enabled=true --set lvms.enabled=false
+endif
+# OSAC-9197 PR 2: one source of truth for the fulfillment API hostnames
+# on Kind. The service chart's gatewayapi HTTPRoutes attach sectionName
+# external/internal listeners whenever the configured hostname differs
+# from the service FQDN form, and the infra chart only creates those
+# listeners when it receives the same value
+# (envoygateway.fulfillmentListeners.*). Setting BOTH sides from these
+# variables keeps route parentRefs and Gateway listeners in lockstep
+# (an installer-values overlay cannot silently diverge them). The
+# defaults mirror the kind instance values files (dev-full serves
+# *.localhost, the base profile the in-cluster FQDN forms), generalized
+# to $(NS). Recursively expanded -- PROFILE/NS may be overridden on the
+# command line.
+FULFILLMENT_EXTERNAL_HOSTNAME = fulfillment-api.$(NS).$(if $(filter dev-full,$(PROFILE)),localhost,svc.cluster.local)
+FULFILLMENT_INTERNAL_HOSTNAME = fulfillment-internal-api.$(NS).$(if $(filter dev-full,$(PROFILE)),localhost,svc.cluster.local)
+# OSAC-9197 PR 2: on Kind with the gatewayapi driver, the Envoy Gateway
+# gets the TLS-termination listeners for the fulfillment APIs (the same
+# termination+BackendTLSPolicy shape as the CIO path). The platform chart
+# issues the frontend certificate into envoy-gateway as
+# fulfillment-api-tls-<release-namespace> and renders the stable-named
+# Gateway Service the callers dial; the listeners reference the
+# certificate by that name and serve the Service hostname, so the
+# release namespace must match the install-osac NS.
+ifeq ($(PLATFORM)$(INGRESS_DRIVER),kindgatewayapi)
+INFRA_HELM_ARGS += --set envoygateway.fulfillmentListeners.enabled=true \
+	--set envoygateway.fulfillmentListeners.namespace=$(NS) \
+	--set envoygateway.fulfillmentListeners.certificateName=fulfillment-api-tls-$(NS) \
+	--set envoygateway.fulfillmentListeners.externalHostname=$(FULFILLMENT_EXTERNAL_HOSTNAME) \
+	--set envoygateway.fulfillmentListeners.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+	--set envoygateway.fulfillmentListeners.gatewayServiceHost=$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME).$(GATEWAY_NAMESPACE).svc
+# Same values on the instance side: the routes and the listeners must
+# see identical hostnames or the routes reference listeners that are
+# never created.
+INSTANCE_HELM_ARGS += --set-string service.externalHostname=$(FULFILLMENT_EXTERNAL_HOSTNAME) \
+	--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME)
 endif
 else ifeq ($(PROFILE),bmaas-netbox-ci)
 INFRA_VALUES         := values/bmaas-ci/infra.yaml
@@ -1109,6 +1175,8 @@ ifeq ($(PROFILE),dev-full)
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-devstack; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 endif
@@ -1355,10 +1423,15 @@ uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= r
 	fi; \
 	helm uninstall osac --namespace $(NS) --ignore-not-found; \
 	if [ "$$driver" = "gatewayapi" ]; then \
-		if command -v oc >/dev/null 2>&1; then \
+		if [ "$(PLATFORM)" = "kind" ]; then \
+			:; # kind+gatewayapi dials the Gateway Service directly; the \
+			   # installer creates no bridge slices, so there is nothing to remove. \
+		elif command -v oc >/dev/null 2>&1; then \
 			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		elif command -v kubectl >/dev/null 2>&1; then \
+			kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
 		else \
-			echo "ERROR: the release used the gatewayapi driver but oc is not available; remove the bridge EndpointSlices manually:" >&2; \
+			echo "ERROR: the release used the gatewayapi driver but neither oc nor kubectl is available; remove the bridge EndpointSlices manually:" >&2; \
 			echo "  oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway" >&2; \
 			exit 1; \
 		fi; \
@@ -1399,6 +1472,8 @@ endif
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS) \
 		--post-renderer $(DEV_FULL_HELM_POST_RENDERER) \
 		$(DEVSTACK_HELM_APPLY_ARGS) \
@@ -1530,6 +1605,8 @@ ifeq ($(PROFILE),dev-full)
 		--set osacNamespace=$(NS) \
 		--set kindClusterName=$(KIND_CLUSTER_NAME) \
 		--set ui.enabled=true \
+		--set-string service.internalHostname=$(FULFILLMENT_INTERNAL_HOSTNAME) \
+		$(GLOBAL_DRIVER_HELM_ARGS) \
 		$(DEVSTACK_HELM_ARGS)
 endif
 
@@ -2069,6 +2146,10 @@ fulfillment-auth-test: ## Check Fulfillment service-account token exchange behav
 dev-full-render-test: helm-deps helm-infra-deps ## Check dev-full TLS and Helm post-rendering
 	./scripts/test-dev-full-render.sh
 
+.PHONY: gatewayapi-listener-parity-test
+gatewayapi-listener-parity-test: helm-deps helm-infra-deps ## Check kind gatewayapi route/listener parity across the service and infra charts
+	./scripts/test-gatewayapi-listener-parity.sh
+
 .PHONY: openbao-security-context-test
 openbao-security-context-test: helm-infra-deps ## Check OpenBao securityContext renders numeric UID on Kind, omits on OpenShift
 	./scripts/test-openbao-security-context.sh
@@ -2112,7 +2193,7 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test notifications-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test gatewayapi-listener-parity-test openbao-security-context-test notifications-security-context-test bmf-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
 	@for d in values/*/; do \

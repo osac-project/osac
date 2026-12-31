@@ -56,7 +56,7 @@ jobs:
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}
       pr-number: ${{ inputs.pr-number }}
-      deploy-suite: caas-vm
+      test-suite: caas_vm_networking
       lab-servers: "1"
       lab-ocp-memory-gb: "112"
       fork-pr-author: ${{ needs.verify.outputs.fork-author }}

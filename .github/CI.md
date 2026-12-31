@@ -370,7 +370,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
   `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite;
   `/test vmaas-netris-vast` starts that suite with the lab VAST appliance;
-  `/test caas-netris` runs CaaS with bare-metal workers. `/test caas-vm-netris` provisions a 112 GiB hub. The VM lifecycle test is skipped until OSAC-9035.
+  `/test caas-netris` runs CaaS with bare-metal workers. `/test caas-vm-netris` runs the VM worker suite on a 112 GiB hub only when requested.
   Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group

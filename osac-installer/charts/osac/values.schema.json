@@ -3388,7 +3388,7 @@
     },
     "globalNetworking": {
       "type": "object",
-      "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager and networkClass; none of them, addressPlan included, can change after installation.",
+      "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager, secondaryK8sManager and networkClass; none of them, addressPlan included, can change after installation.",
       "properties": {
         "caBundle": {
           "type": "object",
@@ -3438,6 +3438,15 @@
             "",
             "cudn_evpn",
             "k8s_only"
+          ],
+          "default": ""
+        },
+        "secondaryK8sManager": {
+          "type": "string",
+          "description": "OSAC Kubernetes Manager of VirtualNetworks for the VMs' secondary interfaces. Empty: the deployment does not offer them. Needs k8sManager, VMaaS and provisioningEnabled, and every cluster that hosts VMs prepared for it. Fixed at installation.",
+          "enum": [
+            "",
+            "openperouter_evpn"
           ],
           "default": ""
         },

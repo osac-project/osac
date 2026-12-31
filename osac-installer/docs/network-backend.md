@@ -14,6 +14,7 @@ global:
     excludedIpv4Cidrs: []          # provider infrastructure ranges
     fabricManager: acme_fabric     # required: the Fabric Manager registration name
     k8sManager: cudn_evpn          # "" or cudn_evpn; required with VMaaS
+    secondaryK8sManager: ""        # "" or openperouter_evpn; secondary VM interfaces
     # AgentlessNet only: set with fabricManager: agentless_net and required
     # with provisioning. The installer rejects it under any other manager.
     # agentlessNet:
@@ -63,6 +64,15 @@ aap:
   `cudn_evpn` declares no capability, so with provider networking enabled
   SecurityGroups reject `PROTOCOL_ICMP`; use `PROTOCOL_ALL`, which includes
   ICMP.
+- `secondaryK8sManager`: the OSAC Kubernetes Manager of the VMs' secondary
+  interfaces; empty means that the deployment does not offer them. With
+  `openperouter_evpn`, the installer chart renders its registration
+  `osac-network-k8s-manager-openperouter-evpn` and the NetworkClass step sets
+  `secondary_k8s_manager`. It needs `k8sManager`, a Fabric Manager, VMaaS and
+  `provisioningEnabled: true`. First prepare every cluster that hosts VMs, the
+  hub included ([README](../README.md), `evpn.secondaryVtepCIDR`). The `osac`
+  chart does not see the `evpn` values, so it cannot report a cluster that is
+  not prepared.
 - `agentlessNet.transitPoolCidr`: AgentlessNet only, and required when
   `fabricManager` is `agentless_net` and `provisioningEnabled` is `true`. Each
   VirtualNetwork's `/31` transit link is allocated from this provider-owned
@@ -156,7 +166,9 @@ shared `ca-bundle` ConfigMap explicitly.
 ## Manager registration
 
 The installer chart renders the registration ConfigMaps of the OSAC-shipped
-managers: `osac-network-k8s-manager-cudn-evpn` for `k8sManager: cudn_evpn` and
+managers: `osac-network-k8s-manager-cudn-evpn` for `k8sManager: cudn_evpn`,
+`osac-network-k8s-manager-openperouter-evpn` for
+`secondaryK8sManager: openperouter_evpn` and
 `osac-network-fabric-manager-netris` for `fabricManager: netris`. They are
 immutable, so an upgrade that changes their `data` requires deleting the
 ConfigMap first; the upgrade recreates it. Registrations and implementations of
@@ -354,6 +366,8 @@ Render time (`helm template`/`install`/`upgrade`) rejects values that break
 the schema or these rules, naming the field:
 
 - `fabricManager` is set; VMaaS needs `k8sManager`;
+  `secondaryK8sManager` needs `k8sManager`, a Fabric Manager, VMaaS and
+  `provisioningEnabled`;
   `provisioningEnabled` needs `aap.instanceGroups.networkFulfillment.enabled`;
 - `kubernetesOnly` is absent until standalone provisioning is available;
 - the address plan in force: shares, sum, `overlay` > 0 exactly with
@@ -362,16 +376,17 @@ the schema or these rules, naming the field:
   limit, and `portFrom <= portTo`.
 
 The installer's NetworkClass step (post-install/post-upgrade hook
-`create-network-class`, `files/network-class-step.py`) re-checks the address
-plan, the default CIDRs and the rules, and then:
+`create-network-class`, `files/network-class-step.py`) re-checks
+`secondaryK8sManager`, the address plan, the default CIDRs and the rules, and
+then:
 
 - fails when the default VirtualNetwork CIDR overlaps `excludedIpv4Cidrs`;
 - creates the NetworkClass when none exists;
 - otherwise fails with "NetworkClass <field>[, <field>] cannot change after
   installation; see Replacing the NetworkClass" when `fabric_manager`,
-  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities`,
-  `spec.external_ip_protocol_ports` or the address plan in force
-  (`spec.address_plan`) differ. The NetworkClass spec is immutable after
+  `k8s_manager`, `secondary_k8s_manager`, `spec.defaults`,
+  `spec.east_west_capabilities`, `spec.external_ip_protocol_ports` or the
+  address plan in force (`spec.address_plan`) differ. The NetworkClass spec is immutable after
   creation. A Fabric-backed installation sends no pairs, so a class created
   before the field existed still matches and needs no replacement.
 

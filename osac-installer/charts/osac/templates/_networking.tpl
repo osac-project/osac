@@ -103,6 +103,20 @@ Manager with k8sManager k8s_only is the only selector (design IC-1). */}}
 {{- else if $networking.kubernetesOnly -}}
   {{- fail "global.networking.kubernetesOnly applies only to the Kubernetes-only profile: set an empty global.networking.fabricManager with global.networking.k8sManager: k8s_only" -}}
 {{- end -}}
+{{- if $networking.secondaryK8sManager -}}
+  {{- if not $networking.provisioningEnabled -}}
+    {{- fail "secondaryK8sManager needs provider networking enabled" -}}
+  {{- end -}}
+  {{- if not $networking.k8sManager -}}
+    {{- fail "global.networking.secondaryK8sManager needs global.networking.k8sManager (set cudn_evpn)" -}}
+  {{- end -}}
+  {{- if $standalone -}}
+    {{- fail "global.networking.secondaryK8sManager needs a Fabric Manager: the Kubernetes-only profile does not support it" -}}
+  {{- end -}}
+  {{- if not $services.vmaas -}}
+    {{- fail "global.networking.secondaryK8sManager needs VMaaS: set global.services.vmaas.enabled=true" -}}
+  {{- end -}}
+{{- end -}}
 {{- if and $services.vmaas (not $networking.k8sManager) -}}
   {{- fail "global.networking.k8sManager is required when VMaaS is enabled (set cudn_evpn)" -}}
 {{- end -}}
@@ -258,6 +272,7 @@ Helm applies no JSON Schema defaults.
 {{- $input := dict
   "fabric_manager" $networking.fabricManager
   "k8s_manager" ($networking.k8sManager | default "")
+  "secondary_k8s_manager" ($networking.secondaryK8sManager | default "")
   "external_ip_protocol_ports" (include "osac.networking.externalIPProtocolPorts" . | fromJsonArray)
   "defaults" (dict
     "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR

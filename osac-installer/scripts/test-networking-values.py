@@ -2,7 +2,7 @@
 """Render tests for the osac chart's networking values (global.networking).
 
 Covers the values schema, the render-time validation messages, the NetworkClass
-step input, the cudn_evpn registration, the ValidatingAdmissionPolicy, and the
+step input, the manager registrations, the ValidatingAdmissionPolicy, and the
 networking values the subcharts receive.
 """
 
@@ -187,6 +187,75 @@ class ManagerRulesTest(RenderFailureCase):
             networking(provisioningEnabled=False),
             {"aap": {"instanceGroups": {"networkFulfillment": {"enabled": False}}}},
         )
+
+
+class SecondaryK8sManagerTest(RenderFailureCase):
+    """global.networking.secondaryK8sManager selects the manager of secondary VM interfaces."""
+
+    REGISTRATION = "osac-network-k8s-manager-openperouter-evpn"
+
+    @staticmethod
+    def registrations(docs: list[dict]) -> dict[str, dict]:
+        labels = {"osac.openshift.io/network-k8s-manager", "osac.openshift.io/network-fabric-manager"}
+        return {
+            doc["metadata"]["name"]: doc
+            for doc in docs
+            if doc["kind"] == "ConfigMap" and labels & set(doc["metadata"].get("labels") or {})
+        }
+
+    def test_registration_is_added_to_the_other_managers(self):
+        docs = render(networking(secondaryK8sManager="openperouter_evpn"))
+        registrations = self.registrations(docs)
+        registration = registrations.pop(self.REGISTRATION)
+        self.assertEqual(registration["metadata"]["namespace"], "osac")
+        self.assertEqual(registration["metadata"]["labels"]["osac.openshift.io/network-k8s-manager"], "true")
+        self.assertNotIn("osac.openshift.io/network-fabric-manager", registration["metadata"]["labels"])
+        self.assertIs(registration["immutable"], True)
+        self.assertEqual(
+            registration["data"],
+            {
+                "name": "openperouter_evpn",
+                "ansible_role": "osac.templates.openperouter_evpn",
+                "network_type": "evpn",
+                "interface_roles": "secondary",
+            },
+        )
+        self.assertEqual(step_input(docs)["secondary_k8s_manager"], "openperouter_evpn")
+
+        default = render()
+        self.assertEqual(registrations, self.registrations(default))
+        self.assertIn("osac-network-k8s-manager-cudn-evpn", registrations)
+        self.assertEqual(step_input(default)["secondary_k8s_manager"], "")
+
+    def test_unknown_values_are_rejected(self):
+        for value in ("cudn_evpn", "k8s_only", "openperouter"):
+            with self.subTest(value):
+                self.assert_fails("/global/networking/secondaryK8sManager", networking(secondaryK8sManager=value))
+
+    def test_rejected_combinations(self):
+        selected = networking(secondaryK8sManager="openperouter_evpn")
+        needs_k8s_manager = "global.networking.secondaryK8sManager needs global.networking.k8sManager (set cudn_evpn)"
+        cases = {
+            "no k8sManager": (needs_k8s_manager, services(False, True, False), networking(k8sManager="")),
+            "no k8sManager with VMaaS": (needs_k8s_manager, networking(k8sManager="")),
+            "no VMaaS": (
+                "global.networking.secondaryK8sManager needs VMaaS: set global.services.vmaas.enabled=true",
+                services(False, True, False),
+            ),
+            "provider networking disabled": (
+                "secondaryK8sManager needs provider networking enabled",
+                networking(provisioningEnabled=False),
+            ),
+            "Kubernetes-only profile": (
+                "global.networking.secondaryK8sManager needs a Fabric Manager: "
+                "the Kubernetes-only profile does not support it",
+                services(True, False, False),
+                networking(fabricManager="", k8sManager="k8s_only"),
+            ),
+        }
+        for name, (message, *overrides) in cases.items():
+            with self.subTest(name):
+                self.assert_fails(message, *overrides, selected)
 
 
 class ManagerPairAndPortPairsTest(RenderFailureCase):
@@ -522,6 +591,7 @@ class DefaultsTest(RenderFailureCase):
             {
                 "fabric_manager": "netris",
                 "k8s_manager": "cudn_evpn",
+                "secondary_k8s_manager": "",
                 "external_ip_protocol_ports": [],
                 "defaults": {
                     "virtual_network_ipv4_cidr": "10.200.0.0/16",

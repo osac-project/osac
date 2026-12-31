@@ -223,7 +223,7 @@ networking:
     tests/e2e/networking/*.py}"
   - '!**/*.md'
   # Files of one manager that the networking templates glob above also matches.
-  - '!osac-installer/charts/osac/templates/networking/{agentless-net,cudn-evpn,netris}-registration.yaml'
+  - '!osac-installer/charts/osac/templates/networking/{agentless-net,cudn-evpn,netris,openperouter-evpn}-registration.yaml'
 
 # Code of the shared components that is not about networking but that every networking object goes through: tenancy,
 # permissions, references and database access in fulfillment, the reconcile code of its controllers, the start, permissions

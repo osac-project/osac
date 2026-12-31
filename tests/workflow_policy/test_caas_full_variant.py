@@ -164,6 +164,11 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
             set(),
             id="agentless-registration",
         ),
+        pytest.param(
+            ("osac-installer/charts/osac/templates/networking/openperouter-evpn-registration.yaml",),
+            set(),
+            id="openperouter-evpn-registration",
+        ),
         pytest.param(("osac-aap/tests/unit/plugins/filter/test_find_template_roles.py",), set(), id="unrelated-aap"),
         pytest.param(
             (*AGENTLESS_PR_FILES, "osac-operator/internal/controller/natgateway_contract.go"),

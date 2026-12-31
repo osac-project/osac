@@ -40,7 +40,7 @@ def test_compute_instance_interfaces_match_vmi(
         ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
         wait_for_running(k8s=k8s_hub_client, name=ci_name)
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
-        interface_name = "tenant" if networking_provisioning_enabled else "default"
+        interface_name = "primary" if networking_provisioning_enabled else "default"
 
         def interfaces_match() -> bool:
             vmi = k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=ci_name)

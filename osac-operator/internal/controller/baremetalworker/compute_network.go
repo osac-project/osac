@@ -72,13 +72,13 @@ func computeRegistrationReadyAt(ci *privatev1.ComputeInstance) time.Time {
 	return transition.AsTime()
 }
 
-// computeWorkerInterface returns the unique "tenant" interface when provider
+// computeWorkerInterface returns the unique "primary" interface when provider
 // networking is enabled, or "default" when disabled. It returns nil when the
 // selected name is missing or duplicated.
 func computeWorkerInterface(ci *privatev1.ComputeInstance, providerNetworking bool) *privatev1.ComputeInstanceInterfaceStatus {
 	name := "default"
 	if providerNetworking {
-		name = "tenant"
+		name = "primary"
 	}
 	var selected *privatev1.ComputeInstanceInterfaceStatus
 	for _, iface := range ci.GetStatus().GetInterfaces() {

@@ -73,9 +73,9 @@ const (
 	// Manager selects the VM pod by it.
 	computeInstanceIDVMLabel = "osac.openshift.io/compute-instance-id"
 
-	// vmNetworkTenant is the VM's pod network and interface name with provider
+	// vmNetworkPrimary is the VM's pod network and interface name with provider
 	// networking enabled; vmNetworkDefault the fallback with it disabled.
-	vmNetworkTenant  = "tenant"
+	vmNetworkPrimary = "primary"
 	vmNetworkDefault = "default"
 
 	// ipAddressNotFoundDelay is how long a Running VMI may report no address
@@ -416,7 +416,7 @@ func (r *ComputeInstanceReconciler) clock() time.Time {
 // API ID label. With provider networking disabled the VM uses the cluster
 // default pod network with masquerade.
 func vmNetwork(namespace, id string, enabled bool) map[string]any {
-	name := vmNetworkTenant
+	name := vmNetworkPrimary
 	iface := map[string]any{fieldName: name, "binding": map[string]any{fieldName: "l2bridge"}}
 	if !enabled {
 		name = vmNetworkDefault
@@ -921,7 +921,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
 		name := vmNetworkDefault
 		if enabled {
-			name = vmNetworkTenant
+			name = vmNetworkPrimary
 		}
 		instance.Status.Interfaces = configuredVMInterfaces(kv, name)
 		if enabled && !failed {
@@ -946,9 +946,9 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		return ctrl.Result{}, err
 	}
 	oldAddress := validatedAttachmentAddress(instance, subnetID)
-	interfaces, address := observedVMIInterfaces(vmi, vmNetworkTenant, func(name string, ip netip.Addr) bool {
+	interfaces, address := observedVMIInterfaces(vmi, vmNetworkPrimary, func(name string, ip netip.Addr) bool {
 		if len(overlay) == 0 {
-			return name == vmNetworkTenant && ip.String() == oldAddress
+			return name == vmNetworkPrimary && ip.String() == oldAddress
 		}
 		return addressInCIDRs(ip, overlay)
 	})
@@ -968,7 +968,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		}
 		if !failed {
 			r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForIPAddress,
-				fmt.Sprintf("waiting for an IPv4 address in %s on the VM interface %s", strings.Join(overlay, ", "), vmNetworkTenant))
+				fmt.Sprintf("waiting for an IPv4 address in %s on the VM interface %s", strings.Join(overlay, ", "), vmNetworkPrimary))
 		}
 		return r.ipAddressNotFound(instance, vmi), nil
 	}
@@ -1203,7 +1203,7 @@ func (r *ComputeInstanceReconciler) ipAddressNotFound(instance *v1alpha1.Compute
 	if !r.ipNotFoundEvents[vmi.UID] {
 		r.ipNotFoundEvents[vmi.UID] = true
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressNotFound, eventActionReconcile,
-			"the VM has no usable IPv4 address on interface %s after %s (none reported, or none in the Subnet range)", vmNetworkTenant, ipAddressNotFoundDelay)
+			"the VM has no usable IPv4 address on interface %s after %s (none reported, or none in the Subnet range)", vmNetworkPrimary, ipAddressNotFoundDelay)
 	}
 	return ctrl.Result{}
 }

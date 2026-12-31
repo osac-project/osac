@@ -1193,7 +1193,7 @@ func computeInstanceLogFixtures() (
 			Status: publicv1.ComputeInstanceStatus_builder{
 				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
 					publicv1.ComputeInstanceInterfaceStatus_builder{
-						Name: "tenant", IpAddress: "10.1.2.3", MacAddress: "02:00:00:00:00:03",
+						Name: "primary", IpAddress: "10.1.2.3", MacAddress: "02:00:00:00:00:03",
 					}.Build(),
 				},
 				ExternalIpAddress: "192.0.2.4",

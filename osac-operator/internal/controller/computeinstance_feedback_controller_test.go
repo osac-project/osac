@@ -1232,7 +1232,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			ci := &osacv1alpha1.ComputeInstance{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, ci)).To(Succeed())
 			ci.Status.Interfaces = []osacv1alpha1.ComputeInstanceInterfaceStatus{{
-				Name: "tenant", IPAddress: "192.0.2.11", MACAddress: "02:aa:00:00:00:02",
+				Name: "primary", IPAddress: "192.0.2.11", MACAddress: "02:aa:00:00:00:02",
 			}}
 			Expect(k8sClient.Status().Update(ctx, ci)).To(Succeed())
 
@@ -1250,7 +1250,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.interfaces"))
 			interfaces := mockClient.lastUpdate.GetStatus().GetInterfaces()
 			Expect(interfaces).To(HaveLen(1))
-			Expect(interfaces[0].GetName()).To(Equal("tenant"))
+			Expect(interfaces[0].GetName()).To(Equal("primary"))
 			Expect(interfaces[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(interfaces[0].GetMacAddress()).To(Equal("02:aa:00:00:00:02"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
@@ -1708,7 +1708,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(k8sClient.Get(ctx, typeNamespacedName, computeInstance)).To(Succeed())
 			computeInstance.Status.ExternalIPAddress = "10.0.0.100"
 			computeInstance.Status.Interfaces = []osacv1alpha1.ComputeInstanceInterfaceStatus{{
-				Name: "tenant", IPAddress: "192.168.1.50",
+				Name: "primary", IPAddress: "192.168.1.50",
 			}}
 			Expect(k8sClient.Status().Update(ctx, computeInstance)).To(Succeed())
 

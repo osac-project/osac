@@ -80,7 +80,8 @@ func EnsureStandaloneBMICatalog(
 					Metadata: catalogMetadata(standaloneBMICatalogName, tenant),
 					Title:    "CaaS IT standalone BareMetalInstance",
 					Template: privatev1.BareMetalInstanceTemplateReference_builder{
-						Id: bmHostTemplateID,
+						Id:     bmHostTemplateID,
+						Tenant: "shared",
 					}.Build(),
 					Published: true,
 				}.Build(),
@@ -134,11 +135,11 @@ func CreateBareMetalInstance(
 		}.Build(),
 		InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
 			Name:   catalog.InstanceTypeName,
-			Shared: true,
+			Tenant: "shared",
 		}.Build(),
 		DiskImage: publicv1.DiskImageReference_builder{
 			Name:   catalog.DiskImageName,
-			Shared: true,
+			Tenant: "shared",
 		}.Build(),
 		UserDataSource: publicv1.UserDataSource_builder{
 			Inline: new("#cloud-config\n"),

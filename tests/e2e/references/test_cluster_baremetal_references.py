@@ -41,7 +41,12 @@ def _create_cluster_or_skip(grpc: GRPCClient, *, catalog_item: str, name: str, v
                     "spec": {
                         "catalog_item": {"name": catalog_item, "shared": True},
                         "version": {"name": version, "shared": True},
-                        "node_sets": {"workers": {"size": 1, "bare_metal": {"instance_type": {"name": hardware_type}}}},
+                        "node_sets": {
+                            "workers": {
+                                "size": 1,
+                                "bare_metal": {"instance_type": {"name": hardware_type, "tenant": "shared"}},
+                            }
+                        },
                     },
                 }
             },
@@ -204,8 +209,8 @@ class TestClusterBareMetalReferences:
                             "object": {
                                 "metadata": {"name": f"ref-bmi-{tag}"},
                                 "spec": {
-                                    "catalog_item": {"name": cat_name, "shared": True},
-                                    "instance_type": {"name": bmi_instance_type, "shared": True},
+                                    "catalog_item": {"name": cat_name, "tenant": "shared"},
+                                    "instance_type": {"name": bmi_instance_type, "tenant": "shared"},
                                     "disk_image": {"name": ref_bmi_disk_image},
                                     "ssh_key": {"name": key_name},
                                 },
@@ -305,7 +310,10 @@ class TestClusterBareMetalReferences:
                                 "template": {"name": cluster_template, "shared": True},
                                 "version": {"name": caas_cluster_version["name"], "shared": True},
                                 "node_sets": {
-                                    "workers": {"size": 1, "bare_metal": {"instance_type": {"name": type_name}}}
+                                    "workers": {
+                                        "size": 1,
+                                        "bare_metal": {"instance_type": {"name": type_name, "tenant": "shared"}},
+                                    }
                                 },
                             },
                         }

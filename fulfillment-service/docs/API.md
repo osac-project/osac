@@ -846,7 +846,9 @@ message RoleReference {
 
 `RoleReference`, `UserReference`, `SecretReference`, `ComputeInstanceReference`,
 `ComputeInstanceCatalogItemReference`, `ComputeInstanceTemplateReference`,
-and `InstanceTypeReference` use `tenant` at field 4. Their previous schema used
+`InstanceTypeReference`, `BareMetalInstanceReference`,
+`BareMetalInstanceCatalogItemReference`, `BareMetalInstanceTemplateReference`,
+and `BareMetalInstanceTypeReference` use `tenant` at field 4. Their previous schema used
 field 5 for `tenant`. Use matching client and server bindings when upgrading
 binary gRPC callers for these types. The other full reference types still accept
 the deprecated `shared` boolean and use field 5 for `tenant` during the

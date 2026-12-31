@@ -217,7 +217,7 @@ def _temporary_catalog_item(
         fields={
             "ssh_key": {"editable": {"default_value": {"name": ssh_key}}},
             "disk_image": {"editable": {"default_value": {"name": disk_image}}},
-            "instance_type": {"editable": {"default_value": {"name": instance_type, "shared": True}}},
+            "instance_type": {"editable": {"default_value": {"name": instance_type, "tenant": "shared"}}},
         },
     )
     print(f"CatalogItem created: {item_id}")

@@ -602,14 +602,13 @@ func canonicalClusterTemplateReference(resolved *privatev1.ClusterTemplate) *pri
 }
 
 // canonicalBareMetalInstanceTemplateReference copies the resolved object's ID, name,
-// tenant, project, and compatibility shared selector into a new reference.
+// tenant, and project into a new reference.
 func canonicalBareMetalInstanceTemplateReference(resolved *privatev1.BareMetalInstanceTemplate) *privatev1.BareMetalInstanceTemplateReference {
 	return privatev1.BareMetalInstanceTemplateReference_builder{
 		Id:      resolved.GetId(),
 		Name:    resolved.GetMetadata().GetName(),
 		Tenant:  resolved.GetMetadata().GetTenant(),
 		Project: resolved.GetMetadata().GetProject(),
-		Shared:  resolved.GetMetadata().GetTenant() == auth.SharedTenant,
 	}.Build()
 }
 
@@ -647,14 +646,13 @@ func canonicalSecretLocalReference(resolved *privatev1.Secret) *privatev1.Secret
 }
 
 // canonicalBareMetalInstanceTypeReference copies the resolved object's ID, name, tenant,
-// project, and compatibility shared selector into a new reference.
+// and project into a new reference.
 func canonicalBareMetalInstanceTypeReference(resolved *privatev1.BareMetalInstanceType) *privatev1.BareMetalInstanceTypeReference {
 	return privatev1.BareMetalInstanceTypeReference_builder{
 		Id:      resolved.GetId(),
 		Name:    resolved.GetMetadata().GetName(),
 		Tenant:  resolved.GetMetadata().GetTenant(),
 		Project: resolved.GetMetadata().GetProject(),
-		Shared:  resolved.GetMetadata().GetTenant() == auth.SharedTenant,
 	}.Build()
 }
 

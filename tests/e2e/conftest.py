@@ -61,11 +61,12 @@ def default_storage_block_tier() -> str:
     return env("OSAC_STORAGE_BLOCK_TIER", "")
 
 
-def _requires_serial_xdist(args: list[str], markexpr: str) -> bool:
+def _requires_serial_xdist(args: list[str], markexpr: str, dist: str = "") -> bool:
     """True when CLI targets a suite that must run sequentially.
 
     CaaS, BMaaS regression/full, enablement and VM storage suites require ``-n 0``.
     BMaaS does not when the inventory exhaustion test has hosts of its own and ``-m`` leaves out ``runs_alone``.
+    CaaS does not with ``--dist loadgroup``: the caller has a host for every cluster that then runs at once.
     Broader invocations like ``pytest tests/`` are not detected.
     """
     normalized = [str(a).replace("\\", "/").rstrip("/") for a in args]
@@ -84,8 +85,7 @@ def _requires_serial_xdist(args: list[str], markexpr: str) -> bool:
                 or a == "e2e/bmaas"
             )
         )
-        or a.endswith("e2e/caas")
-        or "/e2e/caas/" in (a + "/")
+        or (dist != "loadgroup" and (a.endswith("e2e/caas") or "/e2e/caas/" in (a + "/")))
         or a.endswith("e2e/networking")
         or "/e2e/networking/" in (a + "/")
         or a.endswith("e2e/enablement")
@@ -119,7 +119,9 @@ def pytest_cmdline_main(config: pytest.Config) -> None:
     has already populated ``config.option.tx``. Must return None (cmdline_main
     is firstresult).
     """
-    if not _requires_serial_xdist(list(config.args or []), config.option.markexpr or ""):
+    if not _requires_serial_xdist(
+        list(config.args or []), config.option.markexpr or "", getattr(config.option, "dist", "")
+    ):
         return None
     config.option.numprocesses = 0
     if hasattr(config.option, "dist"):
@@ -285,6 +287,8 @@ def _quota_default_dimensions(default_storage_tier: str, default_storage_block_t
         "caas.control_planes",
         # The bare-metal worker types the CaaS and storage suites create.
         "bare_metal.instances.ci-worker-bm",
+        "bare_metal.instances.ci-worker-bm-short",
+        "bare_metal.instances.ci-worker-bm-compute",
         "bare_metal.instances.ci-worker-bm-gpu",
         # The installer-provided storage tiers the VM suites place volumes on. Without a
         # default a dimension has limit 0, so a create that asks for the other tier is refused

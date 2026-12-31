@@ -10,6 +10,7 @@ import pytest
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    WORKER_HOST_RETRIES,
     unique_name,
     wait_for_cluster_deleting,
     wait_for_cluster_deletion,
@@ -24,7 +25,7 @@ from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-pytestmark = pytest.mark.sanity
+pytestmark = [pytest.mark.sanity, pytest.mark.xdist_group("caas-short")]
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,9 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     no-double-billing guarantee for owned hardware, verified end to end.
     """
     private_grpc.ensure_bare_metal_instance_type(
-        name="ci-worker-bm", host_label_selector={"osac.openshift.io/host-type": "default"}
+        name="ci-worker-bm-short", host_label_selector={"osac.openshift.io/host-type": "default"}
     )
-    node_sets = {"workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}}
+    node_sets = {"workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm-short"}}}}
     name = unique_name("e2e-cluster")
     # Nothing may bill at all, so the silence window is anchored at the test
     # start: any heartbeat for the cluster or a worker, whenever it arrives,
@@ -82,7 +83,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
         worker_bmi_ids = poll_until(
             fn=lambda: grpc.list_baremetal_instance_ids(filter_expr=bmi_filter),
             until=lambda ids: bool(ids),
-            retries=60,
+            retries=WORKER_HOST_RETRIES,
             delay=5,
             description=f"{co_name} worker BareMetalInstances",
             resource_kind=WaitResourceKind.CLUSTER_ORDER,

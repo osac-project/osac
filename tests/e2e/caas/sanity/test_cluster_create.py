@@ -27,6 +27,7 @@ from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import (
+    WORKER_HOST_RETRIES,
     assert_no_network_attachment,
     assert_no_network_jobs,
     unique_name,
@@ -52,7 +53,8 @@ from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-pytestmark = pytest.mark.sanity
+# The host quota and worker metric checks need an instance type that no other parallel test uses.
+pytestmark = [pytest.mark.sanity, pytest.mark.xdist_group("caas-create")]
 
 _WORKER_METRICS = ("osac_caas_worker_desired", "osac_caas_worker_ready", "osac_caas_worker_provisioning_failures_total")
 _WORKER_LEVEL_METRICS = _WORKER_METRICS[:2]
@@ -65,11 +67,16 @@ def _metric_samples(metrics: str, metric_name: str) -> list[str]:
     return [line for line in metrics.splitlines() if line.startswith(f"{metric_name}{{")]
 
 
+def _own_worker_samples(metrics: str, metric_name: str) -> list[str]:
+    """The samples of this test's instance type: clusters of parallel tests have samples too."""
+    return [sample for sample in _metric_samples(metrics, metric_name) if 'instance_type="ci-worker-bm"' in sample]
+
+
 def _assert_worker_metrics(metrics: str) -> None:
     for metric_name in _WORKER_LEVEL_METRICS:
         assert f"# TYPE {metric_name} " in metrics, f"Missing {metric_name} metric family"
-        samples = _metric_samples(metrics, metric_name)
-        assert samples, f"Missing {metric_name} samples"
+        samples = _own_worker_samples(metrics, metric_name)
+        assert samples, f"Missing {metric_name} samples for ci-worker-bm"
         _assert_worker_metric_labels(metric_name, samples)
 
     failure_samples = _metric_samples(metrics, _WORKER_FAILURE_METRIC)
@@ -182,7 +189,7 @@ def _assert_operator_worker_metrics(*, k8s: K8sClient, co_name: str) -> None:
     try:
         worker_metrics = poll_until(
             fn=k8s.get_operator_metrics,
-            until=lambda output: all(_metric_samples(output, metric_name) for metric_name in _WORKER_LEVEL_METRICS),
+            until=lambda output: all(_own_worker_samples(output, metric_name) for metric_name in _WORKER_LEVEL_METRICS),
             retries=30,
             delay=5,
             description=f"{co_name} worker metrics",
@@ -376,7 +383,7 @@ def _assert_worker_provisioning(
     candidate_bmis = poll_until(
         fn=lambda: _list_owned_worker_bmis(grpc=grpc, co_name=co_name, tenant=cluster_tenant),
         until=bool,
-        retries=60,
+        retries=WORKER_HOST_RETRIES,
         delay=5,
         description=f"{co_name} tenant-visible child BareMetalInstances",
         resource_kind=WaitResourceKind.CLUSTER_ORDER,
@@ -1060,7 +1067,7 @@ def _assert_owned_workers_for_node_sets(
     candidate_bmis = poll_until(
         fn=lambda: _list_owned_worker_bmis(grpc=grpc, co_name=co_name, tenant=tenant),
         until=lambda workers: len(workers) == sum(expected_replicas.values()),
-        retries=60,
+        retries=WORKER_HOST_RETRIES,
         delay=5,
         description=f"{co_name} tenant-visible child BareMetalInstances",
         resource_kind=WaitResourceKind.CLUSTER_ORDER,

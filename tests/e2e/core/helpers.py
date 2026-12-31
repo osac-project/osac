@@ -71,7 +71,10 @@ _HOSTED_CONTROL_PLANE_VERSION_CONDITIONS = {"ClusterVersionFailing": "False"}
 # reads as named phases instead of undifferentiated polling. Assisted Service
 # assigns a worker's host during installation, so registration alone is not
 # binding progress and the install state is the only evidence a run is moving.
-_WORKER_AGENT_RETRIES = 61
+# A host is ordered only when the control plane answers. On Netris that takes 4 to 7 minutes.
+WORKER_HOST_RETRIES = 120
+# With provider networking the hosts join the tenant network first. For two hosts that takes over 12 minutes on Netris.
+_WORKER_AGENT_RETRIES = 121
 _WORKER_AGENT_DELAY = 10
 _WORKER_INSTALL_RETRIES = 121
 _WORKER_INSTALL_DELAY = 10
@@ -184,8 +187,9 @@ def allocate_worker_subnet(prefix: int = 24) -> ipaddress.IPv4Network:
         return ipaddress.IPv4Network(f"172.27.{worker_num * 32 + counter}.0/24")
 
     if prefix == 30:
-        third_octet = 128 + worker_num * 32 + (counter // 64)
-        if third_octet > 255:
+        # 16 blocks of 64 for each of up to 8 workers.
+        third_octet = 128 + worker_num * 16 + (counter // 64)
+        if third_octet > 255 or counter >= 16 * 64:
             raise RuntimeError(f"Worker {worker_id} exhausted /30 address space (counter={counter})")
         return ipaddress.IPv4Network(f"172.27.{third_octet}.{(counter % 64) * 4}/30")
 

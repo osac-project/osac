@@ -82,6 +82,33 @@ describe('useUpdateVmInstanceType', () => {
     expect(lastUpdate?.updateMask?.paths).toEqual(['spec.instance_type']);
   });
 
+  it('carries the instance type tenant so shared types stay resolvable (OSAC-9772)', async () => {
+    const { result } = renderHookWith(() => ({ warnings: [] }));
+
+    await result.current.updateInstanceType(
+      vm(ComputeInstanceState.RUNNING),
+      'standard-8-16',
+      'Large',
+      'shared',
+    );
+
+    expect(lastUpdate?.object?.spec?.instanceType?.id).toBe('standard-8-16');
+    expect(lastUpdate?.object?.spec?.instanceType?.tenant).toBe('shared');
+  });
+
+  it('omits the tenant when the selection has none (OSAC-9772)', async () => {
+    const { result } = renderHookWith(() => ({ warnings: [] }));
+
+    await result.current.updateInstanceType(
+      vm(ComputeInstanceState.RUNNING),
+      'standard-8-16',
+      'Large',
+      '  ',
+    );
+
+    expect(lastUpdate?.object?.spec?.instanceType?.tenant).toBe('');
+  });
+
   it('toasts submitted copy for a running VM', async () => {
     const { result } = renderHookWith(() => ({ warnings: [] }));
 

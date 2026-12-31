@@ -29,6 +29,12 @@ const cpuLarge = {
   spec: { state: InstanceTypeState.ACTIVE, vcpus: 8, memoryGib: 16 },
 } as InstanceType;
 
+const sharedLarge = {
+  id: 'shared-8-16',
+  metadata: { name: 'Shared large', tenant: 'shared' },
+  spec: { state: InstanceTypeState.ACTIVE, vcpus: 8, memoryGib: 16 },
+} as InstanceType;
+
 const a100Gpu = {
   count: 1,
   resourceName: 'nvidia.com/A100',
@@ -326,6 +332,32 @@ describe('EditInstanceTypeModal wrapper', () => {
     expect(toJson(ComputeInstanceSchema, request?.object as ComputeInstance)).toEqual({
       id: 'vm-1',
       spec: { instanceType: { id: 'cpu-2' } },
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('carries the selected shared instance type tenant (OSAC-9772)', async () => {
+    let request:
+      | {
+          updateMask?: { paths?: string[] };
+          object?: { spec?: { instanceType?: { id?: string; tenant?: string } } };
+        }
+      | undefined;
+    const { user, onClose } = renderWrapper({
+      types: [cpu, sharedLarge],
+      onUpdate: (value) => {
+        request = value as typeof request;
+      },
+    });
+
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /Shared large/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(request?.object?.spec?.instanceType?.id).toBe('shared-8-16'));
+    expect(toJson(ComputeInstanceSchema, request?.object as ComputeInstance)).toEqual({
+      id: 'vm-1',
+      spec: { instanceType: { id: 'shared-8-16', tenant: 'shared' } },
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

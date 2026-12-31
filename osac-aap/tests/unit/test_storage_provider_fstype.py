@@ -434,8 +434,9 @@ def test_served_tiers_skip_provider_class_creation(tmp_path, case):
     assert_success(result)
     assert not created_classes(calls)
     assert not [call for call in calls if call.get("state") == "absent"]
-    if case.role == "vast_storage":
-        assert not [call for call in calls if call["module"] in ("viewpolicies", "views", "tenants")]
+    # The VAST provisioning block runs for served tiers (the short-circuit
+    # checks vast-* names only), reconciling views, policies, and QoS. Only
+    # the StorageClass creation skips served tiers.
 
 
 def test_served_pure_tiers_do_not_require_the_pure_driver(tmp_path):

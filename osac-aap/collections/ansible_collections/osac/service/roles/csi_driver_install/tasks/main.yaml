@@ -797,12 +797,15 @@
         lease_name: "csi-driver-install-lock"
         lease_holder: "{{ _csi_driver_install_lock_holder }}"
 
-# Tenant-tier StorageClasses are independent of the Helm install and supported
-# network-vendor list, but they exist only where the driver does: gate them on
-# csi_driver_install_enabled so direct role invocations cannot create classes
-# whose provisioner is not installed.
+# Tenant-tier StorageClasses are independent of the Helm install's vendor
+# wiring, but they exist only where the driver does: gate them on
+# csi_driver_install_enabled and on at least one servable provider, so a
+# dispatch with no servable provider (which skips the Helm install) also
+# skips class creation — classes whose provisioner is not installed leave
+# PVCs pending forever.
 - name: Create StorageClasses for dispatched CSI tiers
   ansible.builtin.include_tasks: storage_classes.yaml
   when:
     - csi_driver_install_enabled | default(false) | bool
     - not (csi_driver_install_skip_storage_class | default(false) | bool)
+    - _csi_driver_install_dispatched_servable | length > 0

@@ -67,7 +67,9 @@ after the tenant's storage backend is ready. Provider dispatches that follow
 skip tiers whose class already exists — matched by the tenant and storage-tier
 labels — and publish the existing class name instead of creating a second
 class, so each tier keeps exactly one class and resolution never becomes
-ambiguous.
+ambiguous. This guarantee holds when existing classes are unambiguous: a
+labeled class that predates the install must be removed first (see the
+enablement procedure in the [AAP README](../../../../osac-aap/README.md)).
 
 ## Resolution rules
 

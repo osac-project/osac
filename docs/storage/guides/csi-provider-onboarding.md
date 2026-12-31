@@ -479,8 +479,9 @@ Two tasks create per-tenant StorageClasses, with different shapes:
   [Multitenancy requirements](#multitenancy-requirements)).
 
 If the backend carries vendor parameters, extend the
-`csi_driver_install` task to copy them into each class, and update its
-immutable-field check accordingly — see
+`csi_driver_install` task and the `osac_csi_storage` task for CaaS
+guests to copy them into each class, and update the
+`csi_driver_install` task's immutable-field check accordingly — see
 [Backend parameters](#backend-parameters).
 
 Providers whose tiers reach Tenant storage on the `vmaas` target must also

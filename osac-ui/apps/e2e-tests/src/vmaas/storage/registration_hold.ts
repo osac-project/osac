@@ -63,7 +63,7 @@ import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -84,7 +84,12 @@ const EXEC_TIMEOUT_MS = 40_000;
 const STDERR_LIMIT = 500;
 
 const DEFAULT_LIFETIME_MINUTES = 8;
-const MINIMUM_LIFETIME_MINUTES = 3;
+// This journey's own lease arithmetic sets the floor, tighter than the
+// fixture CLI's 3..10 contract: admission must still see 240 s of lease
+// remaining and the pending-observation window 300 s, so a lease of five
+// minutes or less cannot complete even with an instant create and bind —
+// arming one would restart the controller for an unavoidable failure.
+const MINIMUM_LIFETIME_MINUTES = 6;
 const MAXIMUM_LIFETIME_MINUTES = 10;
 // A full controller rollout takes up to two minutes, and every ready call
 // observes at most its own 30 s operation window. Three minutes lets the
@@ -182,6 +187,12 @@ export const getRegistrationHoldSettings = (): RegistrationHoldSettings | undefi
 export const registrationHoldNotRunReason =
   'OSAC_REGISTRATION_HOLD_BIN is not set, so the opt-in registration-hold fixture is not configured for this run; the held-registration journey is reported as not run.';
 
+const lifetimeRangeError =
+  'OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES must be an integer between 6 and 10 ' +
+  'for this journey: the admission check needs 240 s of lease remaining and the ' +
+  'pending-observation check 300 s, so a shorter lease cannot complete even with ' +
+  'an instant create (the default 8 fits typical clusters; use 10 when rollouts are slow).';
+
 const parseLifetimeMinutes = (raw: string | undefined): number => {
   if (raw === undefined || raw === '') {
     return DEFAULT_LIFETIME_MINUTES;
@@ -190,24 +201,28 @@ const parseLifetimeMinutes = (raw: string | undefined): number => {
   // whitespace and fractions, whose meaning for a lease deadline would be
   // invisible in a failure report.
   if (!/^\d+$/.test(raw)) {
-    throw new Error('OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES must be an integer between 3 and 10.');
+    throw new Error(lifetimeRangeError);
   }
   const parsed = Number.parseInt(raw, 10);
   if (parsed < MINIMUM_LIFETIME_MINUTES || parsed > MAXIMUM_LIFETIME_MINUTES) {
-    throw new Error('OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES must be an integer between 3 and 10.');
+    throw new Error(lifetimeRangeError);
   }
   return parsed;
 };
 
 /** Creates the fresh, private per-run journal directory for one reservation. */
 const createPrivateDirectory = async (parent: string): Promise<string> => {
+  // Resolve to an absolute parent first: the real fixture rejects relative
+  // journal paths on every action, and mkdtemp would otherwise silently
+  // produce one when OSAC_REGISTRATION_HOLD_JOURNAL_DIR itself is relative.
+  const absoluteParent = resolve(parent);
   // A fresh subdirectory per reservation: install refuses to reuse a journal,
   // and abort recovery must be able to identify exactly one reservation.
   // mkdtemp(3) always creates the directory 0700 on POSIX; the mode is
   // re-verified below instead of being trusted.
   let directory: string;
   try {
-    directory = await mkdtemp(join(parent, 'osac-registration-hold-'));
+    directory = await mkdtemp(join(absoluteParent, 'osac-registration-hold-'));
   } catch {
     // The parent may be missing or unwritable; do not echo its path because
     // it comes from the environment.
@@ -533,7 +548,12 @@ export class RegistrationHold {
     // path is surfaced on stderr for recovery.
     try {
       await this.release();
-      await this.run('cleanup', []);
+      // Cleanup verifies the unconfigured controller rollout and reports an
+      // in-progress rollout as a failure, so a single call can misclassify a
+      // normal rollout as an unresolved rollback and strand the fixture for
+      // an operator. Retry with the same bounded deadline as the regular
+      // cleanup path.
+      await this.retry('cleanup', DEFAULT_CLEANUP_DEADLINE_MS, DEFAULT_CLEANUP_INTERVAL_MS, []);
       this.cleaned = true;
       return undefined;
     } catch (rollbackError) {

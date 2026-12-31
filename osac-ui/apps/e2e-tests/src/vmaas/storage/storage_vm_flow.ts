@@ -385,18 +385,29 @@ export const waitForRegisteredVolumes = async (
   onObservedVolumeIds?: (ids: string[]) => Promise<void>,
 ) => {
   // Volume registration lags the VM's Running state; poll until every disk
-  // the wizard requested has a Volume ID behind it.
+  // the wizard requested has a Volume ID behind it. Each poll read stashes
+  // the IDs it saw, so the recorder below can journal them even when the
+  // validating re-read fails right after the poll succeeds.
+  let pollObservedVolumeIds: string[] = [];
   await expect
-    .poll(async () => (await readVm(page, vmId)).status?.volumes?.length ?? 0, {
-      timeout: timeoutMs,
-      intervals: [1_000, 2_000, 5_000],
-    })
+    .poll(
+      async () => {
+        const volumes = (await readVm(page, vmId)).status?.volumes ?? [];
+        pollObservedVolumeIds = volumes.flatMap(({ volumeId }) => (volumeId ? [volumeId] : []));
+        return volumes.length;
+      },
+      {
+        timeout: timeoutMs,
+        intervals: [1_000, 2_000, 5_000],
+      },
+    )
     .toBe(additionalDisks + 1);
+  // Journal what the poll observed before any further read can fail. The
+  // recorder runs outside the poll, so a journal-write failure propagates
+  // immediately instead of being retried as a polling failure.
+  await onObservedVolumeIds?.(pollObservedVolumeIds);
   const vm = await readVm(page, vmId);
   const entries = vm.status?.volumes ?? [];
-  // Journal the observed IDs before any validation can fail, so a size,
-  // tier or read failure still leaves a verifiable cleanup trail.
-  await onObservedVolumeIds?.(entries.flatMap(({ volumeId }) => (volumeId ? [volumeId] : [])));
   // The disk keys must be exactly boot + disk-1..disk-N, each with its own
   // Volume ID — a duplicate or missing key means registration is broken.
   expect(entries.map((entry) => entry.diskKey).sort()).toEqual([

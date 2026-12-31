@@ -20,6 +20,8 @@ class RegistrationHoldTagTests(unittest.TestCase):
         self.bin.mkdir()
         self.output = self.root / "args"
         self.hold_kubeconfig_output = self.root / "hold-kubeconfig"
+        self.oc_args = self.root / "oc-args"
+        self.oc_kubeconfig = self.root / "oc-kubeconfig"
         self.stub("oc", "exit 1")
         self.stub("curl", "printf 200")
         self.stub(
@@ -199,6 +201,51 @@ class RegistrationHoldTagTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.hold_kubeconfig_output.read_text(), str(self.kubeconfig))
+
+    def test_relative_fixture_kubeconfig_is_exported_absolute(self):
+        """pnpm --filter exec runs Playwright from apps/playwright; a relative
+        kubeconfig would identify a different file there, so the runner must
+        export the absolutized path."""
+        rel_name = "hold-kubeconfig-relative-test"
+        rel_path = UI_DIR / rel_name
+        rel_path.write_text("apiVersion: v1\n")
+        self.addCleanup(lambda: rel_path.unlink(missing_ok=True))
+        result = self.run_runner(
+            f"--admin-password-file={self.password_file}",
+            "--allow-root-e2e",
+            OSAC_REGISTRATION_HOLD_BIN=str(self.hold_bin),
+            OSAC_REGISTRATION_HOLD_KUBECONFIG=rel_name,
+            OSAC_REGISTRATION_HOLD_CONTEXT="test-context",
+            **self.IDP,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hold_kubeconfig_output.read_text(), str(rel_path))
+
+    def test_discovery_uses_the_fixture_kubeconfig_and_context(self):
+        """Route discovery must resolve the fixture kubeconfig and context, not
+        the kubeconfig's current context or an ambient candidate, so the VM is
+        created on the same cluster the hold restarts."""
+        self.stub(
+            "oc",
+            'printf "%s\\n" "$@" > "$TEST_OC_ARGS"\n'
+            'printf "%s" "${KUBECONFIG:-}" > "$TEST_OC_KUBECONFIG"\n'
+            "printf ui-route.test",
+        )
+        result = self.run_runner(
+            f"--admin-password-file={self.password_file}",
+            "--allow-root-e2e",
+            OSAC_REGISTRATION_HOLD_BIN=str(self.hold_bin),
+            OSAC_REGISTRATION_HOLD_KUBECONFIG=str(self.kubeconfig),
+            OSAC_REGISTRATION_HOLD_CONTEXT="test-context",
+            **self.IDP,
+            TEST_OC_ARGS=str(self.oc_args),
+            TEST_OC_KUBECONFIG=str(self.oc_kubeconfig),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.oc_kubeconfig.read_text(), str(self.kubeconfig))
+        oc_args = self.oc_args.read_text().splitlines()
+        self.assertIn("--context", oc_args)
+        self.assertIn("test-context", oc_args)
 
 
 if __name__ == "__main__":

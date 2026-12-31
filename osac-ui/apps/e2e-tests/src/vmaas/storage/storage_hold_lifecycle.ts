@@ -62,6 +62,12 @@ export interface RegistrationHoldRun {
   volumeJournal: string | undefined;
   /** Set when arm failed and the fixture rollback did not complete. */
   unresolvedRollback: RegistrationHoldArmUnresolved | undefined;
+  /**
+   * Set when a durable Volume-journal write failed: the observed IDs stay in
+   * memory so the per-ID absence check still covers them, but teardown must
+   * retain the fixture and tenant because the recovery record is missing.
+   */
+  journalWriteFailed: boolean;
 }
 
 /** Fresh run state for one journey attempt. */
@@ -71,6 +77,7 @@ export const createRegistrationHoldRun = (page: Page): RegistrationHoldRun => ({
   observedVolumeIds: [],
   volumeJournal: undefined,
   unresolvedRollback: undefined,
+  journalWriteFailed: false,
 });
 
 /**
@@ -271,7 +278,10 @@ export const samplePendingStability = async (
  * observed: an interrupted run must leave a record naming exactly which
  * Volumes may exist. The first write refuses an existing file so a reused
  * run directory is surfaced; later writes replace the journal atomically.
- * The in-memory state is updated only after the write lands.
+ * On a successful write the in-memory state follows it. On a failed write
+ * the observed IDs are still kept in memory (so the per-ID absence check
+ * covers them) and `journalWriteFailed` is set, which makes teardown retain
+ * the fixture and tenant for manual recovery.
  *
  * The file deliberately does not end in `-ownership.json`: the prerequisite
  * teardown's journal sweep (storage_prerequisites.ts) treats every
@@ -286,7 +296,17 @@ export const recordObservedVolumeIds = async (
   const journalTarget = run.volumeJournal ?? journalPath(`${vmName}-volumes.json`);
   const firstWrite = !run.volumeJournal;
   const merged = [...new Set([...run.observedVolumeIds, ...volumeIds])];
-  await writeJournal(journalTarget, JSON.stringify({ vmName, volumeIds: merged }), firstWrite);
+  try {
+    await writeJournal(journalTarget, JSON.stringify({ vmName, volumeIds: merged }), firstWrite);
+  } catch (error) {
+    // The durable write failed: keep the observed IDs in memory so the
+    // per-ID absence check still covers them, and mark the failure so
+    // teardown retains the fixture and tenant — a missing recovery record
+    // is an integrity incident, never a silent pass.
+    run.observedVolumeIds = merged;
+    run.journalWriteFailed = true;
+    throw error;
+  }
   run.volumeJournal = journalTarget;
   run.observedVolumeIds = merged;
 };
@@ -570,10 +590,12 @@ export const finishRegistrationHoldRun = async (
     }
 
     // (d) The fixture is removed only after every owned VM and Volume is
-    // verified absent; otherwise the journal is printed and the fixture
-    // stays for recovery.
+    // verified absent and the durable journal is intact; otherwise the
+    // journal is printed and the fixture stays for recovery. A failed
+    // journal write also keeps the fixture: the recovery record is missing,
+    // so an operator must inspect what was observed.
     if (run.hold) {
-      if (vmsDeleted && volumesConfirmed) {
+      if (vmsDeleted && volumesConfirmed && !run.journalWriteFailed) {
         const hold = run.hold;
         await attempt('Remove the registration-hold fixture', () =>
           hold.cleanup({ vmAndVolumesAbsent: true }),
@@ -582,6 +604,18 @@ export const finishRegistrationHoldRun = async (
         logProgress(flow, `hold retained for recovery: ${run.hold.journalPath}`);
       }
     }
+  }
+
+  // A failed durable journal write must retain the tenant as well: the
+  // observed Volume IDs have no recovery record, so deleting the tenant
+  // would destroy the evidence. Pushing this error also surfaces the
+  // incident in the aggregate teardown failure.
+  if (run.journalWriteFailed) {
+    errors.push(
+      new Error(
+        'The durable Volume journal write failed during the run; the fixture and tenant are retained for manual recovery.',
+      ),
+    );
   }
 
   // (e) Tenant cleanup as in the registered-storage suite: retained

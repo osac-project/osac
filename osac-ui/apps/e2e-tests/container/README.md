@@ -238,17 +238,17 @@ podman run --rm \
   --admin-password-file=/work/admin-password
 ```
 
-| Variable                                  | Meaning                                                                                 |
-| ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `OSAC_REGISTRATION_HOLD_BIN`              | mounted fixture binary path; enables the flow (required)                                |
-| `OSAC_REGISTRATION_HOLD_CONTEXT`          | explicit context inside the kubeconfig (required; no default)                           |
-| `OSAC_REGISTRATION_HOLD_KUBECONFIG`       | defaults to the mounted `KUBECONFIG`                                                    |
-| `OSAC_REGISTRATION_HOLD_NAMESPACE`        | controller namespace (default `osac`)                                                   |
-| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`       | controller Deployment (default `fulfillment-controller`)                                |
-| `OSAC_REGISTRATION_HOLD_CONTAINER`        | controller container (default `controller`)                                             |
-| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`  | controller ServiceAccount (default `default`)                                           |
-| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`)            |
-| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 3..10 (default `8`; use `10` when rollouts are slow) |
+| Variable                                  | Meaning                                                                                                                                                                                                                                                                            |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OSAC_REGISTRATION_HOLD_BIN`              | mounted fixture binary path; enables the flow (required)                                                                                                                                                                                                                           |
+| `OSAC_REGISTRATION_HOLD_CONTEXT`          | explicit context inside the kubeconfig (required; no default)                                                                                                                                                                                                                      |
+| `OSAC_REGISTRATION_HOLD_KUBECONFIG`       | defaults to the mounted `KUBECONFIG`                                                                                                                                                                                                                                               |
+| `OSAC_REGISTRATION_HOLD_NAMESPACE`        | controller namespace (default `osac`)                                                                                                                                                                                                                                              |
+| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`       | controller Deployment (default `fulfillment-controller`)                                                                                                                                                                                                                           |
+| `OSAC_REGISTRATION_HOLD_CONTAINER`        | controller container (default `controller`)                                                                                                                                                                                                                                        |
+| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`  | controller ServiceAccount (default `default`)                                                                                                                                                                                                                                      |
+| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`      | parent of the per-run journal directory (default `/work/tenant-credentials`)                                                                                                                                                                                                       |
+| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES` | lease lifetime in minutes, integer 6..10 (default `8`; use `10` when rollouts are slow). The journey needs 240 s of lease remaining at admission and 300 s remaining when the pending state is observed, so shorter leases cannot complete; the harness rejects them before arming |
 
 The `private_storage_env_file` above is a private file outside the repository.
 The journey also provisions a tenant member through the identity provider, like

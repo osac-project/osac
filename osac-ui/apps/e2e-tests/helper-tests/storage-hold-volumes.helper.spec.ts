@@ -82,16 +82,19 @@ const startVolumeApiServer = async (
     status: 404,
     body: notFoundBody(id),
   }),
-  vmResponse?: ScriptedResponse,
+  vmGetScript?: ScriptedResponse[],
 ): Promise<{
   url: string;
   close: () => Promise<void>;
   listRequests: () => Record<string, unknown>[];
   getIds: () => string[];
+  vmGetIds: () => string[];
 }> => {
   const listRequests: Record<string, unknown>[] = [];
   const getIds: string[] = [];
+  const vmGetIds: string[] = [];
   let listCalls = 0;
+  let vmGetCalls = 0;
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -108,8 +111,13 @@ const startVolumeApiServer = async (
         getIds.push(id);
         const scripted = getResponse(id);
         respond(response, scripted.status ?? 200, scripted.body);
-      } else if (vmResponse && pathname === `${computeApi}/Get`) {
-        respond(response, vmResponse.status ?? 200, vmResponse.body);
+      } else if (vmGetScript && pathname === `${computeApi}/Get`) {
+        vmGetIds.push((JSON.parse(body) as { id?: string }).id ?? '');
+        // The last scripted response repeats, so a single stable response is
+        // just a one-entry script.
+        const scripted = vmGetScript[Math.min(vmGetCalls, vmGetScript.length - 1)];
+        vmGetCalls += 1;
+        respond(response, scripted.status ?? 200, scripted.body);
       } else {
         response.writeHead(200, { 'Content-Type': 'text/html' });
         response.end('<html></html>');
@@ -123,6 +131,7 @@ const startVolumeApiServer = async (
     close: () => new Promise<void>((resolveClosed) => server.close(() => resolveClosed())),
     listRequests: () => [...listRequests],
     getIds: () => [...getIds],
+    vmGetIds: () => [...vmGetIds],
   };
 };
 
@@ -209,12 +218,16 @@ test('journals a discovered orphan Volume and fails closed while it remains', as
     );
     expect(failure.message).toContain('still holds 1 Volume(s)');
     // The discovered orphan is journaled as soon as it is seen, so recovery
-    // names exactly what may exist even when the wait never completes.
+    // names exactly what may exist even when the wait never completes. At
+    // least one read happened; the retry count is deliberately not pinned
+    // here — a 60 ms budget can fit a single read on a loaded runner,
+    // which is still correct fail-closed behavior. The transient-orphan
+    // test proves retry progress with a real budget.
     const journal = JSON.parse(
       await readFile(join(journalDirectory, `${vmName}-volumes.json`), 'utf8'),
     ) as { vmName: string; volumeIds: string[] };
     expect(journal).toEqual({ vmName, volumeIds: ['vol-orphan'] });
-    expect(server.listRequests().length).toBeGreaterThan(1);
+    expect(server.listRequests().length).toBeGreaterThanOrEqual(1);
   } finally {
     await session.context.close();
     await server.close();
@@ -323,8 +336,9 @@ test('fails closed while a recorded Volume is still present', async ({ browser }
 test('journals the observed Volume IDs before a size-validation failure', async ({ browser }) => {
   // The Volume reports 19 GiB instead of the 20 GiB boot disk the wizard
   // requested: the registered-storage oracle must fail on the size check,
-  // and because the recorder runs the moment the IDs are observed — before
-  // any validation — the failure still leaves a journaled cleanup trail.
+  // and because the recorder runs the moment the poll observes the IDs —
+  // before any validation — the failure still leaves a journaled cleanup
+  // trail.
   const server = await startVolumeApiServer(
     [],
     (id) => ({
@@ -333,15 +347,17 @@ test('journals the observed Volume IDs before a size-validation failure', async 
         object: { id, spec: { sizeGib: '19', storageTier: 'tier-a' } },
       }),
     }),
-    {
-      status: 200,
-      body: JSON.stringify({
-        object: {
-          id: 'vm-1',
-          status: { volumes: [{ diskKey: 'boot', volumeId: 'vol-boot' }] },
-        },
-      }),
-    },
+    [
+      {
+        status: 200,
+        body: JSON.stringify({
+          object: {
+            id: 'vm-1',
+            status: { volumes: [{ diskKey: 'boot', volumeId: 'vol-boot' }] },
+          },
+        }),
+      },
+    ],
   );
   const session = await runOnServer(browser, server.url);
   try {
@@ -393,6 +409,57 @@ test('a journal-write failure is not retried away by a later empty inventory', a
     ).rejects.toThrow('EEXIST');
     // Cleanup never resolved, so the per-ID confirmation never ran.
     expect(server.getIds()).toEqual([]);
+    // The failed durable write still preserved the observation in memory
+    // and marked the failure, so teardown retains the fixture and tenant.
+    expect(session.run.observedVolumeIds).toEqual(['vol-1']);
+    expect(session.run.journalWriteFailed).toBe(true);
+  } finally {
+    await session.context.close();
+    await server.close();
+  }
+});
+
+test('journals the poll-observed Volume IDs when the validating re-read fails', async ({
+  browser,
+}) => {
+  // The count poll succeeds on its first read, but the validating re-read
+  // that follows fails: the IDs the poll observed must still be journaled,
+  // so an interruption at this exact point leaves an observation-time
+  // recovery record.
+  const server = await startVolumeApiServer([], undefined, [
+    {
+      status: 200,
+      body: JSON.stringify({
+        object: {
+          id: 'vm-1',
+          status: { volumes: [{ diskKey: 'boot', volumeId: 'vol-boot' }] },
+        },
+      }),
+    },
+    { status: 500, body: '{}' },
+  ]);
+  const session = await runOnServer(browser, server.url);
+  try {
+    const config = { tier: 'tier-a' } as StorageVmConfig;
+    const failure = await waitForRegisteredVolumes(session.page, 'vm-1', 0, config, 5_000, (ids) =>
+      recordObservedVolumeIds(session.run, vmName, ids),
+    ).then(
+      () => {
+        throw new Error('the oracle unexpectedly resolved');
+      },
+      (error: Error) => error,
+    );
+    expect(failure.message).toContain('500');
+    // The poll's observation was journaled despite the failed re-read,
+    // both durably and in the run state the per-ID absence check reads.
+    const journal = JSON.parse(
+      await readFile(join(journalDirectory, `${vmName}-volumes.json`), 'utf8'),
+    ) as { vmName: string; volumeIds: string[] };
+    expect(journal).toEqual({ vmName, volumeIds: ['vol-boot'] });
+    expect(session.run.observedVolumeIds).toEqual(['vol-boot']);
+    // The recorder ran between the two VM reads, proving the IDs came
+    // from the polling read and not a later one.
+    expect(server.vmGetIds()).toEqual(['vm-1', 'vm-1']);
   } finally {
     await session.context.close();
     await server.close();

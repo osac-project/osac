@@ -298,6 +298,10 @@ if [[ "$FLOW_TAG" == full_vm_registration_hold && "$PW_LIST" == false ]]; then
     fail "The registration-hold flow needs a kubeconfig: set OSAC_REGISTRATION_HOLD_KUBECONFIG or KUBECONFIG."
   # KUBECONFIG was deliberately unset above. Preserve the explicitly selected
   # fixture target for Playwright, before route discovery can choose another.
+  # Resolve to an absolute path first: pnpm --filter exec runs Playwright
+  # from apps/playwright, and a relative kubeconfig would identify a
+  # different file there.
+  [[ "$hold_kubeconfig" = /* ]] || hold_kubeconfig="$PWD/$hold_kubeconfig"
   export OSAC_REGISTRATION_HOLD_KUBECONFIG="$hold_kubeconfig"
   [[ -n "${OSAC_REGISTRATION_HOLD_CONTEXT:-}" ]] ||
     fail "Set OSAC_REGISTRATION_HOLD_CONTEXT to the explicit kubeconfig context for the registration-hold fixture."
@@ -345,6 +349,18 @@ if command -v oc >/dev/null 2>&1; then
     /root/dev-scripts/ocp/ostest/auth/kubeconfig
   )
   [[ -n "${HOME:-}" ]] && kubeconfig_candidates+=("${HOME}/.kube/config")
+  # The registration-hold journey restarts the controller on exactly the
+  # cluster the fixture targets. Route discovery must resolve that same
+  # kubeconfig and context — never the kubeconfig's current context or an
+  # ambient candidate — so the VM is created where the hold is armed and
+  # binding can verify it. Without the explicit --context, a kubeconfig
+  # whose current context points at another cluster would discover routes
+  # there while the fixture mutates the intended one.
+  if [[ "$FLOW_TAG" == full_vm_registration_hold && -n "${OSAC_REGISTRATION_HOLD_KUBECONFIG:-}" ]]; then
+    kubeconfig_candidates=("$OSAC_REGISTRATION_HOLD_KUBECONFIG")
+    [[ -n "${OSAC_REGISTRATION_HOLD_CONTEXT:-}" ]] &&
+      oc_route_flags+=(--context "$OSAC_REGISTRATION_HOLD_CONTEXT")
+  fi
   KUBECONFIG_PATH=""
   route_host=""
   api_route_host=""

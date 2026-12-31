@@ -16,6 +16,7 @@ import {
   openVmDetailsPage,
   openVmsPage,
   runVmPowerActionWithToast,
+  selectVmListView,
   waitForVmDetailsStatus,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
@@ -23,6 +24,8 @@ import { tenantNameOrSkip, vmTestName } from '../shared/test_data';
 
 const runningButtons = { start: false, stop: true, restart: true };
 const stoppedButtons = { start: true, stop: false, restart: false };
+const stoppedRestartExplanation =
+  'Restart isn’t available while the VM is stopped. Use Start to power it on.';
 
 test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopped`, async ({
   page,
@@ -87,6 +90,38 @@ test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopp
     await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
     await expectVmPowerButtons(page, stoppedButtons);
     await expectComputeInstanceState(tenantName, vmTestName, 'STOPPED');
+  });
+
+  await testStep('vm-lifecycle', 'Read the disabled Restart tooltip on VM details', async () => {
+    const restart = page.getByRole('button', { name: 'Restart', exact: true });
+    await expect(restart).toBeDisabled();
+    await page.getByRole('button', { name: 'Start', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(restart).toBeFocused();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText(stoppedRestartExplanation);
+  });
+
+  await testStep('vm-lifecycle', 'Read the disabled Restart tooltip in VM actions', async () => {
+    await openVmsPage(page);
+    await selectVmListView(page);
+    await page
+      .getByRole('button', { name: `Actions for ${vmTestName}`, exact: true })
+      .press('Enter');
+
+    const menu = page.getByRole('menu');
+    const restart = menu.getByRole('menuitem', { name: 'Restart', exact: true });
+    await expect(restart).toBeDisabled();
+    await menu.getByRole('menuitem', { name: 'Start', exact: true }).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(restart).toBeFocused();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText(stoppedRestartExplanation);
+
+    await page.keyboard.press('Escape');
+    await openVmDetailsPage(page, vmTestName);
   });
 
   await testStep('vm-lifecycle', 'Start the VM', () =>

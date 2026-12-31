@@ -381,7 +381,11 @@ if command -v oc >/dev/null 2>&1; then
       break
     fi
     if [[ -z "$fallback_route_host" ]]; then
-      api_server=$(KUBECONFIG="$candidate" oc config view --minify \
+      # The fallback derives the route from the API server, so it must
+      # honor the same context selection as the get-route calls above:
+      # without it, a kubeconfig whose current context points at cluster A
+      # would derive cluster A's routes while the fixture targets cluster B.
+      api_server=$(KUBECONFIG="$candidate" oc "${oc_route_flags[@]}" config view --minify \
         -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)
       case "$api_server" in
         https://api.*)

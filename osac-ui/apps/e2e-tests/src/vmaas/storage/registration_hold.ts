@@ -41,8 +41,9 @@
  *   subdirectory in it; the fixture then creates the journal file
  *   `registration-hold.json` inside with mode 0o600.
  * - OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES: lease lifetime in minutes as an
- *   integer between 3 and 10 (default 8; the fixture caps the lifetime at
- *   10 minutes).
+ *   integer between 6 and 10 (default 8; this journey needs 240 s of lease
+ *   remaining at admission and 300 s at the pending observation, and the
+ *   fixture caps the lifetime at 10 minutes).
  *
  * Bounded retries: `ready` is retried for up to three minutes because a full
  * controller rollout takes up to two and the fixture reports a not-ready

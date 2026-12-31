@@ -221,6 +221,54 @@ class RegistrationHoldTagTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.hold_kubeconfig_output.read_text(), str(rel_path))
 
+    def test_fallback_derivation_uses_the_fixture_context(self):
+        """When route lookup fails, the API-server fallback must honor the
+        fixture context too: a kubeconfig whose current context points at
+        cluster A must not derive cluster A's routes while the fixture
+        targets cluster B."""
+        self.stub(
+            "oc",
+            'printf "%s\\n" "$@" > "$TEST_OC_ARGS"\n'
+            'if [[ "$*" == *" config view "* ]]; then\n'
+            '  if [[ "$*" == *" --context test-context "* ]]; then\n'
+            '    printf "https://api.cluster-b.test:6443"\n'
+            "  else\n"
+            '    printf "https://api.cluster-a.test:6443"\n'
+            "  fi\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 1",
+        )
+        ui_base_output = self.root / "ui-base"
+        self.stub(
+            "pnpm",
+            'if [[ " $* " == *" test "* ]]; then\n'
+            '  printf "%s\\n" "$@" > "$TEST_ARGS"\n'
+            '  printf "%s" "${OSAC_REGISTRATION_HOLD_KUBECONFIG:-}" > "$TEST_HOLD_KUBECONFIG"\n'
+            '  printf "%s" "${OSAC_UI_BASE_URL:-}" > "$TEST_UI_BASE_URL"\n'
+            "fi",
+        )
+        result = self.run_runner(
+            f"--admin-password-file={self.password_file}",
+            "--allow-root-e2e",
+            OSAC_UI_BASE_URL="",
+            OSAC_REGISTRATION_HOLD_BIN=str(self.hold_bin),
+            OSAC_REGISTRATION_HOLD_KUBECONFIG=str(self.kubeconfig),
+            OSAC_REGISTRATION_HOLD_CONTEXT="test-context",
+            **self.IDP,
+            TEST_OC_ARGS=str(self.oc_args),
+            TEST_UI_BASE_URL=str(ui_base_output),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The derived route came from the fixture context's cluster, never
+        # from the kubeconfig's current context.
+        self.assertEqual(
+            ui_base_output.read_text(), "https://osac-ui-osac.apps.cluster-b.test"
+        )
+        oc_args = self.oc_args.read_text().splitlines()
+        self.assertIn("--context", oc_args)
+        self.assertIn("test-context", oc_args)
+
     def test_discovery_uses_the_fixture_kubeconfig_and_context(self):
         """Route discovery must resolve the fixture kubeconfig and context, not
         the kubeconfig's current context or an ambient candidate, so the VM is

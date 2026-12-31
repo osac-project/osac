@@ -62,6 +62,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/provisioners"
 	"github.com/osac-project/osac/fulfillment-service/internal/recovery"
+	"github.com/osac-project/osac/fulfillment-service/internal/requestid"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
@@ -462,7 +463,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			validationInterceptor, err := validation.NewProtovalidateInterceptor().SetLogger(logger).Build()
 			Expect(err).ToNot(HaveOccurred())
 			server := itesting.NewServer(grpc.ChainUnaryInterceptor(
-				panicInterceptor.UnaryServer, metricsInterceptor.UnaryServer, loggingInterceptor.UnaryServer,
+				panicInterceptor.UnaryServer, requestid.UnaryServer, metricsInterceptor.UnaryServer, loggingInterceptor.UnaryServer,
 				validationInterceptor.UnaryServer, tx.UnaryServer, authn.UnaryServer,
 				authz.UnaryServer, jit.UnaryServer, billingAvailability, refs.UnaryServer,
 			))

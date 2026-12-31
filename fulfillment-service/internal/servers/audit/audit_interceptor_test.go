@@ -34,6 +34,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
+	"github.com/osac-project/osac/fulfillment-service/internal/requestid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -189,7 +190,7 @@ func TestBuildRecordUsesVerifiedSubjectOnly(t *testing.T) {
 		Tenant:  "tenant-a",
 		Tenants: collections.NewSet("tenant-a"),
 	}
-	ctx := auth.ContextWithSubject(context.Background(), subject)
+	ctx := auth.ContextWithSubject(requestid.NewContext(context.Background()), subject)
 	now := timestamppb.Now()
 	record := buildRecord(ctx, "/osac.public.v1.ClusterTemplates/Get", codes.OK.String(), now, false)
 
@@ -204,7 +205,7 @@ func TestBuildRecordUsesVerifiedSubjectOnly(t *testing.T) {
 }
 
 func TestBuildRecordFallsBackToSystemWithoutVerifiedTenant(t *testing.T) {
-	record := buildRecord(context.Background(), "/service/method", codes.Unauthenticated.String(), timestamppb.Now(), false)
+	record := buildRecord(requestid.NewContext(context.Background()), "/service/method", codes.Unauthenticated.String(), timestamppb.Now(), false)
 
 	require.Equal(t, "system", record.GetMetadata().GetTenant())
 	require.Nil(t, record.GetActor())
@@ -242,7 +243,9 @@ func TestUnaryInterceptorPublishesRequestAndResponseRecords(t *testing.T) {
 		},
 	}}
 
-	got, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject), request, info, func(ctx context.Context, req any) (any, error) {
+	ctx := auth.ContextWithSubject(requestid.NewContext(context.Background()), subject)
+	got, err := interceptor.UnaryServer(ctx, request, info, func(handlerCtx context.Context, req any) (any, error) {
+		require.Equal(t, requestid.FromContext(ctx), requestid.FromContext(handlerCtx))
 		return response, nil
 	})
 
@@ -251,6 +254,8 @@ func TestUnaryInterceptorPublishesRequestAndResponseRecords(t *testing.T) {
 	require.Len(t, publisher.records, 2)
 	require.Equal(t, "PENDING", publisher.records[0].GetOutcome())
 	require.Equal(t, codes.OK.String(), publisher.records[1].GetOutcome())
+	require.NotEmpty(t, requestid.FromContext(ctx))
+	require.Equal(t, requestid.FromContext(ctx), publisher.records[0].GetRequestId())
 	require.Equal(t, publisher.records[0].GetRequestId(), publisher.records[1].GetRequestId())
 	require.NotEqual(t, publisher.records[0].GetId(), publisher.records[1].GetId())
 	require.Nil(t, publisher.records[0].GetTargetObject())
@@ -264,7 +269,7 @@ func TestUnaryInterceptorReadsSubjectFromIncomingContext(t *testing.T) {
 	subject := &auth.Subject{User: "alice", Tenant: "tenant-a", Tenants: collections.NewSet("tenant-a")}
 	info := &grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName}
 
-	_, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject),
+	_, err := interceptor.UnaryServer(auth.ContextWithSubject(requestid.NewContext(context.Background()), subject),
 		&publicv1.ClustersCreateRequest{}, info, func(context.Context, any) (any, error) {
 			return &publicv1.ClustersCreateResponse{}, nil
 		})
@@ -297,7 +302,7 @@ func TestUnaryInterceptorPublishesDeniedGETAfterStatusIsKnown(t *testing.T) {
 	subject := &auth.Subject{User: "alice", Tenant: "tenant-a", Tenants: collections.NewSet("tenant-a")}
 	info := &grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Get_FullMethodName}
 
-	_, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject), &publicv1.ClustersGetRequest{}, info,
+	_, err := interceptor.UnaryServer(auth.ContextWithSubject(requestid.NewContext(context.Background()), subject), &publicv1.ClustersGetRequest{}, info,
 		func(ctx context.Context, _ any) (any, error) {
 			return nil, status.Error(codes.PermissionDenied, "denied")
 		})
@@ -342,7 +347,7 @@ func TestAuditAndAuthzInterceptorsComposeForAllowedAndDeniedCalls(t *testing.T) 
 				SetEvaluator(evaluator).
 				Build()
 			require.NoError(t, err)
-			ctx := metadata.NewIncomingContext(context.Background(),
+			ctx := metadata.NewIncomingContext(requestid.NewContext(context.Background()),
 				metadata.Pairs(auth.Authorization, "Bearer audit-test-token"))
 			info := &grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName}
 			_, err = authnInterceptor.UnaryServer(ctx, &publicv1.ClustersCreateRequest{}, info,
@@ -403,7 +408,7 @@ func TestAuditUsesAuthnResolvedSubjectInProductionInterceptorOrder(t *testing.T)
 		SetEvaluator(evaluator).
 		Build()
 	require.NoError(t, err)
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := metadata.NewIncomingContext(requestid.NewContext(context.Background()),
 		metadata.Pairs(auth.Authorization, "Bearer audit-test-token"))
 	info := &grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName}
 
@@ -467,7 +472,7 @@ func TestAuditInterceptorRecordsAnonymousSubjectFromContext(t *testing.T) {
 	require.NoError(t, err)
 	info := &grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName}
 
-	_, err = authnInterceptor.UnaryServer(context.Background(), nil, info,
+	_, err = authnInterceptor.UnaryServer(requestid.NewContext(context.Background()), nil, info,
 		func(ctx context.Context, request any) (any, error) {
 			return auditInterceptor.UnaryServer(ctx, request, info, func(context.Context, any) (any, error) {
 				return nil, nil
@@ -513,7 +518,7 @@ func TestAuditAndAuthzInterceptorsComposeForDeniedStream(t *testing.T) {
 		SetSubjectResolver(testSubjectResolver{subject: caller}).
 		Build()
 	require.NoError(t, err)
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := metadata.NewIncomingContext(requestid.NewContext(context.Background()),
 		metadata.Pairs(auth.Authorization, "Bearer audit-test-token"))
 	info := &grpc.StreamServerInfo{FullMethod: publicv1.Events_Watch_FullMethodName}
 	stream := &testServerStream{ctx: ctx}
@@ -537,7 +542,7 @@ func TestStreamInterceptorReadsSubjectFromIncomingContext(t *testing.T) {
 	publisher := &recordingPublisher{}
 	interceptor := &Interceptor{publisher: publisher}
 	subject := &auth.Subject{User: "alice", Tenant: "tenant-a"}
-	ctx := auth.ContextWithSubject(context.Background(), subject)
+	ctx := auth.ContextWithSubject(requestid.NewContext(context.Background()), subject)
 	stream := &testServerStream{ctx: ctx}
 	info := &grpc.StreamServerInfo{FullMethod: "/custom.Service/Watch"}
 
@@ -550,6 +555,8 @@ func TestStreamInterceptorReadsSubjectFromIncomingContext(t *testing.T) {
 	for _, record := range publisher.records {
 		require.Equal(t, subject.Tenant, record.GetMetadata().GetTenant())
 		require.Equal(t, subject.User, record.GetActor().GetUser().GetName())
+		require.NotEmpty(t, record.GetRequestId())
+		require.Equal(t, requestid.FromContext(ctx), record.GetRequestId())
 	}
 }
 
@@ -663,7 +670,7 @@ func TestUnaryInterceptorPublishesFailureResponseWithoutTarget(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Clusters/Create"}
 	wantErr := status.Error(codes.PermissionDenied, "sensitive detail")
 
-	_, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject), &publicv1.ClustersCreateRequest{},
+	_, err := interceptor.UnaryServer(auth.ContextWithSubject(requestid.NewContext(context.Background()), subject), &publicv1.ClustersCreateRequest{},
 		info, func(ctx context.Context, _ any) (any, error) {
 			return nil, wantErr
 		})
@@ -706,7 +713,7 @@ func TestUnaryInterceptorKeepsUnknownForPlainError(t *testing.T) {
 	subject := &auth.Subject{User: "alice", Tenant: "tenant-a", Tenants: collections.NewSet("tenant-a")}
 	info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Clusters/Create"}
 
-	_, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject), &publicv1.ClustersCreateRequest{}, info,
+	_, err := interceptor.UnaryServer(auth.ContextWithSubject(requestid.NewContext(context.Background()), subject), &publicv1.ClustersCreateRequest{}, info,
 		func(ctx context.Context, _ any) (any, error) {
 			return nil, errors.New("storage lookup failed")
 		})
@@ -724,7 +731,7 @@ func TestUnaryInterceptorKeepsUnknownStatusForPlainError(t *testing.T) {
 	subject := &auth.Subject{User: "alice", Tenant: "tenant-a", Tenants: collections.NewSet("tenant-a")}
 	info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Clusters/Create"}
 
-	_, err := interceptor.UnaryServer(auth.ContextWithSubject(context.Background(), subject), &publicv1.ClustersCreateRequest{}, info,
+	_, err := interceptor.UnaryServer(auth.ContextWithSubject(requestid.NewContext(context.Background()), subject), &publicv1.ClustersCreateRequest{}, info,
 		func(ctx context.Context, _ any) (any, error) {
 			return nil, errors.New("storage lookup failed")
 		})

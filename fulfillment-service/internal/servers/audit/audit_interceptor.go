@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/requestid"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/grpc"
@@ -106,7 +107,7 @@ func (i *Interceptor) StreamServer(server any, stream grpc.ServerStream,
 func (i *Interceptor) beginRequest(ctx context.Context, method string) func(
 	error, func(*privatev1.AuditRecord),
 ) {
-	requestID := uuid.New()
+	requestID := requestid.FromContext(ctx)
 	received := time.Now()
 	captureMethod := shouldCaptureMethod(method)
 	subject, ok := auth.SubjectFromContextOK(ctx)
@@ -220,7 +221,7 @@ func buildRecord(ctx context.Context, method, outcome string, eventTime *timesta
 		outcome = requestOutcomePending
 	}
 	tenant, actor := auditAttribution(subject)
-	return buildRecordWithAttribution(uuid.New(), method, outcome, eventTime.AsTime(),
+	return buildRecordWithAttribution(requestid.FromContext(ctx), method, outcome, eventTime.AsTime(),
 		tenant, actor)
 }
 

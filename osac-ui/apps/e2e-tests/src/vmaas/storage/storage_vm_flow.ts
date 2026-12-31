@@ -76,8 +76,10 @@ const vmStartupTimeout = 300_000;
 /**
  * A unique VM name per run: names are reused across runs while IDs are not,
  * so the random suffix keeps a leftover VM from ever colliding with one.
+ * Exported so the hold journey can arm for the exact name before creation.
  */
-const storageVmName = (): string => `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+export const storageVmName = (): string =>
+  `storage-e2e-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
 /**
  * Launch one run-owned VM from the run's catalog item with `additionalDisks`
@@ -333,24 +335,77 @@ const recordCreatedIdentity = async (
 };
 
 /**
+ * Launch a boot-only VM without waiting for registration. The hold journey
+ * arms for the supplied name first, then binds the fixture to the recorded
+ * public ID. The shared wizard still journals ownership before submission
+ * and reports each phase; returned volume collections stay empty until the
+ * caller releases the hold and invokes waitForRegisteredVolumes.
+ */
+export const launchBootOnlyStorageVm = async (
+  page: Page,
+  vmName: string,
+  config: StorageVmConfig,
+  progressLabel: string,
+): Promise<RegisteredStorage> => {
+  const owned = createVmOwnership(page, vmName, config.tenant);
+  await testStep(progressLabel, `Launch VM "${vmName}" with its boot disk`, () =>
+    launchStorageVm(page, vmName, 0, config, owned, progressLabel),
+  );
+  await expectVmDetailsPage(page, vmName);
+  // Re-check the recorded identity locally: the type system cannot carry
+  // submitCreate's guarantee across the reported step boundary.
+  const vmId = owned.vmId;
+  if (!vmId) {
+    throw new Error('The launched VM has no recorded ID.');
+  }
+  return {
+    vmName,
+    vmId,
+    tenant: owned.tenant ?? '',
+    volumeIds: [],
+    volumeNames: [],
+    volumes: [],
+    ownership: owned,
+  };
+};
+
+/**
  * Wait until the public API reports every disk as a registered volume, then
  * read each Volume through the same tenant API. What the UI shows must match
  * these records exactly, so they are the oracle for the Storage section.
+ * timeoutMs normally covers registration after Running; the hold journey
+ * includes VM startup too because its fixture gates workload creation.
  */
 export const waitForRegisteredVolumes = async (
   page: Page,
   vmId: string,
   additionalDisks: number,
   config: StorageVmConfig,
+  timeoutMs = 180_000,
+  onObservedVolumeIds?: (ids: string[]) => Promise<void>,
 ) => {
   // Volume registration lags the VM's Running state; poll until every disk
-  // the wizard requested has a Volume ID behind it.
+  // the wizard requested has a Volume ID behind it. Each poll read stashes
+  // the IDs it saw, so the recorder below can journal them even when the
+  // validating re-read fails right after the poll succeeds.
+  let pollObservedVolumeIds: string[] = [];
   await expect
-    .poll(async () => (await readVm(page, vmId)).status?.volumes?.length ?? 0, {
-      timeout: 180_000,
-      intervals: [1_000, 2_000, 5_000],
-    })
+    .poll(
+      async () => {
+        const volumes = (await readVm(page, vmId)).status?.volumes ?? [];
+        pollObservedVolumeIds = volumes.flatMap(({ volumeId }) => (volumeId ? [volumeId] : []));
+        return volumes.length;
+      },
+      {
+        timeout: timeoutMs,
+        intervals: [1_000, 2_000, 5_000],
+      },
+    )
     .toBe(additionalDisks + 1);
+  // Journal what the poll observed before any further read can fail. The
+  // recorder runs outside the poll, so a journal-write failure propagates
+  // immediately instead of being retried as a polling failure.
+  await onObservedVolumeIds?.(pollObservedVolumeIds);
   const vm = await readVm(page, vmId);
   const entries = vm.status?.volumes ?? [];
   // The disk keys must be exactly boot + disk-1..disk-N, each with its own

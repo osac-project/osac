@@ -240,7 +240,7 @@ export const createStoragePrerequisites = async (page: Page): Promise<void> => {
  * pending tenant, an undeleted VM, or a user without its tenant all mean
  * recovery is still needed and the prerequisites must stay put.
  */
-const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
+export const verifyNoOwnedWorkloads = async (directory: string): Promise<void> => {
   for (const file of await readdir(directory)) {
     if (!file.endsWith('-ownership.json')) {
       continue;

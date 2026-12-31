@@ -407,10 +407,10 @@ UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request
 
 The `vmaas-storage` project checks registered disk details, read-only help,
 pagination, tenant isolation, and the delete-confirmation disk-count warning
-(TC-UI-06) against a deployed UI and public API. Empty and
-registration-pending states are tracked separately under OSAC-9419. The
-zero-registered-volume delete-confirmation check is Not run until the
-OSAC-9440 registration-pause fixture can safely hold a VM without volumes.
+(TC-UI-06) against a deployed UI and public API. The registration-pending
+state (TC-UI-03) and the zero-registered-volume delete-confirmation check
+(TC-UI-06) are covered by the opt-in `vmaas-storage-registration-hold`
+project below under OSAC-9419.
 
 Run only on an authorized deployment with a ready LVMS tier, the `ocp-virt-vm`
 template, VM provisioning, quota and capacity. Automatic setup creates uniquely
@@ -472,6 +472,90 @@ ownership is uncertain, the suite retains resources and prints an ownership
 record path for manual recovery; it does not delete by name alone. Traces and
 video are disabled for this project. A skipped case or unavailable fixture is
 Not run, not a successful assertion.
+
+### Registration-pending storage and its delete warning (TC-UI-03, TC-UI-06)
+
+The opt-in `vmaas-storage-registration-hold` project covers the
+`VolumeRegistrationPending` scenario of TC-UI-03 (OSAC-9419). It arms a
+test-owned registration barrier from merged PR #3341 that holds the run-owned
+VM before workload creation (not just before recording its first Volume ID),
+verifies through the tenant public API that
+the VM reports an empty `status.volumes` and a PROVISIONED=False condition
+with reason `VolumeRegistrationPending`, and checks that the Storage section
+shows `Storage (0)`, the `Volume registration pending` message, no volumes
+table and the matching Conditions row. The same held VM drives the
+zero-registered-volume variant of TC-UI-06: its delete confirmation carries
+no disk-count sentence, only the compute-instance warning, and cancelling
+keeps the pending Storage section. Releasing the barrier lets the real
+controller provision the VM and register the boot Volume, which the API and
+the `Storage (1)` table must then both show. The post-release API poll allows
+the normal five-minute startup plus three-minute registration budgets. The
+zero-disk warning uses the merged PR #3496 UI behavior; this flow does not
+depend on the separate fixture-consumer draft PR #3532.
+
+Arming the barrier restarts the fulfillment controller on the target cluster,
+so the flow only runs against an authorized, fully isolated disposable
+deployment with the same prerequisites as `vmaas-storage` (VM provisioning, a
+ready LVMS tier, the `ocp-virt-vm` template). It reuses the
+`vmaas-storage-prerequisites` dependency chain and provisions its own tenant,
+Keycloak user, SSH key and VM.
+
+Its inputs are the storage-suite variables above plus the registration-hold
+fixture settings, which [`container/README.md`](container/README.md)
+documents in full:
+
+| Variable                                           | Meaning                                                |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| `OSAC_REGISTRATION_HOLD_BIN`                       | Path to the registration-hold fixture binary           |
+| `OSAC_REGISTRATION_HOLD_KUBECONFIG` / `KUBECONFIG` | Kubeconfig allowed to patch the fulfillment controller |
+| `OSAC_REGISTRATION_HOLD_CONTEXT`                   | Kubeconfig context for the target cluster              |
+| `OSAC_REGISTRATION_HOLD_NAMESPACE`                 | Namespace of the fulfillment deployment                |
+| `OSAC_REGISTRATION_HOLD_DEPLOYMENT`                | Fulfillment controller deployment name                 |
+| `OSAC_REGISTRATION_HOLD_CONTAINER`                 | Controller container the fixture patches               |
+| `OSAC_REGISTRATION_HOLD_SERVICE_ACCOUNT`           | Service account the fixture uses                       |
+| `OSAC_REGISTRATION_HOLD_JOURNAL_DIR`               | Directory for hold recovery journals                   |
+| `OSAC_REGISTRATION_HOLD_LIFETIME_MINUTES`          | Hold lease lifetime before it self-releases            |
+
+Select it explicitly with the `full_vm_registration_hold` runner tag. It is
+deliberately **not** part of `vmaas_all`: an umbrella must never silently
+skip a flow (OSAC-9681), and this one mutates control-plane state on the
+target cluster.
+
+```bash
+pnpm --filter @osac/playwright exec playwright test \
+  --config=playwright.registration-hold.config.ts \
+  --project=vmaas-storage-registration-hold --list
+```
+
+Safety rules the flow enforces:
+
+- The tenant, user and SSH key are provisioned **before** the hold is armed,
+  because the lease lifetime counts from arming. The remaining lease is
+  re-checked before the VM is admitted (create and bind must fit) and again
+  before the pending state is observed (the whole observation window must
+  fit), so the run refuses to race the hold's expiry instead of promising a
+  state it cannot hold long enough; use the 10-minute maximum lifetime when
+  controller rollouts are slow.
+- The hold is always released in teardown, including after an assertion
+  failure or a skip past arming. The fixture is removed only after the
+  run-owned VM is confirmed absent and the run-owned tenant's whole Volume
+  inventory — a tenant/project-scoped public List with a validated payload —
+  is empty, with every Volume ID the run observed individually confirmed
+  not_found.
+- Cleanup deletes only recorded IDs after re-verifying their identity. An
+  arm whose rollback did not complete leaves the fixture for an operator and
+  retains the tenant; anything uncertain prints the recovery journals
+  instead of guessing.
+
+**Not run** is the honest result whenever the fixture is missing or the
+pending state is not observed while the hold is armed: the test skips with
+the reason instead of passing. The remaining TC-UI-03 states stay Not run:
+
+| State                                 | Why it is Not run                                                                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PROVISIONED=True` with an empty list | Needs a verified run-owned legacy VM created before Volume registration; no isolated legacy fixture exists (QE follow-up under OSAC-9313). |
+| `VolumeRegistrationFailed`            | Needs a controlled registration-failure injection through an authorized test-only fixture; not available (QE follow-up under OSAC-9313).   |
+| Other or absent condition             | Not reproducibly capturable today, for example during early creation (QE follow-up under OSAC-9313).                                       |
 
 ## Prepare and run
 

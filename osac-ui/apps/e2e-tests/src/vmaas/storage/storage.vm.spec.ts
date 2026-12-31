@@ -244,8 +244,9 @@ test('TC-UI-05 Keep registered storage isolated between tenants', async ({ page,
  * confirmation states exactly the attached-disk count — never individual
  * disk names (TC-UI-06). Cancel leaves the VM and its storage visible;
  * confirm removes the VM from the tenant's list. The zero-registered-volume
- * variant is Not run: a safe fixture that can hold a VM without volumes
- * arrives with the OSAC-9440 registration-pause fixture.
+ * variant runs in the opt-in registration-hold journey
+ * (storage.registration-hold.spec.ts), using the OSAC-9440 fixture; it is
+ * Not run when that fixture is not configured for the deployment.
  */
 test('TC-UI-06 Warn before deleting attached disks', async ({ page, browser }) => {
   // 2 × lifecycleTimeout = 1200s: VM start 300s + registration 180s + delete poll 180s.

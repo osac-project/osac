@@ -40,12 +40,14 @@
       ansible.builtin.assert:
         that:
           - nico_os_template_matches | length == 1
+          - nico_os_template_matches[0].id | default('', true) | length > 0
           - nico_os_template_matches[0].requiredArtifacts | default([]) | length == 0
           - >-
             nico_os_template_matches[0].requiredParams | default([]) | sort
             == ['ignition_url', 'image_sha', 'image_url']
 
     - name: Verify the site image template
+      when: not nico_os_ignition
       ansible.builtin.assert:
         that:
           - nico_os_template_matches | length == 1

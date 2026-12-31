@@ -148,8 +148,8 @@ matching EP amendment):
 
 VMaaS reports per-attachment Subnet and assigned IPv4 details through
 `ComputeInstanceStatus.compute_network_attachment_statuses`, with `subnet_ref`
-and `ip_address`. The hub ComputeInstance CRD still accepts one attachment
-(OSAC-9006 raises it), so there is at most one status entry until then; KubeVirt
+and `ip_address`: one entry per attachment in stored order, without an address
+until the VMI reports one, and never with one on a static Subnet. KubeVirt
 feedback population is tracked by
 [OSAC-2479](https://redhat.atlassian.net/browse/OSAC-2479).
 

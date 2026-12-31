@@ -73,8 +73,8 @@ const (
 	// Manager selects the VM pod by it.
 	computeInstanceIDVMLabel = "osac.openshift.io/compute-instance-id"
 
-	// vmNetworkTenant is the VM's pod network and interface name with provider
-	// networking enabled; vmNetworkDefault the fallback with it disabled.
+	// vmNetworkTenant is the name of the VM's primary interface and its pod network
+	// with provider networking enabled; vmNetworkDefault the fallback with it disabled.
 	vmNetworkTenant  = "tenant"
 	vmNetworkDefault = "default"
 
@@ -93,9 +93,9 @@ const (
 var dataVolumeListGVK = schema.GroupVersionKind{Group: "cdi.kubevirt.io", Version: "v1beta1", Kind: "DataVolumeList"}
 
 // ComputeInstanceReconciler reconciles a ComputeInstance object (VMaaS
-// networking design): it creates the VM's NetworkAttachment, runs the
+// networking design): it creates one NetworkAttachment per VM interface, runs the
 // ocp_virt_vm provision and deprovision jobs through the network task engine
-// (status.jobs, manager none), discovers the VM address and reports NetworkReady.
+// (status.jobs, manager none), discovers the VM's addresses and reports NetworkReady.
 type ComputeInstanceReconciler struct {
 	client.Client
 	// APIReader reads from the API server where a stale cache must not be used.
@@ -411,21 +411,52 @@ func (r *ComputeInstanceReconciler) clock() time.Time {
 	return time.Now()
 }
 
+// attachmentInterfaceName is the interface name in the NetworkAttachment of the
+// network attachment at index i of the stored list: none for the primary
+// interface, which is always first, and net<i> for a secondary one.
+func attachmentInterfaceName(i int) string {
+	if i == 0 {
+		return ""
+	}
+	return fmt.Sprintf("net%d", i)
+}
+
+// vmInterfaceName is the name of the same interface in the VM.
+func vmInterfaceName(i int) string {
+	if i == 0 {
+		return vmNetworkTenant
+	}
+	return attachmentInterfaceName(i)
+}
+
 // vmNetwork is the ocp_virt_vm networking input (VMaaS design, VM
-// construction): the namespace, the pod network and its interface, and the
-// API ID label. With provider networking disabled the VM uses the cluster
-// default pod network with masquerade.
-func vmNetwork(namespace, id string, enabled bool) map[string]any {
+// construction): the namespace, one network and one interface per
+// NetworkAttachment in stored order, and the API ID label. With provider
+// networking disabled the VM has one interface, on the cluster default pod
+// network with masquerade.
+func vmNetwork(namespace, id string, enabled bool, nas []*v1alpha1.NetworkAttachment) map[string]any {
 	name := vmNetworkTenant
 	iface := map[string]any{fieldName: name, "binding": map[string]any{fieldName: "l2bridge"}}
 	if !enabled {
 		name = vmNetworkDefault
 		iface = map[string]any{fieldName: name, "masquerade": map[string]any{}}
 	}
+	networks := []any{map[string]any{fieldName: name, "pod": map[string]any{}}}
+	interfaces := []any{iface}
+	for i, na := range nas {
+		// The primary interface is already listed. A secondary one has no
+		// network only on a delete whose NetworkAttachment was lost.
+		if i == 0 || na == nil || na.Status.VMAttachment == nil {
+			continue
+		}
+		networks = append(networks, map[string]any{fieldName: vmInterfaceName(i),
+			"multus": map[string]any{"networkName": na.Status.VMAttachment.Network}})
+		interfaces = append(interfaces, map[string]any{fieldName: vmInterfaceName(i), "bridge": map[string]any{}})
+	}
 	return map[string]any{
 		"namespace":  namespace,
-		"networks":   []any{map[string]any{fieldName: name, "pod": map[string]any{}}},
-		"interfaces": []any{iface},
+		"networks":   networks,
+		"interfaces": interfaces,
 		"labels":     map[string]any{computeInstanceIDVMLabel: id},
 	}
 }
@@ -478,17 +509,17 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		return ctrl.Result{}, err
 	}
 
-	// The VM's namespace: the accepted vm_attachment of its NetworkAttachment,
-	// or the Tenant namespace with provider networking disabled.
-	var na *v1alpha1.NetworkAttachment
+	// The VM's namespace: the accepted vm_attachment of its primary
+	// NetworkAttachment, or the Tenant namespace with provider networking disabled.
+	var nas []*v1alpha1.NetworkAttachment
 	vmNamespace := ""
 	if r.provisioningEnabled() {
 		var wait bool
-		na, wait, err = r.reconcileNetworkAttachment(ctx, instance)
+		nas, wait, err = r.reconcileNetworkAttachments(ctx, instance)
 		if err != nil || wait {
 			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, err
 		}
-		vmNamespace = na.Status.VMAttachment.Namespace
+		vmNamespace = nas[0].Status.VMAttachment.Namespace
 	} else {
 		vmNamespace = tenant.Status.Namespace
 		if vmNamespace == "" {
@@ -532,7 +563,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	var provision networktask.Outcome
 	result := ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}
 	if gateMessage == "" {
-		provision, err = r.handleProvisioning(ctx, instance, vmNamespace, launch)
+		provision, err = r.handleProvisioning(ctx, instance, vmNamespace, nas, launch)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -561,7 +592,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		}
 	}
 
-	requeue, err := r.reconcileNetworkStatus(ctx, instance, na, kv)
+	requeue, err := r.reconcileNetworkStatus(ctx, instance, nas, kv)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -570,7 +601,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 
 	r.reconcileConfigAndRestart(ctx, instance)
 
-	if na != nil && networkAttachmentFailed(na) {
+	if slices.ContainsFunc(nas, networkAttachmentFailed) {
 		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
 	}
 
@@ -734,72 +765,120 @@ func networkAttachmentReadyMessage(na *v1alpha1.NetworkAttachment) string {
 	return ""
 }
 
-// reconcileNetworkAttachment creates the VM's NetworkAttachment when missing
-// and sets NetworkReady while it is not usable yet (VMaaS design, Create
-// steps 3 and 4). It returns the NetworkAttachment and whether the VM must
-// still wait (no accepted vm_attachment, or a failed attachment).
 func (r *ComputeInstanceReconciler) setNetworkReady(instance *v1alpha1.ComputeInstance, status metav1.ConditionStatus, reason, message string) {
 	instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionNetworkReady, status, message, reason)
 }
 
-func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Context, instance *v1alpha1.ComputeInstance) (*v1alpha1.NetworkAttachment, bool, error) {
+// networkAttachmentPrepared reports whether the Kubernetes Manager's
+// vm_attachment result was accepted, so the VM can use the interface.
+func networkAttachmentPrepared(na *v1alpha1.NetworkAttachment) bool {
+	return na.Status.VMAttachment != nil && na.Status.VMAttachment.Namespace != ""
+}
+
+// reconcileNetworkAttachments creates the NetworkAttachment of each VM
+// interface when missing and sets NetworkReady while they are not all usable
+// yet (VMaaS design, Create steps 3 to 6). It returns them in stored order and
+// whether the VM must still wait (one has no accepted vm_attachment).
+func (r *ComputeInstanceReconciler) reconcileNetworkAttachments(ctx context.Context, instance *v1alpha1.ComputeInstance) ([]*v1alpha1.NetworkAttachment, bool, error) {
 	id := instance.Labels[osacComputeInstanceIDLabel]
 	if id == "" {
 		return nil, true, fmt.Errorf("compute instance %s has no %s label", instance.Name, osacComputeInstanceIDLabel)
 	}
-	if len(instance.Spec.NetworkAttachments) == 0 || len(instance.Spec.NetworkAttachments[0].SecurityGroupRefs) == 0 {
-		r.markNetworkAttachmentFailed(instance, "the ComputeInstance has no network attachment with a Subnet and SecurityGroups")
-		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
+	attachments := instance.Spec.NetworkAttachments
+	if len(attachments) == 0 || slices.ContainsFunc(attachments, func(attachment v1alpha1.ComputeNetworkAttachment) bool {
+		return len(attachment.SecurityGroupRefs) == 0
+	}) {
+		r.markNetworkAttachmentFailed(instance, "the ComputeInstance needs network attachments that each have a Subnet and SecurityGroups")
 		return nil, true, nil
 	}
 
-	name := v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")
-	na := &v1alpha1.NetworkAttachment{}
-	err := r.Get(ctx, client.ObjectKey{Namespace: r.NetworkingNamespace, Name: name}, na)
-	if apierrors.IsNotFound(err) {
-		attachment := instance.Spec.NetworkAttachments[0]
-		na = &v1alpha1.NetworkAttachment{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        name,
-				Namespace:   r.NetworkingNamespace,
-				Finalizers:  []string{osacComputeInstanceFinalizer},
-				Annotations: map[string]string{osacTenantKey: instance.Annotations[osacTenantKey]},
-			},
-			Spec: v1alpha1.NetworkAttachmentSpec{
-				Target:         v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetComputeInstance, ID: id},
-				Subnet:         attachment.SubnetRef,
-				Interface:      v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay},
-				SecurityGroups: attachment.SecurityGroupRefs,
-			},
-		}
-		// Create only if missing; AlreadyExists counts as created (VMaaS edge
-		// case "Restart after the NetworkAttachment create").
-		if err := r.Create(ctx, na); err != nil && !apierrors.IsAlreadyExists(err) {
-			return nil, true, fmt.Errorf("create NetworkAttachment %s: %w", name, err)
-		}
-		r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonNetworkAttachmentProgressing,
-			"waiting for the network attachment")
-		return nil, true, nil
-	}
+	nas, err := r.existingNetworkAttachments(ctx, instance)
 	if err != nil {
-		return nil, true, fmt.Errorf("get NetworkAttachment %s: %w", name, err)
+		return nil, true, err
+	}
+	for i, na := range nas {
+		if na != nil {
+			continue
+		}
+		if nas[i], err = r.createNetworkAttachment(ctx, instance, id, i); err != nil {
+			return nil, true, err
+		}
+	}
+	if len(instance.Status.ComputeNetworkAttachmentStatuses) != len(attachments) {
+		instance.Status.ComputeNetworkAttachmentStatuses = make([]v1alpha1.ComputeNetworkAttachmentStatus, len(attachments))
+		for i, attachment := range attachments {
+			instance.Status.ComputeNetworkAttachmentStatuses[i].SubnetRef = attachment.SubnetRef
+		}
 	}
 
-	if networkAttachmentFailed(na) {
-		r.markNetworkAttachmentFailed(instance, networkAttachmentReadyMessage(na))
+	unprepared := slices.IndexFunc(nas, func(na *v1alpha1.NetworkAttachment) bool { return !networkAttachmentPrepared(na) })
+	if failed := slices.IndexFunc(nas, networkAttachmentFailed); failed >= 0 {
+		r.markNetworkAttachmentFailed(instance, networkAttachmentReadyMessage(nas[failed]))
 		// After a Kubernetes apply failure no VM is created; after a Fabric
 		// apply failure the VM stays and its status is still reported.
-		return na, na.Status.VMAttachment == nil, nil
+		return nas, unprepared >= 0, nil
 	}
-	if na.Status.VMAttachment == nil || na.Status.VMAttachment.Namespace == "" {
-		message := networkAttachmentReadyMessage(na)
+	if unprepared >= 0 {
+		message := networkAttachmentReadyMessage(nas[unprepared])
 		if message == "" {
 			message = "waiting for the network attachment"
 		}
 		r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonNetworkAttachmentProgressing, message)
-		return na, true, nil
 	}
-	return na, false, nil
+	return nas, unprepared >= 0, nil
+}
+
+// existingNetworkAttachments returns the NetworkAttachment of each stored
+// network attachment, by its fixed name and in stored order; nil for a missing one.
+func (r *ComputeInstanceReconciler) existingNetworkAttachments(ctx context.Context, instance *v1alpha1.ComputeInstance) ([]*v1alpha1.NetworkAttachment, error) {
+	nas := make([]*v1alpha1.NetworkAttachment, len(instance.Spec.NetworkAttachments))
+	for i := range nas {
+		na := &v1alpha1.NetworkAttachment{}
+		key := r.networkAttachmentKey(instance.Labels[osacComputeInstanceIDLabel], i)
+		if err := r.Get(ctx, key, na); err == nil {
+			nas[i] = na
+		} else if !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("get NetworkAttachment %s: %w", key.Name, err)
+		}
+	}
+	return nas, nil
+}
+
+// networkAttachmentKey is the key of the NetworkAttachment of the network
+// attachment at index i of the stored list. The list is immutable, so the
+// name never changes.
+func (r *ComputeInstanceReconciler) networkAttachmentKey(id string, i int) client.ObjectKey {
+	return client.ObjectKey{Namespace: r.NetworkingNamespace,
+		Name: v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, attachmentInterfaceName(i))}
+}
+
+func (r *ComputeInstanceReconciler) createNetworkAttachment(ctx context.Context, instance *v1alpha1.ComputeInstance, id string, i int) (*v1alpha1.NetworkAttachment, error) {
+	attachment := instance.Spec.NetworkAttachments[i]
+	key := r.networkAttachmentKey(id, i)
+	annotations := map[string]string{osacTenantKey: instance.Annotations[osacTenantKey]}
+	if cluster := instance.Annotations[vmClusterAnnotation]; cluster != "" {
+		annotations[vmClusterAnnotation] = cluster
+	}
+	na := &v1alpha1.NetworkAttachment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        key.Name,
+			Namespace:   key.Namespace,
+			Finalizers:  []string{osacComputeInstanceFinalizer},
+			Annotations: annotations,
+		},
+		Spec: v1alpha1.NetworkAttachmentSpec{
+			Target:         v1alpha1.NetworkAttachmentTarget{Kind: v1alpha1.NetworkAttachmentTargetComputeInstance, ID: id},
+			Subnet:         attachment.SubnetRef,
+			Interface:      v1alpha1.NetworkAttachmentInterface{Type: v1alpha1.NetworkInterfaceOverlay, Name: attachmentInterfaceName(i)},
+			SecurityGroups: attachment.SecurityGroupRefs,
+		},
+	}
+	// Create only if missing; AlreadyExists counts as created (VMaaS edge
+	// case "Restart between creating the VM's several NetworkAttachments").
+	if err := r.Create(ctx, na); err != nil && !apierrors.IsAlreadyExists(err) {
+		return nil, fmt.Errorf("create NetworkAttachment %s: %w", key.Name, err)
+	}
+	return na, nil
 }
 
 // markNetworkAttachmentFailed sets NetworkReady=False NetworkAttachmentFailed,
@@ -824,7 +903,8 @@ func (r *ComputeInstanceReconciler) markNetworkAttachmentFailed(instance *v1alph
 // launch is the willTriggerProvisioning answer the storage context was resolved
 // for. Without it the job input has no storage context, so the engine only
 // tracks the job and starts nothing (networktask.Request.HoldLaunch).
-func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, instance *v1alpha1.ComputeInstance, vmNamespace string, launch bool) (networktask.Outcome, error) {
+func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, instance *v1alpha1.ComputeInstance, vmNamespace string,
+	nas []*v1alpha1.NetworkAttachment, launch bool) (networktask.Outcome, error) {
 	log := ctrllog.FromContext(ctx)
 
 	// Check for ManagementStateManual annotation
@@ -847,7 +927,7 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 	if err != nil {
 		return networktask.Outcome{}, fmt.Errorf("build the provision job input: %w", err)
 	}
-	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
+	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled(), nas)
 	desired := instance.Status.DesiredConfigVersion
 	return r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceProvisionTask,
@@ -907,100 +987,156 @@ func computeInstanceConfigApplied(instance *v1alpha1.ComputeInstance) bool {
 		instance.Status.ProvisionConfigVersion == instance.Status.DesiredConfigVersion
 }
 
+// vmInterface is what address discovery knows of one interface of the VM.
+type vmInterface struct {
+	name     string
+	subnetID string
+	// static is true on a static Subnet: the tenant sets the address inside the
+	// guest, and OSAC neither reads nor waits for it.
+	static bool
+	// overlay is the Subnet's overlay range, empty while it is not known.
+	overlay []string
+	// known is the address in status, accepted by an earlier reconcile.
+	known string
+}
+
+// accepts reports whether an address the VMI reports is the interface's. The
+// guest reports its address, so it is trusted only inside the Subnet's overlay
+// range. With no range known (a missing or ambiguous Subnet, or no status.ipam
+// yet) the check fails closed: only the address already in status is kept.
+func (i vmInterface) accepts(address netip.Addr) bool {
+	switch {
+	case i.static:
+		return false
+	case len(i.overlay) == 0:
+		return address.String() == i.known
+	}
+	return addressInCIDRs(address, i.overlay)
+}
+
+// missing says what the interface waits for while it has no address.
+func (i vmInterface) missing() string {
+	if len(i.overlay) == 0 {
+		return fmt.Sprintf("the address range of the Subnet %q for the VM interface %s", i.subnetID, i.name)
+	}
+	return fmt.Sprintf("an IPv4 address in %s on the VM interface %s", strings.Join(i.overlay, ", "), i.name)
+}
+
+// vmInterfaces returns the interfaces of the VM in stored order.
+func (r *ComputeInstanceReconciler) vmInterfaces(ctx context.Context, instance *v1alpha1.ComputeInstance,
+	nas []*v1alpha1.NetworkAttachment) ([]vmInterface, error) {
+	interfaces := make([]vmInterface, len(nas))
+	for i, na := range nas {
+		interfaces[i] = vmInterface{
+			name:     vmInterfaceName(i),
+			subnetID: instance.Spec.NetworkAttachments[i].SubnetRef,
+			static:   na.Status.VMServices != nil && na.Status.VMServices.DHCP == v1alpha1.VMDHCPNone,
+			known:    instance.Status.ComputeNetworkAttachmentStatuses[i].IPAddress,
+		}
+		if interfaces[i].static {
+			continue
+		}
+		overlay, err := r.subnetOverlayCIDRs(ctx, interfaces[i].subnetID)
+		if err != nil {
+			return nil, err
+		}
+		interfaces[i].overlay = overlay
+	}
+	return interfaces, nil
+}
+
 // reconcileNetworkStatus discovers the VM's MAC and IP addresses and sets NetworkReady
 // (VMaaS design, Network status and address discovery).
 func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, instance *v1alpha1.ComputeInstance,
-	na *v1alpha1.NetworkAttachment, kv *kubevirtv1.VirtualMachine) (ctrl.Result, error) {
+	nas []*v1alpha1.NetworkAttachment, kv *kubevirtv1.VirtualMachine) (ctrl.Result, error) {
 	vmi, err := r.runningVMI(ctx, instance, kv)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	enabled := r.provisioningEnabled()
-	failed := na != nil && networkAttachmentFailed(na)
-	if vmi == nil {
+	if !r.provisioningEnabled() {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		name := vmNetworkDefault
-		if enabled {
-			name = vmNetworkTenant
+		if vmi == nil {
+			instance.Status.Interfaces = configuredVMInterfaces(kv, vmNetworkDefault)
+		} else {
+			instance.Status.Interfaces, _ = observedVMIInterfaces(vmi, vmNetworkDefault, nil)
 		}
-		instance.Status.Interfaces = configuredVMInterfaces(kv, name)
-		if enabled && !failed {
+		return ctrl.Result{}, nil
+	}
+
+	failed := slices.ContainsFunc(nas, networkAttachmentFailed)
+	statuses := instance.Status.ComputeNetworkAttachmentStatuses
+	if vmi == nil {
+		for i := range statuses {
+			statuses[i].IPAddress = ""
+		}
+		instance.Status.Interfaces = configuredVMInterfaces(kv, vmNetworkTenant)
+		if !failed {
 			r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonVMNotRunning, "the VM is not running")
 		}
 		return ctrl.Result{}, nil
 	}
 
-	if !enabled {
-		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		instance.Status.Interfaces, _ = observedVMIInterfaces(vmi, vmNetworkDefault, nil)
-		return ctrl.Result{}, nil
-	}
-
-	// The guest reports its address, so it is trusted only inside the Subnet's
-	// overlay range. With no range known (no Subnet ID, a missing or
-	// ambiguous Subnet, or no status.ipam yet) no address is published: the
-	// check fails closed, and the controller polls until the range arrives.
-	subnetID := instance.Spec.PrimarySubnetRef()
-	overlay, err := r.subnetOverlayCIDRs(ctx, subnetID)
+	interfaces, err := r.vmInterfaces(ctx, instance, nas)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	oldAddress := validatedAttachmentAddress(instance, subnetID)
-	interfaces, address := observedVMIInterfaces(vmi, vmNetworkTenant, func(name string, ip netip.Addr) bool {
-		if len(overlay) == 0 {
-			return name == vmNetworkTenant && ip.String() == oldAddress
-		}
-		return addressInCIDRs(ip, overlay)
+	var addresses map[string]string
+	instance.Status.Interfaces, addresses = observedVMIInterfaces(vmi, vmNetworkTenant, func(name string, address netip.Addr) bool {
+		i := slices.IndexFunc(interfaces, func(iface vmInterface) bool { return iface.name == name })
+		return i >= 0 && interfaces[i].accepts(address)
 	})
-	instance.Status.Interfaces = interfaces
-	if len(overlay) == 0 && address != "" {
-		// The range went away, but the primary NIC still reports its last validated address.
-		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
-	}
-	if address == "" {
-		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		if len(overlay) == 0 {
-			if !failed {
-				r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForIPAddress,
-					fmt.Sprintf("waiting for the address range of the Subnet %q before accepting a VM address", subnetID))
-			}
-			return mergeReconcileResult(r.ipAddressNotFound(instance, vmi), ctrl.Result{RequeueAfter: r.StatusPollInterval}), nil
+
+	result := ctrl.Result{}
+	var discovered, waitingFor, waiting []string
+	for i, iface := range interfaces {
+		address := addresses[iface.name]
+		statuses[i].IPAddress = address
+		if iface.static {
+			continue
 		}
+		if len(iface.overlay) == 0 {
+			// The controller does not watch Subnets: poll until the range arrives.
+			result = mergeReconcileResult(result, ctrl.Result{RequeueAfter: r.StatusPollInterval})
+		}
+		if address == "" {
+			waiting = append(waiting, iface.name)
+			waitingFor = append(waitingFor, iface.missing())
+			continue
+		}
+		discovered = append(discovered, address)
+		if bound := boundIPv4Address(nas[i]); address != iface.known && bound != "" && address != bound {
+			r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressChanged, eventActionReconcile,
+				"the address of the VM interface %s changed from %s to %s; the network attachment keeps %s", iface.name, bound, address, bound)
+		}
+	}
+	if len(waiting) > 0 {
 		if !failed {
 			r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForIPAddress,
-				fmt.Sprintf("waiting for an IPv4 address in %s on the VM interface %s", strings.Join(overlay, ", "), vmNetworkTenant))
+				"waiting for "+strings.Join(waitingFor, ", "))
 		}
-		return r.ipAddressNotFound(instance, vmi), nil
-	}
-
-	instance.Status.ComputeNetworkAttachmentStatuses = []v1alpha1.ComputeNetworkAttachmentStatus{{
-		SubnetRef: subnetID,
-		IPAddress: address,
-	}}
-	if bound := boundIPv4Address(na); address != oldAddress && bound != "" && address != bound {
-		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressChanged, eventActionReconcile,
-			"the VM address changed from %s to %s; the network attachment keeps %s", bound, address, bound)
+		return mergeReconcileResult(r.ipAddressNotFound(instance, vmi, waiting), result), nil
 	}
 	if failed {
-		return ctrl.Result{}, nil
+		return result, nil
 	}
-	if na != nil && meta.IsStatusConditionTrue(na.Status.Conditions, v1alpha1.NetworkConditionReady) {
-		if conditionStatus(instance, v1alpha1.ComputeInstanceConditionNetworkReady) != metav1.ConditionTrue {
-			r.Recorder.Eventf(instance, nil, corev1.EventTypeNormal, eventReasonNetworkAttached, eventActionReconcile,
-				"network attachment ready, IP: %s", address)
+
+	unbound := slices.IndexFunc(nas, func(na *v1alpha1.NetworkAttachment) bool {
+		return !meta.IsStatusConditionTrue(na.Status.Conditions, v1alpha1.NetworkConditionReady)
+	})
+	if unbound >= 0 {
+		message := networkAttachmentReadyMessage(nas[unbound])
+		if message == "" {
+			message = "waiting for the fabric binding of the VM address"
 		}
-		r.setNetworkReady(instance, metav1.ConditionTrue, v1alpha1.ComputeInstanceReasonIPDiscovered, "")
-		return ctrl.Result{}, nil
+		r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForFabricBinding, message)
+		return result, nil
 	}
-	message := ""
-	if na != nil {
-		message = networkAttachmentReadyMessage(na)
+	if conditionStatus(instance, v1alpha1.ComputeInstanceConditionNetworkReady) != metav1.ConditionTrue {
+		r.Recorder.Eventf(instance, nil, corev1.EventTypeNormal, eventReasonNetworkAttached, eventActionReconcile,
+			"network attachment ready, IP: %s", strings.Join(discovered, ", "))
 	}
-	if message == "" {
-		message = "waiting for the fabric binding of the VM address"
-	}
-	r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForFabricBinding, message)
-	return ctrl.Result{}, nil
+	r.setNetworkReady(instance, metav1.ConditionTrue, v1alpha1.ComputeInstanceReasonIPDiscovered, "")
+	return result, nil
 }
 
 // reconcileReadyCondition sets Ready: a ready VM and NetworkReady=True.
@@ -1045,15 +1181,6 @@ func (r *ComputeInstanceReconciler) runningVMI(ctx context.Context, instance *v1
 	return vmi, nil
 }
 
-// validatedAttachmentAddress returns the address previously accepted for this Subnet.
-func validatedAttachmentAddress(instance *v1alpha1.ComputeInstance, subnetID string) string {
-	statuses := instance.Status.ComputeNetworkAttachmentStatuses
-	if len(statuses) != 1 || statuses[0].SubnetRef != subnetID {
-		return ""
-	}
-	return statuses[0].IPAddress
-}
-
 // subnetOverlayCIDRs returns the overlay range of the Subnet with the given
 // API ID (Subnet status.ipam, contract §4.8). It returns no range when the ID
 // is empty, the Subnet is missing or ambiguous, or status.ipam is not set yet;
@@ -1094,9 +1221,9 @@ func configuredVMInterfaces(vm *kubevirtv1.VirtualMachine, primary string) []v1a
 
 // observedVMIInterfaces projects named NICs declared in the VMI spec (including the
 // OSAC-provisioned primary NIC). Each IP and MAC come from the same VMI status entry.
-// The primary IP is also returned separately for attachment reconciliation.
+// The accepted IPs are also returned by interface name for attachment reconciliation.
 func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, primary string,
-	acceptIP func(string, netip.Addr) bool) ([]v1alpha1.ComputeInstanceInterfaceStatus, string) {
+	acceptIP func(string, netip.Addr) bool) ([]v1alpha1.ComputeInstanceInterfaceStatus, map[string]string) {
 	configured := map[string]bool{primary: true}
 	for _, iface := range vmi.Spec.Domain.Devices.Interfaces {
 		if iface.Name != "" {
@@ -1104,7 +1231,7 @@ func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, primary strin
 		}
 	}
 	var statuses []v1alpha1.ComputeInstanceInterfaceStatus
-	var primaryIP string
+	addresses := map[string]string{}
 	for _, iface := range vmi.Status.Interfaces {
 		if !configured[iface.Name] {
 			continue
@@ -1118,17 +1245,17 @@ func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, primary strin
 			continue
 		}
 		delete(configured, iface.Name)
+		addresses[iface.Name] = status.IPAddress
 		if iface.Name == primary {
-			primaryIP = status.IPAddress
 			statuses = slices.Insert(statuses, 0, status)
 			continue
 		}
 		statuses = append(statuses, status)
 	}
 	if !vmi.DeletionTimestamp.IsZero() {
-		return nil, primaryIP
+		return nil, addresses
 	}
-	return statuses, primaryIP
+	return statuses, addresses
 }
 
 func canonicalInterfaceMAC(value string) string {
@@ -1181,8 +1308,9 @@ func boundIPv4Address(na *v1alpha1.NetworkAttachment) string {
 }
 
 // ipAddressNotFound emits IPAddressNotFound once per VMI, 10 minutes after
-// its transition to Running, and returns when to check again.
-func (r *ComputeInstanceReconciler) ipAddressNotFound(instance *v1alpha1.ComputeInstance, vmi *kubevirtv1.VirtualMachineInstance) ctrl.Result {
+// its transition to Running, naming the interfaces without an address, and
+// returns when to check again.
+func (r *ComputeInstanceReconciler) ipAddressNotFound(instance *v1alpha1.ComputeInstance, vmi *kubevirtv1.VirtualMachineInstance, interfaces []string) ctrl.Result {
 	runningSince := time.Time{}
 	for _, transition := range vmi.Status.PhaseTransitionTimestamps {
 		if transition.Phase == kubevirtv1.Running && transition.PhaseTransitionTimestamp.Time.After(runningSince) {
@@ -1203,7 +1331,8 @@ func (r *ComputeInstanceReconciler) ipAddressNotFound(instance *v1alpha1.Compute
 	if !r.ipNotFoundEvents[vmi.UID] {
 		r.ipNotFoundEvents[vmi.UID] = true
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressNotFound, eventActionReconcile,
-			"the VM has no usable IPv4 address on interface %s after %s (none reported, or none in the Subnet range)", vmNetworkTenant, ipAddressNotFoundDelay)
+			"the VM has no usable IPv4 address on interface %s after %s (none reported, or none in the Subnet range)",
+			strings.Join(interfaces, ", "), ipAddressNotFoundDelay)
 	}
 	return ctrl.Result{}
 }
@@ -1241,11 +1370,11 @@ func (r *ComputeInstanceReconciler) handleDelete(ctx context.Context, _ reconcil
 	}
 
 	if r.provisioningEnabled() {
-		naGone, err := r.deleteNetworkAttachment(ctx, instance)
+		gone, err := r.deleteNetworkAttachments(ctx, instance)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		if !naGone {
+		if !gone {
 			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 		}
 	}
@@ -1301,7 +1430,14 @@ func (r *ComputeInstanceReconciler) removeVM(ctx context.Context, instance *v1al
 	if err != nil {
 		return false, ctrl.Result{}, fmt.Errorf("build the deprovision job input: %w", err)
 	}
-	vars["vm_network"] = vmNetwork(namespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
+	var nas []*v1alpha1.NetworkAttachment
+	if r.provisioningEnabled() {
+		nas, err = r.existingNetworkAttachments(ctx, instance)
+		if err != nil {
+			return false, ctrl.Result{}, err
+		}
+	}
+	vars["vm_network"] = vmNetwork(namespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled(), nas)
 	outcome, err := r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceDeprovisionTask,
 		Manager:  v1alpha1.NetworkJobManagerNone,
@@ -1364,17 +1500,30 @@ func (r *ComputeInstanceReconciler) vmResourcesGone(ctx context.Context, instanc
 	return true, nil
 }
 
-// deleteNetworkAttachment deletes the VM's NetworkAttachment and removes the
-// ComputeInstance finalizer from it once only that finalizer remains (VMaaS
-// design, Delete steps 5 and 6). It reads the API server, not the cache. It
-// returns true when the NetworkAttachment is gone.
-func (r *ComputeInstanceReconciler) deleteNetworkAttachment(ctx context.Context, instance *v1alpha1.ComputeInstance) (bool, error) {
+// deleteNetworkAttachments deletes every NetworkAttachment of the VM, in
+// parallel, and reports whether all of them are gone (VMaaS design, Delete
+// steps 5 to 7).
+func (r *ComputeInstanceReconciler) deleteNetworkAttachments(ctx context.Context, instance *v1alpha1.ComputeInstance) (bool, error) {
 	id := instance.Labels[osacComputeInstanceIDLabel]
 	if id == "" {
 		return true, nil
 	}
+	allGone := true
+	for i := range instance.Spec.NetworkAttachments {
+		gone, err := r.deleteNetworkAttachment(ctx, r.networkAttachmentKey(id, i))
+		if err != nil {
+			return false, err
+		}
+		allGone = allGone && gone
+	}
+	return allGone, nil
+}
+
+// deleteNetworkAttachment deletes a NetworkAttachment and removes the
+// ComputeInstance finalizer from it once only that finalizer remains. It reads
+// the API server, not the cache. It returns true when the NetworkAttachment is gone.
+func (r *ComputeInstanceReconciler) deleteNetworkAttachment(ctx context.Context, key client.ObjectKey) (bool, error) {
 	na := &v1alpha1.NetworkAttachment{}
-	key := client.ObjectKey{Namespace: r.NetworkingNamespace, Name: v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")}
 	if err := r.APIReader.Get(ctx, key, na); err != nil {
 		if apierrors.IsNotFound(err) {
 			return true, nil

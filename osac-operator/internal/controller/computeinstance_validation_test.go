@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -112,17 +113,32 @@ var _ = Describe("ComputeInstance CEL Validation", func() {
 		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
 	})
 
-	It("should reject multiple networkAttachments", func() {
-		instance := createValidInstance("test-multiple-network-attachments")
-		instance.Spec.NetworkAttachments = []osacv1alpha1.ComputeNetworkAttachment{
-			{SubnetRef: "subnet-a"},
-			{SubnetRef: "subnet-b"},
+	networkAttachments := func(count int) []osacv1alpha1.ComputeNetworkAttachment {
+		attachments := make([]osacv1alpha1.ComputeNetworkAttachment, count)
+		for i := range attachments {
+			attachments[i].SubnetRef = fmt.Sprintf("subnet-%d", i)
+			attachments[i].SecurityGroupRefs = []string{fmt.Sprintf("sg-%d", i)}
 		}
+		return attachments
+	}
+
+	It("should allow eight networkAttachments and keep their order", func() {
+		instance := createValidInstance("test-eight-network-attachments")
+		instance.Spec.NetworkAttachments = networkAttachments(8)
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+
+		stored := &osacv1alpha1.ComputeInstance{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), stored)).To(Succeed())
+		Expect(stored.Spec.NetworkAttachments).To(Equal(networkAttachments(8)))
+	})
+
+	It("should reject a ninth networkAttachment", func() {
+		instance := createValidInstance("test-nine-network-attachments")
+		instance.Spec.NetworkAttachments = networkAttachments(9)
 
 		err := k8sClient.Create(ctx, instance)
-		Expect(err).To(HaveOccurred())
-		Expect(apierrors.IsInvalid(err)).To(BeTrue())
-		Expect(err.Error()).To(ContainSubstring("at most one network attachment is supported"))
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+		Expect(err.Error()).To(ContainSubstring("must have at most 8 items"))
 	})
 
 	Describe("NetworkAttachment immutability", func() {
@@ -165,6 +181,29 @@ var _ = Describe("ComputeInstance CEL Validation", func() {
 			Expect(apierrors.IsInvalid(err)).To(BeTrue())
 			Expect(err.Error()).To(ContainSubstring("networkAttachments are immutable after creation"))
 		})
+
+		DescribeTable("should reject a change of several networkAttachments",
+			func(name string, change func([]osacv1alpha1.ComputeNetworkAttachment) []osacv1alpha1.ComputeNetworkAttachment) {
+				instance := createValidInstance(name)
+				instance.Spec.NetworkAttachments = networkAttachments(3)
+				Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+
+				instance.Spec.NetworkAttachments = change(networkAttachments(3))
+				err := k8sClient.Update(ctx, instance)
+				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%v", err)
+				Expect(err.Error()).To(ContainSubstring("networkAttachments are immutable after creation"))
+			},
+			Entry("one more", "test-attachments-add", func([]osacv1alpha1.ComputeNetworkAttachment) []osacv1alpha1.ComputeNetworkAttachment {
+				return networkAttachments(4)
+			}),
+			Entry("one less", "test-attachments-remove", func([]osacv1alpha1.ComputeNetworkAttachment) []osacv1alpha1.ComputeNetworkAttachment {
+				return networkAttachments(2)
+			}),
+			Entry("another order", "test-attachments-reorder", func(a []osacv1alpha1.ComputeNetworkAttachment) []osacv1alpha1.ComputeNetworkAttachment {
+				a[1], a[2] = a[2], a[1]
+				return a
+			}),
+		)
 
 		It("should reject adding the first networkAttachment after creation", func() {
 			instance := createValidInstance("test-add-attachment")

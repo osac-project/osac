@@ -361,16 +361,16 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		f.aap.finish(computeInstanceProvisionTask, "successful", "")
 		vmi := createVM(f, vmNamespace, kubevirtv1.Running,
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "guest", MAC: "02:00:00:00:00:01", IPs: []string{"10.9.0.40"}},
-			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "secondary", MAC: "02:00:00:00:00:03", IPs: []string{"10.9.0.200", "10.9.0.30", "10.9.0.31"}},
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "other", MAC: "02:00:00:00:00:03", IPs: []string{"10.9.0.30"}},
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", MAC: "02:00:00:00:00:02", IPs: []string{"fd00::5", "10.9.0.200", "10.9.0.20"}},
 		)
-		vmi.Spec.Domain.Devices.Interfaces = []kubevirtv1.Interface{{Name: "tenant"}, {Name: "secondary"}}
+		vmi.Spec.Domain.Devices.Interfaces = []kubevirtv1.Interface{{Name: "tenant"}, {Name: "other"}}
 		Expect(k8sClient.Update(ctx, vmi)).To(Succeed())
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
 			g.Expect(ci.Status.Interfaces).To(Equal([]osacv1alpha1.ComputeInstanceInterfaceStatus{
 				{Name: "tenant", IPAddress: "10.9.0.20", MACAddress: "02:00:00:00:00:02"},
-				{Name: "secondary", IPAddress: "10.9.0.30", MACAddress: "02:00:00:00:00:03"},
-			}))
+				{Name: "other", MACAddress: "02:00:00:00:00:03"},
+			}), "an interface without a network attachment has no address of a Subnet")
 			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{
 				SubnetRef: "vmaas-flow-subnet", IPAddress: "10.9.0.20",
 			}}))
@@ -427,7 +427,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			c := condition(ci, osacv1alpha1.ComputeInstanceConditionNetworkReady)
 			g.Expect(c.Reason).To(Equal(osacv1alpha1.ComputeInstanceReasonWaitingForIPAddress))
 			g.Expect(c.Message).To(ContainSubstring("10.9.0.0/25"))
-			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(BeEmpty())
+			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{SubnetRef: "vmaas-noip-subnet"}}))
 			g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{
 				Name: "tenant", MACAddress: "02:aa:00:00:00:02",
 			}))
@@ -504,7 +504,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				res, _ := f.r.Reconcile(ctx, request(f.key))
 				ci := mustGetCI(f.key)
 				g.Expect(ci.Status.Interfaces).To(BeEmpty())
-				g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(BeEmpty())
+				g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{SubnetRef: f.key.Name + "-subnet"}}))
 				g.Expect(res.RequeueAfter).NotTo(BeZero(), "polls until the range arrives")
 			}, 500*time.Millisecond, 100*time.Millisecond).Should(Succeed())
 		}
@@ -1076,14 +1076,15 @@ var _ = Describe("ComputeInstance address selection", func() {
 	})
 })
 
-var _ = Describe("ComputeInstance previously validated attachment address", func() {
-	It("uses only an address validated for the same Subnet", func() {
-		ci := &osacv1alpha1.ComputeInstance{}
-		Expect(validatedAttachmentAddress(ci, "subnet-a")).To(BeEmpty())
-		ci.Status.ComputeNetworkAttachmentStatuses = []osacv1alpha1.ComputeNetworkAttachmentStatus{{
-			SubnetRef: "subnet-a", IPAddress: "10.9.0.20",
-		}}
-		Expect(validatedAttachmentAddress(ci, "subnet-a")).To(Equal("10.9.0.20"))
-		Expect(validatedAttachmentAddress(ci, "subnet-b")).To(BeEmpty())
-	})
-})
+var _ = DescribeTable("the addresses a VM interface accepts",
+	func(iface vmInterface, address string, accepted bool) {
+		Expect(iface.accepts(netip.MustParseAddr(address))).To(Equal(accepted))
+	},
+	Entry("in the Subnet's overlay range", vmInterface{overlay: []string{"10.9.0.0/25", "10.9.0.128/26"}}, "10.9.0.130", true),
+	Entry("outside it", vmInterface{overlay: []string{"10.9.0.0/25"}}, "10.9.0.200", false),
+	Entry("outside it, although it is in status", vmInterface{overlay: []string{"10.9.0.0/25"}, known: "10.9.0.200"}, "10.9.0.200", false),
+	Entry("the one in status while no range is known", vmInterface{known: "10.9.0.20"}, "10.9.0.20", true),
+	Entry("another one while no range is known", vmInterface{known: "10.9.0.20"}, "10.9.0.21", false),
+	Entry("any while neither a range nor an address is known", vmInterface{}, "10.9.0.20", false),
+	Entry("on a static Subnet", vmInterface{static: true, overlay: []string{"10.9.0.0/24"}}, "10.9.0.20", false),
+)

@@ -15,16 +15,24 @@ package computeinstance
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -33,7 +41,7 @@ import (
 func formatComputeInstance(ci *publicv1.ComputeInstance) string {
 	var buf bytes.Buffer
 	GinkgoHelper()
-	Expect(renderComputeInstance(&buf, ci)).To(Succeed())
+	Expect(renderComputeInstance(&buf, ci, nil)).To(Succeed())
 	return buf.String()
 }
 
@@ -45,7 +53,7 @@ var _ = Describe("Describe Compute Instance", func() {
 			Expect(reader.CloseWithError(outputErr)).To(Succeed())
 			DeferCleanup(writer.Close)
 
-			Expect(renderComputeInstance(writer, &publicv1.ComputeInstance{Id: id})).To(MatchError(outputErr))
+			Expect(renderComputeInstance(writer, &publicv1.ComputeInstance{Id: id}, nil)).To(MatchError(outputErr))
 		},
 		Entry("when the final flush fails", "ci-001"),
 		Entry("when a formfeed flushes during a write", "ci-001\f"),
@@ -178,8 +186,6 @@ var _ = Describe("Compute instance identity and network fields", func() {
 				ExternalIpAddress: "203.0.113.10",
 				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
 					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: ""}.Build(),
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.6"}.Build(),
 				},
 			},
 		}
@@ -190,7 +196,7 @@ var _ = Describe("Compute instance identity and network fields", func() {
 		Expect(output).To(MatchRegexp(`Catalog Item:\s+small`))
 		Expect(output).To(MatchRegexp(`Instance Type:\s+cx2\.2xlarge`))
 		Expect(output).To(MatchRegexp(`Disk Image:\s+rhel-9`))
-		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5, 10\.0\.0\.6`))
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
 		Expect(output).To(MatchRegexp(`External IP:\s+203\.0\.113\.10`))
 		Expect(output).To(MatchRegexp(`State:\s+RUNNING`))
 	})
@@ -246,53 +252,192 @@ var _ = Describe("Compute instance identity and network fields", func() {
 		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.128\.0\.42`))
 	})
 
-	It("should fall back to status.interfaces when attachment IPs are empty", func() {
-		ci := &publicv1.ComputeInstance{
-			Status: &publicv1.ComputeInstanceStatus{
-				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: ""}.Build(),
-				},
-				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
-					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.128.0.42"}.Build(),
-				},
+	It("should show only the primary interface's IP, and '-' while it has none", func() {
+		status := &publicv1.ComputeInstanceStatus{
+			ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+				publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+				publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.200.1.9"}.Build(),
+			},
+			Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+				publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.200.1.9"}.Build(),
 			},
 		}
+		Expect(formatComputeInstance(&publicv1.ComputeInstance{Status: status})).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
 
-		output := formatComputeInstance(ci)
-		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.128\.0\.42`))
+		status.GetComputeNetworkAttachmentStatuses()[0].SetIpAddress("")
+		Expect(formatComputeInstance(&publicv1.ComputeInstance{Status: status})).To(MatchRegexp(`Internal IP:\s+-\n`))
+	})
+})
+
+type fakeComputeInstancesServer struct {
+	publicv1.UnimplementedComputeInstancesServer
+	item *publicv1.ComputeInstance
+}
+
+func (s *fakeComputeInstancesServer) List(context.Context,
+	*publicv1.ComputeInstancesListRequest) (*publicv1.ComputeInstancesListResponse, error) {
+	return publicv1.ComputeInstancesListResponse_builder{
+		Items: []*publicv1.ComputeInstance{s.item}, Size: 1, Total: 1,
+	}.Build(), nil
+}
+
+type fakeSubnetsServer struct {
+	publicv1.UnimplementedSubnetsServer
+	filters []string
+	items   []*publicv1.Subnet
+	err     error
+}
+
+func (s *fakeSubnetsServer) List(_ context.Context,
+	request *publicv1.SubnetsListRequest) (*publicv1.SubnetsListResponse, error) {
+	s.filters = append(s.filters, request.GetFilter())
+	if s.err != nil {
+		return nil, s.err
+	}
+	size := int32(len(s.items))
+	return publicv1.SubnetsListResponse_builder{Items: s.items, Size: size, Total: size}.Build(), nil
+}
+
+var _ = Describe("Compute instance interfaces", func() {
+	attachment := func(id, name string) *publicv1.ComputeNetworkAttachment {
+		return publicv1.ComputeNetworkAttachment_builder{
+			Subnet: publicv1.SubnetLocalReference_builder{Id: id, Name: name}.Build(),
+		}.Build()
+	}
+	subnet := func(id, network string, assignment publicv1.SubnetIpv4AddressAssignment) *publicv1.Subnet {
+		return publicv1.Subnet_builder{Id: id, Spec: publicv1.SubnetSpec_builder{
+			VirtualNetwork:        publicv1.VirtualNetworkLocalReference_builder{Id: network + "-id", Name: network}.Build(),
+			Ipv4AddressAssignment: assignment,
+		}.Build()}.Build()
+	}
+	const (
+		dhcp   = publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP
+		static = publicv1.SubnetIpv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC
+	)
+	var (
+		ci      *publicv1.ComputeInstance
+		subnets *fakeSubnetsServer
+		stderr  bytes.Buffer
+	)
+
+	BeforeEach(func() {
+		ci = publicv1.ComputeInstance_builder{
+			Id: "vm-id",
+			Spec: publicv1.ComputeInstanceSpec_builder{NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
+				attachment("sn-1", "web"), attachment("sn-2", "storage-a"), attachment("sn-3", "management"),
+			}}.Build(),
+			Status: publicv1.ComputeInstanceStatus_builder{
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "sn-1", IpAddress: "10.0.1.17"}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "sn-2", IpAddress: "10.200.1.9"}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "sn-3"}.Build(),
+				},
+			}.Build(),
+		}.Build()
+		stderr.Reset()
+		// In another order than the attachments.
+		subnets = &fakeSubnetsServer{items: []*publicv1.Subnet{
+			subnet("sn-3", "oob", static), subnet("sn-2", "storage", dhcp), subnet("sn-1", "default", dhcp),
+		}}
 	})
 
-	It("should prefer attachment IPs over interface IPs when both are set", func() {
-		ci := &publicv1.ComputeInstance{
-			Status: &publicv1.ComputeInstanceStatus{
-				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
-				},
-				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
-					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.0.0.5"}.Build(),
-					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.128.0.7"}.Build(),
-				},
-			},
-		}
+	// describe runs the command and returns the interface table, without trailing spaces.
+	describe := func() (string, error) {
+		GinkgoHelper()
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		publicv1.RegisterComputeInstancesServer(server.Registrar(), &fakeComputeInstancesServer{item: ci})
+		publicv1.RegisterSubnetsServer(server.Registrar(), subnets)
+		server.Start()
 
-		output := formatComputeInstance(ci)
-		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
-		Expect(output).NotTo(ContainSubstring("10.128.0.7"))
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+		var stdout bytes.Buffer
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&stderr).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := config.SettingsIntoContext(logging.LoggerIntoContext(context.Background(), logger), settings)
+
+		cmd := Cmd()
+		cmd.SetContext(terminal.ConsoleIntoContext(ctx, console))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"vm-id"})
+		err = cmd.Execute()
+		_, table, _ := strings.Cut(stdout.String(), "\nInterfaces:\n")
+		lines := strings.Split(table, "\n")
+		for i := range lines {
+			lines[i] = strings.TrimRight(lines[i], " ")
+		}
+		return strings.Join(lines, "\n"), err
+	}
+
+	It("prints one row per interface in stored order", func() {
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(Equal(strings.Join([]string{
+			"  NAME    ROLE       VIRTUAL NETWORK  SUBNET      ADDRESS",
+			"  tenant  primary    default          web         10.0.1.17",
+			"  net1    secondary  storage          storage-a   10.200.1.9",
+			"  net2    secondary  oob              management  set in guest",
+			"",
+		}, "\n")))
+		Expect(subnets.filters).To(Equal([]string{`this.id in ["sn-1", "sn-2", "sn-3"]`}))
 	})
 
-	It("should deduplicate identical attachment IPs", func() {
-		ci := &publicv1.ComputeInstance{
-			Status: &publicv1.ComputeInstanceStatus{
-				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
-					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
-				},
-			},
-		}
+	It("leaves an address empty until it is known", func() {
+		ci.GetStatus().GetComputeNetworkAttachmentStatuses()[1].SetIpAddress("")
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(ContainSubstring("  net1    secondary  storage          storage-a\n"))
 
-		output := formatComputeInstance(ci)
-		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
-		Expect(strings.Count(output, "10.0.0.5")).To(Equal(1))
+		By("having no status at all yet")
+		ci.ClearStatus()
+		table, err = describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(ContainSubstring("  tenant  primary    default          web\n"))
+		Expect(table).To(ContainSubstring("  net2    secondary  oob              management  set in guest\n"))
+	})
+
+	It("shows the address of the default pod network on the primary interface with provider networking disabled", func() {
+		ci.GetSpec().SetNetworkAttachments(ci.GetSpec().GetNetworkAttachments()[:1])
+		ci.SetStatus(publicv1.ComputeInstanceStatus_builder{Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+			publicv1.ComputeInstanceInterfaceStatus_builder{Name: "default", IpAddress: "10.128.0.42"}.Build(),
+		}}.Build())
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(ContainSubstring("  tenant  primary  default          web     10.128.0.42\n"))
+	})
+
+	It("prints what the instance says about a subnet that the caller can't see", func() {
+		subnets.items = subnets.items[:2]
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(ContainSubstring("  tenant  primary    -                web         10.0.1.17\n"))
+	})
+
+	It("prints no table and reads no subnet for an instance without network attachments", func() {
+		ci.GetSpec().SetNetworkAttachments(nil)
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table).To(BeEmpty())
+		Expect(subnets.filters).To(BeEmpty())
+	})
+
+	It("warns and still prints the interfaces when it can't read the subnets", func() {
+		subnets.err = status.Error(codes.Unavailable, "database is down")
+		table, err := describe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stderr.String()).To(HavePrefix("Warning: failed to read the subnets of the compute instance: "))
+		Expect(table).To(Equal(strings.Join([]string{
+			"  NAME    ROLE       VIRTUAL NETWORK  SUBNET      ADDRESS",
+			"  tenant  primary    -                web         10.0.1.17",
+			"  net1    secondary  -                storage-a   10.200.1.9",
+			"  net2    secondary  -                management",
+			"",
+		}, "\n")))
 	})
 })
 

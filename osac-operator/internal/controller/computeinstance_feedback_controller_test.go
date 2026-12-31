@@ -361,6 +361,26 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(statuses[0].GetIpAddress()).To(Equal("10.0.0.42"))
 		})
 
+		It("copies one entry per attachment in stored order, also those without an address", func() {
+			obj := &osacv1alpha1.ComputeInstance{Status: osacv1alpha1.ComputeInstanceStatus{
+				ComputeNetworkAttachmentStatuses: []osacv1alpha1.ComputeNetworkAttachmentStatus{
+					{SubnetRef: "subnet-primary"},
+					{SubnetRef: "subnet-dhcp", IPAddress: "10.200.1.9"},
+					{SubnetRef: "subnet-static"},
+				},
+			}}
+			remote := privatev1.ComputeInstance_builder{Status: &privatev1.ComputeInstanceStatus{}}.Build()
+
+			syncCIIPAddresses(obj, remote)
+
+			statuses := remote.GetStatus().GetComputeNetworkAttachmentStatuses()
+			reported := make([]string, 0, len(statuses))
+			for _, status := range statuses {
+				reported = append(reported, status.GetSubnetRef()+"="+status.GetIpAddress())
+			}
+			Expect(reported).To(Equal([]string{"subnet-primary=", "subnet-dhcp=10.200.1.9", "subnet-static="}))
+		})
+
 		It("clears stale attachment status when the operator reports none", func() {
 			obj := &osacv1alpha1.ComputeInstance{}
 			remote := privatev1.ComputeInstance_builder{

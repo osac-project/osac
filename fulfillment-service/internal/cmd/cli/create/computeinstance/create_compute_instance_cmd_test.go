@@ -15,8 +15,11 @@ package computeinstance
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -31,6 +34,33 @@ import (
 	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+// lookupID returns the ID that the echo servers give the object that a lookup filter names.
+func lookupID(filter string) string {
+	return strings.Split(filter, `"`)[1] + "-id"
+}
+
+type echoSubnetsServer struct {
+	publicv1.UnimplementedSubnetsServer
+}
+
+func (s *echoSubnetsServer) List(_ context.Context,
+	request *publicv1.SubnetsListRequest) (*publicv1.SubnetsListResponse, error) {
+	return publicv1.SubnetsListResponse_builder{
+		Items: []*publicv1.Subnet{publicv1.Subnet_builder{Id: lookupID(request.GetFilter())}.Build()}, Size: 1, Total: 1,
+	}.Build(), nil
+}
+
+type echoSecurityGroupsServer struct {
+	publicv1.UnimplementedSecurityGroupsServer
+}
+
+func (s *echoSecurityGroupsServer) List(_ context.Context,
+	request *publicv1.SecurityGroupsListRequest) (*publicv1.SecurityGroupsListResponse, error) {
+	return publicv1.SecurityGroupsListResponse_builder{
+		Items: []*publicv1.SecurityGroup{publicv1.SecurityGroup_builder{Id: lookupID(request.GetFilter())}.Build()}, Size: 1, Total: 1,
+	}.Build(), nil
+}
 
 var _ = Describe("buildSpec", func() {
 	It("should populate a registered SSH key reference from the flag", func() {
@@ -76,10 +106,13 @@ var _ = Describe("buildSpec", func() {
 
 	It("should populate attachments when network-attachment flags are set", func() {
 		c := &runnerContext{
-			networkAttachment: publicv1.ComputeNetworkAttachment_builder{
-				Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
-				SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
-			}.Build(),
+			networkAttachments: []*publicv1.ComputeNetworkAttachment{
+				publicv1.ComputeNetworkAttachment_builder{
+					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
+					SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
+				}.Build(),
+				publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: "n1"}.Build()}.Build(),
+			},
 		}
 		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -91,6 +124,7 @@ var _ = Describe("buildSpec", func() {
 					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
 					SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
 				}.Build(),
+				publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: "n1"}.Build()}.Build(),
 			},
 		}.Build()
 		Expect(proto.Equal(spec, want)).To(BeTrue(), "spec should equal expected spec")
@@ -161,10 +195,13 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 
 	It("should populate attachments when network-attachment flags are set", func() {
 		c := &runnerContext{
-			networkAttachment: publicv1.ComputeNetworkAttachment_builder{
-				Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
-				SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
-			}.Build(),
+			networkAttachments: []*publicv1.ComputeNetworkAttachment{
+				publicv1.ComputeNetworkAttachment_builder{
+					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
+					SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
+				}.Build(),
+				publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: "n1"}.Build()}.Build(),
+			},
 		}
 		spec, err := c.buildSpecFromCatalogItem("cat-001", "shared")
 		Expect(err).NotTo(HaveOccurred())
@@ -176,6 +213,7 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
 					SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
 				}.Build(),
+				publicv1.ComputeNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Id: "n1"}.Build()}.Build(),
 			},
 		}.Build()
 		Expect(proto.Equal(spec, want)).To(BeTrue(), "spec should equal expected spec")
@@ -192,17 +230,45 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 		Expect(proto.Equal(spec, want)).To(BeTrue(), "spec should equal expected spec")
 	})
 
-	It("should reject more than one network-attachment flag", func() {
+	It("should reject a ninth network-attachment flag before resolving names", func() {
 		c := &runnerContext{}
-		c.args.networkAttachments = []string{"n1", "n2"}
-		err := c.resolveNetworkAttachment(context.Background(), nil)
-		Expect(err).To(MatchError(ContainSubstring("at most one --network-attachment")))
+		c.args.networkAttachments = slices.Repeat([]string{"n1"}, 9)
+		err := c.resolveNetworkAttachments(context.Background(), nil)
+		Expect(err).To(MatchError("at most 8 --network-attachment flags are supported"))
+	})
+
+	It("should resolve eight network-attachment flags in flag order", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		publicv1.RegisterSubnetsServer(server.Registrar(), &echoSubnetsServer{})
+		publicv1.RegisterSecurityGroupsServer(server.Registrar(), &echoSecurityGroupsServer{})
+		server.Start()
+		conn, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+
+		c := &runnerContext{}
+		var expected []string
+		for i := range 8 {
+			c.args.networkAttachments = append(c.args.networkAttachments, fmt.Sprintf("subnet=n%d,security-groups=a%d,b%d", i, i, i))
+			expected = append(expected, fmt.Sprintf("n%d-id a%d-id b%d-id", i, i, i))
+		}
+		Expect(c.resolveNetworkAttachments(context.Background(), conn)).To(Succeed())
+		var resolved []string
+		for _, attachment := range c.networkAttachments {
+			ids := []string{attachment.GetSubnet().GetId()}
+			for _, group := range attachment.GetSecurityGroups() {
+				ids = append(ids, group.GetId())
+			}
+			resolved = append(resolved, strings.Join(ids, " "))
+		}
+		Expect(resolved).To(Equal(expected))
 	})
 
 	It("should reject an invalid network-attachment value before resolving names", func() {
 		c := &runnerContext{}
-		c.args.networkAttachments = []string{"subnet=a,foo=bar"}
-		err := c.resolveNetworkAttachment(context.Background(), nil)
+		c.args.networkAttachments = []string{"subnet=a", "subnet=b,foo=bar"}
+		err := c.resolveNetworkAttachments(context.Background(), nil)
 		Expect(err).To(HaveOccurred())
 	})
 

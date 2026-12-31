@@ -205,7 +205,7 @@ type runnerContext struct {
 	parsedSSHKeyRef        *publicv1.SecretReference
 	console                *terminal.Console
 	settings               *config.Settings
-	networkAttachment      *publicv1.ComputeNetworkAttachment
+	networkAttachments     []*publicv1.ComputeNetworkAttachment
 	templatesClient        publicv1.ComputeInstanceTemplatesClient
 	catalogItemsClient     publicv1.ComputeInstanceCatalogItemsClient
 	computeInstancesClient publicv1.ComputeInstancesClient
@@ -267,8 +267,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	defer conn.Close()
 
-	// Resolve the names of the network attachment before anything is created:
-	if err := c.resolveNetworkAttachment(ctx, conn); err != nil {
+	// Resolve the names of the network attachments before anything is created:
+	if err := c.resolveNetworkAttachments(ctx, conn); err != nil {
 		return err
 	}
 
@@ -853,9 +853,7 @@ func (c *runnerContext) buildSpec(templateID, templateTenant string,
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
 	}
-	if err := c.applyNetworkingFlags(&spec); err != nil {
-		return nil, err
-	}
+	spec.NetworkAttachments = c.networkAttachments
 	return spec.Build(), nil
 }
 
@@ -880,33 +878,30 @@ func (c *runnerContext) buildBootDisk() (*publicv1.ComputeInstanceDisk, error) {
 	return builder.Build(), nil
 }
 
-// resolveNetworkAttachment parses the --network-attachment flag, at most once, and resolves its names to IDs.
-func (c *runnerContext) resolveNetworkAttachment(ctx context.Context, conn grpc.ClientConnInterface) error {
-	if len(c.args.networkAttachments) == 0 {
-		return nil
-	}
-	if len(c.args.networkAttachments) > 1 {
-		return fmt.Errorf("at most one --network-attachment is supported")
-	}
-	flag, err := netutil.ParseNetworkAttachmentFlag(c.args.networkAttachments[0], false)
-	if err != nil {
-		return err
-	}
-	subnet, groups, err := netutil.ResolveNetworkAttachment(ctx, conn, flag)
-	if err != nil {
-		return err
-	}
-	c.networkAttachment = publicv1.ComputeNetworkAttachment_builder{
-		Subnet:         subnet,
-		SecurityGroups: groups,
-	}.Build()
-	return nil
-}
+// maxNetworkAttachments is the number of interfaces that a compute instance can have.
+const maxNetworkAttachments = 8
 
-// applyNetworkingFlags sets spec.network_attachments from the resolved --network-attachment flag.
-func (c *runnerContext) applyNetworkingFlags(spec *publicv1.ComputeInstanceSpec_builder) error {
-	if c.networkAttachment != nil {
-		spec.NetworkAttachments = []*publicv1.ComputeNetworkAttachment{c.networkAttachment}
+// resolveNetworkAttachments parses the --network-attachment flags and resolves their names to IDs, in flag order.
+func (c *runnerContext) resolveNetworkAttachments(ctx context.Context, conn grpc.ClientConnInterface) error {
+	if len(c.args.networkAttachments) > maxNetworkAttachments {
+		return fmt.Errorf("at most %d --network-attachment flags are supported", maxNetworkAttachments)
+	}
+	flags := make([]netutil.NetworkAttachmentFlag, len(c.args.networkAttachments))
+	for i, value := range c.args.networkAttachments {
+		var err error
+		if flags[i], err = netutil.ParseNetworkAttachmentFlag(value, false); err != nil {
+			return err
+		}
+	}
+	for _, flag := range flags {
+		subnet, groups, err := netutil.ResolveNetworkAttachment(ctx, conn, flag)
+		if err != nil {
+			return err
+		}
+		c.networkAttachments = append(c.networkAttachments, publicv1.ComputeNetworkAttachment_builder{
+			Subnet:         subnet,
+			SecurityGroups: groups,
+		}.Build())
 	}
 	return nil
 }
@@ -956,9 +951,7 @@ func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID, catalogItemTenan
 	if c.args.userDataSecret != "" {
 		spec.UserDataSource = publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Name: c.args.userDataSecret}.Build()}.Build()
 	}
-	if err := c.applyNetworkingFlags(&spec); err != nil {
-		return nil, err
-	}
+	spec.NetworkAttachments = c.networkAttachments
 	return spec.Build(), nil
 }
 
@@ -1176,13 +1169,17 @@ must exist in the same tenant and project as the instance. See also
 `
 
 const networkAttachmentFlagHelp = `
-_SPEC_ - Network attachment of the instance, at most one. The value can be a
-plain subnet name or ID, or a comma-separated specification in the format
+_SPEC_ - Network attachment of the instance, one per interface. Can be
+specified up to 8 times. The value can be a plain subnet name or ID, or a
+comma-separated specification in the format
 {{ bt }}[subnet=NAME][,security-groups=NAME,NAME...]{{ bt }}; names and IDs
 are accepted. Every part is optional: without a subnet the tenant's default
 subnet is used, and without security groups the tenant's default security
 group is used when the subnet is in the tenant's default virtual network.
-Without the flag the tenant defaults are used.
+A subnet of a virtual network with interface role {{ bt }}secondary{{ bt }}
+gives a secondary interface, which needs security groups; the other
+attachment is the primary interface. Without one for the primary interface
+the tenant defaults are used.
 `
 
 const externalIPAttachmentFlagHelp = `

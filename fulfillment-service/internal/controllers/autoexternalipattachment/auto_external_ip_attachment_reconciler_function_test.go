@@ -184,6 +184,26 @@ var _ = Describe("Automatic ExternalIPAttachment reconciler", func() {
 		Expect(attachments.created).To(BeEmpty())
 	})
 
+	It("rechecks while only a secondary interface of the VM has an address", func() {
+		instances.instance.GetStatus().SetComputeNetworkAttachmentStatuses([]*privatev1.ComputeNetworkAttachmentStatus{
+			privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "primary"}.Build(),
+			privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "secondary", IpAddress: "10.200.1.9"}.Build(),
+		})
+		err := r.run(ctx, automaticExternalIP(privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED))
+		Expect(requeueInterval(err)).To(Equal(recheckInterval))
+		Expect(attachments.created).To(BeEmpty())
+	})
+
+	It("creates one attachment for a ready VM with secondary interfaces", func() {
+		statuses := instances.instance.GetStatus().GetComputeNetworkAttachmentStatuses()
+		instances.instance.GetStatus().SetComputeNetworkAttachmentStatuses(append(statuses,
+			privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "dhcp", IpAddress: "10.200.1.9"}.Build(),
+			privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: "static"}.Build()))
+		Expect(r.run(ctx, automaticExternalIP(privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED))).To(Succeed())
+		Expect(attachments.created).To(HaveLen(1))
+		Expect(attachments.created[0].GetSpec().GetComputeInstance().GetId()).To(Equal("ci-1"))
+	})
+
 	It("rechecks while the VM isn't READY", func() {
 		instances.instance.GetStatus().SetConditions(nil)
 		err := r.run(ctx, automaticExternalIP(privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED))

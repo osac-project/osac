@@ -94,9 +94,11 @@ SecurityGroup is listed twice or belongs to another VirtualNetwork, or when a
 default the request needs doesn't exist. It fails with FAILED_PRECONDITION
 when the Subnet or a SecurityGroup of any entry isn't READY, or when the request uses a
 default and the tenant's `DEFAULT_NETWORKING_READY` condition isn't true.
-The stored spec holds the resolved IDs. The CLI accepts names or IDs in
-`--network-attachment subnet=NAME[,security-groups=NAME,NAME...]` and
-resolves them before the create.
+The stored spec holds the resolved IDs. In the CLI, one
+`--network-attachment subnet=NAME[,security-groups=NAME,NAME...]` flag is one
+interface: one Subnet with its SecurityGroups. Repeat the whole flag for each
+further interface, up to eight flags. The CLI accepts names or IDs and resolves
+them before the create.
 
 With provider networking enabled and `spec.auto_external_ip_attachment` set,
 the create also creates the automatic ExternalIP `auto-eip-<VM ID>`. Once that
@@ -105,5 +107,13 @@ the fulfillment controller creates the automatic ExternalIPAttachment
 `auto-eipa-<ExternalIP ID>`. Tenants can't change or delete the automatic
 resources; they're deleted with the VM.
 
-The condition `NETWORK_READY` reports whether the VM's network attachment is
-in place. The OSAC operator sets it from the provisioning result.
+`status.compute_network_attachment_statuses` has one entry per network
+attachment, in the stored order. An entry has the address of its interface once
+the VM reports it. The entry of an interface on a static Subnet never has one,
+because the tenant sets that address inside the guest. The first entry is the
+primary interface: its address is the one that `osac get computeinstance` shows
+and that an ExternalIPAttachment uses.
+
+The condition `NETWORK_READY` reports whether every network attachment of the VM
+is in place and every address that OSAC assigns is known. The OSAC operator sets
+it.

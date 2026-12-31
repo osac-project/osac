@@ -14,7 +14,7 @@ specific language governing permissions and limitations under the License.
 package it
 
 // Component-integration specs of the IPv4-only networking CLI commands (create and describe of virtualnetwork,
-// subnet and securitygroup, and the name resolution of create computeinstance --network-attachment) against the
+// subnet and securitygroup, and create computeinstance --network-attachment with its describe and get) against the
 // deployed fulfillment service and PostgreSQL. They run in the service-only phase of the SUITE=fulfillment installer
 // target, where the fixtures report READY through the private API as the operator's feedback controllers would.
 
@@ -23,11 +23,16 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -328,5 +333,101 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 			Expect(attachments[0].GetSubnet().GetId()).To(Equal(subnet.GetId()), "names resolve to IDs")
 			Expect(attachments[0].GetSecurityGroups()).To(HaveLen(1))
 			Expect(attachments[0].GetSecurityGroups()[0].GetId()).To(Equal(group.GetId()))
+		})
+
+	It("creates a ComputeInstance with secondary interfaces, projects it to the hub and shows each interface",
+		func(ctx context.Context) {
+			firstSubnetCIDR := func(vn *privatev1.VirtualNetwork) string {
+				return netip.PrefixFrom(netip.MustParsePrefix(vn.GetSpec().GetIpv4Cidr()).Addr(), 24).String()
+			}
+			By("creating a primary network and two secondary ones, the last with a static Subnet")
+			// The Subnets of one VM can't overlap, and two random ranges of ndVirtualNetworkCIDR can be the same.
+			primary := ndReadyVirtualNetwork(ctx, c, usersGroup, "10.150.0.0/16")
+			storage := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, "10.151.0.0/16")
+			management := ndReadySecondaryVirtualNetwork(ctx, c, usersGroup, "10.152.0.0/16")
+			staticName := ndUniqueName("cli-static")
+			cli(ctx, 0, "create", "subnet", "--name", staticName, "--virtual-network", management.GetMetadata().GetName(),
+				"--ipv4-cidr", firstSubnetCIDR(management), "--static")
+			subnets := []*privatev1.Subnet{
+				ndReadySubnet(ctx, c, usersGroup, primary.GetId(), firstSubnetCIDR(primary)),
+				ndReadySubnet(ctx, c, usersGroup, storage.GetId(), firstSubnetCIDR(storage)),
+				storedSubnet(ctx, staticName),
+			}
+			ndSetSubnetState(ctx, c, subnets[2].GetId(), privatev1.SubnetState_SUBNET_STATE_READY)
+			expected := make([]osacv1alpha1.ComputeNetworkAttachment, len(subnets))
+			flags := make([]string, len(subnets))
+			for i, vn := range []*privatev1.VirtualNetwork{primary, storage, management} {
+				group := ndReadySecurityGroup(ctx, c, usersGroup, vn.GetId(), nil, nil)
+				expected[i] = osacv1alpha1.ComputeNetworkAttachment{
+					SubnetRef: subnets[i].GetId(), SecurityGroupRefs: []string{group.GetId()},
+				}
+				flags[i] = fmt.Sprintf("--network-attachment=subnet=%s,security-groups=%s",
+					subnets[i].GetMetadata().GetName(), group.GetMetadata().GetName())
+			}
+			template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
+			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
+			name := resourceFixtureName()
+			listed := func() []*publicv1.ComputeInstance {
+				GinkgoHelper()
+				response, err := client.List(ctx, publicv1.ComputeInstancesListRequest_builder{
+					Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetItems()
+			}
+			create := []string{"create", "computeinstance", "--template", template, "--name", name}
+
+			By("rejecting a ninth --network-attachment before sending anything")
+			_, stderr := cli(ctx, 1, append(slices.Clone(create), slices.Repeat(flags[1:2], 9)...)...)
+			Expect(stderr).To(ContainSubstring("at most 8 --network-attachment flags are supported"))
+			Expect(listed()).To(BeEmpty())
+
+			By("sending the primary attachment between the secondary ones")
+			cli(ctx, 0, append(slices.Clone(create), flags[1], flags[0], flags[2])...)
+			items := listed()
+			Expect(items).To(HaveLen(1))
+			id := items[0].GetId()
+			deferComputeInstanceDeletion(id, tool.ExternalView().UserConn())
+
+			By("reading every attachment from the hub ComputeInstance in stored order")
+			Eventually(func(g Gomega) {
+				objects := &osacv1alpha1.ComputeInstanceList{}
+				g.Expect(tool.KubeClient().List(ctx, objects, crclient.InNamespace(hubNamespace),
+					crclient.MatchingLabels{labels.ComputeInstanceUuid: id})).To(Succeed())
+				g.Expect(objects.Items).To(HaveLen(1))
+				g.Expect(objects.Items[0].Spec.NetworkAttachments).To(Equal(expected))
+			}, time.Minute, time.Second).Should(Succeed())
+
+			By("reporting the addresses as the operator's feedback controller does")
+			ndStatusUpdate(ctx, "report the addresses of ComputeInstance "+id, func() error {
+				_, err := privatev1.NewComputeInstancesClient(tool.InternalView().AdminConn()).Update(ctx,
+					privatev1.ComputeInstancesUpdateRequest_builder{
+						Object: privatev1.ComputeInstance_builder{Id: id, Status: privatev1.ComputeInstanceStatus_builder{
+							ComputeNetworkAttachmentStatuses: []*privatev1.ComputeNetworkAttachmentStatus{
+								privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: subnets[0].GetId(), IpAddress: "192.0.2.17"}.Build(),
+								privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: subnets[1].GetId(), IpAddress: "198.51.100.9"}.Build(),
+								privatev1.ComputeNetworkAttachmentStatus_builder{SubnetRef: subnets[2].GetId()}.Build(),
+							},
+						}.Build()}.Build(),
+						UpdateMask: catalogItemUpdateMask("status.compute_network_attachment_statuses"),
+					}.Build())
+				return err
+			})
+			stdout, _ := cli(ctx, 0, "describe", "computeinstance", name)
+			_, table, found := strings.Cut(stdout, "Interfaces:\n")
+			Expect(found).To(BeTrue(), stdout)
+			var rows []string
+			for line := range strings.Lines(table) {
+				rows = append(rows, strings.Join(strings.Fields(line), " "))
+			}
+			Expect(rows).To(Equal([]string{
+				"NAME ROLE VIRTUAL NETWORK SUBNET ADDRESS",
+				fmt.Sprintf("tenant primary %s %s 192.0.2.17", primary.GetMetadata().GetName(), subnets[0].GetMetadata().GetName()),
+				fmt.Sprintf("net1 secondary %s %s 198.51.100.9", storage.GetMetadata().GetName(), subnets[1].GetMetadata().GetName()),
+				fmt.Sprintf("net2 secondary %s %s set in guest", management.GetMetadata().GetName(), staticName),
+			}))
+			stdout, _ = cli(ctx, 0, "get", "computeinstance", name)
+			Expect(stdout).To(ContainSubstring("192.0.2.17"))
+			Expect(stdout).ToNot(ContainSubstring("198.51.100.9"))
 		})
 })

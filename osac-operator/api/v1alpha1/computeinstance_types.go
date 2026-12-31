@@ -115,7 +115,8 @@ type ComputeNetworkAttachment struct {
 
 // ComputeInstanceSpec defines the desired state of ComputeInstance
 // +kubebuilder:validation:XValidation:rule="has(self.gpu) == has(oldSelf.gpu) && (!has(self.gpu) || self.gpu == oldSelf.gpu)",message="gpu is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.networkAttachments) == has(oldSelf.networkAttachments) && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)",message="networkAttachments are immutable after creation"
+// The second comparison of networkAttachments covers their order, which names the interfaces: == ignores it on a map list.
+// +kubebuilder:validation:XValidation:rule="has(self.networkAttachments) == has(oldSelf.networkAttachments) && (!has(self.networkAttachments) || (self.networkAttachments == oldSelf.networkAttachments && self.networkAttachments.map(a, a.subnetRef) == oldSelf.networkAttachments.map(a, a.subnetRef)))",message="networkAttachments are immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!(has(self.userDataSecretRef) && has(self.userDataFulfillmentSecretRef))",message="user data Secret references are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.userDataFulfillmentSecretRef) || (has(self.userDataFulfillmentSecretRef) && self.userDataFulfillmentSecretRef == oldSelf.userDataFulfillmentSecretRef)",message="userDataFulfillmentSecretRef is immutable once set"
 type ComputeInstanceSpec struct {
@@ -187,11 +188,11 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="sshKey is immutable"
 	SSHKey string `json:"sshKey,omitempty"`
 
-	// NetworkAttachments optionally connects the instance to a Subnet and SecurityGroups.
-	// At most one attachment is supported, and the complete value is immutable after creation.
+	// NetworkAttachments connects the instance to its Subnets and SecurityGroups, one entry per
+	// interface: the primary interface first, then up to seven secondary ones. The complete value
+	// is immutable after creation.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxItems=8
-	// +kubebuilder:validation:XValidation:rule="size(self) <= 1",message="at most one network attachment is supported"
 	// +listType=map
 	// +listMapKey=subnetRef
 	NetworkAttachments []ComputeNetworkAttachment `json:"networkAttachments,omitempty"`
@@ -264,8 +265,8 @@ const (
 	// configuration changes to take effect. Synced from KubeVirt VM.Status.Conditions[RestartRequired].
 	ComputeInstanceConditionRestartRequired ComputeInstanceConditionType = "RestartRequired"
 
-	// ComputeInstanceConditionNetworkReady means the VM's NetworkAttachment is Ready and
-	// its address is known (VMaaS networking design).
+	// ComputeInstanceConditionNetworkReady means every NetworkAttachment of the VM is Ready and
+	// every address that OSAC assigns is known (VMaaS networking design).
 	ComputeInstanceConditionNetworkReady ComputeInstanceConditionType = "NetworkReady"
 )
 
@@ -403,7 +404,9 @@ type ComputeInstanceStatus struct {
 	// +listMapKey=manager
 	Jobs []NetworkJobStatus `json:"jobs,omitempty"`
 
-	// ComputeNetworkAttachmentStatuses reports the Subnet ID and IPv4 address for each configured network attachment.
+	// ComputeNetworkAttachmentStatuses has one entry per network attachment, in the order of
+	// spec.networkAttachments. An entry has no address while none is known, and never has one
+	// for an interface on a static Subnet.
 	// +kubebuilder:validation:Optional
 	ComputeNetworkAttachmentStatuses []ComputeNetworkAttachmentStatus `json:"computeNetworkAttachmentStatuses,omitempty"`
 

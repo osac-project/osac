@@ -1,7 +1,7 @@
 import { TFunction } from 'i18next';
 import * as Yup from 'yup';
 
-import { INT32_MAX } from '@osac/ui-components/validation/number';
+import { intSchema } from '@osac/ui-components/validation/number';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
 export const getDiskImageCreateSchema = (t: TFunction) =>
@@ -16,16 +16,6 @@ export const getDiskImageCreateSchema = (t: TFunction) =>
         .of(Yup.number().required())
         .min(1, t('Select at least one architecture'))
         .required(t('Select at least one architecture')),
-      minimumBootVolumeSizeGib: Yup.string().test(
-        'boot-volume-size',
-        t('Enter a whole number from 1 to {{max}} GiB.', { max: INT32_MAX }),
-        (value) => {
-          if (!value) {
-            return true;
-          }
-          const size = Number(value);
-          return /^\d+$/.test(value) && size >= 1 && size <= INT32_MAX;
-        },
-      ),
+      minimumBootVolumeSizeGib: intSchema(t),
     }),
   });

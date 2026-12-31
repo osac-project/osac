@@ -562,7 +562,6 @@
   "Enter a limit": "Enter a limit",
   "Enter a percentage": "Enter a percentage",
   "Enter a valid OpenSSH public key (ssh-rsa, ssh-ed25519, or ecdsa-sha2-nistp*).": "Enter a valid OpenSSH public key (ssh-rsa, ssh-ed25519, or ecdsa-sha2-nistp*).",
-  "Enter a whole number from 1 to {{max}} GiB.": "Enter a whole number from 1 to {{max}} GiB.",
   "Enter an optional external billing ID for this tenant. You can leave it blank and add it later.": "Enter an optional external billing ID for this tenant. You can leave it blank and add it later.",
   "Enter both username and password, or leave both blank": "Enter both username and password, or leave both blank",
   "Enter tenant details.": "Enter tenant details.",

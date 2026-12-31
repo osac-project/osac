@@ -6,7 +6,7 @@ export interface DiskImageFormValues {
     sourceRef: string;
     guestOsFamily: GuestOSFamily;
     architecture: Architecture[];
-    minimumBootVolumeSizeGib: string;
+    minimumBootVolumeSizeGib: number | undefined;
   };
 }
 
@@ -16,6 +16,6 @@ export const diskImageCreateValues: DiskImageFormValues = {
     sourceRef: '',
     guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
     architecture: [],
-    minimumBootVolumeSizeGib: '',
+    minimumBootVolumeSizeGib: undefined,
   },
 };

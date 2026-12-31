@@ -25,6 +25,7 @@ import { useCreateResource, useListResource } from '../../api/use-resource';
 import { useSession } from '../../hooks/use-session';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
+import IntegerField from '../Form/base/IntegerField';
 import TextField from '../Form/base/TextField';
 import LeaveFormConfirmation from '../Form/LeaveFormConfirmation';
 import { MultiSelectField } from '../Form/MultiSelectField';
@@ -89,7 +90,6 @@ const DiskImageForm = () => {
     values: DiskImageFormValues,
     { setFieldError }: FormikHelpers<DiskImageFormValues>,
   ) => {
-    const { minimumBootVolumeSizeGib } = values.spec;
     setResponseError(undefined);
     try {
       const resp = await createAsync({
@@ -103,9 +103,7 @@ const DiskImageForm = () => {
             sourceRef: values.spec.sourceRef,
             guestOsFamily: values.spec.guestOsFamily,
             architecture: values.spec.architecture,
-            ...(minimumBootVolumeSizeGib === ''
-              ? {}
-              : { minimumBootVolumeSizeGib: Number(minimumBootVolumeSizeGib) }),
+            minimumBootVolumeSizeGib: values.spec.minimumBootVolumeSizeGib,
           },
         },
       });
@@ -166,11 +164,11 @@ const DiskImageForm = () => {
                   isRequired
                   options={architectureOptions}
                 />
-                <TextField
+                <IntegerField
                   name="spec.minimumBootVolumeSizeGib"
                   label={t('Minimum boot volume size (GiB)')}
                   fieldId={diskImageFieldIds.minimumBootVolumeSizeGib}
-                  inputMode="numeric"
+                  allowInvalidInput
                   helperText={t('The minimum is fixed after creation.')}
                 />
                 {isAdmin && (

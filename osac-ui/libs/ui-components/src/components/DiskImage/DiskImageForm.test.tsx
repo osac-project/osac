@@ -168,26 +168,28 @@ describe('DiskImageForm', () => {
       },
     );
 
-    it.each(['0', '-1', '30.5', '2147483648'])(
-      'shows a field error and blocks Create for a minimum of %s GiB',
-      async (size) => {
-        const onDiskImageCreate = vi.fn();
-        const { user } = renderForm({ onDiskImageCreate }, [], 'admin');
+    it.each([
+      ['0', /Must be greater than zero/],
+      ['-1', /Must be greater than zero/],
+      ['-', /Must be a whole number/],
+      ['30.5', /Must be a whole number/],
+      ['2147483648', /Must be at most 2147483647/],
+    ])('shows a field error and blocks Create for a minimum of %s GiB', async (size, error) => {
+      const onDiskImageCreate = vi.fn();
+      const { user } = renderForm({ onDiskImageCreate }, [], 'admin');
 
-        await fillValidForm(user);
-        const minimum = screen.getByRole('textbox', { name: minimumSizeLabel });
-        await user.type(minimum, size);
-        await user.click(screen.getByRole('button', { name: 'Create' }));
+      await fillValidForm(user);
+      const minimum = screen.getByRole('textbox', { name: minimumSizeLabel });
+      await user.type(minimum, size);
+      await user.click(screen.getByRole('button', { name: 'Create' }));
 
-        await waitFor(() => {
-          expect(minimum).toHaveAccessibleDescription(
-            /^Enter a whole number from 1 to 2147483647 GiB\./,
-          );
-        });
-        expect(minimum).toBeInvalid();
-        expect(onDiskImageCreate).not.toHaveBeenCalled();
-      },
-    );
+      await waitFor(() => {
+        expect(minimum).toHaveAccessibleDescription(error);
+      });
+      expect(minimum).toBeInvalid();
+      expect(minimum).toHaveValue(size);
+      expect(onDiskImageCreate).not.toHaveBeenCalled();
+    });
 
     it('shows a server rejection that identifies the minimum beside the field', async () => {
       const message = 'spec.minimum_boot_volume_size_gib: minimum size must be greater than zero';

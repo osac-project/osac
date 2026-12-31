@@ -203,8 +203,8 @@ class FakeNico:
             with self.instance_lock:
                 if self.before_instance_create is not None:
                     self.before_instance_create()
-                if self.instance_create_outcome == "unavailable":
-                    return 412, {"message": self.error_detail}
+                if self.instance_create_outcome in (400, 401, 403, 404, 412, 422, 429, 500, 503):
+                    return self.instance_create_outcome, {"message": self.error_detail}
                 if self.instance_create_outcome == "unknown":
                     return None, None
                 machine = next((item for item in self.machines if item["id"] == body["machineId"]), None)

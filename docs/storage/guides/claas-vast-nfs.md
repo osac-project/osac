@@ -109,8 +109,8 @@ if `csi-backends` runs outside the `osac-csi-backends` namespace.
 
 ### Quota limits
 
-Quota enforcement is off by default (`global.quota.enabled: false`). When it
-is on, a dimension with no tenant limit and no default limit has a limit of 0,
+Quota enforcement is on by default. A dimension with no tenant limit and no
+default limit has a limit of 0,
 and every volume is refused with `FailedPrecondition`, reason
 `QUOTA_EXCEEDED`. Give the tenant two limits, one for the number of volumes
 and one for the tier's capacity in GiB. Save as `quota.yaml`:

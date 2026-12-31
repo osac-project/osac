@@ -81,7 +81,8 @@ var (
 var _ = BeforeSuite(func() {
 	var err error
 
-	// This suite proves enforcement; opt in like the CI profiles do.
+	// This suite proves enforcement; DefaultNetworkingSettings leaves it off,
+	// so the suite sets it explicitly.
 	settings := DefaultNetworkingSettings()
 	settings.QuotaEnabled = true
 	SetInstallationNetworkingSettings(&settings)

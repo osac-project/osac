@@ -1794,7 +1794,7 @@ subchart's own `values.yaml` file.
 | `global.services.caas.enabled` | schema | Enables the CaaS tier. | `true` |
 | `global.services.bmaas.enabled` | schema | Enables the BMaaS tier and gates the `bmf` subchart. | `true` |
 | `global.services.maas.enabled` | schema | Enables the MaaS tier. | `true` |
-| `global.quota.enabled` | schema | Enables quota enforcement. | `false` |
+| `global.quota.enabled` | schema | Enables quota enforcement. | `true` |
 
 **Table 5.2. OSAC Operator (`operator.*`)**
 

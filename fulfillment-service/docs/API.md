@@ -321,7 +321,7 @@ conflict is `AlreadyExists`.
 A quota refusal is also `FailedPrecondition`, with an `ErrorInfo` whose reason is
 `QUOTA_EXCEEDED` and a `QuotaFailure` detail that names the limit, the usage and what the request
 adds, as the [Quota Foundation design](https://redhat.atlassian.net/browse/OSAC-4500) describes.
-Quota enforcement is off by default. Set `global.quota.enabled=true` to enforce limits. The quota
+Quota enforcement is on by default. Set `global.quota.enabled=false` to stop enforcing limits. The quota
 APIs stay registered.
 `FailedPrecondition` tells clients the request can pass only after a delete, a higher limit,
 or a shrink that frees the room it needs.

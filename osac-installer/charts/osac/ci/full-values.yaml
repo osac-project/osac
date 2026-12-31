@@ -2,8 +2,6 @@
 
 global:
   osacDeploymentId: "ci/osac"
-  quota:
-    enabled: true
   networking:
     provisioningEnabled: true
     excludedIpv4Cidrs:

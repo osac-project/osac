@@ -114,6 +114,12 @@
                 }
               ]
             }
+          },
+          {
+            "name": "audit-kafka",
+            "projected": {
+              "sources": []
+            }
           }
         ],
         "securityContext": {
@@ -127,6 +133,16 @@
             "name": "grpc-server",
             "image": "ghcr.io/osac-project/fulfillment-service:latest",
             "imagePullPolicy": "Always",
+            "env": [
+              {
+                "name": "AI_GRID_GIT_BRANCH",
+                "value": "main"
+              },
+              {
+                "name": "AI_GRID_GIT_READ_MAX_AGE",
+                "value": "10s"
+              }
+            ],
             "securityContext": {
               "allowPrivilegeEscalation": false,
               "readOnlyRootFilesystem": true,
@@ -157,6 +173,11 @@
                 "readOnly": true
               },
               {
+                "name": "audit-kafka",
+                "mountPath": "/etc/fulfillment-grpc-server/audit-kafka",
+                "readOnly": true
+              },
+              {
                 "name": "tls",
                 "mountPath": "/etc/fulfillment-grpc-server/tls"
               },
@@ -181,10 +202,14 @@
               "--ca-file=/etc/fulfillment-grpc-server/tls/cas",
               "--db-url-file=/etc/fulfillment-grpc-server/db",
               "--kafka-properties-file=/etc/fulfillment-grpc-server/kafka",
+              "--audit-producer-enabled=true",
+              "--audit-kafka-properties-file=/etc/fulfillment-grpc-server/audit-kafka",
+              "--kafka-topic-prefix=osac.events.",
               "--grpc-listener-address=0.0.0.0:8000",
               "--grpc-listener-tls-crt=/etc/fulfillment-grpc-server/tls/tls.crt",
               "--grpc-listener-tls-key=/etc/fulfillment-grpc-server/tls/tls.key",
               "--grpc-authn-trusted-token-issuers=https://issuer.ci.example.com",
+              "--controller-oauth-issuer=https://issuer.ci.example.com",
               "--emergency-service-accounts=admin",
               "--token-signer-crt=/etc/fulfillment-token-signer/tls.crt",
               "--token-signer-key=/etc/fulfillment-token-signer/tls.key",
@@ -195,7 +220,7 @@
               "--enable-vmaas=true",
               "--enable-bmaas=true",
               "--enable-maas=true",
-              "--enable-quota=false",
+              "--enable-quota=true",
               "--networking-provisioning-enabled=true",
               "--networking-excluded-ipv4-cidrs=192.0.2.0/24",
               "--vault-endpoint=https://vault.ci.example.com",

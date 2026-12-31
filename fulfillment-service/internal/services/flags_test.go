@@ -113,7 +113,7 @@ var _ = Describe("Service flags", func() {
 			Expect(flags.MaaS).To(BeFalse())
 		})
 
-		It("defaults all flags to false", func() {
+		It("defaults the service flags to false and quota to true", func() {
 			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
 			flags := RegisterFlags(fs)
 
@@ -122,6 +122,14 @@ var _ = Describe("Service flags", func() {
 			Expect(flags.VMaaS).To(BeFalse())
 			Expect(flags.BMaaS).To(BeFalse())
 			Expect(flags.MaaS).To(BeFalse())
+			Expect(flags.Quota).To(BeTrue())
+		})
+
+		It("turns quota off only by explicit choice", func() {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			flags := RegisterFlags(fs)
+
+			Expect(fs.Parse([]string{"--enable-quota=false"})).To(Succeed())
 			Expect(flags.Quota).To(BeFalse())
 		})
 
@@ -160,7 +168,7 @@ var _ = Describe("Service flags", func() {
 				"--enable-bmaas=false", "--enable-maas=false",
 			})).To(Succeed())
 			flags.EnableAllIfNoneSet(fs)
-			Expect(*flags).To(Equal(Flags{}))
+			Expect(*flags).To(Equal(Flags{Quota: true}))
 			Expect(flags.Validate()).To(MatchError(
 				"at least one of CaaS, VMaaS, BMaaS, or MaaS must be enabled"))
 		})
@@ -173,7 +181,7 @@ var _ = Describe("Service flags", func() {
 
 			Expect(fs.Parse([]string{})).To(Succeed())
 			flags.EnableAllIfNoneSet(fs)
-			Expect(*flags).To(Equal(Flags{CaaS: true, VMaaS: true, BMaaS: true, MaaS: true}))
+			Expect(*flags).To(Equal(Flags{CaaS: true, VMaaS: true, BMaaS: true, MaaS: true, Quota: true}))
 		})
 
 		It("preserves an explicit all-false configuration", func() {
@@ -185,7 +193,7 @@ var _ = Describe("Service flags", func() {
 				"--enable-bmaas=false", "--enable-maas=false",
 			})).To(Succeed())
 			flags.EnableAllIfNoneSet(fs)
-			Expect(*flags).To(Equal(Flags{}))
+			Expect(*flags).To(Equal(Flags{Quota: true}))
 		})
 
 		It("preserves a single explicit false flag without defaulting", func() {
@@ -194,7 +202,7 @@ var _ = Describe("Service flags", func() {
 
 			Expect(fs.Parse([]string{"--enable-vmaas=false"})).To(Succeed())
 			flags.EnableAllIfNoneSet(fs)
-			Expect(*flags).To(Equal(Flags{}))
+			Expect(*flags).To(Equal(Flags{Quota: true}))
 		})
 
 		It("preserves explicit true flags", func() {
@@ -203,7 +211,7 @@ var _ = Describe("Service flags", func() {
 
 			Expect(fs.Parse([]string{"--enable-caas", "--enable-vmaas"})).To(Succeed())
 			flags.EnableAllIfNoneSet(fs)
-			Expect(*flags).To(Equal(Flags{CaaS: true, VMaaS: true}))
+			Expect(*flags).To(Equal(Flags{CaaS: true, VMaaS: true, Quota: true}))
 		})
 	})
 

@@ -1,0 +1,73 @@
+{{- if include "osac-aap.networkingHubName" . }}
+{{- /*
+Access of the secondary Kubernetes Manager's jobs to the hub, the cluster that
+hosts the VMs (network manager contract section 4.12). The networking pod spec
+(networking-operations-ig.j2) projects these objects below
+/var/run/secrets/osac: the names and paths must match there. The kubeconfig
+names the token file instead of holding the token. The token does not expire;
+delete the Secret and upgrade the release to replace it.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: osac-remote-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: osac-remote-access-{{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: osac-remote-access
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: osac-remote-access-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: osac-remote-access
+---
+{{- $hub := include "osac-aap.networkingHubName" . }}
+{{- $credentials := printf "/var/run/secrets/osac/credentials/%s" $hub }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: network-cluster-kubeconfigs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+data:
+  {{ $hub | quote }}: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+    - name: hub
+      cluster:
+        server: https://kubernetes.default.svc
+        certificate-authority: {{ $credentials }}/ca.crt
+    users:
+    - name: osac-remote-access
+      user:
+        tokenFile: {{ $credentials }}/token
+    contexts:
+    - name: hub
+      context:
+        cluster: hub
+        namespace: {{ .Release.Namespace }}
+        user: osac-remote-access
+    current-context: hub
+{{- end }}

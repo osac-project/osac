@@ -34,6 +34,11 @@ spec:
           subPath: bundle.pem
           readOnly: true
 {% endif %}
+{% if networking_hub_name %}
+        - name: cluster-access
+          mountPath: /var/run/secrets/osac
+          readOnly: true
+{% endif %}
       # Settings and credentials of the network managers (contract §4.3); the
       # installer writes both on every install and rollout.
       envFrom:
@@ -83,4 +88,24 @@ spec:
           - key: bundle.pem
             path: bundle.pem
         optional: false
+{% endif %}
+{% if networking_hub_name %}
+    # Kubeconfig of the hub for the secondary Kubernetes Manager, and the token
+    # and CA files it names (chart template remote-access.yaml).
+    - name: cluster-access
+      projected:
+        sources:
+          - configMap:
+              name: network-cluster-kubeconfigs
+              items:
+                - key: "{{ networking_hub_name }}"
+                  path: "clusters/{{ networking_hub_name }}"
+          - secret:
+              name: osac-remote-access-token
+              items:
+                - key: token
+                  path: "credentials/{{ networking_hub_name }}/token"
+                - key: ca.crt
+                  path: "credentials/{{ networking_hub_name }}/ca.crt"
+        defaultMode: 420
 {% endif %}

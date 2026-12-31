@@ -38,6 +38,7 @@ variables are used (injected from the configured config-as-code Secret, named
 | `REMOTE_CLUSTER_KUBECONFIG_SECRET_NAME` | Name of the secret holding the kubeconfig for the remote cluster (compute instance and storage operations; not supported with provider networking enabled) | — |
 | `REMOTE_CLUSTER_KUBECONFIG_SECRET_KEY` | Key within that secret for the kubeconfig file | `kubeconfig` |
 | `OSAC_PUBLISH_TEMPLATES_ENABLED` | Whether the periodic **publish-templates** schedule is enabled in Controller (`true`/`false`) | Helm sets this from `instanceGroups.publishTemplates.enabled`; if unset for a manually managed deployment, `true` |
+| `NETWORKING_HUB_NAME` | Name of the hub whose kubeconfig networking jobs mount as `/var/run/secrets/osac/clusters/<name>`. Helm sets it only with a secondary Kubernetes Manager; without it nothing is mounted | — |
 | `NETRIS_CA_CONFIGMAP` | Optional customer-created ConfigMap name containing `bundle.pem`; config-as-code uses it to render the networking worker's CA mount | — |
 
 These variables must be defined in the configured config-as-code Secret
@@ -53,6 +54,22 @@ The generic networking playbook selects the Netris protected strategy for
 Netris tasks, which rejects launch-time overrides of these transport inputs.
 Customers create the CA ConfigMap in the AAP namespace; the installer does not
 copy certificate contents into the execution-environment image.
+
+With a secondary Kubernetes Manager (`global.networking.secondaryK8sManager`)
+the networking jobs need a kubeconfig for the hub that authenticates as the
+service account `osac-remote-access` of the OSAC namespace:
+
+- The chart creates the account, its `cluster-admin` binding, the token Secret
+  `osac-remote-access-token` and the ConfigMap `network-cluster-kubeconfigs`,
+  whose kubeconfig names the mounted token file. Every role in the networking
+  instance group can read the token.
+- The token does not expire, so nothing renews it. To replace it, delete
+  `osac-remote-access-token` and run `helm upgrade` again.
+- The file name is `instanceGroups.networkFulfillment.hubName` (default `hub`).
+  Set it when the hub was registered under another name; otherwise the jobs fail
+  with "No kubeconfig is available for cluster <name>" and are retried.
+- With an external AAP, add such a kubeconfig to the external container group
+  yourself, mounted as `/var/run/secrets/osac/clusters/<hub name>`.
 
 The content of license manifest file must be set in a secret named
 `config-as-code-manifest-ig` as `license.zip` in the namespace where AAP is

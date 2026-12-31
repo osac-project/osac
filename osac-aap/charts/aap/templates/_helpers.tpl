@@ -508,3 +508,19 @@ URL. An explicit OSAC_FULFILLMENT_SERVICE_URI always overrides.
 {{- printf "https://fulfillment-internal-api:8001" -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Name of the hub whose kubeconfig the networking jobs get. Empty without a
+secondary Kubernetes Manager, the only manager that reads one next to a Fabric
+Manager.
+*/}}
+{{- define "osac-aap.networkingHubName" -}}
+{{- $networking := ((.Values.global | default dict).networking | default dict) -}}
+{{- if $networking.secondaryK8sManager -}}
+{{- $hub := .Values.instanceGroups.networkFulfillment.hubName | default "" | toString -}}
+{{- if or (gt (len $hub) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $hub)) -}}
+{{- fail "instanceGroups.networkFulfillment.hubName must be the name of the registered hub that hosts the VMs (a DNS label)" -}}
+{{- end -}}
+{{- $hub -}}
+{{- end -}}
+{{- end }}

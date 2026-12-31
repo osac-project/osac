@@ -2149,6 +2149,14 @@
                 "secret": {
                   "$ref": "#/$defs/managerSettings",
                   "description": "Network manager credentials (Secret network-fulfillment-ig), for example NETRIS_PASSWORD."
+                },
+                "hubName": {
+                  "type": "string",
+                  "description": "Name of the registered hub that hosts the VMs. The jobs of the secondary Kubernetes Manager find the hub's kubeconfig by this name; nothing else reads it. Change it only when the hub was registered by hand under another name.",
+                  "minLength": 1,
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                  "default": "hub"
                 }
               },
               "additionalProperties": false

@@ -252,6 +252,7 @@
     remote_cluster_kubeconfig_secret_name: remote-cluster-kubeconfig
     remote_cluster_kubeconfig_secret_key: kubeconfig
     netris_ca_config_map_name: customer-netris-ca
+    networking_hub_name: ""
     netris_ca_path: /etc/netris/ca/bundle.pem
     _templates_dir: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap/templates
@@ -327,6 +328,7 @@
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     osac_sa_name: osac-sa
     netris_ca_config_map_name: ""
+    networking_hub_name: ""
     netris_ca_path: ""
     _template_path: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap/templates/networking-operations-ig.j2
@@ -393,6 +395,7 @@
     remote_cluster_kubeconfig_secret_key: kubeconfig
     netris_controller_url: https://managed.example
     netris_ca_config_map_name: ""
+    networking_hub_name: ""
     netris_validate_certs: true
     netris_ca_path: ""
     _templates_dir: >-

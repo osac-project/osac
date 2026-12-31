@@ -274,9 +274,21 @@ as follows:
 - **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
   Manager of its `spec.interfaceRole` as its own
   `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy
-  it, so every task, delete included, runs on that manager. Until a cluster is
-  recorded for the secondary manager (its tasks need `cluster.id`), a
-  secondary-role VirtualNetwork fails before any job. Nothing records one yet.
+  it, so every task, delete included, runs on that manager.
+- **Cluster of the secondary manager:** the NetworkClass records the hub of its
+  `osac.openshift.io/vm-cluster` annotation as
+  `status.networkManagers.secondaryKubernetes.cluster` and is FAILED without the
+  annotation. Every task of that manager gets the recorded name as `cluster.id`.
+  With a Fabric Manager the primary manager records no cluster and gets no
+  `cluster.id`.
+- **Hub credential of the secondary manager:** with
+  `global.networking.secondaryK8sManager` set, the aap chart creates the
+  `osac-remote-access` service account (`cluster-admin`), its non-expiring token
+  Secret, and a kubeconfig that names the token file. Networking jobs mount them
+  below `/var/run/secrets/osac`, the kubeconfig as `clusters/<hub name>`. The
+  file name comes from `aap.instanceGroups.networkFulfillment.hubName` and must
+  equal the registered hub's name. Remote VM clusters (OSAC-7305) have no
+  credential delivery yet.
 - **VM services:** VirtualNetwork, Subnet, SecurityGroup and NetworkAttachment
   tasks of a resource with a Kubernetes Manager get the launch key `vm_services:
   {dhcp, default_route}`, never stored in `status.taskInput`. `default_route` is

@@ -598,6 +598,9 @@ aap:
       enabled: true
       config: {}
       secret: {}
+      # Name of the registered hub that hosts the VMs; hubAccess registers it
+      # as "hub". Used only with a secondary Kubernetes Manager.
+      hubName: hub
     storageFulfillment:
       enabled: false
       config:

@@ -97,6 +97,10 @@ instanceGroups:
     enabled: false
     config: {}
     secret: {}
+    # Name of the registered hub that hosts the VMs. Read only with
+    # global.networking.secondaryK8sManager, whose jobs find the hub's
+    # kubeconfig by this name.
+    hubName: hub
   storageFulfillment:
     enabled: false
     config: {}

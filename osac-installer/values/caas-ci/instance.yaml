@@ -26,12 +26,11 @@ global:
       enabled: true
     maas:
       enabled: false
-
 # --- Operator ---
 operator:
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest
+    tag: sha-f6410c6
     pullPolicy: Always
   provisioning:
     provider: "aap"
@@ -66,18 +65,17 @@ operator:
   networkManagers:
     enabled: true
   tenants:
-  - name: shared
-  - name: osac-e2e-ci
-
+    - name: shared
+    - name: osac-e2e-ci
 # --- Fulfillment Service ---
 service:
   variant: openshift
-  externalHostname: ""  # Set dynamically by make install-osac
-  internalHostname: ""  # Set dynamically by make install-osac
+  externalHostname: "" # Set dynamically by make install-osac
+  internalHostname: "" # Set dynamically by make install-osac
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: main
+      tag: sha-f6410c6
       pullPolicy: Always
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -94,46 +92,46 @@ service:
     # (see charts/osac/values.yaml) -- correct automatically once
     # install-osac sets --set global.clusterDomain=$(DOMAIN).
     emergencyServiceAccounts:
-    - admin
-    - template-publisher
-    - osac-metering
+      - admin
+      - template-publisher
+      - osac-metering
     controllerCredentials:
-    - secret:
-        name: fulfillment-controller-credentials
-        items:
-        - key: client-id
-          param: client-id
-        - key: client-secret
-          param: client-secret
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-id
+              param: client-id
+            - key: client-secret
+              param: client-secret
   idp:
     provider: keycloak
     # url defaults to a global.clusterDomain-backed external route URL (see
     # charts/osac/values.yaml) -- correct automatically once install-osac
     # sets --set global.clusterDomain=$(DOMAIN).
     credentials:
-    - secret:
-        name: fulfillment-controller-credentials
-        items:
-        - key: client-id
-          param: client-id
-        - key: client-secret
-          param: client-secret
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-id
+              param: client-id
+            - key: client-secret
+              param: client-secret
   database:
     connection:
-    - secret:
-        name: osac-db-config
-        items:
-        - key: url
-          param: url
-    - secret:
-        name: osac-db-client-cert
-        items:
-        - key: tls.crt
-          param: sslcert
-        - key: tls.key
-          param: sslkey
-        - key: ca.crt
-          param: sslrootcert
+      - secret:
+          name: osac-db-config
+          items:
+            - key: url
+              param: url
+      - secret:
+          name: osac-db-client-cert
+          items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
   log:
     level: debug
   vault:
@@ -148,12 +146,11 @@ service:
     caBundle:
       configMap: ca-bundle
     credentials:
-    - secret:
-        name: fulfillment-controller-credentials
-        items:
-        - key: client-secret
-          param: client-secret
-
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-secret
+              param: client-secret
 # --- AAP ---
 aap:
   aap:
@@ -162,7 +159,7 @@ aap:
       name: "osac-aap"
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest
+    image: ghcr.io/osac-project/osac-aap:sha-f6410c6
     backoffLimit: 15
   configAsCode:
     manifestSecret: "config-as-code-manifest-ig"
@@ -173,9 +170,9 @@ aap:
     # the same base value here. Extending that override to cover eeImage
     # too is tracked separately (OSAC-3545), since it lives in
     # osac-test-infra, not this repo.
-    eeImage: "ghcr.io/osac-project/osac-aap:latest"
+    eeImage: "ghcr.io/osac-project/osac-aap:sha-f6410c6"
     projectGitUri: "https://github.com/osac-project/osac"
-    projectGitBranch: "main"
+    projectGitBranch: "f6410c6865f70dfe90c76a986088c0b417ab09dc"
   instanceGroups:
     clusterFulfillment:
       enabled: true
@@ -184,11 +181,9 @@ aap:
         HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY: "SingleReplica"
     networkFulfillment:
       enabled: true
-
 # --- Validation ---
 validation:
   enabled: true
-
 # --- Install preflight ---
 # vmaas is enabled above only for the DiskImages API; this profile's cluster
 # has no OpenShift Virtualization (infra.yaml: cnv.enabled=false), so the
@@ -196,7 +191,6 @@ validation:
 preflight:
   skip:
     kubevirt-crds: "caas-ci enables vmaas for the DiskImages API only; no VMs are provisioned"
-
 # --- Bare Metal Fulfillment Operator ---
 # BMaaS is enabled; the BMF operator manages virtual BareMetalHost resources
 # created by osac-test-infra setup-virtual-bmh.sh in the host-inventory
@@ -205,7 +199,7 @@ preflight:
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest
+    tag: sha-f6410c6
     pullPolicy: Always
   env:
     aapUrl: "http://osac-aap/api/controller"
@@ -214,59 +208,55 @@ bmf:
     enabled: true
     namespace: host-inventory
     hostClass: metal3
-
 # --- Cluster Versions ---
 clusterVersions:
   enabled: true
   versions:
-  - version: "4.20.0"
-    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
-  - version: "4.22.0"
-    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
-    default: true
-    diskImage:
-      name: rhcos-4-22
-      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
-
+    - version: "4.20.0"
+      image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
+    - version: "4.22.0"
+      image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+      default: true
+      diskImage:
+        name: rhcos-4-22
+        sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
 # --- Hub Access ---
 hubAccess:
   enabled: true
-
 # --- Metering ---
 metering:
   echoAdapter:
     enabled: true
     image:
       repository: ghcr.io/osac-project/metering-echo-adapter
-      tag: latest
+      tag: sha-f6410c6
       pullPolicy: Always
   m360Adapter:
     enabled: false
     image:
       repository: ghcr.io/osac-project/metering-m360-adapter
-      tag: latest
+      tag: sha-f6410c6
       pullPolicy: Always
     m360:
-      apiUrl: "api-url"          # Set to your Monetize360 Usage API endpoint
-      apiKeySecret: "m360-api-key"  # K8s Secret with key "api-key" — create before deploying
+      apiUrl: "api-url" # Set to your Monetize360 Usage API endpoint
+      apiKeySecret: "m360-api-key" # K8s Secret with key "api-key" — create before deploying
       apiVersion: "v1"
   database:
     connection:
-    - secret:
-        name: osac-db-metering-config
-        items:
-        - key: url
-          param: url
-    - secret:
-        name: osac-db-metering-client-cert
-        items:
-        - key: tls.crt
-          param: sslcert
-        - key: tls.key
-          param: sslkey
-        - key: ca.crt
-          param: sslrootcert
-
+      - secret:
+          name: osac-db-metering-config
+          items:
+            - key: url
+              param: url
+      - secret:
+          name: osac-db-metering-client-cert
+          items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
 # --- LVMS StorageBackend registration ---
 lvms:
   enabled: true

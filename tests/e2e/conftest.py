@@ -401,11 +401,15 @@ def caas_disk_image_version(private_grpc: GRPCClient) -> str:
 
 @pytest.fixture(scope="session")
 def shared_external_ip_pool(private_grpc: GRPCClient) -> str | None:
-    """Ensure the shared routed ExternalIPPool is READY; a no-op unless OSAC_EXTERNAL_IP_POOL_CIDR is set."""
+    """Wait for the configured routed pool, creating it only in hosted Netris CI."""
     cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
     if not cidr:
         return None
-    return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+    # Both Netris workflows provision a fresh lab and run make with INFRA=netris.
+    allow_create = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("INFRA") == "netris"
+    return ensure_external_ip_pool(
+        private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr, allow_create=allow_create
+    )
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -62,6 +62,11 @@ message Project {
   ProjectStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
+// Identifies a project by its immutable ID, never by a reusable project path.
+message ProjectReference {
+  string id = 1 [(buf.validate.field).string = {min_len: 1, not_in: "*"}];
+}
+
 // Defines the desired configuration for a Project.
 //
 // The spec contains user-specified parameters that define how the project should be configured. These fields

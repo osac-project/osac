@@ -30,6 +30,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -311,6 +312,69 @@ var _ = Describe("RoleBinding grant resolution with PostgreSQL", func() {
 	})
 
 	When("creating a binding", func() {
+		DescribeTable("keeps ordinary user bindings local to the binding tenant", func(home string) {
+			const username = "support-operator"
+			_, err := usersDAO.Create().SetObject(privatev1.User_builder{
+				Metadata: privatev1.Metadata_builder{Name: username, Tenant: home}.Build(),
+				Spec:     privatev1.UserSpec_builder{Username: username, Enabled: true}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			role, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
+				Object: privatev1.Role_builder{
+					Metadata: privatev1.Metadata_builder{Name: "local-vm-reader", Tenant: testTenant}.Build(),
+					Spec: privatev1.RoleSpec_builder{Permissions: []*privatev1.PermissionRule{
+						privatev1.PermissionRule_builder{Service: "osac.public.computeinstances", Methods: []string{"list"}}.Build(),
+					}}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			// Even a grantor who can see both tenants must use the normal public write path.
+			grantor := auth.ContextWithSubject(ctx, &auth.Subject{User: "grantor", Tenant: auth.SystemTenant, Tenants: auth.AllTenants})
+			visibility, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+			Expect(err).NotTo(HaveOccurred())
+			creator, err := auth.NewDefaultAttributionLogic().SetLogger(logger).Build()
+			Expect(err).NotTo(HaveOccurred())
+			bindings, err := NewRoleBindingsServer().SetLogger(logger).SetTenancyLogic(visibility).
+				SetAttributionLogic(creator).Build()
+			Expect(err).NotTo(HaveOccurred())
+			grantedRoles := func(tenant string) []string {
+				GinkgoHelper()
+				var ids []string
+				for grant, err := range store.ListUserGrants(ctx, tenant, username) {
+					Expect(err).NotTo(HaveOccurred())
+					ids = append(ids, grant.RoleID)
+				}
+				return ids
+			}
+
+			Expect(grantedRoles(testTenant)).To(BeEmpty())
+			binding, err := bindings.Create(grantor, publicv1.RoleBindingsCreateRequest_builder{
+				Object: publicv1.RoleBinding_builder{
+					Metadata: publicv1.Metadata_builder{Name: "support-vm-list", Tenant: testTenant}.Build(),
+					Spec: publicv1.RoleBindingSpec_builder{
+						Role:  publicv1.RoleReference_builder{Id: role.GetObject().GetId()}.Build(),
+						Users: []*publicv1.UserReference{publicv1.UserReference_builder{Name: username}.Build()},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			if home != testTenant {
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(grantedRoles(testTenant)).To(BeEmpty())
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(grantedRoles(testTenant)).To(ConsistOf(role.GetObject().GetId()))
+			Expect(grantedRoles(auth.SystemTenant)).To(BeEmpty())
+
+			_, err = bindings.Delete(grantor, publicv1.RoleBindingsDeleteRequest_builder{Id: binding.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(grantedRoles(testTenant)).To(BeEmpty())
+		},
+			Entry("tenant-local recipient", testTenant),
+			Entry("provider recipient with only a home User", auth.SystemTenant),
+		)
+
 		It("rejects role references that do not identify exactly one role", func() {
 			role := createRole(roleSeed{name: "stable-reader"})
 			for _, roleRef := range []*privatev1.RoleReference{

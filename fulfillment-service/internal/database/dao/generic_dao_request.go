@@ -287,6 +287,32 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 		return
 	}
 
+	ok, err := r.addTenantVisibility(ctx)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if r.dao.table != "role_bindings" {
+		return ok, err
+	}
+	scope, err := AccountUseScope(ctx)
+	if err != nil || scope.All {
+		return err == nil, err
+	}
+	projects, err := scope.projectJSON()
+	if err != nil {
+		return false, err
+	}
+	if r.sql.filter.Len() > 0 {
+		r.sql.filter.WriteString(" and ")
+	}
+	r.sql.params = append(r.sql.params, scope.Tenants, projects)
+	fmt.Fprintf(&r.sql.filter, `(not (coalesce(data->'spec','{}'::jsonb) ? 'account_use') or
+	   tenant = any($%d::text[]) or
+	   jsonb_path_query_array(data,'$.spec.account_use.projects[*].id') <@ ($%d::jsonb -> tenant))`, len(r.sql.params)-1, len(r.sql.params))
+	return true, nil
+}
+
+func (r *request[O]) addTenantVisibility(ctx context.Context) (result bool, err error) {
 	// Determine the set of visible projects for each visible tenant on first use:
 	if r.visibility == nil {
 		r.visibility, err = r.dao.tenancyLogic.DetermineVisibility(ctx)

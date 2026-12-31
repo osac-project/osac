@@ -82,17 +82,23 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	defer conn.Close()
 
 	client := publicv1.NewRoleBindingsClient(conn)
-	response, err := client.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{
-		Object: c.binding(ctx),
-	}.Build())
+	binding, err := Create(ctx, client, c.binding(ctx))
 	if err != nil {
-		return fmt.Errorf("failed to create role binding: %w", err)
+		return err
 	}
 
-	binding := response.GetObject()
 	terminal.ConsoleFromContext(ctx).Infof(ctx, "Created role binding '%s' (ID: %s).\n",
 		binding.GetMetadata().GetName(), binding.GetId())
 	return nil
+}
+
+// Create submits an ordinary role or account-use binding for server-side validation.
+func Create(ctx context.Context, client publicv1.RoleBindingsClient, binding *publicv1.RoleBinding) (*publicv1.RoleBinding, error) {
+	response, err := client.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{Object: binding}.Build())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create role binding: %w", err)
+	}
+	return response.GetObject(), nil
 }
 
 func (c *runnerContext) binding(ctx context.Context) *publicv1.RoleBinding {

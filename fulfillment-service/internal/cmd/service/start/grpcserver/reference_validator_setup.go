@@ -38,7 +38,8 @@ import (
 // a NATGateway for a tenant-default VirtualNetwork.
 // RoleBinding handlers resolve Role, User, and service-account references after the
 // binding tenant is assigned. An unqualified Role name must not be resolved
-// globally by the interceptor before that tenant is known.
+// globally by the interceptor before that tenant is known. Account-use grants
+// require unchanged, ID-only account and project references on the merged binding.
 // Tenant default Roles are resolved after assignment and update-mask merging.
 // Workload ssh_key references are resolved by their private handlers after
 // tenant assignment and catalog/template defaults. Those handlers enforce the
@@ -67,7 +68,9 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(serviceAccountControllerSecretReferenceMethods(),
 			"object.status.client_secret", "object.status.registration_secret").
 		SetExcludedReferencePaths(natGatewayCreationMethods(), "object.spec.external_ip").
-		SetExcludedReferencePaths(roleBindingReferenceMethods(), "object.spec.role", "object.spec.users", "object.spec.service_accounts").
+		SetExcludedReferencePaths(roleBindingReferenceMethods(),
+			"object.spec.role", "object.spec.users", "object.spec.service_accounts",
+			"object.spec.account_use.service_account", "object.spec.account_use.projects").
 		SetExcludedReferencePaths(tenantDefaultRoleMethods(), "object.spec.default_role").
 		SetExcludedReferencePaths(priceEstimateCatalogItemMethods(),
 			"configuration.compute_instance.catalog_item",

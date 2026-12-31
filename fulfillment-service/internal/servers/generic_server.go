@@ -664,6 +664,10 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 		}
 	}
 
+	return s.createWithAssignedMetadata(ctx, requestObject, response, prepareCandidate)
+}
+
+func (s *GenericServer[O]) createWithAssignedMetadata(ctx context.Context, requestObject O, response any, prepareCandidate PrepareCandidateFunc[O]) error {
 	// Open the quota gate before the fill-in, so the tenant lock comes before every other row
 	// of the request:
 	gate, err := s.quota.GateCreate(ctx, requestObject)

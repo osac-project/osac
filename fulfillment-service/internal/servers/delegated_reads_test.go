@@ -1,0 +1,316 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/
+
+package servers
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/pem"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
+	test "github.com/osac-project/osac/fulfillment-service/internal/testing"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	v1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+)
+
+func serveDelegatedTestServer(server *grpc.Server, listener net.Listener) {
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	DeferCleanup(func() {
+		server.Stop()
+		Eventually(done).Should(Receive(BeNil()))
+	})
+}
+
+var _ = Describe("Delegated VM access with PostgreSQL", func() {
+	const issuer = "https://provider.example"
+	const group = "/provider-staff"
+	const client = "interactive"
+	var (
+		account    string
+		management *grpc.ClientConn
+		bindings   v1.RoleBindingsClient
+		grantor    context.Context
+		login      func(string, string) context.Context
+		setup      func(string, ...string)
+		provision  func(database.Tx, string, string)
+	)
+	BeforeEach(func() {
+		accounts, err := NewServiceAccountsServer().SetLogger(logger).SetTenancyLogic(tenancy).SetAttributionLogic(attribution).Build()
+		Expect(err).NotTo(HaveOccurred())
+		pending, err := accounts.Create(ctx, v1.ServiceAccountsCreateRequest_builder{EnsureTenantSupport: true, Object: v1.ServiceAccount_builder{Metadata: v1.Metadata_builder{Name: "provider-support", Tenant: testTenant}.Build()}.Build()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		account = pending.GetObject().GetId()
+		// Provision the account and projects without granting access.
+		_, err = suiteTx.Exec(ctx, `insert into projects(id,tenant,name,project,data) values
+ ('blue-id','test-tenant','blue','','{}'),('red-id','test-tenant','red','','{}');`)
+		Expect(err).NotTo(HaveOccurred())
+		provision = func(tx database.Tx, id, tenant string) {
+			GinkgoHelper()
+			_, err := tx.Exec(ctx, `insert into secrets(id,name,tenant,annotations,data) values
+				($1,$1,$2,jsonb_build_object('osac.openshift.io/tenant',$2::text,'osac.openshift.io/owner-reference',$3::text),'{}')`,
+				"cred-"+id, tenant, id)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tx.Exec(ctx, `update service_accounts set data=jsonb_set(data,'{status}',jsonb_build_object(
+				'state','SERVICE_ACCOUNT_STATE_READY','client_secret',jsonb_build_object('id',$1::text),
+				'keycloak_client_uuid',uuidv7()::text)) where id=$2`, "cred-"+id, id)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		provision(suiteTx, account, testTenant)
+		seedUser := func(sub, tenant, role string) {
+			GinkgoHelper()
+			_, err := suiteTx.Exec(ctx, `insert into users(id,name,tenant,data) values($1,$1,$2,
+				jsonb_build_object('spec',jsonb_build_object('enabled',true,'username',$1::text),
+				'status',jsonb_build_object('keycloak_user_id',$1::text)))`, sub, tenant)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, `insert into role_bindings(id,name,tenant,data)
+				select $1,$1,$2,jsonb_build_object('spec',jsonb_build_object('role',jsonb_build_object('id',id),
+				'users',jsonb_build_array(jsonb_build_object('id',$1::text)))) from roles where name=$3`, sub, tenant, role)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		seedUser("grant-admin", auth.SystemTenant, auth.CloudProviderAdminRole)
+		seedUser("reader", testTenant, "tenant-reader")
+		Expect(suiteTx.End(ctx)).To(Succeed())
+		suiteTx = nil
+
+		cat, err := catalog.Build(protoregistry.GlobalFiles)
+		Expect(err).NotTo(HaveOccurred())
+		evaluator, err := auth.NewEvaluator().SetUserRoleBindings(issuer, database.LoadUserRoleBindings).SetRolePermissions(database.LoadRolePermissions, cat).Build()
+		Expect(err).NotTo(HaveOccurred())
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		jwks := auth.NewMockJwksCache(gomock.NewController(GinkgoT()))
+		jwks.EXPECT().Get(gomock.Any(), issuer, "fixture").Return(&key.PublicKey, nil).AnyTimes()
+		validator, err := auth.NewJwtValidator().SetLogger(logger).SetJwksCache(jwks).AddAudience("osac-api").Build()
+		Expect(err).NotTo(HaveOccurred())
+		verify, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).Build()
+		Expect(err).NotTo(HaveOccurred())
+		tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(tm).Build()
+		Expect(err).NotTo(HaveOccurred())
+		login = func(sub, g string) context.Context {
+			t := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "sub": sub, "azp": client, "groups": []string{g}, "preferred_username": sub, "organization": []string{testTenant}, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "aud": "osac-api"})
+			t.Header["kid"] = "fixture"
+			signed, err := t.SignedString(key)
+			Expect(err).NotTo(HaveOccurred())
+			return metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+signed))
+		}
+		authorize, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ordinaryTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		grantServer, err := NewRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
+		Expect(err).NotTo(HaveOccurred())
+		cert := test.LocalhostCertificate()
+		ordinary := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})), grpc.ChainUnaryInterceptor(verify.UnaryServer, tx.UnaryServer, authorize.UnaryServer))
+		v1.RegisterRoleBindingsServer(ordinary, grantServer)
+		privateBindings, err := NewPrivateRoleBindingsServer().SetLogger(logger).SetTenancyLogic(ordinaryTenancy).SetPermissionCatalog(cat).SetAttributionLogic(attribution).Build()
+		Expect(err).NotTo(HaveOccurred())
+		privatev1.RegisterRoleBindingsServer(ordinary, privateBindings)
+		v1.RegisterServiceAccountsServer(ordinary, accounts)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		serveDelegatedTestServer(ordinary, ln)
+		dir := GinkgoT().TempDir()
+		ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+		caFile := filepath.Join(dir, "ca.crt")
+		Expect(os.WriteFile(caFile, ca, 0600)).To(Succeed())
+		creds, err := credentials.NewClientTLSFromFile(caFile, "localhost")
+		Expect(err).NotTo(HaveOccurred())
+		management, err = grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(creds))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(management.Close)
+		bindings = v1.NewRoleBindingsClient(management)
+		grantor = login("grant-admin", group)
+		grantMD, _ := metadata.FromOutgoingContext(grantor)
+		GinkgoT().Setenv("OSAC_TEST_SETUP_BEARER", strings.TrimPrefix(grantMD.Get("authorization")[0], "Bearer "))
+		GinkgoT().Setenv("SHELL", "/bin/sh")
+		settings, err := json.Marshal(map[string]any{"address": ln.Addr().String(), "token_script": `printf %s "$OSAC_TEST_SETUP_BEARER"`, "ca_files": []map[string]string{{"name": caFile, "content": string(ca)}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dir, "config.json"), settings, 0600)).To(Succeed())
+		setup = func(sub string, flags ...string) {
+			GinkgoHelper()
+			cmd, err := cli.Root()
+			Expect(err).NotTo(HaveOccurred())
+			cmd.SetArgs(append([]string{"--config", dir, "--cache", dir, "create", "delegated-access", "--tenant", testTenant, "--issuer", issuer, "--subject", sub, "--project-id", "blue-id"}, flags...))
+			Expect(cmd.Execute()).To(Succeed())
+		}
+	})
+
+	setupGrants := func() (string, string) {
+		GinkgoHelper()
+		setup("first", "--role", "compute-instance-viewer")
+		setup("second")
+		setup("second")
+		grants, err := bindings.List(grantor, v1.RoleBindingsListRequest_builder{Filter: new(`this.metadata.tenant == "test-tenant" && this.metadata.name != "reader"`)}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(grants.GetTotal()).To(Equal(int32(3)))
+		var id, roleID string
+		for _, b := range grants.GetItems() {
+			if b.GetSpec().GetAccountUse().GetSubject() == "first" {
+				id = b.GetId()
+			}
+			if b.GetSpec().GetRole().GetId() == serviceaccounts.VMViewerRoleID {
+				roleID = b.GetId()
+			}
+		}
+		Expect(id).NotTo(BeEmpty())
+		Expect(roleID).NotTo(BeEmpty())
+		return id, roleID
+	}
+
+	use := func(sub string) *v1.RoleBindingSpec {
+		return v1.RoleBindingSpec_builder{AccountUse: v1.AccountUse_builder{Issuer: issuer, Subject: sub, ServiceAccount: v1.ServiceAccountReference_builder{Id: account}.Build(), Projects: []*v1.ProjectReference{v1.ProjectReference_builder{Id: "blue-id"}.Build()}}.Build()}.Build()
+	}
+
+	It("keeps use grants private and rejects changes to the grantee or binding form", func() {
+		id, _ := setupGrants()
+		reader := login("reader", group)
+		hidden, err := bindings.List(reader, v1.RoleBindingsListRequest_builder{Filter: new(`this.spec.account_use.subject == "first"`), Limit: new(int32(0))}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hidden.GetTotal()).To(BeZero())
+		_, err = bindings.Get(reader, v1.RoleBindingsGetRequest_builder{Id: id}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		_, err = bindings.Create(reader, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{
+			Metadata: v1.Metadata_builder{Name: "unauthorized", Tenant: testTenant}.Build(), Spec: use("third")}.Build()}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		for _, tc := range []struct {
+			path string
+			spec *privatev1.RoleBindingSpec
+			code codes.Code
+		}{
+			{"spec.account_use.projects", privatev1.RoleBindingSpec_builder{AccountUse: privatev1.AccountUse_builder{Projects: []*privatev1.ProjectReference{privatev1.ProjectReference_builder{Id: "unknown"}.Build()}}.Build()}.Build(), codes.InvalidArgument},
+			{"spec.account_use.subject", privatev1.RoleBindingSpec_builder{AccountUse: privatev1.AccountUse_builder{Subject: "second"}.Build()}.Build(), codes.InvalidArgument},
+			{"spec.role", privatev1.RoleBindingSpec_builder{Role: privatev1.RoleReference_builder{Id: serviceaccounts.VMViewerRoleID}.Build()}.Build(), codes.InvalidArgument},
+		} {
+			_, err = privatev1.NewRoleBindingsClient(management).Update(grantor, privatev1.RoleBindingsUpdateRequest_builder{
+				Object: privatev1.RoleBinding_builder{Id: id, Spec: tc.spec}.Build(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{tc.path}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(tc.code), tc.path)
+		}
+		_, err = bindings.Delete(grantor, v1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = bindings.Get(grantor, v1.RoleBindingsGetRequest_builder{Id: id}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+	})
+
+	It("adds only the requested roles to the support account and reuses grants on retry", func() {
+		roles := func() []string {
+			GinkgoHelper()
+			page, err := bindings.List(grantor, v1.RoleBindingsListRequest_builder{
+				Filter: new(`this.metadata.tenant == "test-tenant"`),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			var ids []string
+			var uses int
+			for _, binding := range page.GetItems() {
+				spec := binding.GetSpec()
+				if spec.HasAccountUse() {
+					Expect(spec.GetAccountUse().GetServiceAccount().GetId()).To(Equal(account))
+					uses++
+					continue
+				}
+				if len(spec.GetServiceAccounts()) == 0 {
+					continue
+				}
+				Expect(spec.GetServiceAccounts()).To(HaveLen(1))
+				Expect(spec.GetServiceAccounts()[0].GetId()).To(Equal(account))
+				ids = append(ids, spec.GetRole().GetId())
+			}
+			Expect(uses).To(Equal(1))
+			return ids
+		}
+
+		setup("first")
+		Expect(roles()).To(BeEmpty())
+		setup("first", "--role", "compute-instance-viewer")
+		setup("first", "--role", "compute-instance-viewer")
+		Expect(roles()).To(ConsistOf(serviceaccounts.VMViewerRoleID))
+		setup("first", "--role", "tenant-automation")
+		setup("first")
+		const automationRoleID = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
+		Expect(roles()).To(ConsistOf(serviceaccounts.VMViewerRoleID, automationRoleID))
+	})
+
+	It("checks project management and the live role ceiling independently", func() {
+		setup("first", "--role", "compute-instance-viewer")
+		_, err := testPool.Exec(ctx, `
+			insert into users(id,name,tenant,data) values ('grantor-id','limited','test-tenant',
+				'{"spec":{"enabled":true,"username":"limited"},"status":{"keycloak_user_id":"limited"}}');
+			insert into roles(id,name,tenant,data) values ('manage','manage','test-tenant',
+				'{"spec":{"permissions":[{"service":"osac.public.rolebindings","methods":["*"]}]}}');
+			insert into role_bindings(id,name,tenant,data) values ('limited-rb','limited-rb','test-tenant',
+				'{"spec":{"role":{"id":"manage"},"users":[{"id":"grantor-id"}]}}');
+			insert into project_memberships(id,name,tenant,project,data) values ('members','members','test-tenant','blue',
+				'{"spec":{"role":"PROJECT_MEMBERSHIP_ROLE_MANAGER","users":[{"id":"grantor-id"}]}}')`)
+		Expect(err).NotTo(HaveOccurred())
+		caller := login("limited", group)
+		grant := func(projects ...string) error {
+			use := v1.AccountUse_builder{Issuer: issuer, Subject: "second", ServiceAccount: v1.ServiceAccountReference_builder{Id: account}.Build()}.Build()
+			for _, id := range projects {
+				use.SetProjects(append(use.GetProjects(), v1.ProjectReference_builder{Id: id}.Build()))
+			}
+			_, err := bindings.Create(caller, v1.RoleBindingsCreateRequest_builder{Object: v1.RoleBinding_builder{
+				Metadata: v1.Metadata_builder{Name: "limited-use", Tenant: testTenant}.Build(), Spec: v1.RoleBindingSpec_builder{AccountUse: use}.Build(),
+			}.Build()}.Build())
+			return err
+		}
+		Expect(status.Code(grant("blue-id"))).To(Equal(codes.PermissionDenied))
+		_, err = testPool.Exec(ctx, `update roles set data=jsonb_set(data,'{spec,permissions,1}',
+			'{"service":"osac.public.computeinstances","methods":["list"]}') where id='manage'`)
+		Expect(err).NotTo(HaveOccurred())
+		// List alone cannot be used to delegate the viewer's Get permission.
+		Expect(status.Code(grant("blue-id"))).To(Equal(codes.PermissionDenied))
+		_, err = testPool.Exec(ctx, `update roles set data=jsonb_set(data,'{spec,permissions,1,methods}',
+			'["get","list"]') where id='manage'`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(status.Code(grant("blue-id", "red-id"))).To(Equal(codes.PermissionDenied))
+		Expect(grant("blue-id")).To(Succeed())
+		filter := v1.RoleBindingsListRequest_builder{Filter: new(`this.spec.account_use.subject == "second"`)}.Build()
+		page, err := bindings.List(caller, filter)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(Equal(int32(1)))
+		id := page.GetItems()[0].GetId()
+		_, err = testPool.Exec(ctx, `update project_memberships set deletion_timestamp=now() where id='members'`)
+		Expect(err).NotTo(HaveOccurred())
+		page, err = bindings.List(caller, filter)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.GetTotal()).To(BeZero())
+		_, err = bindings.Delete(caller, v1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+	})
+})

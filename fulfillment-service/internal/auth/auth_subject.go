@@ -27,6 +27,9 @@ import (
 
 // Subject represents an entity, such as person or a service account.
 type Subject struct {
+	// BindingAdmin scopes account-use grants on ordinary RoleBinding requests.
+	BindingAdmin *BindingAdmin
+
 	// User is the name of the user.
 	User string
 

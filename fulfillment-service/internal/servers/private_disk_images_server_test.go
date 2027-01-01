@@ -834,6 +834,60 @@ var _ = Describe("Private disk images server", func() {
 				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
 				Expect(status.Message()).To(ContainSubstring("guest_os_family"))
 			})
+
+			DescribeTable("rejects masked changes of immutable fields without changing the stored image",
+				func(path string, mutate func(*privatev1.DiskImage), expectedField string) {
+					before, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: object.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+
+					update := proto.CloneOf(before.GetObject())
+					mutate(update)
+					_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+						Object:     update,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(expectedField))
+
+					stored, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: object.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(proto.Equal(stored.GetObject(), before.GetObject())).To(BeTrue())
+				},
+				Entry("guest_os_family", "spec.guest_os_family", func(update *privatev1.DiskImage) {
+					update.GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS)
+				}, "guest_os_family"),
+				Entry("source_type", "spec.source_type", func(update *privatev1.DiskImage) {
+					update.GetSpec().SetSourceType(privatev1.SourceType_SOURCE_TYPE_HTTP_URL)
+				}, "source_type"),
+				Entry("source_ref", "spec.source_ref", func(update *privatev1.DiskImage) {
+					update.GetSpec().SetSourceRef("quay.io/test:v2")
+				}, "source_ref"),
+				Entry("name", "metadata.name", func(update *privatev1.DiskImage) {
+					update.GetMetadata().SetName("different-name")
+				}, "name"),
+				Entry("guest_os_family through a padded path", " spec.guest_os_family ", func(update *privatev1.DiskImage) {
+					update.GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS)
+				}, "guest_os_family"),
+				Entry("guest_os_family through a path with an empty segment", "spec..guest_os_family", func(update *privatev1.DiskImage) {
+					update.GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS)
+				}, "guest_os_family"),
+			)
+
+			It("Accepts a masked update repeating the stored immutable values", func() {
+				_, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object: proto.CloneOf(object),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"metadata.name", "spec.source_type", "spec.source_ref", "spec.guest_os_family",
+					}},
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				stored, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.GetObject().GetMetadata().GetName()).To(Equal(object.GetMetadata().GetName()))
+				Expect(stored.GetObject().GetSpec().GetSourceType()).To(Equal(object.GetSpec().GetSourceType()))
+				Expect(stored.GetObject().GetSpec().GetSourceRef()).To(Equal(object.GetSpec().GetSourceRef()))
+				Expect(stored.GetObject().GetSpec().GetGuestOsFamily()).To(Equal(object.GetSpec().GetGuestOsFamily()))
+			})
 		})
 
 		Describe("Lifecycle transitions", func() {

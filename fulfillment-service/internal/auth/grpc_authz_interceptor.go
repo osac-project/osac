@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc"
@@ -239,20 +238,7 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 		err = grpcstatus.Error(grpccodes.PermissionDenied, "permission denied")
 		return
 	}
-	// Authn owns identity. Apply only the permission-derived scope from the
-	// current RoleBindings without changing the authenticated subject.
-	subject := *SubjectFromContext(ctx)
-	subject.Tenant = decision.SubjectTenant
-	subject.PlatformScoped = decision.PlatformScoped
-	subject.HomeTenant = decision.SubjectHomeTenant
-	subject.Tenants = collections.NewSet(decision.SubjectTenants...)
-	if slices.Contains(decision.SubjectTenants, "*") {
-		subject.Tenants = AllTenants
-	}
-	subject.BindingAdmin = decision.BindingAdmin
-	subject.TenantAdminTenants = decision.TenantAdminTenants
-	subject.RestrictSharedVisibility = decision.RestrictSharedVisibility
-	result = ContextWithSubject(ctx, &subject)
+	result = ContextWithAuthorizationDecision(ctx, decision)
 	result = ContextWithAuthenticationMethod(result, authContext.AuthMethod)
 	result = withRoleMutationDecision(result, method, decision.TenantGrants,
 		decision.AllowSystemRoleBindingMutation)
@@ -290,6 +276,9 @@ func (i *GrpcAuthzInterceptor) evaluate(ctx context.Context, authContext *AuthCo
 }
 
 var roleMutationMethods = collections.NewSet(
+	privatev1.Documents_Create_FullMethodName,
+	privatev1.Documents_Update_FullMethodName,
+	privatev1.Documents_Delete_FullMethodName,
 	publicv1.Roles_Create_FullMethodName,
 	publicv1.Roles_Update_FullMethodName,
 	publicv1.Roles_Delete_FullMethodName,

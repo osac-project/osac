@@ -50,6 +50,17 @@ import (
 // the operation without changing the request or stored object.
 type PrepareCandidateFunc[O dao.Object] func(ctx context.Context, current, candidate O) error
 
+// AfterCreateFunc runs after a successful non-dry-run create, before the request
+// transaction commits.
+type AfterCreateFunc[O dao.Object] func(ctx context.Context, created O) error
+
+// DeleteHookFunc runs before or after deletion. The after hook receives the
+// object returned by the DAO, including its final deletion timestamp.
+type DeleteHookFunc[O dao.Object] func(ctx context.Context, object O) error
+
+// ListFilterFunc filters candidate row keys before request pagination and
+// returns the identifiers of the visible objects in candidate order.
+type ListFilterFunc[O dao.Object] func(ctx context.Context, keys []dao.ListKey) ([]string, error)
 type publicAPIViewContextKey struct{}
 
 func withPublicAPIView(ctx context.Context) context.Context {
@@ -521,9 +532,14 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 	return s.ListOrderedByID(ctx, request, response, false)
 }
 
-// ListOrderedByID lists objects in ID order and applies the requested direction.
-func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, response any, descending bool) error {
-	// Extract the request message:
+type listRequestInfo struct {
+	offset   int32
+	limit    int32
+	hasLimit bool
+	filter   string
+}
+
+func (s *GenericServer[O]) listRequestInfo(ctx context.Context, request any) (listRequestInfo, error) {
 	type requestIface interface {
 		GetOffset() int32
 		GetLimit() int32
@@ -531,23 +547,49 @@ func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, res
 		GetFilter() string
 	}
 	requestMsg := request.(requestIface)
-	filter := requestMsg.GetFilter()
+	info := listRequestInfo{
+		offset:   requestMsg.GetOffset(),
+		limit:    requestMsg.GetLimit(),
+		hasLimit: requestMsg.HasLimit(),
+		filter:   requestMsg.GetFilter(),
+	}
 	if isPublicAPIView(ctx) {
 		var err error
-		filter, err = s.redactProtectedSecretReferenceIDFilters(ctx, filter)
+		info.filter, err = s.redactProtectedSecretReferenceIDFilters(ctx, info.filter)
 		if err != nil {
 			s.logger.ErrorContext(ctx, "Failed to redact public Secret reference filter", slog.Any("error", err))
-			return grpcstatus.Error(grpccodes.Internal, "failed to list")
+			return info, grpcstatus.Error(grpccodes.Internal, "failed to list")
 		}
 	}
+	return info, nil
+}
 
-	// List the objects:
+func (s *GenericServer[O]) setListResponse(response any, size, total int32, items []O) {
+	type responseIface interface {
+		SetSize(int32)
+		SetTotal(int32)
+		SetItems([]O)
+	}
+	responseMsg := proto.Clone(s.listResponse).(responseIface)
+	responseMsg.SetSize(size)
+	responseMsg.SetTotal(total)
+	responseMsg.SetItems(items)
+	s.setPointer(response, responseMsg)
+}
+
+// ListOrderedByID lists objects in ID order and applies the requested direction.
+func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, response any, descending bool) error {
+	info, err := s.listRequestInfo(ctx, request)
+	if err != nil {
+		return err
+	}
+
 	listRequest := s.dao.List().
-		SetFilter(filter).
-		SetOffset(requestMsg.GetOffset()).
+		SetFilter(info.filter).
+		SetOffset(info.offset).
 		SetOrderByIDDescending(descending)
-	if requestMsg.HasLimit() {
-		listRequest.SetLimit(requestMsg.GetLimit())
+	if info.hasLimit {
+		listRequest.SetLimit(info.limit)
 	}
 	if s.allowOrder {
 		orderRequest, ok := request.(interface{ GetOrder() string })
@@ -564,42 +606,105 @@ func (s *GenericServer[O]) ListOrderedByID(ctx context.Context, request any, res
 	}
 	daoResponse, err := listRequest.Do(ctx)
 	if err != nil {
-		var validationErr *dao.ErrValidation
-		if errors.As(err, &validationErr) {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", validationErr.Reason)
-		}
-		var deniedErr *dao.ErrDenied
-		if errors.As(err, &deniedErr) {
-			return grpcstatus.Errorf(grpccodes.PermissionDenied, "%s", deniedErr.Reason)
-		}
-		var deadlockErr *dao.ErrDeadlock
-		if errors.As(err, &deadlockErr) {
-			return grpcstatus.Errorf(grpccodes.Aborted, "%s", deadlockErr.Error())
-		}
-		var invalidFilterErr *dao.ErrInvalidFilter
-		if errors.As(err, &invalidFilterErr) {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", invalidFilterErr.Error())
-		}
-		s.logger.ErrorContext(
-			ctx,
-			"Failed to list",
-			slog.Any("error", err),
-		)
-		return grpcstatus.Errorf(grpccodes.Internal, "failed to list")
+		return s.listError(ctx, err)
 	}
 
-	// Create the response message:
-	type responseIface interface {
-		SetSize(int32)
-		SetTotal(int32)
-		SetItems([]O)
-	}
-	responseMsg := proto.Clone(s.listResponse).(responseIface)
-	responseMsg.SetSize(daoResponse.GetSize())
-	responseMsg.SetTotal(daoResponse.GetTotal())
-	responseMsg.SetItems(daoResponse.GetItems())
-	s.setPointer(response, responseMsg)
+	s.setListResponse(response, daoResponse.GetSize(), daoResponse.GetTotal(), daoResponse.GetItems())
+	return nil
+}
 
+func (s *GenericServer[O]) listError(ctx context.Context, err error) error {
+	var validationErr *dao.ErrValidation
+	if errors.As(err, &validationErr) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", validationErr.Reason)
+	}
+	var deniedErr *dao.ErrDenied
+	if errors.As(err, &deniedErr) {
+		return grpcstatus.Errorf(grpccodes.PermissionDenied, "%s", deniedErr.Reason)
+	}
+	var deadlockErr *dao.ErrDeadlock
+	if errors.As(err, &deadlockErr) {
+		return grpcstatus.Errorf(grpccodes.Aborted, "%s", deadlockErr.Error())
+	}
+	var invalidFilterErr *dao.ErrInvalidFilter
+	if errors.As(err, &invalidFilterErr) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", invalidFilterErr.Error())
+	}
+	s.logger.ErrorContext(ctx, "Failed to list", slog.Any("error", err))
+	return grpcstatus.Errorf(grpccodes.Internal, "failed to list")
+}
+
+func (s *GenericServer[O]) ListWithPostFilter(
+	ctx context.Context, request any, response any, filter ListFilterFunc[O],
+) error {
+	info, err := s.listRequestInfo(ctx, request)
+	if err != nil {
+		return err
+	}
+	offset := info.offset
+	limit := info.limit
+	if offset < 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "offset must be non-negative")
+	}
+	if limit < 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "limit must be non-negative")
+	}
+	if !info.hasLimit {
+		limit = 100
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+
+	keys, err := dao.DrainPages(ctx, func(
+		_ context.Context, pageSize, pageOffset int32,
+	) ([]dao.ListKey, int32, error) {
+		page, listErr := s.dao.List().
+			SetFilter(info.filter).
+			SetLimit(pageSize).
+			SetOffset(pageOffset).
+			DoKeys(ctx)
+		if listErr != nil {
+			return nil, 0, listErr
+		}
+		return page.GetKeys(), page.GetTotal(), nil
+	})
+	if err != nil {
+		return s.listError(ctx, err)
+	}
+
+	visibleIDs := make([]string, 0, len(keys))
+	if filter == nil {
+		for _, key := range keys {
+			visibleIDs = append(visibleIDs, key.GetID())
+		}
+	} else {
+		visibleIDs, err = filter(ctx, keys)
+		if err != nil {
+			return err
+		}
+	}
+
+	start := int(offset)
+	if start > len(visibleIDs) {
+		start = len(visibleIDs)
+	}
+	end := start + int(limit)
+	if end > len(visibleIDs) {
+		end = len(visibleIDs)
+	}
+	pageIDs := visibleIDs[start:end]
+	var page []O
+	if len(pageIDs) > 0 {
+		page, err = s.dao.ObjectsFromKeys(keys, pageIDs)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to hydrate the filtered list", slog.Any("error", err))
+			return grpcstatus.Errorf(grpccodes.Internal, "failed to list")
+		}
+	}
+
+	// #nosec G115 -- bounded by the server's page limit and filtered count
+	s.setListResponse(response, int32(len(page)), int32(len(visibleIDs)), page)
 	return nil
 }
 
@@ -654,6 +759,26 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 	response any,
 	prepareCandidate PrepareCandidateFunc[O],
 ) error {
+	return s.createWithCandidatePreparation(ctx, request, response, prepareCandidate, nil)
+}
+
+func (s *GenericServer[O]) CreateWithAfterCreate(
+	ctx context.Context,
+	request any,
+	response any,
+	prepareCandidate PrepareCandidateFunc[O],
+	afterCreate AfterCreateFunc[O],
+) error {
+	return s.createWithCandidatePreparation(ctx, request, response, prepareCandidate, afterCreate)
+}
+
+func (s *GenericServer[O]) createWithCandidatePreparation(
+	ctx context.Context,
+	request any,
+	response any,
+	prepareCandidate PrepareCandidateFunc[O],
+	afterCreate AfterCreateFunc[O],
+) error {
 	requestObject, err := s.prepareForCreate(ctx, request)
 	if err != nil {
 		return err
@@ -696,12 +821,24 @@ func (s *GenericServer[O]) createWithAssignedMetadata(ctx context.Context, reque
 		return err
 	}
 
-	return s.createPrepared(ctx, requestObject, response)
+	created, err := s.createPreparedObject(ctx, requestObject, response)
+	if err != nil {
+		return err
+	}
+	if afterCreate != nil && !isDryRun(ctx) {
+		if err = afterCreate(ctx, created); err != nil {
+			return failWithRollback(ctx, err)
+		}
+	}
+	return nil
 }
 
-func (s *GenericServer[O]) createPrepared(ctx context.Context, requestObject O, response any) error {
+func (s *GenericServer[O]) createPreparedObject(
+	ctx context.Context, requestObject O, response any,
+) (O, error) {
+	var nilObject O
 	if s.isNil(requestObject) {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
+		return nilObject, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
 
 	// In dry-run mode, return the validated candidate in a fresh create response.
@@ -715,12 +852,12 @@ func (s *GenericServer[O]) createPrepared(ctx context.Context, requestObject O, 
 		responseMsg := proto.Clone(s.createResponse).(responseIface)
 		responseMsg.SetObject(requestObject)
 		s.setPointer(response, responseMsg)
-		return nil
+		return requestObject, nil
 	}
 
 	daoResponse, err := s.dao.Create().SetObject(requestObject).Do(ctx)
 	if err != nil {
-		return ConvertDAOErrorToGRPC(err, "create", requestObject.GetId())
+		return nilObject, ConvertDAOErrorToGRPC(err, "create", requestObject.GetId())
 	}
 
 	// Create the response message:
@@ -730,7 +867,7 @@ func (s *GenericServer[O]) createPrepared(ctx context.Context, requestObject O, 
 	responseMsg := proto.Clone(s.createResponse).(responseIface)
 	responseMsg.SetObject(daoResponse.GetObject())
 	s.setPointer(response, responseMsg)
-	return nil
+	return daoResponse.GetObject(), nil
 }
 
 func (s *GenericServer[O]) prepareForCreate(ctx context.Context, request any) (O, error) {
@@ -1375,18 +1512,46 @@ func (s *GenericServer[O]) responseWithDeletedObject(
 }
 
 func (s *GenericServer[O]) Delete(ctx context.Context, request any, response any) error {
-	// Delete the object:
-	object, err := s.deleteObject(ctx, request)
+	return s.DeleteWithHooks(ctx, request, response, nil, nil)
+}
+
+func (s *GenericServer[O]) DeleteWithHooks(
+	ctx context.Context, request any, response any,
+	beforeDelete, afterDelete DeleteHookFunc[O],
+) error {
+	type requestIface interface {
+		GetId() string
+	}
+	requestId := request.(requestIface).GetId()
+	if requestId == "" {
+		return grpcstatus.Errorf(grpccodes.Internal, "object identifier is mandatory")
+	}
+
+	if beforeDelete != nil {
+		currentResponse, err := s.dao.Get().
+			SetId(requestId).
+			SetLock(true).
+			Do(auth.ContextForMutationTarget(ctx))
+		if err != nil {
+			return ConvertDAOErrorToGRPC(err, "delete", requestId)
+		}
+		if err = beforeDelete(ctx, currentResponse.GetObject()); err != nil {
+			return failWithRollback(ctx, err)
+		}
+	}
+
+	deleted, err := s.deleteObject(ctx, request)
 	if err != nil {
 		return err
 	}
+	if afterDelete != nil {
+		if err = afterDelete(ctx, deleted); err != nil {
+			return failWithRollback(ctx, err)
+		}
+	}
 
-	// Create the response message:
-	responseMsg := s.responseWithDeletedObject(
-		proto.Clone(s.deleteResponse), object,
-	)
+	responseMsg := s.responseWithDeletedObject(proto.Clone(s.deleteResponse), deleted)
 	s.setPointer(response, responseMsg)
-
 	return nil
 }
 

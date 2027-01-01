@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -28,10 +29,12 @@ import (
 )
 
 type DocumentsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
+	logger              *slog.Logger
+	attributionLogic    auth.AttributionLogic
+	tenancyLogic        auth.TenancyLogic
+	evaluator           auth.AuthorizationEvaluator
+	notificationsIssuer string
+	metricsRegisterer   prometheus.Registerer
 }
 
 var _ publicv1.DocumentsServer = (*DocumentsServer)(nil)
@@ -61,6 +64,16 @@ func (b *DocumentsServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *Docum
 	return b
 }
 
+func (b *DocumentsServerBuilder) SetEvaluator(value auth.AuthorizationEvaluator) *DocumentsServerBuilder {
+	b.evaluator = value
+	return b
+}
+
+func (b *DocumentsServerBuilder) SetNotificationsIssuer(value string) *DocumentsServerBuilder {
+	b.notificationsIssuer = value
+	return b
+}
+
 func (b *DocumentsServerBuilder) SetMetricsRegisterer(value prometheus.Registerer) *DocumentsServerBuilder {
 	b.metricsRegisterer = value
 	return b
@@ -87,6 +100,8 @@ func (b *DocumentsServerBuilder) Build() (*DocumentsServer, error) {
 		SetAttributionLogic(b.attributionLogic).
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
+		SetEvaluator(b.evaluator).
+		SetNotificationsIssuer(b.notificationsIssuer).
 		SetFilterDesc((*publicv1.Document)(nil).ProtoReflect().Descriptor()).
 		Build()
 	if err != nil {
@@ -99,16 +114,63 @@ func (b *DocumentsServerBuilder) Build() (*DocumentsServer, error) {
 	}, nil
 }
 
-// Public reads stay disabled until owner-based authorization is implemented.
-
 func (s *DocumentsServer) List(ctx context.Context,
 	request *publicv1.DocumentsListRequest) (*publicv1.DocumentsListResponse, error) {
-	return nil, grpcstatus.Error(grpccodes.Unimplemented,
-		"public documents reads are disabled until owner-based authorization is implemented")
+	privateRequest := privatev1.DocumentsListRequest_builder{
+		Offset: proto.Int32(request.GetOffset()),
+		Filter: proto.String(request.GetFilter()),
+		Order:  proto.String(request.GetOrder()),
+	}.Build()
+	if request.HasLimit() {
+		privateRequest.SetLimit(request.GetLimit())
+	}
+	privateResponse, err := s.delegate.List(withPublicAPIView(ctx), privateRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]*publicv1.Document, len(privateResponse.GetItems()))
+	for i, item := range privateResponse.GetItems() {
+		mapped, err := s.mapDocument(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		items[i] = mapped
+	}
+	return publicv1.DocumentsListResponse_builder{
+		Size:  privateResponse.GetSize(),
+		Total: privateResponse.GetTotal(),
+		Items: items,
+	}.Build(), nil
 }
 
 func (s *DocumentsServer) Get(ctx context.Context,
 	request *publicv1.DocumentsGetRequest) (*publicv1.DocumentsGetResponse, error) {
-	return nil, grpcstatus.Error(grpccodes.Unimplemented,
-		"public documents reads are disabled until owner-based authorization is implemented")
+	privateResponse, err := s.delegate.Get(
+		withPublicAPIView(ctx),
+		&privatev1.DocumentsGetRequest{Id: request.GetId()},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	object, err := s.mapDocument(ctx, privateResponse.GetObject())
+	if err != nil {
+		return nil, err
+	}
+	return publicv1.DocumentsGetResponse_builder{Object: object}.Build(), nil
+}
+
+func (s *DocumentsServer) mapDocument(
+	ctx context.Context, object *privatev1.Document,
+) (*publicv1.Document, error) {
+	mapped := &publicv1.Document{}
+	if err := s.outMapper.Copy(ctx, object, mapped); err != nil {
+		return nil, grpcstatus.Errorf(
+			grpccodes.Internal,
+			"failed to map Document response: %v",
+			err,
+		)
+	}
+	return mapped, nil
 }

@@ -51,15 +51,20 @@ type PrivateSecretsServerBuilder struct {
 
 var _ privatev1.SecretsServer = (*PrivateSecretsServer)(nil)
 
+type secretAccessPolicy struct {
+	logger              *slog.Logger
+	tenancyLogic        auth.TenancyLogic
+	notificationsIssuer string
+}
+
 type PrivateSecretsServer struct {
 	privatev1.UnimplementedSecretsServer
 
-	logger              *slog.Logger
-	generic             *GenericServer[*privatev1.Secret]
-	secretStore         vault.SecretStore
-	hubSecretFetcher    HubSecretFetcher
-	tenancyLogic        auth.TenancyLogic
-	notificationsIssuer string
+	secretAccessPolicy
+	logger           *slog.Logger
+	generic          *GenericServer[*privatev1.Secret]
+	secretStore      vault.SecretStore
+	hubSecretFetcher HubSecretFetcher
 }
 
 func NewPrivateSecretsServer() *PrivateSecretsServerBuilder {
@@ -128,11 +133,14 @@ func (b *PrivateSecretsServerBuilder) Build() (result *PrivateSecretsServer, err
 	}
 
 	s := &PrivateSecretsServer{
-		logger:              b.logger,
-		secretStore:         b.secretStore,
-		hubSecretFetcher:    b.hubSecretFetcher,
-		tenancyLogic:        b.tenancyLogic,
-		notificationsIssuer: b.notificationsIssuer,
+		secretAccessPolicy: secretAccessPolicy{
+			logger:              b.logger,
+			tenancyLogic:        b.tenancyLogic,
+			notificationsIssuer: b.notificationsIssuer,
+		},
+		logger:           b.logger,
+		secretStore:      b.secretStore,
+		hubSecretFetcher: b.hubSecretFetcher,
 	}
 
 	s.generic, err = NewGenericServer[*privatev1.Secret]().
@@ -493,7 +501,7 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 // authorizePlatformSecretManagement requires universal tenant scope to read or mutate shared and
 // system Secrets. Shared metadata remains listable for template references;
 // system metadata is hidden by tenant visibility filtering.
-func (s *PrivateSecretsServer) authorizePlatformSecretManagement(ctx context.Context, secret *privatev1.Secret) error {
+func (p *secretAccessPolicy) authorizePlatformSecretManagement(ctx context.Context, secret *privatev1.Secret) error {
 	if secret == nil {
 		return nil
 	}
@@ -501,7 +509,7 @@ func (s *PrivateSecretsServer) authorizePlatformSecretManagement(ctx context.Con
 	if tenant != auth.SharedTenant && tenant != auth.SystemTenant {
 		return nil
 	}
-	allowed, err := s.canManagePlatformSecrets(ctx)
+	allowed, err := p.canManagePlatformSecrets(ctx)
 	if err != nil {
 		return err
 	}
@@ -514,40 +522,40 @@ func (s *PrivateSecretsServer) authorizePlatformSecretManagement(ctx context.Con
 	return nil
 }
 
-func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bool, error) {
-	assignable, err := s.tenancyLogic.DetermineAssignableTenants(ctx)
+func (p *secretAccessPolicy) canManagePlatformSecrets(ctx context.Context) (bool, error) {
+	assignable, err := p.tenancyLogic.DetermineAssignableTenants(ctx)
 	if err != nil {
 		return false, grpcstatus.Errorf(grpccodes.Internal, "failed to determine platform Secret access")
 	}
 	return assignable.Universal(), nil
 }
 
-func (s *PrivateSecretsServer) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
-	if auth.IsAAPSecretReader(ctx) || auth.IsNotificationsClient(ctx, s.notificationsIssuer) {
+func (p *secretAccessPolicy) canReadAllProtectedSecrets(ctx context.Context) (bool, error) {
+	if auth.IsAAPSecretReader(ctx) || auth.IsNotificationsClient(ctx, p.notificationsIssuer) {
 		return false, nil
 	}
-	return s.canManageTenantSystemSecrets(ctx)
+	return p.canManageTenantSystemSecrets(ctx)
 }
 
-func (s *PrivateSecretsServer) canManageTenantSystemSecrets(ctx context.Context) (bool, error) {
+func (p *secretAccessPolicy) canManageTenantSystemSecrets(ctx context.Context) (bool, error) {
 	if auth.IsControllerServiceAccount(ctx) {
 		return true, nil
 	}
-	return s.canManagePlatformSecrets(ctx)
+	return p.canManagePlatformSecrets(ctx)
 }
 
 // authorizeNotificationsSigningSecret limits the notifications client's
 // Secrets/Get to the webhook signing Secret referenced by a live
 // NotificationSubscription. Every other Secret in every tenant is denied,
 // including unprotected VALUE Secrets.
-func (s *PrivateSecretsServer) authorizeNotificationsSigningSecret(ctx context.Context,
+func (p *secretAccessPolicy) authorizeNotificationsSigningSecret(ctx context.Context,
 	secret *privatev1.Secret) error {
-	if secret == nil || !auth.IsNotificationsClient(ctx, s.notificationsIssuer) {
+	if secret == nil || !auth.IsNotificationsClient(ctx, p.notificationsIssuer) {
 		return nil
 	}
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "Failed to resolve the transaction for the signing Secret authorization",
+		p.logger.ErrorContext(ctx, "Failed to resolve the transaction for the signing Secret authorization",
 			slog.String("secret_id", secret.GetId()),
 			slog.Any("error", err),
 		)
@@ -561,7 +569,7 @@ func (s *PrivateSecretsServer) authorizeNotificationsSigningSecret(ctx context.C
 				and data #>> '{status,signing_secret,id}' = $1
 		)`, secret.GetId()).Scan(&exists)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "Failed to probe the subscription signing Secret reference",
+		p.logger.ErrorContext(ctx, "Failed to probe the subscription signing Secret reference",
 			slog.String("secret_id", secret.GetId()),
 			slog.Any("error", err),
 		)
@@ -631,12 +639,12 @@ func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
 	return request, nil
 }
 
-func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
+func (p *secretAccessPolicy) authorizeProtectedSecret(ctx context.Context,
 	secret *privatev1.Secret, mutate bool) error {
 	if secret != nil && auth.IsInReservedSystemProjectScope(
 		secret.GetMetadata().GetTenant(), secret.GetMetadata().GetProject(),
 	) {
-		allowed, err := s.canManageTenantSystemSecrets(ctx)
+		allowed, err := p.canManageTenantSystemSecrets(ctx)
 		if err != nil {
 			return err
 		}
@@ -654,7 +662,7 @@ func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 		if !auth.IsAAPSecretReader(ctx) && auth.IsTenantAdmin(ctx, secret.GetMetadata().GetTenant()) {
 			return nil
 		}
-		allowed, err := s.canReadAllProtectedSecrets(ctx)
+		allowed, err := p.canReadAllProtectedSecrets(ctx)
 		if err != nil {
 			return err
 		}
@@ -664,7 +672,7 @@ func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 		return grpcstatus.Error(grpccodes.PermissionDenied,
 			"protected Secrets can only be read by tenant admins and managed by platform administrators or controllers")
 	}
-	allowed, err := s.canManageTenantSystemSecrets(ctx)
+	allowed, err := p.canManageTenantSystemSecrets(ctx)
 	if err != nil {
 		return err
 	}

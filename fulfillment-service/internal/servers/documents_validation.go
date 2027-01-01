@@ -24,6 +24,7 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/validation"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -96,6 +97,9 @@ func normalizeDocumentUpdateRequest(request *privatev1.DocumentsUpdateRequest) e
 	}
 
 	mask := request.GetUpdateMask()
+	if err := validateNoDocumentOwnerInMask(mask); err != nil {
+		return err
+	}
 	paths := make([]string, 0, len(mask.GetPaths()))
 	for _, path := range mask.GetPaths() {
 		normalizedPath, err := normalizeDocumentVariantMaskPath(path, request.GetObject().GetSpec())
@@ -105,6 +109,19 @@ func normalizeDocumentUpdateRequest(request *privatev1.DocumentsUpdateRequest) e
 		paths = append(paths, normalizedPath)
 	}
 	mask.Paths = paths
+	return nil
+}
+
+func validateNoDocumentOwnerInMask(mask *fieldmaskpb.FieldMask) error {
+	for _, path := range mask.GetPaths() {
+		normalizedPath := normalizeFieldMaskPath(path)
+		if normalizedPath == "spec.owner" || strings.HasPrefix(normalizedPath, "spec.owner.") {
+			return documentInvalidArgument(
+				"update mask path '%s' is not allowed: owner fields are immutable",
+				path,
+			)
+		}
+	}
 	return nil
 }
 

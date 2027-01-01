@@ -204,7 +204,8 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default
@@ -219,7 +220,8 @@ tests:
     set:
       service.ingress.driver: envoy
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
     templates:
       - charts/service/templates/controller/deployment.yaml
     asserts:
@@ -231,7 +233,8 @@ tests:
     set:
       service.ingress.driver: envoy
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
     templates:
       - charts/service/templates/route.yaml
     asserts:
@@ -243,7 +246,8 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
     templates:
       - charts/service/templates/route.yaml
     asserts:
@@ -255,7 +259,8 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
       global.ingressDriver: gatewayapi
       global.gatewayapi.gatewayName: default
       global.gatewayapi.gatewayClassName: default
@@ -272,7 +277,8 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
+      global.mcp.exchangeClientID: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default

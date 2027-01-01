@@ -164,7 +164,9 @@ var _ = Describe("deployed MCP server", Label("area:ai-sdlc"), func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 
-		_, original, err := getKeycloakClient(ctx, "osac-mcp-client")
+		resourceURL := endpoint + "/"
+		Expect(tool.ensureMCPIntegrationClient(ctx, resourceURL)).To(Succeed())
+		_, original, err := getKeycloakClient(ctx, mcpIntegrationClientID)
 		Expect(err).ToNot(HaveOccurred())
 		shortLived, err := cloneJSONMap(original)
 		Expect(err).ToNot(HaveOccurred())
@@ -196,7 +198,6 @@ var _ = Describe("deployed MCP server", Label("area:ai-sdlc"), func() {
 			Expect(deleteKeycloakClient(cleanupCtx, testClientID)).To(Succeed())
 		})
 
-		resourceURL := endpoint + "/"
 		token, err := tool.simulateOIDCLogin(
 			ctx, testClientName, "http://localhost:8091/callback", resourceURL, "", userUsername, usersPassword,
 		)

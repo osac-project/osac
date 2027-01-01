@@ -615,7 +615,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
     asserts:
@@ -627,7 +627,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default
@@ -714,7 +714,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.externalHostname: fulfillment-api.osac.svc.cluster.local
       service.internalHostname: fulfillment-internal-api.osac.svc.cluster.local
       service.ingress.gatewayapi.gatewayName: default
@@ -747,7 +747,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default
@@ -770,7 +770,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.externalHostname: fulfillment-api.osac.svc.cluster.local
     templates:
@@ -794,7 +794,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.externalHostname: fulfillment-api.custom.example.com
     templates:
       - charts/service/templates/gateway-api/httproute-external.yaml
@@ -811,7 +811,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default
@@ -836,7 +836,7 @@ tests:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
       service.variant: kind
-      service.mcp.externalHostname: mcp.osac.localhost
+      global.mcp.publicURL: https://mcp.osac.localhost/
       service.ingress.gatewayapi.gatewayName: default
       service.ingress.gatewayapi.gatewayNamespace: envoy-gateway
       service.ingress.gatewayapi.gatewayClassName: default

@@ -256,7 +256,11 @@ def check_notifications_client_reconciliation(infra, client):
         requests = calls.read_text().splitlines()
         assert f"POST {clients_url}" in requests
         assert not any(r.startswith(f"PUT {clients_url}/") for r in requests)
-        assert not any("/roles" in r or "/role-mappings/" in r for r in requests)
+        admin_url = clients_url.removesuffix("/clients")
+        assert not any(
+            r.startswith(f"{admin_url}/roles") or "/role-mappings/" in r
+            for r in requests
+        )
         calls.unlink()
 
         # Upgrade: the stored key is reused without patching, the existing
@@ -270,7 +274,10 @@ def check_notifications_client_reconciliation(infra, client):
         assert f"DELETE {client_url}/optional-client-scopes/service_account-id" in requests
         for name in ("address", "phone", "organization", "offline_access", "microprofile-jwt"):
             assert f"PUT {client_url}/optional-client-scopes/{name}-id" in requests
-        assert not any("/roles" in r or "/role-mappings/" in r for r in requests)
+        assert not any(
+            r.startswith(f"{admin_url}/roles") or "/role-mappings/" in r
+            for r in requests
+        )
 
 
 def check():

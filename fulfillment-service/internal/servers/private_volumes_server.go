@@ -265,7 +265,7 @@ func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate
 	if err := s.computeInstances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
 		Id: owner.GetId(),
 	}.Build(), &resp); err != nil {
-		return err
+		return tagVolumeCreateNotPersisted(err)
 	}
 	ci := resp.GetObject()
 	if ci == nil {
@@ -281,6 +281,24 @@ func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate
 			volMeta.GetTenant(), volMeta.GetProject())
 	}
 	return nil
+}
+
+// tagVolumeCreateNotPersisted marks a pre-persistence Create failure so the
+// disk-registration reconciler records NON_COMMITTED_FAILURE and retries on
+// the next reconcile instead of leaving the registration in UNKNOWN.
+func tagVolumeCreateNotPersisted(err error) error {
+	failureStatus, ok := grpcstatus.FromError(err)
+	if !ok {
+		failureStatus = grpcstatus.FromContextError(err)
+	}
+	failure, detailErr := failureStatus.WithDetails(&errdetails.ErrorInfo{
+		Reason: computeinstance.VolumeCreateNotPersistedReason,
+		Domain: computeinstance.VolumeCreateErrorDomain,
+	})
+	if detailErr == nil {
+		return failure.Err()
+	}
+	return err
 }
 
 func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error {

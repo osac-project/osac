@@ -48,7 +48,11 @@ trap cleanup EXIT
 echo "Creating isolated workload test cluster ${TARGET_CLUSTER_NAME}..."
 TARGET_CLUSTER_CREATED=true
 kind export kubeconfig --name "${MANAGEMENT_CLUSTER_NAME}" --kubeconfig "${KUBECONFIG}"
-kind create cluster --name "${TARGET_CLUSTER_NAME}" --kubeconfig "${TARGET_KUBECONFIG}" --wait 5m
+kind_args=(create cluster --name "${TARGET_CLUSTER_NAME}" --kubeconfig "${TARGET_KUBECONFIG}" --wait 5m)
+if [[ -n "${KIND_NODE_IMAGE:-}" ]]; then
+  kind_args+=(--image "${KIND_NODE_IMAGE}")
+fi
+kind "${kind_args[@]}"
 kind export kubeconfig --name "${TARGET_CLUSTER_NAME}" --kubeconfig "${TARGET_KUBECONFIG}"
 
 MANAGEMENT_API_SERVER="$(kubectl --kubeconfig "${KUBECONFIG}" config view --minify -o jsonpath='{.clusters[0].cluster.server}')"

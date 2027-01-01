@@ -1,0 +1,62 @@
+---
+# Runs the CaaS AgentlessNet smoke wiring as its own pull request workflow when
+# dispatched for a PR commit. This is the standalone entry point used to prove
+# the runner and secret staging path before the full lab deployment is added.
+# The policy/completion wiring is intentionally not enabled yet.
+name: E2E CaaS Agentless PR suite
+run-name: "E2E suite · caas-agentless · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Repository that holds the pull request commit (owner/name)
+        required: true
+        type: string
+      sha:
+        description: Immutable pull request commit
+        required: true
+        type: string
+      pr-number:
+        description: Pull request number for this smoke run
+        required: true
+        type: string
+      # osac-ci sends these for each suite, but verification reads them from
+      # the pull request itself so dispatch inputs cannot claim membership.
+      fork-pr-author:
+        description: Ignored; the fork author is read from the pull request
+        required: false
+        type: string
+        default: ""
+      fork-pr-author-association:
+        description: Ignored; the author association is read from the pull request
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+
+  # Keep this job ID aligned with the caas-agentless suite ID.
+  caas-agentless:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    uses: ./.github/workflows/e2e-caas-agentless-full-install.yml
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}

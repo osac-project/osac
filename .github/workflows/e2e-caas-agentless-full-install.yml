@@ -1,0 +1,42 @@
+---
+# Reusable OSAC-side wrapper for the CaaS-on-AgentlessNet suite. During the
+# wiring-smoke stage the backend verifies the requested revision, provisions an
+# ephemeral EC2 runner, stages the pull secret and AAP license, checks that the
+# runner is usable, and tears the runner down; it does not execute PR code.
+name: E2E CaaS Agentless Full Install
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository that holds the OSAC commit under test (owner/name)
+        required: true
+        type: string
+      sha:
+        description: Immutable OSAC commit under test
+        required: true
+        type: string
+      pr-number:
+        description: Pull request whose commit is being smoked
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  # Keep this job ID equal to the suite ID in e2e-policy.yml so osac-ci can
+  # attach this run's result to the /test caas-agentless check line once the
+  # policy entry is enabled.
+  caas-agentless:
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-caas-agentless-full-install.yml@main
+    with:
+      osac-repository: ${{ inputs.repo }}
+      osac-sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}

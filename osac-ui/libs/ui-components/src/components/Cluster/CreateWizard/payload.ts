@@ -1,16 +1,49 @@
 import { type MessageInitShape } from '@bufbuild/protobuf';
 
-import { ClusterNodeSetSchema, ClusterSchema } from '@osac/types';
+import {
+  ClusterNodeSetSchema,
+  ClusterSchema,
+  PriceEstimatesCreateRequestSchema,
+} from '@osac/types';
 
-import type { ClusterWizardValues } from './fields';
+import type { ClusterNodeSetRow, ClusterWizardValues } from './fields';
+
+const clusterNodeSetPayload = (
+  row: ClusterNodeSetRow,
+  instanceTypeTenant?: string,
+): MessageInitShape<typeof ClusterNodeSetSchema> => ({
+  size: row.size,
+  worker: {
+    case: 'bareMetal',
+    value: {
+      instanceType: {
+        id: row.hostType.id,
+        ...(instanceTypeTenant ? { tenant: instanceTypeTenant } : {}),
+      },
+    },
+  },
+});
+
+const clusterCatalogItemReference = (
+  values: ClusterWizardValues,
+): NonNullable<MessageInitShape<typeof ClusterSchema>['spec']>['catalogItem'] => {
+  const tenant = values.catalogItemReference.tenant?.trim();
+  return {
+    id: values.catalogItemReference.id,
+    ...(tenant ? { tenant } : {}),
+  };
+};
+
+const clusterNodeSetsPayload = (rows: ClusterNodeSetRow[]) =>
+  Object.fromEntries(
+    rows.map((row) => [row.name, clusterNodeSetPayload(row, row.hostType.tenant)]),
+  );
 
 export const buildClusterCreatePayload = (
   values: ClusterWizardValues,
 ): MessageInitShape<typeof ClusterSchema> => {
   const spec: MessageInitShape<typeof ClusterSchema>['spec'] = {
-    catalogItem: {
-      id: values.catalogItemReference.id,
-    },
+    catalogItem: clusterCatalogItemReference(values),
   };
 
   if (!values.spec.pullSecretSecret.locked) {
@@ -29,18 +62,7 @@ export const buildClusterCreatePayload = (
   }
 
   if (!values.spec.nodeSetRows.locked && !!values.spec.nodeSetRows.value.length) {
-    const nodeSets: Record<string, MessageInitShape<typeof ClusterNodeSetSchema>> = {};
-    for (const row of values.spec.nodeSetRows.value) {
-      const nodeSet: MessageInitShape<typeof ClusterNodeSetSchema> = {
-        size: row.size,
-        worker: {
-          case: 'bareMetal',
-          value: { instanceType: { id: row.hostType.id } },
-        },
-      };
-      nodeSets[row.name] = nodeSet;
-    }
-    spec.nodeSets = nodeSets;
+    spec.nodeSets = clusterNodeSetsPayload(values.spec.nodeSetRows.value);
   }
 
   if (!values.spec.addOnOperators.locked && values.spec.addOnOperators.value.length > 0) {
@@ -91,4 +113,41 @@ export const buildClusterCreatePayload = (
     metadata: { name: values.metadata.name.trim(), project: values.metadata.project },
     spec,
   };
+};
+
+export const buildClusterPriceEstimateRequest = (values: ClusterWizardValues) => {
+  const rows = values.spec.nodeSetRows.value;
+  if (
+    !values.catalogItemReference.id.trim() ||
+    (!values.spec.nodeSetRows.locked &&
+      (!rows.length ||
+        rows.some(
+          (row) =>
+            !row.name.trim() ||
+            !row.hostType.id.trim() ||
+            !row.size ||
+            row.size < 1 ||
+            !Number.isInteger(row.size),
+        )))
+  ) {
+    return undefined;
+  }
+
+  const { spec } = buildClusterCreatePayload(values);
+  if (!spec?.catalogItem) {
+    return undefined;
+  }
+
+  return {
+    configuration: {
+      project: values.metadata.project,
+      service: {
+        case: 'cluster' as const,
+        value: {
+          catalogItem: spec.catalogItem,
+          ...(spec.nodeSets ? { nodeSets: clusterNodeSetsPayload(rows) } : {}),
+        },
+      },
+    },
+  } satisfies MessageInitShape<typeof PriceEstimatesCreateRequestSchema>;
 };

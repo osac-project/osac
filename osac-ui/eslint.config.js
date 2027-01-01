@@ -1,10 +1,10 @@
-import js from '@eslint/js'
-import { defineConfig } from 'eslint/config'
-import globals from 'globals'
-import importPlugin from 'eslint-plugin-import'
-import reactPlugin from 'eslint-plugin-react'
-import reactHooks from 'eslint-plugin-react-hooks'
-import tseslint from 'typescript-eslint'
+import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
+import globals from 'globals';
+import importPlugin from 'eslint-plugin-import';
+import reactPlugin from 'eslint-plugin-react';
+import reactHooks from 'eslint-plugin-react-hooks';
+import tseslint from 'typescript-eslint';
 
 export default defineConfig(
   {
@@ -33,12 +33,7 @@ export default defineConfig(
             caseInsensitive: true,
             order: 'asc',
           },
-          groups: [
-            ['builtin', 'external'],
-            'internal',
-            ['parent', 'sibling', 'index'],
-            'object',
-          ],
+          groups: [['builtin', 'external'], 'internal', ['parent', 'sibling', 'index'], 'object'],
           'newlines-between': 'always',
           pathGroups: [
             {
@@ -71,11 +66,14 @@ export default defineConfig(
       '@typescript-eslint/no-misused-promises': 'off',
       '@typescript-eslint/no-floating-promises': 'off',
       '@typescript-eslint/no-unsafe-enum-comparison': 'off',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
       'prefer-arrow-callback': 'error',
       'func-style': ['error', 'expression', { allowArrowFunctions: true }],
-      'semi': ['error', 'always'],
-      'curly': ['error', 'all'],
+      semi: ['error', 'always'],
+      curly: ['error', 'all'],
       '@typescript-eslint/no-non-null-assertion': 'error',
     },
   },
@@ -114,13 +112,11 @@ export default defineConfig(
             },
             {
               name: '@patternfly/react-icons',
-              message:
-                'Use a deep ESM import: @patternfly/react-icons/dist/esm/icons/<icon-name>',
+              message: 'Use a deep ESM import: @patternfly/react-icons/dist/esm/icons/<icon-name>',
             },
             {
               name: '@patternfly/react-tokens',
-              message:
-                'Use a deep ESM import: @patternfly/react-tokens/dist/esm/<token-name>',
+              message: 'Use a deep ESM import: @patternfly/react-tokens/dist/esm/<token-name>',
             },
             {
               name: 'lodash-es',
@@ -143,6 +139,7 @@ export default defineConfig(
     ignores: [
       'libs/ui-components/src/api/use-resource.ts',
       'libs/ui-components/src/api/use-api-query.ts',
+      'libs/ui-components/src/components/ProvisioningWizard/price-estimate.ts',
       'libs/ui-components/src/hooks/useTranslation.ts',
     ],
     rules: {
@@ -157,13 +154,11 @@ export default defineConfig(
             },
             {
               name: '@patternfly/react-icons',
-              message:
-                'Use a deep ESM import: @patternfly/react-icons/dist/esm/icons/<icon-name>',
+              message: 'Use a deep ESM import: @patternfly/react-icons/dist/esm/icons/<icon-name>',
             },
             {
               name: '@patternfly/react-tokens',
-              message:
-                'Use a deep ESM import: @patternfly/react-tokens/dist/esm/<token-name>',
+              message: 'Use a deep ESM import: @patternfly/react-tokens/dist/esm/<token-name>',
             },
             {
               name: 'lodash-es',
@@ -192,4 +187,4 @@ export default defineConfig(
       ],
     },
   },
-)
+);

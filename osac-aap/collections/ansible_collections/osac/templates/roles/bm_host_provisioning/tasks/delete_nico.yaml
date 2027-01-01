@@ -1,0 +1,46 @@
+---
+- name: Clean up the claimed NICo Machine
+  no_log: true
+  module_defaults:
+    ansible.builtin.uri:
+      follow_redirects: none
+      validate_certs: true
+      use_netrc: false
+      timeout: "{{ nico_request_timeout }}"
+  block:
+    - name: Read the NICo cleanup target
+      ansible.builtin.include_tasks: read_nico_target.yaml
+      vars:
+        nico_deleting: true
+
+    - name: Keep the claim while a create may still complete
+      ansible.builtin.assert:
+        that: nico_instance_id | length > 0 or nico_create_attempt | length == 0
+
+    - name: Remove the associated NICo Instance
+      ansible.builtin.include_tasks: delete_nico_instance.yaml
+      when: nico_instance_id | length > 0
+
+    - name: Start waiting for Machine sanitization
+      ansible.builtin.set_fact:
+        nico_machine_available: false
+
+    - name: Wait for NICo to sanitize the Machine
+      ansible.builtin.include_tasks: poll_nico_state.yaml
+      vars:
+        nico_state_check: poll_nico_machine_once.yaml
+        nico_last_read: "{{ nico_machines }}"
+        nico_poll_finished: "{{ nico_machine_available }}"
+
+    - name: Verify NICo made the claimed Machine available
+      ansible.builtin.assert:
+        that: nico_machine_available
+
+    - name: Remove the BMI Operating System
+      ansible.builtin.include_tasks: delete_nico_operating_system.yaml
+
+  rescue:
+    - name: Report NICo cleanup failure
+      ansible.builtin.fail:
+        msg: "NICo cleanup failed at '{{ ansible_failed_task.name }}'"
+      no_log: false

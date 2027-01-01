@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 
+	"buf.build/go/protovalidate"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
@@ -30,6 +31,11 @@ import (
 var sourceTypeMap = map[string]publicv1.SourceType{
 	"registry": publicv1.SourceType_SOURCE_TYPE_REGISTRY,
 	"http-url": publicv1.SourceType_SOURCE_TYPE_HTTP_URL,
+}
+
+var firstBootFormatMap = map[string]publicv1.DiskImageFirstBootFormat{
+	"cloud-config": publicv1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_CLOUD_CONFIG,
+	"ignition":     publicv1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION,
 }
 
 var guestOsFamilyMap = map[string]publicv1.GuestOSFamily{
@@ -80,6 +86,8 @@ func Cmd() *cobra.Command {
 		"",
 		sha256DigestFlagHelp,
 	)
+	flags.StringVar(&runner.firstBootFormat, "first-boot-format", "", firstBootFormatFlagHelp)
+	flags.StringVar(&runner.firstBootVersion, "first-boot-version", "", firstBootVersionFlagHelp)
 	flags.StringVar(
 		&runner.guestOsFamily,
 		"guest-os-family",
@@ -113,10 +121,27 @@ type runnerContext struct {
 	sourceType               string
 	sourceRef                string
 	sha256Digest             string
+	firstBootFormat          string
+	firstBootVersion         string
 	guestOsFamily            string
 	architecture             []string
 	uefiSecureBootCompatible bool
 	minimumBootVolumeSizeGiB int32
+}
+
+func (c *runnerContext) firstBoot(cmd *cobra.Command) (*publicv1.DiskImageFirstBoot, error) {
+	if !cmd.Flags().Changed("first-boot-format") && !cmd.Flags().Changed("first-boot-version") {
+		return nil, nil
+	}
+	format, err := fieldutil.ParseEnum(c.firstBootFormat, firstBootFormatMap, "first-boot-format")
+	if err != nil {
+		return nil, err
+	}
+	declaration := publicv1.DiskImageFirstBoot_builder{Format: format}.Build()
+	if cmd.Flags().Changed("first-boot-version") {
+		declaration.SetVersion(c.firstBootVersion)
+	}
+	return declaration, protovalidate.Validate(declaration)
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -151,6 +176,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--sha256-digest is required for http-url images")
 		}
 	}
+	firstBoot, err := c.firstBoot(cmd)
+	if err != nil {
+		return err
+	}
 	guestOsFamily, err := fieldutil.ParseEnum(c.guestOsFamily, guestOsFamilyMap, "guest-os-family")
 	if err != nil {
 		return err
@@ -173,6 +202,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	client := publicv1.NewDiskImagesClient(conn)
 
 	spec := publicv1.DiskImageSpec_builder{
+		FirstBoot:     firstBoot,
 		SourceType:    sourceType,
 		SourceRef:     c.sourceRef,
 		GuestOsFamily: guestOsFamily,
@@ -236,6 +266,16 @@ To create a Windows image:
 const nameFlagHelp = `
 _NAME_ - Name of the disk image. Must be a unique, human-readable identifier
 (e.g., {{ bt }}fedora-41{{ bt }}).
+`
+
+const firstBootFormatFlagHelp = `
+_FORMAT_ - Guest first-boot language. Accepts {{ bt }}cloud-config{{ bt }} or {{ bt }}ignition{{ bt }}.
+Omit to pass user data through unchanged.
+`
+
+const firstBootVersionFlagHelp = `
+_VERSION_ - Required for Ignition. Accepts {{ bt }}3.4.0{{ bt }} or {{ bt }}3.5.0{{ bt }}.
+Omit for cloud-config.
 `
 
 const sourceTypeFlagHelp = `

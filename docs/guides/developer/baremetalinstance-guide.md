@@ -199,6 +199,11 @@ for the complete field-policy rules.
 
 ## Networking
 
+For a site with NICo and provider networking disabled, follow the
+[NICo tenant workflow](../admin/nico-backend.md#request-and-operate-a-host).
+The attachment instructions below apply to installations with provider
+networking enabled.
+
 The API field `spec.network_attachments` is plural, but a BareMetalInstance
 supports one attachment and cannot change it after creation. Without
 `--network-attachment`, OSAC uses the tenant's default Subnet and SecurityGroup

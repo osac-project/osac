@@ -112,6 +112,71 @@ var _ = Describe("Private disk images server", func() {
 				privatev1.Architecture_ARCHITECTURE_AMD64))
 		})
 
+		Describe("first-boot configuration", func() {
+			const (
+				cloud    = privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_CLOUD_CONFIG
+				ignition = privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION
+			)
+			create := func(format privatev1.DiskImageFirstBootFormat, version *string) (*privatev1.DiskImage, error) {
+				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{Name: "boot-image"}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:   privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:    "quay.io/example/boot:1",
+							Architecture: []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+							FirstBoot:    privatev1.DiskImageFirstBoot_builder{Format: format, Version: version}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				return response.GetObject(), err
+			}
+			DescribeTable("persists a valid first-boot declaration", func(format privatev1.DiskImageFirstBootFormat, version *string) {
+				image, err := create(format, version)
+				Expect(err).NotTo(HaveOccurred())
+				got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				firstBoot := got.GetObject().GetSpec().GetFirstBoot()
+				Expect(firstBoot.GetFormat()).To(Equal(format))
+				Expect(firstBoot.HasVersion()).To(Equal(version != nil))
+				if version != nil {
+					Expect(firstBoot.GetVersion()).To(Equal(*version))
+				}
+			},
+				Entry("cloud-config", cloud, (*string)(nil)),
+				Entry("Ignition 3.4", ignition, new("3.4.0")),
+				Entry("Ignition 3.5", ignition, new("3.5.0")),
+			)
+			DescribeTable("rejects invalid first-boot declarations", func(format privatev1.DiskImageFirstBootFormat, version *string) {
+				_, err := create(format, version)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			},
+				Entry("unspecified", privatev1.DiskImageFirstBootFormat(0), (*string)(nil)),
+				Entry("unknown", privatev1.DiskImageFirstBootFormat(99), (*string)(nil)),
+				Entry("versioned cloud-config", cloud, new("3.5.0")),
+				Entry("unversioned Ignition", ignition, (*string)(nil)),
+				Entry("unsupported Ignition", ignition, new("3.0.0")),
+			)
+			DescribeTable("keeps the first-boot declaration immutable", func(path string) {
+				image, err := create(ignition, new("3.5.0"))
+				Expect(err).NotTo(HaveOccurred())
+				image.GetSpec().GetFirstBoot().SetVersion("3.4.0")
+				request := privatev1.DiskImagesUpdateRequest_builder{Object: image}.Build()
+				if path != "" {
+					request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{path}})
+				}
+				_, err = server.Update(ctx, request)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err).To(MatchError(ContainSubstring("first_boot")))
+			},
+				Entry("full object", ""),
+				Entry("whole spec", "spec"),
+				Entry("declaration mask", "spec.first_boot"),
+				Entry("nested mask", "spec.first_boot.version"),
+				Entry("JSON mask", "spec.firstBoot.version"),
+			)
+		})
+
 		Describe("HTTP URL DiskImages", func() {
 			const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
 			const otherDigest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"

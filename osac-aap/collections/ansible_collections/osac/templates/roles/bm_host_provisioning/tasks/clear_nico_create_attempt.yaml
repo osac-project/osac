@@ -1,0 +1,16 @@
+---
+- name: Clear the attempt for this BareMetalInstance and Machine
+  kubernetes.core.k8s_json_patch:
+    api_version: osac.openshift.io/v1alpha1
+    kind: BareMetalInstance
+    namespace: "{{ bare_metal_instance.metadata.namespace }}"
+    name: "{{ bare_metal_instance.metadata.name }}"
+    patch:
+      - op: test
+        path: /metadata/uid
+        value: "{{ bare_metal_instance.metadata.uid }}"
+      - op: test
+        path: /metadata/annotations/osac.openshift.io~1nico-create-attempt
+        value: "{{ bare_metal_instance.spec.externalHostID }}"
+      - op: remove
+        path: /metadata/annotations/osac.openshift.io~1nico-create-attempt

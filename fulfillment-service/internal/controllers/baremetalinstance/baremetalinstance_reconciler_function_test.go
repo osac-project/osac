@@ -1057,6 +1057,10 @@ var _ = Describe("mutateBMI", func() {
 						SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
 						SourceRef:    sourceRef,
 						Sha256Digest: new(digest),
+						FirstBoot: privatev1.DiskImageFirstBoot_builder{
+							Format:  privatev1.DiskImageFirstBootFormat_DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION,
+							Version: new("3.5.0"),
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build(), nil)
@@ -1079,6 +1083,7 @@ var _ = Describe("mutateBMI", func() {
 					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
 					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
+						"imageFirstBoot":  userImageParam,
 						"imageURL":        userImageParam,
 						"imageChecksum":   userImageParam,
 						"checksumType":    userImageParam,
@@ -1100,6 +1105,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params["imageChecksum"]).To(Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"))
 		Expect(params["checksumType"]).To(Equal("sha256"))
 		Expect(params["imageSourceType"]).To(Equal("http-url"))
+		Expect(params["imageFirstBoot"]).To(Equal(map[string]any{"format": "ignition", "version": "3.5.0"}))
 	})
 
 	It("should set imageSourceType to registry for registry disk images", func() {
@@ -1132,7 +1138,7 @@ var _ = Describe("mutateBMI", func() {
 				Spec: privatev1.BareMetalInstanceSpec_builder{
 					CatalogItem:        &privatev1.BareMetalInstanceCatalogItemReference{Id: "catalog-1"},
 					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam},
+					TemplateParameters: map[string]*anypb.Any{"imageSourceType": userSourceTypeParam, "imageFirstBoot": userSourceTypeParam},
 					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
 				}.Build(),
@@ -1146,6 +1152,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["imageURL"]).To(Equal("quay.io/containerdisks/fedora:latest"))
+		Expect(params).NotTo(HaveKey("imageFirstBoot"))
 		Expect(params["imageSourceType"]).To(Equal("registry"),
 			"registry disk images must announce their source type so the AAP role normalizes the oci:// prefix and skips the checksum branch (OSAC-8743)")
 		Expect(params).ToNot(HaveKey("imageChecksum"))
@@ -1378,7 +1385,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 
-	It("should not add imageSourceType for unspecified disk images", func() {
+	DescribeTable("does not promote unspecified disk images to HTTP", func(spoof bool) {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -1410,6 +1417,12 @@ var _ = Describe("mutateBMI", func() {
 			}.Build(),
 		}
 
+		if spoof {
+			source, err := anypb.New(wrapperspb.String("http-url"))
+			Expect(err).NotTo(HaveOccurred())
+			t.bareMetalInstance.GetSpec().SetTemplateParameters(map[string]*anypb.Any{"imageSourceType": source})
+		}
+
 		var obj bmfov1alpha1.BareMetalInstance
 		err := t.mutateBMI(ctx, &obj)
 		Expect(err).ToNot(HaveOccurred())
@@ -1418,7 +1431,10 @@ var _ = Describe("mutateBMI", func() {
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params).To(HaveKey("imageURL"))
 		Expect(params).ToNot(HaveKey("imageSourceType"))
-	})
+	},
+		Entry("without a source parameter", false),
+		Entry("with a tenant-supplied http-url source", true),
+	)
 
 	It("should resolve instance_type and map host_label_selector to Selector.HostSelector", func() {
 		instanceTypesClient := &fakeBareMetalInstanceTypesClient{
@@ -2579,6 +2595,27 @@ var _ = Describe("syncStatus", func() {
 		Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
 		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
+
+		// The current BMF shape: reason ProvisioningDisabled on each network condition.
+		t = newTask(0)
+		object.Status.Conditions = []metav1.Condition{
+			networkCondition(bmfov1alpha1.HostConditionNetworkAttachmentsReady, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"Network attachment provisioning is disabled; no attachment was created"),
+			networkCondition(bmfov1alpha1.HostConditionNetworkHandoffComplete, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"Network handoff is disabled; no host power cycle was requested"),
+			networkCondition(bmfov1alpha1.HostConditionIPDiscoveryComplete, metav1.ConditionTrue,
+				bmfov1alpha1.HostConditionReasonProvisioningDisabled,
+				"IP lease discovery is disabled; no lease was queried"),
+		}
+		t.syncStatus(object)
+		condition = findNetworkReady(t)
+		Expect(condition.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+		Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
+		Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
+		// The public BMI omits a tenant IP in the disabled mode.
+		Expect(t.bareMetalInstance.GetStatus().GetNetworkAttachmentStatuses()).To(BeEmpty())
 
 		t = newTask(0)
 		object.Status.Conditions = []metav1.Condition{
@@ -3810,6 +3847,10 @@ var _ = Describe("syncStatus", func() {
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: "ProvisionFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			string(bmfov1alpha1.FailureProvisionJob), "OS installation and configuration did not complete; the provisioning job failed."),
+		Entry("ImageUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonUnsupportedDiskImage}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureImageUnsupported), messageFailureImageUnsupported),
 		Entry("NetworkAttachmentFailed → PROVISIONED",
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionNetworkAttachmentsReady), Status: metav1.ConditionFalse, Reason: "AttachmentFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -4024,6 +4065,7 @@ var _ = Describe("failureMessage", func() {
 		Entry("NoMatchingHosts", bmfov1alpha1.FailureNoMatchingHosts, "No bare metal host matched the requested profile."),
 		Entry("HostAllocationFailed", bmfov1alpha1.FailureHostAllocation, "Host allocation failed."),
 		Entry("SecureBootEnforcementFailed", bmfov1alpha1.FailureSecureBootEnforcement, "The provider cannot satisfy the requested Secure Boot policy."),
+		Entry("ImageUnsupported", bmfov1alpha1.FailureImageUnsupported, "The selected disk image is not compatible with the requested instance type."),
 		Entry("ProvisionJobFailed", bmfov1alpha1.FailureProvisionJob, "OS installation and configuration did not complete; the provisioning job failed."),
 		Entry("NetworkAttachmentFailed", bmfov1alpha1.FailureNetworkAttachment, "Network attachment did not complete."),
 		Entry("NetworkHandoffFailed", bmfov1alpha1.FailureNetworkHandoff, "Network handoff (reboot) did not complete."),

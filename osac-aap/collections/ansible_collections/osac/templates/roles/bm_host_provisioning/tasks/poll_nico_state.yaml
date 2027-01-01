@@ -1,0 +1,15 @@
+---
+- name: Set the NICo readiness deadline
+  ansible.builtin.set_fact:
+    nico_poll_deadline: "{{ now(utc=true).timestamp() + (nico_poll_timeout | default(nico_instance_ready_timeout) | int) }}"
+    nico_retry_interval: "{{ nico_instance_poll_interval | int }}"
+
+- name: Wait for the requested NICo state
+  ansible.builtin.include_tasks: poll_nico_state_once.yaml
+  vars:
+    nico_remaining_seconds: "{{ (nico_poll_deadline - now(utc=true).timestamp()) | int }}"
+    nico_poll_request_timeout: "{{ [nico_request_timeout, nico_remaining_seconds] | min }}"
+    nico_poll_attempts: "{{ (nico_poll_timeout | default(nico_instance_ready_timeout) | int) // (nico_instance_poll_interval | int) + 1 }}"
+    nico_window_ended: >-
+      {{ now(utc=true).timestamp() + (nico_instance_poll_interval | int)
+         >= [nico_poll_deadline, nico_token_renew_at] | min }}

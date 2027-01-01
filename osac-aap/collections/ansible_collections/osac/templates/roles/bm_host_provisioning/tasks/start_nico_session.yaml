@@ -1,0 +1,51 @@
+---
+- name: Start the NICo session
+  no_log: true
+  vars:
+    nico_token_url: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_TOKEN_URL') }}"
+    nico_client_id: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_CLIENT_ID') }}"
+    nico_secret_file: "{{ lookup('ansible.builtin.env', 'NVIDIA_NICO_CLIENT_SECRET_FILE') }}"
+  block:
+    - name: NICo worker credentials are missing or invalid
+      ansible.builtin.assert:
+        that:
+          - nico_api_url | urlsplit('scheme') == 'https'
+          - nico_api_url | urlsplit('hostname') | default('', true) | length > 0
+          - nico_token_url | urlsplit('scheme') == 'https'
+          - nico_token_url | urlsplit('hostname') | default('', true) | length > 0
+          - nico_org | length > 0
+          - nico_client_id | length > 0
+          - nico_secret_file | length > 0
+
+    # OAuth client passwords are form-encoded before HTTP Basic authentication.
+    - name: Exchange the worker credential for a bearer token
+      vars:
+        nico_client_secret: "{{ lookup('ansible.builtin.file', nico_secret_file) }}"
+      ansible.builtin.uri:
+        url: "{{ nico_token_url }}"
+        method: POST
+        url_username: "{{ nico_client_id | urlencode | replace('/', '%2F') | replace('%20', '+') }}"
+        url_password: "{{ nico_client_secret | urlencode | replace('/', '%2F') | replace('%20', '+') }}"
+        force_basic_auth: true
+        follow_redirects: none
+        validate_certs: true
+        use_netrc: false
+        timeout: "{{ nico_token_request_timeout | default(10) }}"
+        body_format: form-urlencoded
+        body:
+          grant_type: client_credentials
+        status_code: 200
+      register: nico_token_response
+      failed_when: false
+
+    - name: Verify the worker token exchange
+      ansible.builtin.assert:
+        that:
+          - nico_token_response.status | default(0) == 200
+          - nico_token_response.json.access_token | default('', true) | length > 0
+
+    - name: Record when to renew the NICo access token
+      vars:
+        nico_token_lifetime: "{{ nico_token_response.json.expires_in | default(300, true) | int(default=300) }}"
+      ansible.builtin.set_fact:
+        nico_token_renew_at: "{{ now(utc=true).timestamp() + nico_token_lifetime - ([30, nico_token_lifetime // 2] | min) }}"

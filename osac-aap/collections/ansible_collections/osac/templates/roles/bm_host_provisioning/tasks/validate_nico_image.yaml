@@ -1,0 +1,12 @@
+---
+- name: Validate bare-metal image and Machine claim inputs
+  ansible.builtin.assert:
+    that:
+      - bare_metal_instance.metadata.uid | default('') is regex('[0-9a-f-]{36}', match_type='fullmatch')
+      - bare_metal_instance.spec.externalHostID | default('', true) | length > 0
+      - template_params.imageURL is defined and template_params.imageURL is string
+      - template_params.imageURL | urlsplit('scheme') in ['http', 'https']
+      - template_params.imageURL | urlsplit('hostname') | default('', true) | length > 0
+      - template_params.imageChecksum is defined and template_params.imageChecksum is string
+      - template_params.imageChecksum is regex('[0-9a-fA-F]{64}', match_type='fullmatch')
+    fail_msg: Invalid bare-metal image or Machine claim inputs

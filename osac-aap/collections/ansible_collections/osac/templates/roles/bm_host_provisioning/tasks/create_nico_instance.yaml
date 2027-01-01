@@ -1,0 +1,136 @@
+---
+- name: Verify NICo image inputs
+  ansible.builtin.include_tasks: validate_nico_image.yaml
+
+- name: Find the site's provisioning VPCs
+  ansible.builtin.include_tasks: read_nico_list.yaml
+  vars:
+    nico_list_url: "{{ nico_api_root }}/vpc?{{ {'siteId': nico_instance_site_id, 'query': 'osac-provisioning'} | urlencode }}"
+
+- name: Select the site's provisioning VPC
+  ansible.builtin.set_fact:
+    nico_vpc_matches: >-
+      {{ nico_list_items | selectattr('name', 'equalto', 'osac-provisioning')
+         | selectattr('siteId', 'equalto', nico_instance_site_id)
+         | selectattr('tenantId', 'equalto', nico_tenant.json.id) | list }}
+
+- name: Verify the site's Flat VPC
+  ansible.builtin.assert:
+    that:
+      - nico_vpc_matches | length == 1
+      - nico_vpc_matches[0].networkVirtualizationType | default('') == 'FLAT'
+
+- name: Initialize optional NICo user data
+  ansible.builtin.set_fact:
+    nico_user_data_fields: {}
+
+- name: Load the supplied NICo user data
+  ansible.builtin.include_tasks: read_nico_user_data.yaml
+  when: template_params.userDataSecret is defined
+
+- name: Add the registered SSH key to guest configuration
+  when: template_params.sshPublicKey is defined
+  block:
+    - name: Verify the image declares a supported first-boot format and version
+      ansible.builtin.assert:
+        that: template_params.imageFirstBoot | default({}) | osac.templates.supported_first_boot
+
+    - name: Merge the key into compatible first-boot data for the guest account
+      ansible.builtin.set_fact:
+        nico_user_data_fields:
+          userData: >-
+            {{ nico_user_data_fields.userData | default('')
+               | osac.templates.first_boot_with_ssh_key(template_params.imageFirstBoot, template_params.sshPublicKey)
+               | string }}
+
+- name: Prepare and sync the Operating System
+  ansible.builtin.include_tasks: prepare_nico_operating_system_for_machine.yaml
+
+- name: Renew the NICo credentials before checking the create target
+  ansible.builtin.include_tasks: start_nico_session.yaml
+  when: now(utc=true).timestamp() >= nico_token_renew_at
+
+- name: Recheck the live BareMetalInstance before create
+  ansible.builtin.include_tasks: verify_nico_bmi.yaml
+
+- name: Recheck the Machine claim and Instance association
+  ansible.builtin.include_tasks: read_nico_machine.yaml
+
+- name: Verify the Machine is still at the provisioning site
+  ansible.builtin.assert:
+    that: nico_machine.siteId == nico_instance_site_id
+
+- name: Read any Instance associated during preparation
+  ansible.builtin.set_fact:
+    nico_instance_id: "{{ nico_machine.instanceId | default('', true) }}"
+
+# Persist the attempt before POST. A retry cannot infer rejection from an empty Machine.
+- name: Reserve the NICo create request
+  when:
+    - nico_instance_id | length == 0
+    - nico_create_attempt | length == 0
+  block:
+    - name: Record the attempt on the unchanged BareMetalInstance
+      kubernetes.core.k8s_json_patch:
+        api_version: osac.openshift.io/v1alpha1
+        kind: BareMetalInstance
+        namespace: "{{ bare_metal_instance.metadata.namespace }}"
+        name: "{{ bare_metal_instance.metadata.name }}"
+        patch:
+          - op: test
+            path: /metadata/resourceVersion
+            value: "{{ nico_live_bmi.metadata.resourceVersion | string }}"
+          - op: add
+            path: /metadata/annotations
+            value: "{{ nico_annotations | combine({nico_create_key: nico_machine.id}) }}"
+      register: nico_reservation
+
+  rescue:
+    - name: Recheck the claim after a concurrent update
+      ansible.builtin.include_tasks: verify_nico_bmi.yaml
+
+    - name: Verify another job recorded this attempt
+      ansible.builtin.assert:
+        that: nico_create_attempt == nico_machine.id
+
+- name: Send one targeted NICo create request
+  when: nico_reservation is changed and nico_reservation is succeeded
+  vars:
+    nico_instance_request:
+      name: "osac-bmi-{{ bare_metal_instance.metadata.uid }}"
+      machineId: "{{ nico_machine.id }}"
+      machineLabelSelector:
+        osac.openshift.io/bmi-uid: "{{ bare_metal_instance.metadata.uid }}"
+      tenantId: "{{ nico_tenant.json.id }}"
+      vpcId: "{{ nico_vpc_matches[0].id }}"
+      operatingSystemId: "{{ nico_operating_system_id }}"
+      labels:
+        osac.openshift.io/bmi-uid: "{{ bare_metal_instance.metadata.uid }}"
+      autoNetwork: true
+      interfaces: []
+      phoneHomeEnabled: false
+  ansible.builtin.uri:
+    url: "{{ nico_api_root }}/instance"
+    method: POST
+    headers: "{{ nico_headers }}"
+    body_format: json
+    body: "{{ nico_instance_request | combine(nico_user_data_fields) }}"
+    status_code: 201
+  register: nico_create_response
+  failed_when: false
+  changed_when: nico_create_response.status | default(0) == 201
+
+- name: Allow a retry only after an explicit NICo rejection
+  when: nico_create_response.status | default(0) in [400, 401, 403, 404, 412, 422, 429]
+  block:
+    - name: Clear the rejected attempt
+      ansible.builtin.include_tasks: clear_nico_create_attempt.yaml
+
+    - name: NICo rejected the create request
+      ansible.builtin.fail:
+        msg: NICo rejected the create request
+
+- name: Record the created Instance ID for polling
+  ansible.builtin.set_fact:
+    nico_instance_id: "{{ nico_create_response.json.id | default('', true) }}"
+  when: nico_create_response.status | default(0) == 201

@@ -1,0 +1,33 @@
+---
+- name: Look for the Instance on the claimed Machine
+  when:
+    - nico_remaining_seconds > 0
+    - nico_instance_id | length == 0
+  block:
+    - name: Re-read the claimed Machine after an uncertain create
+      ansible.builtin.include_tasks: read_nico_machine.yaml
+      vars:
+        nico_wait_for: association
+
+    - name: Read the Machine's associated Instance ID
+      ansible.builtin.set_fact:
+        nico_instance_id: "{{ nico_machine.instanceId | default('', true) }}"
+      when: nico_machines.status == 200
+
+- name: Read and verify the NICo Instance
+  when:
+    - nico_remaining_seconds > 0
+    - nico_instance_id | length > 0
+  block:
+    - name: Verify the associated Instance
+      ansible.builtin.include_tasks: read_nico_instance.yaml
+
+    - name: Fail if the owned NICo Instance reports an error or is terminating
+      when: nico_instance.status == 200
+      ansible.builtin.assert:
+        that: nico_instance.json.status not in ['Error', 'Terminating']
+
+    - name: Record the verified NICo Instance state
+      ansible.builtin.set_fact:
+        nico_instance_status: "{{ nico_instance.json.status }}"
+      when: nico_instance.status == 200

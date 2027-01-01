@@ -1,0 +1,36 @@
+---
+- name: Renew the NICo session before polling
+  ansible.builtin.include_tasks: start_nico_session.yaml
+  vars:
+    nico_token_request_timeout: "{{ [10, nico_remaining_seconds] | min }}"
+  when: now(utc=true).timestamp() >= nico_token_renew_at
+
+# URI retries handle normal progress. Start a fresh window only on renewal or a transient response.
+- name: Observe the requested NICo state
+  ansible.builtin.include_tasks: "{{ nico_state_check }}"
+  when: nico_remaining_seconds > 0
+
+- name: Resume polling after an interrupted window
+  when:
+    - not nico_poll_finished
+    - nico_remaining_seconds > 0
+  block:
+    - name: Bound the retry delay by the remaining deadline
+      vars:
+        transient: "{{ nico_last_read.status | default(-1) in nico_transient_http_statuses }}"
+        retry_after: "{{ nico_last_read.retry_after | default(0) | int }}"
+        jitter: "{{ range(0, 1 + (nico_retry_interval // 2)) | random }}"
+        retry_delay: "{{ [retry_after, nico_retry_interval + jitter] | max if transient else nico_instance_poll_interval | int }}"
+      ansible.builtin.wait_for:
+        timeout: "{{ [retry_delay, nico_remaining_seconds] | min }}"
+
+    - name: Back off after a transient read
+      ansible.builtin.set_fact:
+        nico_retry_interval: >-
+          {{ [nico_retry_interval * 2, 60] | min
+             if nico_last_read.status | default(-1) in nico_transient_http_statuses
+             else nico_instance_poll_interval | int }}
+
+    - name: Continue within the original deadline
+      ansible.builtin.include_tasks: poll_nico_state_once.yaml
+      when: nico_remaining_seconds > 0

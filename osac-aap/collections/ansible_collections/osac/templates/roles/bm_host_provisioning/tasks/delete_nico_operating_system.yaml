@@ -1,0 +1,46 @@
+---
+- name: Read the BMI Operating System definitions
+  ansible.builtin.include_tasks: list_nico_operating_systems.yaml
+
+- name: Select only definitions owned by the configured tenant
+  ansible.builtin.set_fact:
+    nico_owned_definitions: "{{ nico_os_matches | selectattr('tenantId', 'equalto', nico_tenant.json.id) | list }}"
+
+- name: Refuse ambiguous Operating System ownership
+  ansible.builtin.assert:
+    that: nico_owned_definitions | length <= 1
+
+- name: Remove the tenant's per-BMI definition
+  when: nico_owned_definitions | length == 1
+  vars:
+    nico_definition: "{{ nico_owned_definitions | first }}"
+    nico_definition_url: "{{ nico_os_definitions_url }}/{{ nico_definition.id | urlencode | replace('/', '%2F') }}"
+  block:
+    - name: Verify the definition belongs to the claimed site only
+      ansible.builtin.assert:
+        that:
+          - nico_definition.id | default('', true) | length > 0
+          - nico_definition.siteAssociations | map(attribute='site.id') | list == [nico_instance_site_id]
+
+    - name: Delete the per-BMI Operating System
+      ansible.builtin.uri:
+        url: "{{ nico_definition_url }}"
+        method: DELETE
+        headers: "{{ nico_headers }}"
+        status_code: [202, 404]
+      register: nico_os_delete
+      changed_when: nico_os_delete.status == 202
+      when: nico_definition.status not in ['Deleting', 'Terminating']
+
+    - name: Wait for Operating System deletion to finish
+      ansible.builtin.include_tasks: poll_nico_state.yaml
+      vars:
+        nico_state_check: poll_nico_os_deleted.yaml
+        nico_poll_timeout: "{{ nico_os_delete_timeout }}"
+        nico_last_read: "{{ nico_os_remaining }}"
+        nico_poll_finished: "{{ nico_os_remaining.status | default(-1) == 404 }}"
+      when: nico_os_delete.status | default(0) != 404
+
+    - name: Verify NICo removed the Operating System
+      ansible.builtin.assert:
+        that: nico_os_delete.status | default(0) == 404 or nico_os_remaining.status | default(-1) == 404

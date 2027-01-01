@@ -353,6 +353,11 @@ func (c *NICoClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([
 	return nics, nil
 }
 
+// RequiresHTTPImageSource reports that NICo installs only HTTP(S)-source images.
+func (c *NICoClient) RequiresHTTPImageSource() bool {
+	return true
+}
+
 // GetHostLogicalPortMACs returns the administrator-supplied logical port to MAC
 // mapping stored on the machine.
 func (c *NICoClient) GetHostLogicalPortMACs(ctx context.Context, inventoryHostID string) (map[string]string, error) {

@@ -295,7 +295,8 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 		return ctrl.Result{}, nil
 	}
 
-	if bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && r.ProvisioningProvider == nil {
+	needsProvisioning := bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate
+	if needsProvisioning && r.ProvisioningProvider == nil {
 		log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
 		if bareMetalInstance.IsStatusConditionTrue(v1alpha1.HostConditionAllocated) {
@@ -317,6 +318,9 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	}
 
 	if bareMetalInstance.Spec.HostClass == "" {
+		if bareMetalInstance.Spec.ExternalHostID == "" && needsProvisioning && !r.checkImage(bareMetalInstance) {
+			return ctrl.Result{}, nil
+		}
 		return r.reconcileInventory(ctx, bareMetalInstance)
 	}
 
@@ -710,8 +714,7 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
-	// The durable record must exist before the write: an unpersisted
-	// fire-and-forget command is invisible to restart recovery and release.
+	// Record the request before the write so a timeout remains observable after restart.
 	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
 		log.Info("failed to record pending power request", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
 		return false, err
@@ -731,8 +734,7 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	return true, nil
 }
 
-// PendingPowerAnnotation records an outstanding Machine power request so the
-// release flow (OSAC-8778) can wait until the provider can no longer apply it.
+// PendingPowerAnnotation records an unconfirmed Machine power request for diagnostics.
 const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
 
 // updateMetadataPreservingStatus updates the BMI and restores the in-memory
@@ -746,8 +748,8 @@ func (r *BareMetalInstanceReconciler) updateMetadataPreservingStatus(ctx context
 	return nil
 }
 
-// setPendingPower records the outstanding power target so release can wait
-// until the provider can no longer apply the change.
+// setPendingPower records the requested target for diagnostics after an
+// ambiguous provider response. Deletion does not wait on this annotation.
 func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target management.PowerState) error {
 	value := string(target)
 	if bmi.Annotations[PendingPowerAnnotation] == value {
@@ -974,7 +976,7 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 		"secure_boot_requested": secureBootRequested,
 	})
 
-	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
+	result, err := provisioning.RunProvisioningLifecycleWithPrepareTrigger(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},
 		provisioning.DefaultMaxJobHistory, r.ProvisionPollIntervalDuration,
 		&provisioning.PollCallbacks{
@@ -1000,6 +1002,9 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 		},
 		func() error {
 			return r.updateStatusWithRetry(ctx, bareMetalInstance, previousJobs)
+		},
+		func() (map[string]any, bool, time.Duration) {
+			return nil, r.checkImage(bareMetalInstance), 0
 		},
 	)
 	if err != nil {

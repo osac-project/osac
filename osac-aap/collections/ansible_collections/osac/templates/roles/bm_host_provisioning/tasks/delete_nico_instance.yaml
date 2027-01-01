@@ -1,0 +1,22 @@
+---
+- name: Read and verify the associated NICo Instance
+  ansible.builtin.include_tasks: read_nico_instance.yaml
+
+- name: Require a verified Instance before deletion
+  ansible.builtin.assert:
+    that: nico_instance.status == 200
+
+# An observed Instance resolves the create even if the delete response is lost.
+- name: Resolve the recorded create attempt
+  ansible.builtin.include_tasks: clear_nico_create_attempt.yaml
+  when: nico_create_attempt | length > 0
+
+- name: Delete the owned NICo Instance
+  ansible.builtin.uri:
+    url: "{{ nico_instance_url }}"
+    method: DELETE
+    headers: "{{ nico_headers }}"
+    status_code: [202, 404]
+  register: nico_instance_delete
+  changed_when: nico_instance_delete.status == 202
+  when: nico_instance.json.status != 'Terminating'

@@ -106,10 +106,35 @@ message DiskImage {
   DiskImageStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// Defines the desired configuration for a DiskImage.
-//
-// The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
-// `guest_os_family`, `sha256_digest`, and `minimum_boot_volume_size_gib` fields are immutable after creation.
+// Configuration language consumed by a disk image on first boot.
+enum DiskImageFirstBootFormat {
+  // No language specified.
+  DISK_IMAGE_FIRST_BOOT_FORMAT_UNSPECIFIED = 0;
+
+  // A plain cloud-init cloud-config document.
+  DISK_IMAGE_FIRST_BOOT_FORMAT_CLOUD_CONFIG = 1;
+
+  // A versioned Ignition JSON document.
+  DISK_IMAGE_FIRST_BOOT_FORMAT_IGNITION = 2;
+}
+
+// Describes how the guest consumes first-boot data.
+message DiskImageFirstBoot {
+  option (buf.validate.message).cel = {
+    id: "disk_image_first_boot_version"
+    message: "cloud-config takes no version and Ignition requires version 3.4.0 or 3.5.0"
+    expression: "this.format == 1 ? !has(this.version) : this.version in ['3.4.0', '3.5.0']"
+  };
+
+  // Configuration language supported by the image.
+  DiskImageFirstBootFormat format = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+
+  // Ignition specification version. Omit for cloud-config.
+  optional string version = 2;
+}
+
+// Defines the desired configuration for a DiskImage. The `source_type`, `source_ref`,
+// `guest_os_family`, `sha256_digest`, `first_boot`, and `minimum_boot_volume_size_gib` fields are immutable.
 // The `architecture`, `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
 message DiskImageSpec {
   option (buf.validate.message).cel = {
@@ -151,6 +176,9 @@ message DiskImageSpec {
 
   // Minimum boot-volume size in GiB, if declared. Immutable after creation.
   optional int32 minimum_boot_volume_size_gib = 9 [(buf.validate.field).int32.gt = 0];
+
+  // First-boot configuration accepted by the guest. Omit to pass user data through unchanged.
+  DiskImageFirstBoot first_boot = 10;
 }
 
 // Contains the system-provided status of a DiskImage.

@@ -1,0 +1,19 @@
+---
+- name: Recheck the claimed Machine during sanitization
+  ansible.builtin.include_tasks: read_nico_machine.yaml
+  vars:
+    nico_wait_for: release
+
+- name: Check the Machine is still at the same site without a new association
+  ansible.builtin.assert:
+    that:
+      - nico_machine.siteId == nico_instance_site_id
+      - nico_machine.instanceId | default('', true) in ['', nico_instance_id]
+      - nico_machine.status != 'Error'
+  when: nico_machines.status == 200
+
+- name: Record availability after NICo clears the association
+  ansible.builtin.set_fact:
+    nico_machine_available: >-
+      {{ nico_machine.status == 'Ready' and not nico_machine.instanceId | default('', true) }}
+  when: nico_machines.status == 200

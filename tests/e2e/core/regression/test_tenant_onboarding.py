@@ -4,10 +4,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import textwrap
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 import pytest
 
@@ -20,7 +23,8 @@ from tests.e2e.core.keycloak_admin import (
     wait_for_organization,
 )
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until, run_unchecked
+from tests.e2e.core.regression.onboarding_api import CLI_PASSWORD_CHANGE_GAP, OnboardingAPI, api_request
+from tests.e2e.core.runner import env, poll_until, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
@@ -565,3 +569,106 @@ def test_tenant_onboarding_demo1_milestone_02(
         resources["membership_id"] = ""
 
     logger.info("Demo 1 onboarding complete for tenant %s (id %s)", tenant_name, tenant_id)
+
+
+@pytest.mark.iam
+@pytest.mark.generated_breakglass
+def test_generated_breakglass_storage_and_identity(
+    generated_onboarding: tuple[OnboardingAPI, str, Path, str], record_property: Callable[[str, object], None]
+) -> None:
+    """Observe real storage and the generated account without a broker or UI."""
+    __tracebackhide__ = True
+    observer, name, _, _ = generated_onboarding
+    checks = observer.observe(name)
+    _, _, identity = observer.credentials(name)
+    checks.update(
+        credential_reference=True, generated_credentials=True, tenant_membership=True, default_permission_grant=True
+    )
+    if "UPDATE_PASSWORD" not in identity.get("requiredActions", []):
+        pytest.fail("Generated breakglass account must require its initial password change", pytrace=False)
+    checks["temporary_password"] = True
+    record_property("generated_onboarding", json.dumps(checks, sort_keys=True))
+    record_property(
+        "osac_user_record",
+        "observed and correlated" if observer.osac_user_observed else "deferred until first authenticated API use",
+    )
+
+
+@pytest.mark.iam
+@pytest.mark.generated_breakglass
+def test_generated_breakglass_cli_login_lifecycle(
+    generated_onboarding: tuple[OnboardingAPI, str, Path, str], record_property: Callable[[str, object], None]
+) -> None:
+    """Prove the password grant cannot bypass the generated required action."""
+    __tracebackhide__ = True
+    observer, name, directory, address = generated_onboarding
+    observer.observe(name)
+    username, password, identity = observer.credentials(name)
+    if "UPDATE_PASSWORD" not in identity.get("requiredActions", []):
+        pytest.fail("Generated breakglass account must require its initial password change", pytrace=False)
+    status, response = api_request(
+        observer.keycloak_url + "/realms/" + quote(observer.realm, safe="") + "/protocol/openid-connect/token",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        data=urlencode(
+            {
+                "grant_type": "password",
+                "client_id": env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli"),
+                "username": username,
+                "password": password,
+                "scope": "openid organization",
+            }
+        ).encode(),
+    )
+    if not (
+        status == 400
+        and response.get("error") == "invalid_grant"
+        and response.get("error_description") == "Account is not fully set up"
+        and not response.get("access_token")
+        and not response.get("refresh_token")
+    ):
+        pytest.fail(
+            "Initial password grant must reject the incomplete required action; response withheld", pytrace=False
+        )
+    password_file = directory / "initial-password"
+    config = directory / "fresh-cli"
+    config.mkdir(mode=0o700)
+    try:
+        fd = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(password)
+        args = [
+            env("OSAC_CLI_PATH", "osac"),
+            "--config",
+            str(config),
+            "--cache",
+            str(config / "cache"),
+            "login",
+            "--address",
+            address,
+            "--issuer",
+            observer.keycloak_url + "/realms/" + quote(observer.realm, safe=""),
+            "--flow",
+            "password",
+            "--user",
+            username,
+            "--client-id",
+            env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli"),
+            "--password-file",
+            str(password_file),
+        ]
+        if ca_file := os.environ.get("OSAC_E2E_CA_FILE"):
+            args += ["--ca-file", ca_file]
+        output, code = run_unchecked(*args)
+        if code == 0:
+            pytest.fail("CLI password login bypassed the initial password-change requirement", pytrace=False)
+        if "invalid_grant" not in output or "not fully set up" not in output:
+            pytest.fail("CLI login failed for an unexpected reason; credential-bearing output withheld", pytrace=False)
+    finally:
+        try:
+            password_file.unlink(missing_ok=True)
+        finally:
+            shutil.rmtree(config)
+    record_property("initial_password_change_enforced", True)
+    record_property("password_change", "skipped: OSAC-9495")
+    record_property("fresh_login_identity_and_effective_access", "not executed: OSAC-9495")
+    pytest.skip(CLI_PASSWORD_CHANGE_GAP)

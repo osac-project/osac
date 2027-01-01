@@ -18,6 +18,20 @@ interface ExampleResource {
   };
 }
 
+interface ExampleObjectReference {
+  object:
+    | { value: { id: string }; case: 'cluster' }
+    | { value: { id: string }; case: 'computeInstance' }
+    | { case: undefined; value?: undefined };
+}
+
+interface ExampleReferencingResource {
+  id: string;
+  spec?: {
+    object?: ExampleObjectReference;
+  };
+}
+
 describe('cel', () => {
   it('uses type-safe TypeScript paths and emits CEL field names', () => {
     expect(cel<ExampleResource>((filter) => filter.field('metadata.name').equals('worker'))).toBe(
@@ -145,5 +159,50 @@ describe('cel', () => {
     expectTypeOf<string>().not.toMatchTypeOf<CelFilter<ExampleResource>>();
     expectTypeOf<CelFilter<ExampleResource>>().toMatchTypeOf<string>();
     expectTypeOf<{ filter: string }>().not.toMatchTypeOf<ListParams>();
+  });
+
+  it('addresses a oneof arm of an object reference by its case name', () => {
+    expect(
+      cel<ExampleReferencingResource>((filter) =>
+        filter.objectRef('spec.object', 'computeInstance').any(),
+      ),
+    ).toBe('this.spec.object.compute_instance.id != ""');
+    expect(
+      cel<ExampleReferencingResource>((filter) =>
+        filter.objectRef('spec.object', 'cluster').idEquals('cl-1'),
+      ),
+    ).toBe('this.spec.object.cluster.id == "cl-1"');
+  });
+
+  it('escapes the id literal of an object reference', () => {
+    expect(
+      cel<ExampleReferencingResource>((filter) =>
+        filter.objectRef('spec.object', 'computeInstance').idEquals('a"b\\c'),
+      ),
+    ).toBe('this.spec.object.compute_instance.id == "a\\"b\\\\c"');
+  });
+
+  it('composes object-reference clauses with other predicates', () => {
+    expect(
+      cel<ExampleReferencingResource>((filter) =>
+        filter.and(
+          filter.objectRef('spec.object', 'cluster').any(),
+          filter.field('id').contains('prod'),
+        ),
+      ),
+    ).toBe('this.spec.object.cluster.id != "" && this.id.contains("prod")');
+  });
+
+  it('restricts object-reference arms to the oneof cases of the addressed field', () => {
+    cel<ExampleReferencingResource>((filter) => {
+      expectTypeOf(filter.objectRef('spec.object', 'cluster').any).returns.toEqualTypeOf<
+        CelFilter<ExampleReferencingResource>
+      >();
+      // @ts-expect-error -- subnet is not an arm of ExampleObjectReference.object
+      filter.objectRef('spec.object', 'subnet');
+      // @ts-expect-error -- metadata.name is not an object reference
+      filter.objectRef('metadata.name', 'cluster');
+      return filter.objectRef('spec.object', 'cluster').any();
+    });
   });
 });

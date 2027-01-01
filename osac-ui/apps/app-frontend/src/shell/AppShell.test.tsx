@@ -161,6 +161,44 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Storage routes' })).toBeInTheDocument();
   });
 
+  it('routes provider admins to notifications', async () => {
+    renderAppShell('/notifications');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notifications', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Announcements' })).toBeInTheDocument();
+  });
+
+  it.each(['tenant-admin', 'tenant-user'] as const)(
+    'does not expose provider notifications to %s',
+    async (role) => {
+      renderAppShell('/admin/notifications', role);
+
+      expect(await screen.findByRole('heading', { name: 'Catalog', level: 1 })).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: 'Announcements' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('routes allowed tenant admins to the subscriptions wizard', async () => {
+    renderAppShell('/notifications/subscriptions/create', 'tenant-admin');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Notification subscriptions' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows unauthorized for the subscriptions wizard without create permission', async () => {
+    renderAppShell('/notifications/subscriptions/create', 'tenant-admin', undefined, [], {
+      onSelfSubjectAccessReview: () => ({ object: { status: { allowed: false } } }),
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Notification subscriptions' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('renders the subnets list route through the tenant shell', async () => {
     renderAppShell('/networking/subnets', 'tenant-admin');
 

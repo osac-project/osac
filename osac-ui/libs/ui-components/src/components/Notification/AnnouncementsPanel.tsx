@@ -1,0 +1,149 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button, EmptyState, EmptyStateBody, Flex, Stack, StackItem } from '@patternfly/react-core';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
+
+import { type Notification, NotificationScope, Notifications } from '@osac/types';
+import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
+import {
+  NEWEST_FIRST_ORDER,
+  masterAnnouncementsFilter,
+} from '@osac/ui-components/components/Notification/notifications';
+import SeverityLabel from '@osac/ui-components/components/Notification/SeverityLabel';
+import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
+import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
+import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+
+import SendAnnouncementDialog from './SendAnnouncementDialog';
+
+const TITLE_COLUMN_WIDTH = 50;
+const SEVERITY_COLUMN_WIDTH = 10;
+const CREATED_COLUMN_WIDTH = 20;
+const ACTIONS_COLUMN_WIDTH = 20;
+// First page only, until shared pagination controls land.
+const PAGE_LIMIT = 20;
+
+interface AnnouncementsPanelProps {
+  scope: NotificationScope;
+}
+
+const AnnouncementsPanel = ({ scope }: AnnouncementsPanelProps) => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { addToast } = useToast();
+  const [sendOpen, setSendOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Notification>();
+
+  const { allowed: canDelete } = usePermissions(Notifications, 'delete');
+
+  const filter = masterAnnouncementsFilter(scope);
+  const { data, isLoading, error } = useListResource(Notifications, {
+    filter,
+    order: NEWEST_FIRST_ORDER,
+    limit: PAGE_LIMIT,
+    offset: 0,
+  });
+  const deleteNotification = useDeleteResource(Notifications);
+
+  const announcements = data?.items ?? [];
+  const showEmptyState = !isLoading && !error && announcements.length === 0;
+
+  return (
+    <Stack hasGutter>
+      <StackItem>
+        <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
+          <CreateButton service={Notifications} onClick={() => setSendOpen(true)}>
+            {t('Send announcement')}
+          </CreateButton>
+        </Flex>
+      </StackItem>
+      <StackItem>
+        <ListPageBody isLoading={isLoading} error={error} mode="inline">
+          {showEmptyState ? (
+            <EmptyState titleText={t('No announcements yet')} headingLevel="h2">
+              <EmptyStateBody>
+                {scope === NotificationScope.PLATFORM
+                  ? t('Publish one shared announcement for every tenant console.')
+                  : t('Publish one shared announcement for this tenant console.')}
+              </EmptyStateBody>
+            </EmptyState>
+          ) : (
+            <Table aria-label={t('Announcements')} variant="compact" borders>
+              <Thead>
+                <Tr>
+                  <Th width={TITLE_COLUMN_WIDTH}>{t('Title')}</Th>
+                  <Th width={SEVERITY_COLUMN_WIDTH}>{t('Severity')}</Th>
+                  <Th width={CREATED_COLUMN_WIDTH}>{t('Created')}</Th>
+                  <Th aria-label={t('Actions')} width={ACTIONS_COLUMN_WIDTH} />
+                </Tr>
+              </Thead>
+              <Tbody>
+                {announcements.map((announcement) => {
+                  const title = announcement.spec?.title;
+                  const actions: Action[] = [];
+                  if (canDelete) {
+                    actions.push({
+                      label: t('Delete announcement'),
+                      isDisabled: deleteNotification.isPending,
+                      onClick: () => setDeleting(announcement),
+                    });
+                  }
+                  return (
+                    <Tr key={announcement.id}>
+                      <Td dataLabel={t('Title')} width={TITLE_COLUMN_WIDTH}>
+                        <Button
+                          variant="link"
+                          isInline
+                          onClick={() => navigate(`/notifications/${announcement.id}`)}
+                        >
+                          <TruncatedText content={title} maxCharsDisplayed={80} />
+                        </Button>
+                      </Td>
+                      <Td dataLabel={t('Severity')} width={SEVERITY_COLUMN_WIDTH}>
+                        <SeverityLabel severity={announcement.spec?.severity} />
+                      </Td>
+                      <Td dataLabel={t('Created')} width={CREATED_COLUMN_WIDTH}>
+                        <Timestamp value={announcement.metadata?.creationTimestamp} />
+                      </Td>
+                      <Td dataLabel={t('Actions')} isActionCell width={ACTIONS_COLUMN_WIDTH}>
+                        <ActionsMenu
+                          ariaLabel={t('Actions for {{name}}', { name: title })}
+                          actions={actions}
+                        />
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </Tbody>
+            </Table>
+          )}
+        </ListPageBody>
+      </StackItem>
+      {sendOpen ? (
+        <SendAnnouncementDialog scope={scope} onClose={() => setSendOpen(false)} />
+      ) : null}
+      {deleting ? (
+        <DeleteResourceModal
+          resourceName={deleting.spec?.title}
+          label={t('The announcement will be removed and can no longer be seen in consoles.')}
+          errorLabel={t('Failed to delete the announcement')}
+          mutation={deleteNotification}
+          variables={{ id: deleting.id }}
+          onClose={() => setDeleting(undefined)}
+          onSuccess={() => {
+            addToast({ title: t('Announcement deleted'), variant: 'success' });
+            setDeleting(undefined);
+          }}
+        />
+      ) : null}
+    </Stack>
+  );
+};
+
+export default AnnouncementsPanel;

@@ -24,9 +24,9 @@ import {
   Notifications,
 } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
-import SeverityLabel from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import { useNotificationRowActions } from '@osac/ui-components/components/Notification/inbox/useNotificationRowActions';
 import { notificationResourcePath } from '@osac/ui-components/components/Notification/notifications';
+import SeverityLabel from '@osac/ui-components/components/Notification/SeverityLabel';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import { ResourceDetailHeader } from '@osac/ui-components/components/Resource/ResourceDetailHeader';

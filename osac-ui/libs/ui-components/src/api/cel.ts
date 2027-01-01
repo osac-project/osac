@@ -35,6 +35,15 @@ type CelFieldValue<T, Path extends string> = Path extends `${infer Head}.${infer
   : Path extends keyof T
     ? NonNullable<T[Path]>
     : never;
+type OneofCase<Arm> = Arm extends { case: string } ? Arm['case'] : never;
+
+type CelOneofCases<Ref> = OneofCase<
+  { [K in keyof Ref]-?: Ref[K] extends { case: unknown } ? Ref[K] : never }[keyof Ref]
+>;
+
+export type CelObjectRefArm<T, Path extends string> = CelOneofCases<
+  NonNullable<CelFieldValue<T, Path>>
+>;
 type CelPredicate<T> =
   | CelFilter<T>
   | EmptyCelFilter
@@ -54,6 +63,10 @@ export interface CelBuilder<T> {
   or: (...predicates: readonly OptionalCelPredicate<T>[]) => CelFilter<T>;
   /** Parenthesizes an expression to preserve its precedence when composing filters. */
   group: (filter: CelFilter<T> | EmptyCelFilter) => CelFilter<T> | EmptyCelFilter;
+  objectRef: <Path extends CelFieldPath<T> & string, Arm extends CelObjectRefArm<T, Path>>(
+    path: Path,
+    arm: Arm,
+  ) => CelObjectRefId<T>;
 }
 
 const asFilter = <T = unknown>(expression: string): CelFilter<T> => expression as CelFilter<T>;
@@ -164,6 +177,15 @@ class CelField<Resource, Value> {
   };
 }
 
+class CelObjectRefId<Resource> {
+  public constructor(private readonly path: string) {}
+
+  public any = (): CelFilter<Resource> => asFilter<Resource>(`${this.path}.id != ""`);
+
+  public idEquals = (id: string): CelFilter<Resource> =>
+    asFilter<Resource>(`${this.path}.id == ${toCelLiteral(id)}`);
+}
+
 /**
  * Constructs CEL list filters from resource field paths. Both the path and the
  * literal type are checked against the TypeScript type generated from protobuf.
@@ -184,6 +206,7 @@ const createCelBuilder = <T>(): CelBuilder<T> => {
       return asFilter(expressions.length ? `(${expressions.join(' || ')})` : 'false');
     },
     group: (filter) => (filter === '' ? filter : asFilter(`(${filter})`)),
+    objectRef: (path, arm) => new CelObjectRefId(`this.${toSnakeCase(path)}.${toSnakeCase(arm)}`),
   };
   return builder;
 };

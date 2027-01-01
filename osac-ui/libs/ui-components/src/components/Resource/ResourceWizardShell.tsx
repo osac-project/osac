@@ -10,7 +10,7 @@ import {
   Wizard,
 } from '@patternfly/react-core';
 import type { WizardProps } from '@patternfly/react-core';
-import { Formik, type FormikValues } from 'formik';
+import { Formik, type FormikHelpers, type FormikValues } from 'formik';
 import type { AnyObjectSchema } from 'yup';
 
 import { FieldValidationProvider } from '../Form/FieldValidationContext';
@@ -19,7 +19,7 @@ import LeaveFormConfirmation from '../Form/LeaveFormConfirmation';
 interface ResourceWizardShellProps<TValues extends FormikValues, TStepId extends string> {
   initialValues: TValues;
   validationSchema: AnyObjectSchema | undefined;
-  onSubmit: (values: TValues) => Promise<void>;
+  onSubmit: (values: TValues, formikHelpers: FormikHelpers<TValues>) => void | Promise<void>;
   parentTo: string;
   parentLabel: string;
   title: string;

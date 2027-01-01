@@ -25,7 +25,6 @@ import {
 } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { severityStatus } from '@osac/ui-components/components/Notification/inbox/SeverityLabel';
 import {
   NEWEST_FIRST_ORDER,
   markAllAsReadFilter,
@@ -33,6 +32,7 @@ import {
   notificationResourcePath,
   notificationsListFilter,
 } from '@osac/ui-components/components/Notification/notifications';
+import { severityStatus } from '@osac/ui-components/components/Notification/SeverityLabel';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ActionsMenu, { type Action } from '@osac/ui-components/components/Primitives/ActionsMenu';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';

@@ -17,8 +17,10 @@ import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBou
 import ExternalIpRoutes from '@osac/ui-components/components/ExternalIp/ExternalIpRoutes';
 import { ExternalIpPoolRoutes } from '@osac/ui-components/components/ExternalIpPool/ExternalIpPoolRoutes';
 import IdentityProviderRoutes from '@osac/ui-components/components/IdentityProvider/IdentityProviderRoutes';
+import NotificationSubscriptionWizard from '@osac/ui-components/components/Notification/CreateWizard/NotificationSubscriptionWizard';
 import NotificationCenter from '@osac/ui-components/components/Notification/drawer/NotificationCenter';
 import NotificationDetailPage from '@osac/ui-components/components/Notification/NotificationDetailPage';
+import NotificationsPage from '@osac/ui-components/components/Notification/NotificationsPage';
 import ProjectRoutes from '@osac/ui-components/components/Project/ProjectRoutes';
 import ProjectMembershipRoutes from '@osac/ui-components/components/ProjectMembership/ProjectMembershipRoutes';
 import RoleBindingRoutes from '@osac/ui-components/components/RoleBinding/RoleBindingRoutes';
@@ -41,7 +43,6 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
-import TenantNotificationsPage from '@osac/ui-components/pages/tenant/TenantNotificationsPage';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
@@ -525,7 +526,7 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             path="/notifications"
             element={
               <ShellRoute>
-                <TenantNotificationsPage />
+                <NotificationsPage />
               </ShellRoute>
             }
           />
@@ -536,6 +537,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             element={
               <ShellRoute>
                 <NotificationDetailPage />
+              </ShellRoute>
+            }
+          />
+        )}
+        {hasNotificationsRoute && (
+          <Route
+            path="/notifications/subscriptions/create"
+            element={
+              <ShellRoute>
+                <NotificationSubscriptionWizard />
               </ShellRoute>
             }
           />

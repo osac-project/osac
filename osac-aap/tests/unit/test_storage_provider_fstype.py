@@ -434,9 +434,17 @@ def test_served_tiers_skip_provider_class_creation(tmp_path, case):
     assert_success(result)
     assert not created_classes(calls)
     assert not [call for call in calls if call.get("state") == "absent"]
-    # The VAST provisioning block runs for served tiers (the short-circuit
-    # checks vast-* names only), reconciling views, policies, and QoS. Only
-    # the StorageClass creation skips served tiers.
+    if case.role == "vast_storage":
+        # The provisioning block runs for served tiers (the short-circuit
+        # checks vast-* names only), reconciling views, policies, and QoS.
+        # Only the StorageClass creation skips served tiers. The VMS fixture
+        # does not record calls, so assert on the block's CSI Secret
+        # reconciliation instead — it only runs when the block is entered.
+        assert [call for call in calls
+                if call["module"] == "k8s"
+                and call.get("state") == "present"
+                and (call.get("definition") or {}).get("kind") == "Secret"], \
+            "expected the provisioning block's CSI Secret reconciliation for served tiers"
 
 
 def test_served_pure_tiers_do_not_require_the_pure_driver(tmp_path):

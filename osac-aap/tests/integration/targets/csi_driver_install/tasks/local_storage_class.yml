@@ -33,6 +33,7 @@
         name: osac.service.csi_driver_install
       vars:
         csi_driver_install_enabled: false
+        csi_driver_install_skip_storage_class: false
 
     - name: Read local-tier StorageClass after the disabled role call
       kubernetes.core.k8s_info:

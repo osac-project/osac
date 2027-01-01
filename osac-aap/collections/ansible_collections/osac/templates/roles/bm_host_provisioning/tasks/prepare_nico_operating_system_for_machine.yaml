@@ -1,0 +1,108 @@
+---
+- name: Prepare the claimed Machine's Operating System
+  no_log: true
+  vars:
+    nico_os_definitions_url: "{{ nico_api_root }}/operating-system"
+    nico_os_site_id: "{{ nico_machine.siteId }}"
+    nico_os_name: "osac-bmi-{{ bare_metal_instance.metadata.uid }}"
+    nico_os_parameters:
+      - name: image_url
+        value: "{{ template_params.imageURL }}"
+      - name: image_sha
+        value: "{{ template_params.imageChecksum | lower }}"
+      - name: ds
+        value: 'nocloud-net;s=${tenant-cloudinit-url}'
+    nico_os_sorted_parameters: "{{ nico_os_parameters | sort(attribute='name') }}"
+  module_defaults:
+    ansible.builtin.uri:
+      follow_redirects: none
+      validate_certs: true
+      use_netrc: false
+      timeout: "{{ nico_request_timeout }}"
+  block:
+    - name: Initialize the Operating System site poll
+      ansible.builtin.set_fact:
+        nico_os_target_associations: []
+        nico_os_poll_failure: {}
+
+    - name: Find iPXE templates at the Machine's site
+      ansible.builtin.include_tasks: read_nico_list.yaml
+      vars:
+        nico_list_url: "{{ nico_api_root }}/ipxe-template?{{ {'siteId': nico_os_site_id} | urlencode }}"
+        nico_list_headers: "{{ nico_headers }}"
+        nico_list_timeout: "{{ nico_request_timeout }}"
+
+    - name: Select site templates named qcow-image
+      ansible.builtin.set_fact:
+        nico_os_template_matches: >-
+          {{ nico_list_items | selectattr('name', 'equalto', 'qcow-image') | list }}
+
+    - name: Verify the site image template
+      ansible.builtin.assert:
+        that:
+          - nico_os_template_matches | length == 1
+          - nico_os_template_matches[0].id | default('', true) | length > 0
+
+    - name: Find an existing Operating System definition
+      ansible.builtin.include_tasks: find_nico_operating_system.yaml
+
+    - name: Ensure the BMI Operating System is present
+      when: nico_os_existing | length == 0
+      ansible.builtin.uri:
+        url: "{{ nico_os_definitions_url }}"
+        method: POST
+        headers: "{{ nico_headers }}"
+        body_format: json
+        body:
+          name: "{{ nico_os_name }}"
+          siteIds: ["{{ nico_os_site_id }}"]
+          ipxeTemplateId: "{{ nico_os_template_matches[0].id }}"
+          ipxeTemplateParameters: "{{ nico_os_parameters }}"
+          allowOverride: true
+        status_code: [200, 201, 202, 409]
+      register: nico_os_prepared
+      changed_when: nico_os_prepared.status in [200, 201, 202]
+
+    - name: Find the Operating System after a name conflict
+      ansible.builtin.include_tasks: find_nico_operating_system.yaml
+      when: nico_os_prepared.status | default(0) == 409
+
+    - name: Select the Operating System to verify
+      ansible.builtin.set_fact:
+        nico_os_candidate: "{{ nico_os_existing or nico_os_prepared.json }}"
+
+    - name: Verify the Operating System definition
+      ansible.builtin.assert:
+        that:
+          - nico_os_candidate.id | default('', true) | length > 0
+          - nico_os_candidate.name == nico_os_name
+          - nico_os_candidate.ipxeTemplateId == nico_os_template_matches[0].id
+          - nico_os_candidate.allowOverride is true
+          - >-
+            (nico_os_candidate.ipxeTemplateParameters | default([], true) | sort(attribute='name'))
+            == nico_os_sorted_parameters
+          - >-
+            nico_os_candidate.siteAssociations | default([], true)
+            | selectattr('site.id', 'equalto', nico_os_site_id) | list | length == 1
+
+    - name: Wait for the Operating System site association
+      vars:
+        nico_os_target_status: "{{ (nico_os_target_associations | first | default({})).status | default('') }}"
+        nico_os_poll_finished: >-
+          {{ nico_os_target_associations | length > 1 or nico_os_target_status in ['Synced', 'Error', 'Deleting'] }}
+      block:
+        - name: Poll the Operating System site association
+          ansible.builtin.include_tasks: poll_nico_os_site.yaml
+          loop: "{{ range((nico_os_sync_retries | int) + 1) | list }}"
+          loop_control:
+            loop_var: nico_os_poll_attempt
+
+        - name: Verify the Operating System site association is synced
+          ansible.builtin.assert:
+            that:
+              - nico_os_target_associations | length == 1
+              - nico_os_target_status == 'Synced'
+
+    - name: Return the synced Operating System ID
+      ansible.builtin.set_fact:
+        nico_operating_system_id: "{{ nico_os_candidate.id }}"

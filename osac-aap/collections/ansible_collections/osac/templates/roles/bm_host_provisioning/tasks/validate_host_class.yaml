@@ -9,6 +9,8 @@
   when: host_class | length == 0
 
 - name: Validate host class against supported backends
+  vars:
+    bm_host_classes: "{{ bm_allowed_host_classes | default(supported_host_classes) }}"
   ansible.builtin.fail:
-    msg: "Unsupported hostClass '{{ host_class }}' for {{ bare_metal_instance.metadata.name }}. Supported values: {{ supported_host_classes | join(', ') }}"
-  when: host_class not in supported_host_classes
+    msg: "Unsupported hostClass '{{ host_class }}' for {{ bare_metal_instance.metadata.name }}. Supported values: {{ bm_host_classes | join(', ') }}"
+  when: host_class not in bm_host_classes

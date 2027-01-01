@@ -1,0 +1,49 @@
+---
+- name: Provision the claimed NICo Machine
+  no_log: true
+  module_defaults:
+    ansible.builtin.uri:
+      follow_redirects: none
+      validate_certs: true
+      use_netrc: false
+      timeout: "{{ nico_request_timeout }}"
+  block:
+    - name: Verify the current BareMetalInstance
+      ansible.builtin.include_tasks: verify_nico_bmi.yaml
+
+    - name: Open the NICo session
+      ansible.builtin.include_tasks: start_nico_session.yaml
+
+    - name: Find the claimed Machine
+      ansible.builtin.include_tasks: read_nico_machine.yaml
+
+    - name: Read the configured NICo tenant
+      ansible.builtin.uri:
+        url: "{{ nico_api_root }}/tenant/current"
+        headers: "{{ nico_headers }}"
+      register: nico_tenant
+
+    - name: Verify the current NICo tenant
+      ansible.builtin.assert:
+        that:
+          - nico_tenant.json.id | default(none) is string
+          - nico_tenant.json.id | length > 0
+
+    - name: Record the NICo Machine association
+      ansible.builtin.set_fact:
+        nico_instance_site_id: "{{ nico_machine.siteId }}"
+        nico_instance_id: "{{ nico_machine.instanceId | default('', true) }}"
+        nico_instance_status: ''
+
+    - name: Create an Instance for the unassigned Machine
+      ansible.builtin.include_tasks: create_nico_instance.yaml
+      when: nico_instance_id | length == 0
+
+    - name: Poll the owned NICo Instance
+      ansible.builtin.include_tasks: poll_nico_instance.yaml
+
+  rescue:
+    - name: Report NICo provisioning failure
+      ansible.builtin.fail:
+        msg: "NICo provisioning failed at '{{ ansible_failed_task.name }}'"
+      no_log: false

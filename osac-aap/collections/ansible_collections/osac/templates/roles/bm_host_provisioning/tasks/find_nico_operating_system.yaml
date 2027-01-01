@@ -1,0 +1,38 @@
+---
+- name: Find Operating Systems matching the BMI name
+  ansible.builtin.include_tasks: read_nico_list.yaml
+  vars:
+    nico_list_url: "{{ nico_os_definitions_url }}?{{ {'query': nico_os_name} | urlencode }}"
+    nico_list_headers: "{{ nico_headers }}"
+    nico_list_timeout: "{{ nico_request_timeout }}"
+
+- name: Select Operating Systems with the exact BMI name
+  ansible.builtin.set_fact:
+    nico_os_matches: >-
+      {{ nico_list_items | selectattr('name', 'equalto', nico_os_name) | list }}
+
+- name: Initialize the Operating System match
+  ansible.builtin.set_fact:
+    nico_os_existing: {}
+
+- name: Select the requested Operating System definition
+  ansible.builtin.set_fact:
+    nico_os_existing: "{{ nico_os_definition }}"
+  loop: >-
+    {{ nico_os_matches
+       | selectattr('ipxeTemplateId', 'equalto', nico_os_template_matches[0].id)
+       | selectattr('allowOverride', 'equalto', true) | list }}
+  loop_control:
+    loop_var: nico_os_definition
+    break_when: nico_os_existing | length > 0
+  when:
+    - >-
+      (nico_os_definition.ipxeTemplateParameters | default([], true) | sort(attribute='name'))
+      == nico_os_sorted_parameters
+    - >-
+      nico_os_definition.siteAssociations | default([], true)
+      | selectattr('site.id', 'equalto', nico_os_site_id) | list | length == 1
+
+- name: Verify the Operating System definition matches the requested image and site
+  ansible.builtin.assert:
+    that: nico_os_matches | length == 0 or nico_os_existing | length > 0

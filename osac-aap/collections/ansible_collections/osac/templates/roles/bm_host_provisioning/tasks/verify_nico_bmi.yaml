@@ -1,0 +1,32 @@
+---
+- name: Verify the BareMetalInstance identity and claim inputs
+  ansible.builtin.assert:
+    that:
+      - bare_metal_instance.metadata.uid | default('') is regex('[0-9a-f-]{36}', match_type='fullmatch')
+      - bare_metal_instance.metadata.name | default(none) is string
+      - bare_metal_instance.metadata.name | length > 0
+      - bare_metal_instance.metadata.namespace | default(none) is string
+      - bare_metal_instance.metadata.namespace | length > 0
+      - bare_metal_instance.spec.externalHostID | default(none) is string
+      - bare_metal_instance.spec.externalHostID | length > 0
+
+- name: Read the live BareMetalInstance
+  kubernetes.core.k8s_info:
+    api_version: osac.openshift.io/v1alpha1
+    kind: BareMetalInstance
+    name: "{{ bare_metal_instance.metadata.name }}"
+    namespace: "{{ bare_metal_instance.metadata.namespace }}"
+  register: nico_bmi_result
+
+- name: Verify the BareMetalInstance still holds the Machine claim
+  vars:
+    nico_live_bmi: "{{ nico_bmi_result.resources | first | default({}) }}"
+  ansible.builtin.assert:
+    that:
+      - nico_bmi_result.resources | length == 1
+      - nico_live_bmi.metadata.uid == bare_metal_instance.metadata.uid
+      - nico_live_bmi.metadata.name == bare_metal_instance.metadata.name
+      - nico_live_bmi.metadata.namespace == bare_metal_instance.metadata.namespace
+      - not nico_live_bmi.metadata.deletionTimestamp | default(false, true)
+      - nico_live_bmi.spec.hostClass == 'nico'
+      - nico_live_bmi.spec.externalHostID == bare_metal_instance.spec.externalHostID

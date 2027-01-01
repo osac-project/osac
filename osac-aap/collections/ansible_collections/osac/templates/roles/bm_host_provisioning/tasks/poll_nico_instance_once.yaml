@@ -1,0 +1,67 @@
+---
+- name: Observe NICo Instance readiness within the deadline
+  when:
+    - nico_instance_status != 'Ready'
+    - nico_remaining_seconds > 0
+  block:
+    - name: Wait before polling NICo again
+      ansible.builtin.wait_for:
+        timeout: "{{ [nico_instance_poll_interval | int, nico_remaining_seconds] | min }}"
+      when: nico_poll_attempt > 0
+
+    - name: Renew NICo credentials when the token is near expiry
+      ansible.builtin.include_tasks: start_nico_session.yaml
+      vars:
+        nico_token_request_timeout: "{{ [10, nico_remaining_seconds] | min }}"
+      when:
+        - nico_remaining_seconds > 0
+        - now(utc=true).timestamp() >= nico_token_renew_at
+
+    - name: Look for the Instance on the claimed Machine
+      when:
+        - nico_remaining_seconds > 0
+        - nico_instance_id | length == 0
+      block:
+        - name: Re-read the claimed Machine after an uncertain create
+          ansible.builtin.include_tasks: read_nico_machine.yaml
+          vars:
+            nico_machine_read_timeout: "{{ nico_poll_request_timeout }}"
+            nico_allow_transient_machine_read: true
+
+        - name: Read the Machine's associated Instance ID
+          ansible.builtin.set_fact:
+            nico_instance_id: "{{ nico_machine.instanceId | default('', true) }}"
+          when: nico_machines.status == 200
+
+    - name: Read and verify the NICo Instance
+      when:
+        - nico_remaining_seconds > 0
+        - nico_instance_id | length > 0
+      block:
+        - name: Read the Instance state from NICo
+          ansible.builtin.uri:
+            url: "{{ nico_api_root }}/instance/{{ nico_instance_id | urlencode | replace('/', '%2F') }}"
+            headers: "{{ nico_headers }}"
+            timeout: "{{ nico_poll_request_timeout }}"
+          register: nico_instance
+          failed_when: nico_instance.status | default(-1) not in [200] + nico_transient_http_statuses
+
+        - name: Verify the Instance belongs to the BareMetalInstance and Machine
+          when: nico_instance.status == 200
+          ansible.builtin.assert:
+            that:
+              - nico_instance.json.id == nico_instance_id
+              - nico_instance.json.machineId == bare_metal_instance.spec.externalHostID
+              - nico_instance.json.siteId == nico_instance_site_id
+              - nico_instance.json.tenantId == nico_tenant.json.id
+              - (nico_instance.json.labels | default({}, true)).get('osac.openshift.io/bmi-uid') == bare_metal_instance.metadata.uid
+
+        - name: Fail if the owned NICo Instance reports an error or is terminating
+          when: nico_instance.status == 200
+          ansible.builtin.assert:
+            that: nico_instance.json.status not in ['Error', 'Terminating']
+
+        - name: Record the verified NICo Instance state
+          ansible.builtin.set_fact:
+            nico_instance_status: "{{ nico_instance.json.status }}"
+          when: nico_instance.status == 200

@@ -13,6 +13,7 @@ import {
   securityGroupFilterForVirtualNetworkList,
   unallocatedExternalIpFilter,
   virtualNetworkFilterForSubnetList,
+  virtualNetworkReadyListFilterForProject,
   virtualNetworkScopeFilter,
 } from './networking';
 import { escapeCelStringLiteral } from '../../api/cel';
@@ -99,6 +100,24 @@ describe('networking list filters', () => {
   it('combines virtual network scope and ready state for security groups', () => {
     expect(securityGroupFilterForVirtualNetworkList('vn-1')).toBe(
       `this.spec.virtual_network.id == "vn-1" && this.status.state == ${SecurityGroupState.READY}`,
+    );
+  });
+
+  it('scopes ready virtual networks to the selected project', () => {
+    expect(virtualNetworkReadyListFilterForProject('team-a')).toBe(
+      `this.status.state == ${VirtualNetworkState.READY} && (this.metadata.project == "team-a" || (this.metadata.project == "" && this.metadata.labels["osac.openshift.io/default"] == "true"))`,
+    );
+  });
+
+  it('scopes virtual networks to the default project when Root is selected', () => {
+    expect(virtualNetworkReadyListFilterForProject('')).toBe(
+      `this.status.state == ${VirtualNetworkState.READY} && this.metadata.project == ""`,
+    );
+  });
+
+  it('escapes quotes in the project when filtering virtual networks', () => {
+    expect(virtualNetworkReadyListFilterForProject('team-"evil')).toBe(
+      `this.status.state == ${VirtualNetworkState.READY} && (this.metadata.project == "team-\\"evil" || (this.metadata.project == "" && this.metadata.labels["osac.openshift.io/default"] == "true"))`,
     );
   });
 

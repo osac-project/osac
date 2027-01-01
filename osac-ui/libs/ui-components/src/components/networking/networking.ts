@@ -36,14 +36,6 @@ export const virtualNetworkFilterForSubnetList = (virtualNetworkId: string) =>
     ),
   );
 
-export const securityGroupFilterForVirtualNetworkList = (virtualNetworkId: string) =>
-  cel<SecurityGroup>((filter) =>
-    filter.and(
-      filter.field('spec.virtualNetwork.id').equals(virtualNetworkId),
-      filter.field('status.state').equals(SecurityGroupState.READY),
-    ),
-  );
-
 export const VIRTUAL_NETWORK_READY_LIST_FILTER = cel<VirtualNetwork>((filter) =>
   filter.field('status.state').equals(VirtualNetworkState.READY),
 );
@@ -57,6 +49,42 @@ export const natGatewaysOfNetworksFilter = (ids: readonly string[]) =>
   cel<NATGateway>((filter) => filter.field('spec.virtualNetwork.id').isIn(ids));
 
 const DEFAULT_NETWORK_LABEL_FILTER = 'this.metadata.labels["osac.openshift.io/default"] == "true"';
+
+// Scope the wizard's virtual-network picker to the workload project. The tenant
+// default network lives in the default project ("") and resolves from every
+// project of the tenant, so it stays selectable. Other cross-project references
+// are rejected by the server. Root ("" as the selected project) sees project ""
+// only. Subnets and security groups filtered by virtual-network ID inherit the
+// network's project scope, so they need no project clause of their own.
+export const virtualNetworkReadyListFilterForProject = (project: string) =>
+  cel<VirtualNetwork>((filter) =>
+    filter.and(
+      filter.field('status.state').equals(VirtualNetworkState.READY),
+      project === ''
+        ? filter.field('metadata.project').equals('')
+        : filter.or(
+            filter.field('metadata.project').equals(project),
+            filter.group(
+              filter.and(
+                filter.field('metadata.project').equals(''),
+                DEFAULT_NETWORK_LABEL_FILTER as CelFilter<VirtualNetwork>,
+              ),
+            ),
+          ),
+    ),
+  );
+
+// Security groups attached to the selected virtual network that are ready to
+// use. Project scope follows the network: the server rejects cross-project
+// references, and the tenant default group in project "" resolves from every
+// project of the tenant.
+export const securityGroupFilterForVirtualNetworkList = (virtualNetworkId: string) =>
+  cel<SecurityGroup>((filter) =>
+    filter.and(
+      filter.field('spec.virtualNetwork.id').equals(virtualNetworkId),
+      filter.field('status.state').equals(SecurityGroupState.READY),
+    ),
+  );
 
 export const isDefaultNetworkingResource = (resource?: {
   metadata?: { labels?: Record<string, string> };

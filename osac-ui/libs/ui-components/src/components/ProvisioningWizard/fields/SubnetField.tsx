@@ -40,6 +40,10 @@ const SubnetField = ({
       isRequired={isRequired}
       getOptionDescription={getSubnetCidr}
       placeholder={t('Select subnet')}
+      emptyTitle={t('No ready subnets')}
+      emptyDescription={t(
+        'Create a subnet in the selected virtual network first, then return to this step.',
+      )}
       loadErrorTitle={t('Could not load subnets')}
     />
   );

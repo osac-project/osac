@@ -47,9 +47,15 @@ const ProjectField = ({ label, onSelect: onSelectProp, isDisabled }: ProjectFiel
           projects={projects}
           selected={[field.value]}
           onChange={(value) => {
-            void helpers.setValue(value[0], true);
+            const selected = value[0];
+            const projectChanged = selected !== field.value;
+            void helpers.setValue(selected, true);
             void helpers.setTouched(true, false);
-            onSelectProp?.(value[0]);
+            // onSelect reports project changes only: re-selecting the
+            // current project must not reset project-scoped wizard state.
+            if (projectChanged) {
+              onSelectProp?.(selected);
+            }
           }}
           isLoading={isLoading}
           error={loadError}

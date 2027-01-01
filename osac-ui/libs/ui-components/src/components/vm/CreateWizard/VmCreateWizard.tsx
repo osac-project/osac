@@ -41,7 +41,6 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const [activeStep, setActiveStep] = useState<VmWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
   );
-  const [validationAlert, setValidationAlert] = useState(false);
   const steps: VmWizardStepId[] = [
     ...(includeCatalogStep ? (['catalog'] as const) : []),
     'general',
@@ -98,14 +97,13 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
       validationSchema={schema}
       onSubmit={handleSubmit}
     >
-      <FieldValidationProvider showErrors={validationAlert}>
+      <FieldValidationProvider>
         <LeaveFormConfirmation />
         <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
           <Wizard
             isVisitRequired
             onStepChange={(_, step) => {
               setActiveStep(String(step.id) as VmWizardStepId);
-              setValidationAlert(false);
             }}
             footer={
               <OSACWizardFooter

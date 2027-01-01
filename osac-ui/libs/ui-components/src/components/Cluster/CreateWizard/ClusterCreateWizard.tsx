@@ -35,7 +35,6 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const [activeStep, setActiveStep] = useState<ClusterWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
   );
-  const [validationAlert, setValidationAlert] = useState(false);
   const [submissionError, setSubmissionError] = useState<Error>();
   const { reset } = provision;
   const resetSubmitError = useCallback(() => {
@@ -105,14 +104,13 @@ const ClusterCreateWizard = ({ catalogItem, onClosed }: Props) => {
       validationSchema={schema}
       onSubmit={handleSubmit}
     >
-      <FieldValidationProvider showErrors={validationAlert}>
+      <FieldValidationProvider>
         <LeaveFormConfirmation />
         <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard}>
           <Wizard
             isVisitRequired
             onStepChange={(_, step) => {
               setActiveStep(String(step.id) as ClusterWizardStepId);
-              setValidationAlert(false);
             }}
             footer={
               <OSACWizardFooter

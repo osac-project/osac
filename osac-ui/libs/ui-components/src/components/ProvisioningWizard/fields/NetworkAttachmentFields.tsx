@@ -85,6 +85,7 @@ const NetworkAttachmentFields = ({ name, isDisabled = false }: NetworkAttachment
               name={`${name}.virtualNetwork`}
               subnetName={`${name}.subnet`}
               securityGroupsName={`${name}.securityGroups`}
+              project={values.metadata.project}
               onCreate={canCreateVirtualNetwork ? () => setIsCreateModalOpen(true) : undefined}
               isRequired
               isDisabled={isDisabled}

@@ -6,11 +6,12 @@ import type { ProvisioningFieldControlProps } from './provisioningFieldValue';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { ResourceSelectField } from '../../Form/ResourceSelectField';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
-import { VIRTUAL_NETWORK_READY_LIST_FILTER } from '../../networking/networking';
+import { virtualNetworkReadyListFilterForProject } from '../../networking/networking';
 
 interface VirtualNetworkFieldProps extends ProvisioningFieldControlProps {
   subnetName: string;
   securityGroupsName: string;
+  project: string;
   isRequired?: boolean;
   onCreate?: () => void;
 }
@@ -19,6 +20,7 @@ const VirtualNetworkField = ({
   name,
   subnetName,
   securityGroupsName,
+  project,
   isRequired = false,
   onCreate,
   isDisabled = false,
@@ -32,7 +34,7 @@ const VirtualNetworkField = ({
       label={t('Virtual network')}
       fieldId={name}
       service={VirtualNetworks}
-      request={{ filter: VIRTUAL_NETWORK_READY_LIST_FILTER }}
+      request={{ filter: virtualNetworkReadyListFilterForProject(project) }}
       autoSelectSingleOption
       isRequired={isRequired}
       createOption={

@@ -499,6 +499,28 @@ const matchesMetadataProjectFilter = (
   return equalityMatch ? JSON.parse(equalityMatch[1]) === (project ?? '') : true;
 };
 
+const matchesProjectOrDefaultLabelFilter = (
+  filter: string | undefined,
+  project: string | undefined,
+  labels: Record<string, string> | undefined,
+): boolean => {
+  if (!filter?.includes('this.metadata.project')) {
+    return true;
+  }
+  // Project-scoped lists also include the tenant's default-labeled resources
+  // in the default project, matching the backend resolution fallback.
+  if (filter.includes(' || ') && filter.includes('this.metadata.project == ""')) {
+    const selectedMatch = filter.match(/this\.metadata\.project == ("(?:\\.|[^"\\])*")/);
+    const selectedProject = selectedMatch ? (JSON.parse(selectedMatch[1]) as string) : '';
+    const itemProject = project ?? '';
+    return (
+      itemProject === selectedProject ||
+      (itemProject === '' && labels?.['osac.openshift.io/default'] === 'true')
+    );
+  }
+  return matchesMetadataProjectFilter(filter, project);
+};
+
 /** The `osac.openshift.io/default` label filter shared by the tenant default queries. */
 const matchesDefaultLabelFilter = (
   filter: string | undefined,
@@ -1818,7 +1840,11 @@ export const createMockConnectTransport = (
                 item.metadata?.name,
                 item.spec?.ipv4Cidr,
               ) &&
-              matchesMetadataProjectFilter(req.filter, item.metadata?.project) &&
+              matchesProjectOrDefaultLabelFilter(
+                req.filter,
+                item.metadata?.project,
+                item.metadata?.labels,
+              ) &&
               matchesStatusStateInFilter(req.filter, item.status?.state),
           );
           const total = items.length;
@@ -1898,7 +1924,8 @@ export const createMockConnectTransport = (
             (item) =>
               matchesReadyStateFilter(req.filter, item.status?.state) &&
               matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
-              matchesNameContainsFilter(req.filter, item.metadata?.name),
+              matchesNameContainsFilter(req.filter, item.metadata?.name) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project),
           );
           const total = items.length;
           if (req.limit === 0) {

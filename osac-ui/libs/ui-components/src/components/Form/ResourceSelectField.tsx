@@ -20,6 +20,8 @@ import { useShowFieldValidationErrors } from './FieldValidationContext';
 import { FormFieldHelper } from './FormFieldHelper';
 import { type ResourceSelectValue } from './resourceSelectValue';
 
+import './non-clearable-select.css';
+
 type ListService = Parameters<typeof useListResource>[0];
 
 export type { ResourceSelectValue } from './resourceSelectValue';
@@ -120,6 +122,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
       setTypeaheadKey((key) => key + 1);
     }
   }
+  const [validationRequest, setValidationRequest] = useState(0);
   const showValidationErrors = useShowFieldValidationErrors();
   const error = getVisibleFieldError(meta, showValidationErrors);
   // Both hooks run unconditionally; only the selected one fetches. fetchAll
@@ -137,6 +140,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     data,
     isLoading,
     isFetching,
+    isPlaceholderData: listIsPlaceholder,
     error: loadError,
   } = fetchAll ? allListQuery : pagedListQuery;
   const items = useMemo(() => {
@@ -147,10 +151,26 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   }, [data, filterItems]);
 
   const listFailed = Boolean(loadError);
-  const listEmpty = !isLoading && !listFailed && items.length === 0;
-  const controlDisabled = isDisabled || isLoading || listFailed || (listEmpty && !createOption);
-  const effectivePlaceholder = isLoading ? loadingPlaceholder : placeholder;
+  // keepPreviousData serves the previous filter's list while the new query
+  // loads; the placeholder is not this field's data yet.
+  const listEmpty = !isLoading && !listIsPlaceholder && !listFailed && items.length === 0;
+  const controlDisabled =
+    isDisabled || isLoading || listIsPlaceholder || listFailed || (listEmpty && !createOption);
+  const effectivePlaceholder = isLoading || listIsPlaceholder ? loadingPlaceholder : placeholder;
   const validated = error ? 'error' : 'default';
+  const toggleClassName = autoSelectSingleOption ? 'osac-non-clearable-select' : undefined;
+
+  // Formik's validateForm validates the last-render values snapshot. Calling
+  // it directly after setValue can race React's commit and validate the
+  // pre-selection values, sticking a stale "required" error over a value that
+  // was just selected automatically. Request the post-selection validation
+  // through state so it runs from an effect against committed values.
+  useEffect(() => {
+    if (validationRequest === 0) {
+      return;
+    }
+    void validateForm();
+  }, [validateForm, validationRequest]);
   const createLabel = createOption?.label;
 
   const typeaheadOptions = useMemo<TypeaheadSelectOption[]>(() => {
@@ -200,9 +220,9 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
       await helpers.setValue(resourceValue, false);
       void helpers.setTouched(true, false);
       await onSelectResource?.(resourceValue, item);
-      await validateForm();
+      setValidationRequest((tick) => tick + 1);
     },
-    [helpers, onSelectResource, validateForm],
+    [helpers, onSelectResource],
   );
 
   useEffect(() => {
@@ -273,11 +293,16 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
             }
             applySelection(item);
           }}
-          onClearSelection={() => {
-            void helpers.setValue({ id: '', name: '' }, true);
-          }}
+          onClearSelection={
+            autoSelectSingleOption
+              ? undefined
+              : () => {
+                  void helpers.setValue({ id: '', name: '' }, true);
+                }
+          }
           toggleProps={{
             id: fieldId,
+            className: toggleClassName,
             'aria-label': label,
             isDisabled: controlDisabled,
             isFullWidth: true,

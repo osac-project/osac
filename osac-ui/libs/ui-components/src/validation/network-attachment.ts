@@ -11,7 +11,13 @@ import * as yup from 'yup';
  */
 export const buildNetworkAttachmentSchemas = (t: TFunction) => {
   const optionalResourceSelect = yup.object({ id: yup.string(), name: yup.string() });
-  const securityGroupsSchema = yup.array().of(optionalResourceSelect);
+  const securityGroupsSchema = yup
+    .array()
+    .of(optionalResourceSelect)
+    .when('useDefaultNetwork', {
+      is: false,
+      then: (schema) => schema.min(1, t('At least one security group is required')),
+    });
 
   const requiredVirtualNetwork = yup.object({
     id: yup.string().required(t('Virtual network is required')),

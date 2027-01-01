@@ -331,7 +331,7 @@ var _ = Describe("reconcileNodePoolReplicas", func() {
 			np.SetName(name)
 			np.SetNamespace("workload")
 			np.SetLabels(map[string]string{"osac.openshift.io/node-set": nodeSet,
-				"osac.openshift.io/cluster-order": co.Name,
+				clusterOrderLabel:                 co.Name,
 				"osac.openshift.io/instance_type": "bm-standard",
 			})
 			Expect(unstructured.SetNestedField(np.Object, int64(0), "spec", "replicas")).To(Succeed())

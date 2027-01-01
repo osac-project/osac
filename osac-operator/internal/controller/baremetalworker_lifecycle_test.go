@@ -241,7 +241,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = coName
+		agentLabels[osacClusterOrderNameLabel] = coName
 		agentObj.SetLabels(agentLabels)
 		Expect(k8sClient.Update(ctx, agentObj)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, agentObj) })
@@ -359,7 +359,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 			Id: "bmw-rebuild-worker-0", Metadata: privatev1.Metadata_builder{
 				Tenant:      "tenant1",
 				Name:        "bmw-rebuild-worker-0",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": "bmw-rebuild"},
+				Labels:      map[string]string{osacClusterOrderNameLabel: "bmw-rebuild"},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/bmw-rebuild"},
 			}.Build(),
 		}.Build())
@@ -368,7 +368,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 			Id: "bmw-rebuild-worker-1", Metadata: privatev1.Metadata_builder{
 				Tenant:      "tenant1",
 				Name:        "bmw-rebuild-worker-1",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": "bmw-rebuild"},
+				Labels:      map[string]string{osacClusterOrderNameLabel: "bmw-rebuild"},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/bmw-rebuild"},
 			}.Build(),
 		}.Build())
@@ -416,7 +416,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		if agentLabels == nil {
 			agentLabels = make(map[string]string)
 		}
-		agentLabels["osac.openshift.io/cluster-order"] = "bmw-rebuild"
+		agentLabels[osacClusterOrderNameLabel] = "bmw-rebuild"
 		agentLabels["osac.openshift.io/worker-name"] = "bmw-rebuild-worker-0"
 		agentObj.SetLabels(agentLabels)
 		Expect(unstructured.SetNestedField(agentObj.Object, "installed", "status", "debugInfo", "state")).To(Succeed())

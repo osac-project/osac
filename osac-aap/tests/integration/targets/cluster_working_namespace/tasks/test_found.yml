@@ -4,6 +4,7 @@
   gather_facts: false
   vars_files:
     - ../../../common_vars.yml
+    - ../../../../../group_vars/all/osac_common_labels.yaml
 
   tasks:
     - name: Test namespace found
@@ -16,8 +17,7 @@
               kind: Namespace
               metadata:
                 name: cluster-cwn-test-work
-                labels:
-                  osac.openshift.io/cluster-order: "cwn-test-order"
+                labels: "{{ {cluster_order_label: 'cwn-test-order'} }}"
 
         - name: Run cluster_working_namespace role
           ansible.builtin.include_role:

@@ -63,7 +63,6 @@
     - ../../../../../group_vars/all/osac_common_labels.yaml
   vars:
     default_agent_namespace: hardware-inventory
-    cluster_order_label: osac.openshift.io/cluster-order
     agent_instance_type_label: osac.openshift.io/instance_type
 
   tasks:
@@ -142,10 +141,12 @@
               metadata:
                 name: manage-agents-wait-claimed
                 namespace: hardware-inventory
-                labels:
-                  osac.openshift.io/cluster-order: manage-agents-wait-test
-                  osac.openshift.io/instance_type: test-class
-                  agent-install.openshift.io/clusterdeployment-namespace: cluster-wait-test
+                labels: >-
+                  {{ {
+                    cluster_order_label: 'manage-agents-wait-test',
+                    'osac.openshift.io/instance_type': 'test-class',
+                    'agent-install.openshift.io/clusterdeployment-namespace': 'cluster-wait-test'
+                  } }}
               spec: {}
 
         - name: Create an unbound Agent without a deployment-namespace label
@@ -157,9 +158,11 @@
               metadata:
                 name: manage-agents-wait-unbound-null
                 namespace: hardware-inventory
-                labels:
-                  osac.openshift.io/cluster-order: manage-agents-wait-test
-                  osac.openshift.io/instance_type: test-class
+                labels: >-
+                  {{ {
+                    cluster_order_label: 'manage-agents-wait-test',
+                    'osac.openshift.io/instance_type': 'test-class'
+                  } }}
               spec: {}
 
         - name: Create an unbound Agent with an empty deployment-namespace label
@@ -171,10 +174,12 @@
               metadata:
                 name: manage-agents-wait-unbound-empty
                 namespace: hardware-inventory
-                labels:
-                  osac.openshift.io/cluster-order: manage-agents-wait-test
-                  osac.openshift.io/instance_type: test-class
-                  agent-install.openshift.io/clusterdeployment-namespace: ""
+                labels: >-
+                  {{ {
+                    cluster_order_label: 'manage-agents-wait-test',
+                    'osac.openshift.io/instance_type': 'test-class',
+                    'agent-install.openshift.io/clusterdeployment-namespace': ''
+                  } }}
               spec: {}
 
         - name: Wait until the unbound-Agent count confirms the claimed Agent is preserved

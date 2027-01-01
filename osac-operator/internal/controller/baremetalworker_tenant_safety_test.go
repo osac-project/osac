@@ -125,7 +125,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{
 			Metadata: privatev1.Metadata_builder{
 				Tenant: "tenant2", Name: bmiName,
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": orderName},
+				Labels:      map[string]string{osacClusterOrderNameLabel: orderName},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + orderName},
 			}.Build(),
 		}.Build())
@@ -251,7 +251,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{
 			Metadata: privatev1.Metadata_builder{
 				Tenant: tenant, Name: "other-worker",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+				Labels:      map[string]string{osacClusterOrderNameLabel: co.Name},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 			}.Build(),
 		}.Build())
@@ -276,7 +276,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{
 			Metadata: privatev1.Metadata_builder{
 				Tenant: tenant, Name: name,
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": "another-order"},
+				Labels:      map[string]string{osacClusterOrderNameLabel: "another-order"},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/another-order"},
 			}.Build(),
 		}.Build())
@@ -296,7 +296,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{
 			Metadata: privatev1.Metadata_builder{
 				Tenant: tenant, Name: co.Name + "-worker-0",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+				Labels:      map[string]string{osacClusterOrderNameLabel: co.Name},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 			}.Build(),
 		}.Build())
@@ -318,7 +318,7 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		bmi, err := fc.CreateBareMetalInstance(ctx, privatev1.BareMetalInstance_builder{
 			Metadata: privatev1.Metadata_builder{
 				Tenant: tenant, Name: co.Name + "-worker-0",
-				Labels:      map[string]string{"osac.openshift.io/cluster-order": co.Name},
+				Labels:      map[string]string{osacClusterOrderNameLabel: co.Name},
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "ClusterOrder/" + co.Name},
 			}.Build(),
 		}.Build())

@@ -192,7 +192,7 @@ func (s *clusterFixture) observeCleanupAllocations(ctx context.Context, g Gomega
 	var instances bmfv1.BareMetalInstanceList
 
 	err := environment.Client.List(ctx, &instances, client.InNamespace(environment.Namespace),
-		client.MatchingLabels{"osac.openshift.io/cluster-order": s.order.Name})
+		client.MatchingLabels{harness.OrderLabel: s.order.Name})
 	g.Expect(err).NotTo(HaveOccurred())
 
 	for _, instance := range instances.Items {

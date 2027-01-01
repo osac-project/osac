@@ -31,14 +31,12 @@ from tests.e2e.core.helpers import (
     wait_for_cr,
     wait_for_external_ip_allocated,
     wait_for_external_ip_cr,
-    wait_for_external_ip_deletion,
     wait_for_external_ip_pool_cr,
     wait_for_external_ip_pool_grpc_ready,
     wait_for_external_ip_pool_ready,
     wait_for_grpc_security_group_ready,
     wait_for_grpc_subnet_ready,
     wait_for_grpc_virtual_network_ready,
-    wait_for_nat_gateway_deletion,
     wait_for_nat_gateway_ready,
     wait_for_provision,
     wait_for_running,
@@ -55,7 +53,14 @@ from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.networking.cidrs import TENANT_SECOND_OCTETS, tenant_vn_cidr
-from tests.e2e.networking.teardown import teardown_sg, teardown_subnets, teardown_vnet, wait_owned_gone
+from tests.e2e.networking.teardown import (
+    teardown_external_ip,
+    teardown_nat,
+    teardown_sg,
+    teardown_subnets,
+    teardown_vnet,
+    wait_owned_gone,
+)
 from tests.e2e.networking.vmaas import guest_ssh, ssh_helper
 
 T = TypeVar("T")
@@ -660,9 +665,7 @@ def ready_nat_gateway(
 
     A failed cleanup step does not hide the test result, and leaks only its own resource.
     """
-    eip_cr = ""
     nat_id = ""
-    nat_cr = ""
     eip_id = grpc.create_external_ip(name=name, pool=pool_id)
     try:
         eip_cr = wait_for_external_ip_cr(k8s=k8s, uuid=eip_id)
@@ -684,14 +687,10 @@ def ready_nat_gateway(
     finally:
         if nat_id:
             try:
-                grpc.delete_nat_gateway(nat_gateway_id=nat_id)
-                if nat_cr:
-                    wait_for_nat_gateway_deletion(k8s=k8s, name=nat_cr)
+                teardown_nat(grpc, k8s, {"nat_id": nat_id})
             except Exception:
                 _LOG.warning("Could not remove NATGateway %s", name, exc_info=True)
         try:
-            grpc.delete_external_ip(external_ip_id=eip_id)
-            if eip_cr:
-                wait_for_external_ip_deletion(k8s=k8s, name=eip_cr)
+            teardown_external_ip(grpc, k8s, eip_id, name)
         except Exception:
             _LOG.warning("Could not remove ExternalIP %s", name, exc_info=True)

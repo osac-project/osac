@@ -10,6 +10,17 @@ global:
 
 database:
   connection: []
+  # pgxpool limits for the database URL. The OSAC umbrella chart renders
+  # these into the osac-db-metering-config URL (workload-db-secrets.yaml);
+  # standalone installs put pool_* params in their own URL. pgxpool
+  # otherwise defaults MaxConns to max(4, NumCPU), which follows the node's
+  # CPU count, not the container limit, and can exhaust the shared
+  # PostgreSQL server (OSAC-9765). The Deployment hashes this block into
+  # its checksum/database-pool pod annotation so an upgrade that changes
+  # it rolls the pod and the service re-reads the URL.
+  pool:
+    maxConns: 10
+    maxConnIdleTime: "5m"
 
 # Heartbeat round interval. One minute by default; each heartbeat is a rated
 # transaction in the billing provider, so a longer interval sends fewer of

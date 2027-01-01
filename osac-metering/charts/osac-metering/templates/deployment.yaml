@@ -17,6 +17,11 @@ spec:
       labels:
         {{- include "osac-metering.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: metering
+      annotations:
+        # The service reads the database URL once at startup. Hash the pool
+        # limits so a helm upgrade that changes them rolls the pod and the
+        # new URL takes effect; without this the cap silently never applies.
+        checksum/database-pool: {{ sha256sum (toYaml .Values.database.pool) }}
     spec:
       serviceAccountName: {{ include "osac-metering.fullname" . }}
       securityContext:

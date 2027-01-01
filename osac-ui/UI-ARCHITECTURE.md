@@ -1,5 +1,11 @@
 # OSAC UI architecture
 
+## Agent quick-start
+
+For implementation tasks — adding a new resource, route, page, or form — read
+[`docs/agent-patterns.md`](docs/agent-patterns.md) first. It contains step-by-step recipes,
+decision tables, and file-structure templates that complement this document.
+
 ## From route to page
 
 The React app creates the router, Connect transport and TanStack Query client in

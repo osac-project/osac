@@ -16,6 +16,12 @@ auto-merge (`e2e-pr.yml`, job `Auto-merge`). To keep one pull request from mergi
 convert it to a draft. The queue runs `CI` and
 `E2E` again on the result of merging, so what lands is what was tested.
 
+The separate, non-required advisory workflow runs direct lint and rendering for the UI chart, renders component and installer
+charts, validates those resources against pinned Kubernetes, OpenShift, and CRD schemas, and compares component
+manifests with KubeLinter and Checkov. It reports findings or incomplete scans outside the required `CI` workflow. See the
+[advisory Helm/schema guide](../docs/testing/advisory-helm-schema.md) and
+[workload-policy guide](../docs/testing/advisory-workload-policy.md) for scope, pins, and local commands.
+
 ## BMaaS Netris
 
 The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) runs only for changes that can affect it: the policy gives it

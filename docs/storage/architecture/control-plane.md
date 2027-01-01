@@ -83,6 +83,29 @@ The pinned VAST CSI driver omits `secrets` from request logs but logs
 Those configuration values are not passwords, but they are visible in VAST
 controller logs.
 
+### VAST Block backend selection
+
+For new VAST Block Volumes, Fulfillment records the backend selected for the
+tier at creation. The operator uses only the backend-specific preparation
+Secret in its configured storage namespace. It records the verified Secret
+identity alongside the successful CSI handle. Credentials remain in the Secret
+and the internal routing entries are excluded from CSI attach parameters.
+
+Deletion requires a matching recorded binding. Changing which backend a tier
+or compatibility alias points to does not change the Volume's binding. If the
+recorded backend is unavailable, its endpoint has been reassigned, or the
+preparation Secret has been replaced or points to a different target, the
+operator stops before issuing a backend delete. A credential rotation that
+updates the same Secret and preserves its target can still be used.
+
+This applies to Volumes provisioned with both updated Fulfillment and operator
+components. Before using this change, verify there are no pre-existing unbound
+VAST Block Volumes that must be carried forward. The operator cannot verify
+ownership of such a Volume from its handle, its current tier, or the alias and
+will retain it without issuing a backend delete. There is no migration for
+those records. The binding records a successful create result and does not
+recover a result that was lost before the handle could be saved.
+
 ### Follow-up: backend and configuration changes during a Volume lifecycle
 
 The initial VAST NFS wiring resolves the tier's current backend and its

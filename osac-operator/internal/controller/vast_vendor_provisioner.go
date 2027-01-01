@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 )
 
 // bytesPerGiB converts the Volume spec's GiB size to the CSI capacity in bytes.
@@ -124,12 +126,10 @@ type vendorDialer func(ctx context.Context, endpoint string, protocol v1alpha1.V
 // root_export and view_policy plus a VIP pool, which the caller supplies in
 // VendorCreateVolumeRequest.NFS.
 type VastVendorProvisioner struct {
-	// reader reads the per-tenant hub Secret. The operator already has
-	// cluster-wide secret read via its manager ClusterRole, so no extra RBAC is
-	// required.
+	// reader reads hub preparation Secrets in configNamespace.
 	reader client.Reader
-	// configNamespace is where the hub "vast-tenant-config-<tenant>" Secrets
-	// live (OSAC_STORAGE_CONFIG_NAMESPACE).
+	// configNamespace is the hub storage config namespace
+	// (OSAC_STORAGE_CONFIG_NAMESPACE).
 	configNamespace string
 	// endpoints maps a routing key to a vendor CSI controller gRPC endpoint.
 	// Keys are "<provider>/<protocol>" (e.g. "vast/nfs"); a bare "<provider>"
@@ -185,11 +185,9 @@ type tenantCreds struct {
 	uidHash      string
 }
 
-// CreateVolume provisions a block or NFS volume on the vendor array. It reads
-// the per-tenant credentials from the hub Secret, resolves the vendor controller
-// endpoint for the provider and protocol, and issues a CSI CreateVolume with the
-// credentials in the secrets field. CSI CreateVolume is idempotent, so a retried
-// call for an existing volume returns that volume rather than erroring.
+// CreateVolume provisions a block or NFS volume on the vendor array. The
+// protocol path resolves credentials and the CSI controller before sending
+// a request.
 func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCreateVolumeRequest) (VendorCreateVolumeResponse, error) {
 	if req.SizeGiB <= 0 || req.SizeGiB > maxCapacityGiB {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("requested capacity %d GiB is outside the supported range", req.SizeGiB)
@@ -210,7 +208,8 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
-	creds, err := p.readTenantCreds(ctx, req.Tenant, req.Protocol)
+	selection := req.VendorContext[volumecontext.BackendSelection]
+	creds, binding, err := p.readBlockTenantCreds(ctx, req.storageBackends, req.Tenant, selection)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
@@ -250,13 +249,15 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
 	}
 
+	// Keep the attach parameters used for CreateVolume. Add the internal
+	// routing entries only after the RPC and persist them with the handle.
+	vendorContext := maps.Clone(csiReq.Parameters)
+	vendorContext[volumecontext.BackendSelection] = selection
+	vendorContext[volumecontext.BackendBinding] = volumecontext.Fingerprint(binding, endpoint, vol.GetVolumeId())
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
 		Protocol:       string(v1alpha1.VolumeProtocolBlock),
-		// ControllerPublishVolume needs the same subsystem/tenant_name/vip_pool_* parameters
-		// CreateVolume used -- csiReq.Parameters already has exactly those, so reuse it rather than
-		// re-deriving a second copy that could drift out of sync.
-		VendorContext: csiReq.Parameters,
+		VendorContext:  vendorContext,
 	}, nil
 }
 
@@ -416,6 +417,20 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 			return err
 		}
 		csiSecrets = vastNFSCSISecrets(req.VASTNFSConfig)
+	} else if protocol == v1alpha1.VolumeProtocolBlock {
+		binding := req.VendorContext[volumecontext.BackendBinding]
+		if req.VendorVolumeID == "" || binding == "" {
+			return errVASTBlockBinding
+		}
+		creds, target, err := p.readBlockTenantCreds(ctx, req.storageBackends, req.Tenant,
+			req.VendorContext[volumecontext.BackendSelection])
+		if err != nil {
+			return err
+		}
+		if volumecontext.Fingerprint(target, endpoint, req.VendorVolumeID) != binding {
+			return errVASTBlockBinding
+		}
+		csiSecrets = creds.csiSecrets(req.Tenant)
 	} else {
 		creds, err := p.readTenantCreds(ctx, req.Tenant, protocol)
 		if err != nil {
@@ -531,14 +546,7 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 		return tenantCreds{}, fmt.Errorf("read hub secret %s/%s: %w", p.configNamespace, name, err)
 	}
 
-	creds := tenantCreds{
-		username:     string(secret.Data[secretKeyManagerUsername]),
-		password:     string(secret.Data[secretKeyManagerPassword]),
-		vastEndpoint: string(secret.Data[secretKeyVastEndpoint]),
-		vipPoolName:  string(secret.Data[secretKeyVipPoolName]),
-		vipPoolFQDN:  string(secret.Data[secretKeyVipPoolFQDN]),
-		uidHash:      string(secret.Data[secretKeyTenantUIDHash]),
-	}
+	creds := tenantCredsFromSecret(secret)
 	if creds.username == "" || creds.password == "" {
 		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing manager credentials", p.configNamespace, name)
 	}
@@ -556,6 +564,17 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, secretKeyTenantUIDHash)
 	}
 	return creds, nil
+}
+
+func tenantCredsFromSecret(secret *corev1.Secret) tenantCreds {
+	return tenantCreds{
+		username:     string(secret.Data[secretKeyManagerUsername]),
+		password:     string(secret.Data[secretKeyManagerPassword]),
+		vastEndpoint: string(secret.Data[secretKeyVastEndpoint]),
+		vipPoolName:  string(secret.Data[secretKeyVipPoolName]),
+		vipPoolFQDN:  string(secret.Data[secretKeyVipPoolFQDN]),
+		uidHash:      string(secret.Data[secretKeyTenantUIDHash]),
+	}
 }
 
 // applyVipPool sets the VIP pool CSI parameter, preferring the FQDN form when

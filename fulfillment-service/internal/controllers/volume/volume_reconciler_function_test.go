@@ -42,6 +42,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -280,6 +281,36 @@ var _ = Describe("buildSpec", func() {
 		spec := t.buildSpec()
 
 		Expect(spec.ComputeInstance).To(BeNil())
+	})
+})
+
+var _ = Describe("Volume backend selection projection", func() {
+	It("projects the reserved backend selection in the initial status write only", func() {
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		first := newVolumeCR("new", "test", "new", nil)
+		legacy := newVolumeCR("legacy", "test", "legacy", nil)
+		legacy.Status.Provider = "vast"
+		legacy.Status.Protocol = osacv1alpha1.VolumeProtocolBlock
+		legacy.Status.VendorVolumeID = "legacy-handle"
+		hub := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(first).WithObjects(first, legacy).Build()
+		source := privatev1.Volume_builder{
+			Metadata: privatev1.Metadata_builder{Annotations: map[string]string{volumecontext.BackendSelection: "selected-backend"}}.Build(),
+			Status: privatev1.VolumeStatus_builder{
+				Provider: "vast", Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+			}.Build(),
+		}.Build()
+		t := &task{volume: source, hubClient: hub}
+		Expect(t.stampStatus(context.Background(), first)).To(Succeed())
+		Expect(hub.Get(context.Background(), clnt.ObjectKeyFromObject(first), first)).To(Succeed())
+		Expect(first.Status.VendorContext).To(HaveKeyWithValue(volumecontext.BackendSelection, "selected-backend"))
+		source.GetMetadata().SetAnnotations(map[string]string{volumecontext.BackendSelection: "other"})
+		Expect(t.stampStatus(context.Background(), first)).To(Succeed())
+		Expect(hub.Get(context.Background(), clnt.ObjectKeyFromObject(first), first)).To(Succeed())
+		Expect(first.Status.VendorContext).To(HaveKeyWithValue(volumecontext.BackendSelection, "selected-backend"))
+		Expect(t.stampStatus(context.Background(), legacy)).To(Succeed())
+		Expect(hub.Get(context.Background(), clnt.ObjectKeyFromObject(legacy), legacy)).To(Succeed())
+		Expect(legacy.Status.VendorContext).To(BeEmpty())
 	})
 })
 

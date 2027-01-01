@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -31,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/osac-operator/api/volumecontext"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -39,8 +42,10 @@ import (
 // matching the vendor routing keys ("vast", "netapp", "pure", ...) that
 // osac-csi-driver's Helm-templated --vendor-controllers/--vendor-sockets maps use.
 type TierResolution struct {
-	Provider string
-	Protocol privatev1.StorageProtocol
+	Provider        string
+	Protocol        privatev1.StorageProtocol
+	BackendID       string
+	BackendEndpoint string
 }
 
 const (
@@ -242,9 +247,29 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 					Provider:            resolved.Provider, Protocol: resolved.Protocol,
 				}.Build())
 			}
-			return nil
+			return stampVolumeBackendSelection(candidate, resolved, inventory)
 		})
 	return
+}
+
+// stampVolumeBackendSelection replaces any incoming annotation using only the
+// backend resolved by the server and the tenant assigned to the candidate.
+func stampVolumeBackendSelection(vol *privatev1.Volume, resolved *TierResolution, inventory bool) error {
+	metadata := vol.GetMetadata()
+	annotations := maps.Clone(metadata.GetAnnotations())
+	delete(annotations, volumecontext.BackendSelection)
+	if !inventory && resolved.Provider == "vast" && resolved.Protocol == privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK {
+		if resolved.BackendID == "" || strings.TrimSpace(resolved.BackendEndpoint) == "" {
+			return grpcstatus.Error(grpccodes.FailedPrecondition, "VAST block tier requires a backend with a management endpoint")
+		}
+		if annotations == nil {
+			annotations = make(map[string]string)
+		}
+		annotations[volumecontext.BackendSelection] = resolved.BackendID + "/" +
+			volumecontext.Fingerprint(resolved.BackendEndpoint, metadata.GetTenant())
+	}
+	metadata.SetAnnotations(annotations)
+	return nil
 }
 
 func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error {
@@ -306,7 +331,27 @@ func (s *PrivateVolumesServer) Update(ctx context.Context,
 	// Set the merged spec back into the request for the generic update:
 	request.GetObject().SetSpec(merged.GetSpec())
 
-	err = s.generic.Update(ctx, request, &response)
+	// Preserve the routing annotation from the locked row when a metadata
+	// replacement omits this server-owned entry.
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(_ context.Context, current, candidate *privatev1.Volume) error {
+		storedMetadata := current.GetMetadata()
+		selection, hasSelection := storedMetadata.GetAnnotations()[volumecontext.BackendSelection]
+		metadata := candidate.GetMetadata()
+		annotations := metadata.GetAnnotations()
+		proposed, supplied := annotations[volumecontext.BackendSelection]
+		if (supplied && (!hasSelection || proposed != selection)) ||
+			(hasSelection && metadata.GetTenant() != storedMetadata.GetTenant()) {
+			return grpcstatus.Error(grpccodes.InvalidArgument, "the volume backend selection is immutable")
+		}
+		if hasSelection && !supplied {
+			if annotations == nil {
+				annotations = make(map[string]string)
+			}
+			annotations[volumecontext.BackendSelection] = selection
+			metadata.SetAnnotations(annotations)
+		}
+		return nil
+	})
 	return
 }
 

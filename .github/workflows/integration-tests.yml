@@ -1,9 +1,18 @@
 name: Integration Tests
 
 # Pull requests and the merge queue select integration suites in ci.yml (see .github/ci-tests.yml and tests.yml).
-# This workflow runs every integration suite on a schedule, by hand and from the nightly build.
+# This workflow runs every integration suite by default, with manual modes for the CaaS image cache pilot.
 on:  # yamllint disable-line rule:truthy
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Integration run to start
+        type: choice
+        default: all
+        options:
+          - all
+          - caas-source
+          - caas-registry-cache
   # 2x/day (every 12h). Offset 47 minutes past the hour, not on the hour --
   # GitHub Actions' shared cron scheduler queues everyone's on-the-hour
   # schedules together and can delay/drop them under load (see
@@ -45,14 +54,18 @@ jobs:
           persist-credentials: false
       - name: Select integration test runs
         id: tests
+        env:
+          SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'all' }}
         run: |
           set -euo pipefail
-          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c '
+          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -ce --arg suite "$SUITE" '
             [ .[] | select(.group == "integration")
+              | select($suite == "all" or (.kind == "it-caas" and (.extra_values // "") == ""))
               | if .fulfillment_group_count
                 then . as $test | range(1; .fulfillment_group_count + 1) as $number
                   | $test + {fulfillment_group: $number}
-                else . end ]')
+                else . end ]
+            | if $suite != "all" and length != 1 then error("expected one default CaaS job") else . end')
           echo "tests=${tests}" >> "$GITHUB_OUTPUT"
 
   tests:
@@ -76,3 +89,4 @@ jobs:
       extra_values: ${{ matrix.extra_values || '' }}
       test_suites: ${{ matrix.test_suites || '' }}
       ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
+      use_ee_registry_cache: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'caas-registry-cache' }}

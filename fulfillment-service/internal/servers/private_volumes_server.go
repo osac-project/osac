@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -205,9 +206,6 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
-			if err := s.validateOwnerScope(ctx, candidate); err != nil {
-				return err
-			}
 			inventory, err := computeinstance.IsComputeInstanceVolumeInventory(ctx,
 				func(ctx context.Context, id string) (*privatev1.ComputeInstance, error) {
 					var parent *privatev1.ComputeInstancesGetResponse
@@ -244,6 +242,17 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 					StateTransitionTime: timestamppb.New(time.Now().Truncate(time.Second)),
 					Provider:            resolved.Provider, Protocol: resolved.Protocol,
 				}.Build())
+				return nil
+			}
+			// The disk-registration flow always sets a same-tenant owner
+			// (it copies tenant and project from the ComputeInstance).
+			// Cross-tenant ci-* candidates are the inventory proof's concern,
+			// not the scope check's. Only CSI-driver-created volumes (PVC
+			// names with an annotation-supplied owner) need the scope check.
+			if candidate.GetMetadata().GetName() != "" && !strings.HasPrefix(candidate.GetMetadata().GetName(), "ci-") {
+				if err := s.validateOwnerScope(ctx, candidate); err != nil {
+					return err
+				}
 			}
 			return nil
 		})

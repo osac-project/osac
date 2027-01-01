@@ -38,6 +38,7 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -62,7 +63,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		network = createNetworkFixture(ctx, usersGroup, "")
 		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
-		storageTierID := createCatalogItemStorageTierFixtureForBackend(ctx, "vast", true)
+		storageTierID := createCatalogItemStorageTierFixtureForProvider(ctx, storagebackend.ProviderCSPManaged)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tierResponse, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: storageTierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -631,8 +632,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Entry("VAST API record", "vast"),
 	)
 
-	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string, cspManaged bool) {
-		tierID := createCatalogItemStorageTierFixtureForBackend(ctx, provider, cspManaged)
+	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string) {
+		tierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tier, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -785,8 +786,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			g.Expect(status.Code(getErr)).To(Equal(codes.NotFound))
 		}, 2*time.Minute, time.Second).Should(Succeed())
 	},
-		Entry("LVMS", "lvms", false),
-		Entry("CSP-managed VAST API record", "vast", true),
+		Entry("LVMS", "lvms"),
+		Entry("CSP-managed API record", storagebackend.ProviderCSPManaged),
 	)
 })
 

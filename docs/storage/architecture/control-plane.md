@@ -41,10 +41,11 @@ disk.
 
 The operator's storage reconciler runs for each tenant:
 
-1. **Collect tier definitions.** All configured StorageTiers are listed and
-   partitioned by their backend's ownership mode into OSAC-managed and
-   CSP-managed sets. Backend management credentials are resolved only for
-   OSAC-managed backends.
+1. **Collect tier definitions.** The operator lists the configured
+   StorageTiers and uses each backend's `spec.provider` to split them into
+   OSAC-managed and CSP-managed sets. A backend with `provider: csp-managed`
+   goes into the CSP-managed set. The operator resolves management
+   credentials only for OSAC-managed backends.
 2. **Resolve StorageClasses.** The reconciler lists StorageClasses on the
    operator's explicitly configured target cluster (with no
    local-cluster fallback) and matches them against the tier sets using the

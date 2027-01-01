@@ -54,6 +54,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 const testSSHPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
@@ -1348,8 +1349,8 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: backendSpecs}
 		})
 
-		DescribeTable("registers only the directly managed boot disk when using mixed backends", func(provider string, cspManaged bool) {
-			backendSpecs["boot-tier-id"] = &privatev1.StorageBackendSpec{Provider: provider, CspManaged: cspManaged}
+		DescribeTable("registers only the directly managed boot disk when using mixed backends", func(provider string) {
+			backendSpecs["boot-tier-id"] = &privatev1.StorageBackendSpec{Provider: provider}
 			volumes.create = func(_ context.Context, request *privatev1.VolumesCreateRequest) (*privatev1.VolumesCreateResponse, error) {
 				Expect(request.GetObject().GetMetadata().GetName()).To(HaveSuffix("-boot"))
 				return privatev1.VolumesCreateResponse_builder{
@@ -1367,8 +1368,8 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 			Expect(registrationStates(stored.object)).To(HaveKey("boot"))
 			Expect(registrationStates(stored.object)).To(HaveLen(1))
 		},
-			Entry("CSP-managed tier alongside OSAC CSI tiers", "pure", true),
-			Entry("LVMS tier alongside OSAC CSI tiers", "lvms", false),
+			Entry("CSP-managed tier alongside OSAC CSI tiers", storagebackend.ProviderCSPManaged),
+			Entry("LVMS tier alongside OSAC CSI tiers", "lvms"),
 		)
 
 		It("creates the CR without registering volumes when all disks use OSAC CSI", func() {
@@ -1390,7 +1391,7 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		volumes := &registrationVolumesClient{}
 		f, stored, _ := newHarness(gomock.NewController(GinkgoT()), instance, volumes, interceptor.Funcs{})
 		f.storageBackendsClient = diskRegistrationTestBackendsClient{specs: map[string]*privatev1.StorageBackendSpec{
-			"boot-tier-id":     {Provider: "netapp", CspManaged: true},
+			"boot-tier-id":     {Provider: storagebackend.ProviderCSPManaged},
 			"fast-tier-id":     {Provider: "pure"},
 			"capacity-tier-id": {Provider: "pure"},
 		}}

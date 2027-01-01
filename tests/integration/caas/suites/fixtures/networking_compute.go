@@ -13,6 +13,7 @@ import (
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -183,8 +184,7 @@ func ensureComputeStorageTier(ctx SpecContext, admin *grpc.ClientConn) string {
 				Object: privatev1.StorageBackend_builder{
 					Metadata: catalogMetadata("caas-it-compute-backend", "shared"),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider:   "vast",
-						CspManaged: true,
+						Provider: storagebackend.ProviderCSPManaged,
 					}.Build(),
 				}.Build(),
 			}.Build(),

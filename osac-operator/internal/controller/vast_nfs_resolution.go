@@ -27,6 +27,7 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 const (
@@ -158,7 +159,7 @@ func resolveTenantVASTNFSPreparations(
 func isOSACManagedVASTNFSBackend(backend *privatev1.StorageBackend) bool {
 	return backend != nil &&
 		backend.GetSpec().GetProvider() == storageProviderVAST &&
-		!backend.GetSpec().GetCspManaged() &&
+		!storagebackend.HasRetiredOwnershipField(backend.GetSpec()) &&
 		!hasBackendCredentialSource(backend.GetSpec().GetCredentials())
 }
 
@@ -221,7 +222,7 @@ func resolveVASTNFSVolumeConfig(
 	if backend.GetSpec().GetProvider() != storageProviderVAST {
 		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume tier references a non-VAST backend")
 	}
-	if backend.GetSpec().GetCspManaged() {
+	if storagebackend.HasRetiredOwnershipField(backend.GetSpec()) {
 		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume provisioning requires an OSAC-managed backend")
 	}
 	if hasBackendCredentialSource(backend.GetSpec().GetCredentials()) {

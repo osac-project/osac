@@ -27,6 +27,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // testBackendPassword is a dummy credential for a StorageBackend that only ever exists for the
@@ -475,13 +476,12 @@ var _ = Describe("Private storage tiers server", func() {
 		})
 
 		It("preserves NFS tier registration for CSP-managed and credentialed VAST backends", func() {
-			const cspManagedID = "csp-managed-vast"
+			const cspManagedID = "csp-managed-backend"
 			_, err := server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
 				Id:       cspManagedID,
 				Metadata: privatev1.Metadata_builder{Name: cspManagedID, Tenant: auth.SharedTenant}.Build(),
 				Spec: privatev1.StorageBackendSpec_builder{
-					Provider:   "vast",
-					CspManaged: true,
+					Provider: storagebackend.ProviderCSPManaged,
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())

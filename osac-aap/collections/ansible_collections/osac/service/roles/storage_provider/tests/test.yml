@@ -2294,8 +2294,8 @@
     - name: Check each unsupported provider and cluster action on vmaas
       ansible.builtin.include_tasks: _assert_vmaas_unsupported.yml
       loop:
-        - {provider: netapp, protocol: block, action: ensure_storage_class, gap: cspManaged}
-        - {provider: netapp, protocol: block, action: teardown_cluster_storage, gap: cspManaged}
+        - {provider: netapp, protocol: block, action: ensure_storage_class, gap: netapp_unsupported}
+        - {provider: netapp, protocol: block, action: teardown_cluster_storage, gap: netapp_unsupported}
       loop_control:
         loop_var: _vmaas_case
         label: "{{ _vmaas_case.provider }} {{ _vmaas_case.action }}"

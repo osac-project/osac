@@ -134,10 +134,13 @@ type: Opaque
 data: {}
 {{- end }}
 ---
-{{- if .Values.instanceGroups.storageFulfillment.enabled }}
-{{- /* csiCharts fills the CSI chart keys; the same keys in config win. */}}
-{{- $csiEnv := include "osac-aap.csiChartEnv" (dict "Values" .Values "backends" true) | fromYaml -}}
-{{- $cfg := merge (deepCopy (.Values.instanceGroups.storageFulfillment.config | default dict)) $csiEnv -}}
+{{- /* The cluster storage job always needs the CSI chart keys from csiCharts.
+       storageFulfillment adds its config, whose keys win, and its secret. */}}
+{{- $storage := .Values.instanceGroups.storageFulfillment -}}
+{{- $cfg := include "osac-aap.csiChartEnv" (dict "Values" .Values "backends" true) | fromYaml -}}
+{{- if $storage.enabled -}}
+{{- $cfg = merge (deepCopy ($storage.config | default dict)) $cfg -}}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -163,33 +166,13 @@ metadata:
     osac.openshift.io/project: osac-aap
 type: Opaque
 data:
-  {{- range $key, $val := .Values.instanceGroups.storageFulfillment.secret }}
+  {{- if $storage.enabled }}
+  {{- range $key, $val := $storage.secret }}
   {{- if $val }}
   {{ $key }}: {{ $val | b64enc | quote }}
   {{- end }}
   {{- end }}
-{{- else }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: storage-operations-ig
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-aap.labels" . | nindent 4 }}
-    osac.openshift.io/project: osac-aap
-data: {}
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: storage-operations-ig
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-aap.labels" . | nindent 4 }}
-    osac.openshift.io/project: osac-aap
-type: Opaque
-data: {}
-{{- end }}
+  {{- end }}
 ---
 {{- if .Values.instanceGroups.publishTemplates.enabled }}
 apiVersion: v1

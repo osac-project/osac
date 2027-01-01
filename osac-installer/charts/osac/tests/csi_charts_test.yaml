@@ -43,6 +43,24 @@ tests:
           path: data.OSAC_CSI_BACKENDS_CHART_VERSION
           value: "1.2.4"
 
+  - it: gives the storage worker only the charts while storage fulfillment is off
+    set:
+      aap.instanceGroups.storageFulfillment.enabled: false
+      aap.instanceGroups.storageFulfillment.config.VAST_VALIDATE_CERTS: "false"
+    documentSelector: *storageConfigMap
+    asserts:
+      - equal:
+          path: data.OSAC_CSI_DRIVER_CHART_VERSION
+          value: "1.2.3"
+      - equal:
+          path: data.OSAC_CSI_BACKENDS_CHART_REF
+          value: oci://registry.stage.redhat.io/cloud-extensions/rhce-csi-backends-chart
+      - equal:
+          path: data.OSAC_CSI_BACKENDS_CHART_VERSION
+          value: "1.2.4"
+      - notExists:
+          path: data.VAST_VALIDATE_CERTS
+
   - it: takes the CSI chart keys only from csiCharts
     set:
       aap.instanceGroups.storageFulfillment.config.OSAC_CSI_BACKENDS_CHART_VERSION: "9.9.9"

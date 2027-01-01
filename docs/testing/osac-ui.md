@@ -11,7 +11,7 @@ Touched-area requirements: [component guide](../../osac-ui/AGENTS.md#test).
 | Tier | Suite (by directory/role) | Exercises for real | Faked or omitted |
 |---|---|---|---|
 | Unit | Vitest suites in `apps/app-frontend/src` and `libs/ui-components/src` (`pnpm test`) | Components, hooks, and API wiring with an in-memory Connect transport | No browser, no deployed proxy, no fulfillment service |
-| UI E2E (manual) | Playwright flows in `apps/e2e-tests` (`src/vmaas/`, `src/networking/`) driven by the harness in `apps/playwright` | Real browser through the deployed SPA, Go proxy, Keycloak OIDC login, and fulfillment-service: VMaaS resource and VM journeys, External IP pool and tenant allocation, Security group create and edit-rules, Subnet list/create/delete | Only the failure-path tests fake a response: they intercept the list or create request and return HTTP 500/400. Everything else runs against the deployment; the suite needs admin and tenant credentials, so it never runs in CI |
+| UI E2E (manual) | Playwright flows in `apps/e2e-tests` (`src/vmaas/`, `src/networking/`, `src/secrets/`) driven by the harness in `apps/playwright` | Real browser through the deployed SPA, Go proxy, Keycloak OIDC login, and fulfillment-service: VMaaS resource and VM journeys, External IP pool and tenant allocation, Security group create and edit-rules, Subnet list/create/delete, Windows user-data Secret create/reveal/delete | Only the failure-path tests fake a response: they intercept the list or create request and return HTTP 500/400. Everything else runs against the deployment; the suite needs admin and tenant credentials, so it never runs in CI |
 
 `pnpm run typecheck`, `pnpm lint` and `pnpm test` are separate CI jobs and the
 unit tier gate for this component. The Playwright flows are manual: see
@@ -40,7 +40,8 @@ unit tier gate for this component. The Playwright flows are manual: see
   deletes only records whose id still matches. Without a record it refuses to
   act, so a name collision cannot remove another run's External IP or pool. The
   Security group specs use
-  `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json` the same way. Run
+  `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json` and the Secret
+  journey uses `/tmp/osac-secret-state-<OSAC_E2E_INSTANCE>.json` the same way. Run
   one suite run per instance index, and clean up an interrupted run before
   starting another one.
 - **A suite-created pool can outlive the run.** When the tenant is onboarded

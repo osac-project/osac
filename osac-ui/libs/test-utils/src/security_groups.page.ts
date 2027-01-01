@@ -34,17 +34,6 @@ export const SECURITY_GROUP_CREATE_REQUEST = /\/api\/fulfillment\/[\w.]*\.Securi
 export const SECURITY_GROUP_UPDATE_REQUEST = /\/api\/fulfillment\/[\w.]*\.SecurityGroups\/Update$/;
 export const SECURITY_GROUP_DELETE_REQUEST = /\/api\/fulfillment\/[\w.]*\.SecurityGroups\/Delete$/;
 
-/** Count requests matching a service pattern from now on; call the result later. */
-export const countMatchingRequests = (page: Page, pattern: RegExp): (() => number) => {
-  let count = 0;
-  page.on('request', (request) => {
-    if (pattern.test(request.url())) {
-      count += 1;
-    }
-  });
-  return () => count;
-};
-
 const securityGroupTable = (page: Page) => page.getByRole(...SecurityGroupsPage.table);
 
 const securityGroupRow = (page: Page, name: string) =>

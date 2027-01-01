@@ -4,10 +4,10 @@ import { loginAsTenantAdmin, resolveTenantAdminIdentity } from './identity';
 import { forgetCreatedSecurityGroup, recordCreatedSecurityGroup } from './security_group_run_state';
 import { securityGroupCreateName } from './security_group_test_data';
 import { SecurityGroupCreatePage } from '../../../../libs/locators/security_groups';
+import { countMatchingRequests } from '../../../../libs/test-utils/src/general/request_count';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   SECURITY_GROUP_CREATE_REQUEST,
-  countMatchingRequests,
   createSecurityGroup,
   expectSecurityGroupListed,
   expectSecurityGroupNotListed,

@@ -1,0 +1,46 @@
+name: Advisory linters
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    branches: [main, 'release-*']
+  merge_group:
+
+concurrency:
+  group: advisory-linters-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read  # Checkout and scan tracked repository files.
+  checks: read  # Read the fast-track check for this pull request or queue entry.
+  pull-requests: read  # Resolve pull-request metadata for the fast-track check.
+
+jobs:
+  advisory-linters:
+    name: ShellCheck, actionlint, and Hadolint
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: osac-project/osac-ci/.github/actions/fast-track-check@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
+        id: fast
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          number: ${{ github.event.pull_request.number }}
+          head-ref: ${{ github.event.merge_group.head_ref }}
+      - id: checkout
+        if: ${{ vars.CI_GATING_ENABLED == 'false' || steps.fast.outputs.fast != 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan tracked files
+        if: steps.checkout.outcome == 'success'
+        run: timeout --kill-after=20s 8m python3 tools/advisory-linters.py
+      - name: Report a skipped scan
+        if: ${{ vars.CI_GATING_ENABLED != 'false' && steps.fast.outputs.fast == 'true' }}
+        run: |
+          echo '**Advisory linters: SKIPPED** — the fast-track check reported fast=true; no scan ran. Set CI_GATING_ENABLED=false to force the scan.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Report an incomplete scan
+        if: failure()
+        run: |
+          echo '**Advisory linters: INCOMPLETE** — see failed setup or scan step.' >> "$GITHUB_STEP_SUMMARY"

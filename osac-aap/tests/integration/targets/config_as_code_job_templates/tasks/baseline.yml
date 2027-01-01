@@ -18,6 +18,8 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars_files:
+    - "{{ cac_role_dir }}/defaults/main.yml"
   vars:
     aap_prefix: osac-it
     aap_fulfillment_reader_issuer_url: https://keycloak.example.test/realms/osac
@@ -25,10 +27,6 @@
     aap_project_name: osac-it-project
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     aap_ee_image_pull: missing
-    # This playbook loads vars/controller.yml directly instead of running the
-    # role, so mirror the role default that gates the FlashBlade admin
-    # credential. Pure deployments flip this on in their own vars.
-    aap_flashblade_admin_enabled: false
     osac_publish_templates_enabled: false
     cac_role_dir: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap
@@ -97,6 +95,23 @@
           - >-
             (controller_templates | selectattr('name', 'equalto', aap_prefix ~ '-create-compute-instance') | first).credentials
             | default(omit) == omit
+
+    - name: Verify the bare-metal templates have no credentials by default
+      ansible.builtin.assert:
+        that:
+          - cac_by_name[aap_prefix ~ '-create-bare-metal-instance'].credentials == []
+          - cac_by_name[aap_prefix ~ '-delete-bare-metal-instance'].credentials == []
+
+    - name: Verify the enabled NICo credential attaches only to bare-metal templates
+      vars:
+        aap_nico_enabled: true
+      ansible.builtin.assert:
+        that:
+          - >-
+            controller_templates | selectattr('credentials', 'defined')
+            | selectattr('credentials', 'contains', aap_nico_credential_name)
+            | map(attribute='name') | list
+            == [aap_prefix ~ '-create-bare-metal-instance', aap_prefix ~ '-delete-bare-metal-instance']
 
     - name: Show the networking job templates
       ansible.builtin.debug:

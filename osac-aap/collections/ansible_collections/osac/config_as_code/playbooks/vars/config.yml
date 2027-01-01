@@ -38,6 +38,12 @@ addon_operator_max_concurrent_jobs: "{{ lookup('env', 'AAP_ADDON_OPERATOR_MAX_CO
 netris_ca_config_map_name: "{{ lookup('env', 'NETRIS_CA_CONFIGMAP', default='') }}"
 netris_ca_path: "{{ '/etc/netris/ca/bundle.pem' if netris_ca_config_map_name else '' }}"
 
+aap_nico_enabled: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_ENABLED', default='false') | bool }}"
+aap_nico_api_url: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_API_URL', default='') }}"
+aap_nico_org: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_ORG', default='') }}"
+aap_nico_token_url: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_TOKEN_URL', default='') }}"
+aap_nico_client_id: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_CLIENT_ID', default='') }}"
+aap_nico_client_secret: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_NICO_CLIENT_SECRET', default='') }}"
 aap_fulfillment_reader_issuer_url: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_SECRET_READER_ISSUER_URL') }}"
 aap_fulfillment_reader_api_url: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_SECRET_READER_API_URL') }}"
 aap_flashblade_admin_api_token: "{{ lookup('ansible.builtin.env', 'PUREFB_API') }}"

@@ -264,11 +264,11 @@ last successful bootstrap run.
 {{/*
 Fingerprint of everything the config-as-code playbook reads, except the inputs
 that are only known at run time (see bootstrapIdentityScript): the project
-content, the subscription manifest Secret and the external Fulfillment reader
-Secret/ConfigMap. Here: the rendered templates that become the config-as-code
-secrets and the instance groups, plus the images the run uses. Bump algorithm=
-whenever the inputs or the way they are folded in change, so existing markers
-stop matching.
+content, the subscription manifest Secret, the external Fulfillment reader
+Secret/ConfigMap, and the parent-rendered NICo credentials Secret. Here: the
+rendered templates that become the config-as-code secrets and the instance
+groups, plus the images the run uses. Bump algorithm= whenever the inputs or
+the way they are folded in change, so existing markers stop matching.
 */}}
 {{- define "osac-aap.bootstrapInputsHash" -}}
 {{- $config := printf "%s\n---\n%s\n---\n%s"
@@ -341,7 +341,8 @@ fi
 # recorded identity always describes the reader configure actually applied;
 # a rotated reader fails the next comparison, and configure re-runs.
 reader_fingerprint=$(printf '%s\0%s\0%s\0' "${OSAC_AAP_SECRET_READER_CLIENT_SECRET:-}" "${OSAC_AAP_SECRET_READER_ISSUER_URL:-}" "${OSAC_AAP_SECRET_READER_API_URL:-}" | sha256sum | cut -d' ' -f1)
-identity=$(printf '%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader:${reader_fingerprint}" | sha256sum | cut -d' ' -f1)
+nico_fingerprint=$(printf '%s\0%s\0%s\0%s\0%s\0%s\0' "${OSAC_AAP_NICO_ENABLED:-}" "${OSAC_AAP_NICO_API_URL:-}" "${OSAC_AAP_NICO_ORG:-}" "${OSAC_AAP_NICO_TOKEN_URL:-}" "${OSAC_AAP_NICO_CLIENT_ID:-}" "${OSAC_AAP_NICO_CLIENT_SECRET:-}" | sha256sum | cut -d' ' -f1)
+identity=$(printf '%s\n%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader:${reader_fingerprint}" "nico:${nico_fingerprint}" | sha256sum | cut -d' ' -f1)
 printf '%s' "${identity}" > /state/identity
 echo "Bootstrap identity ${identity}"
 if [ "${FORCE_RUN}" = "true" ]; then
@@ -392,6 +393,10 @@ oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . 
 
 {{/* Shared bootstrap-state init container env/volumeMounts/resources/securityContext. */}}
 {{- define "osac-aap.bootstrapStateContainerSpec" -}}
+envFrom:
+- secretRef:
+    name: {{ .Values.configAsCode.nicoCredentialsSecretName }}
+    optional: true
 env:
 - name: HOME
   value: /tmp

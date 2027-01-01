@@ -16,16 +16,12 @@ global:
     # internalGateway is configured (shared mode renders no private
     # Gateway).
     internalSharedIngress: false
-
 fullnameOverride: "bmf-operator"
-
 image:
   repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-  tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+  tag: sha-73b634c # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   pullPolicy: IfNotPresent
-
 replicaCount: 1
-
 resources:
   limits:
     cpu: 500m
@@ -33,11 +29,9 @@ resources:
   requests:
     cpu: 10m
     memory: 64Mi
-
 serviceAccount:
   create: true
   name: ""
-
 secrets:
   inventoryConfig: "osac-inventory-config"
   managementConfig: "osac-management-config"
@@ -45,7 +39,6 @@ secrets:
   bcmCerts: "osac-bcm-certs"
   netboxToken: "osac-netbox-token"
   netboxCA: "osac-netbox-ca"
-
 env:
   aapUrl: ""
   aapTokenSecretName: "osac-aap-api-token"
@@ -53,7 +46,6 @@ env:
   aapInsecureSkipVerify: ""
   # How often the operator reads the status of an AAP job and of the host's network, such as "10s". Empty: 30s.
   provisionPollInterval: ""
-
 secretAPI:
   # The chart default keeps the Secret API client on. An explicitly
   # empty value derives the URL from the ingress
@@ -70,7 +62,6 @@ secretAPI:
     # set the existing ConfigMap here before rollout.
     configMap: ""
     key: "bundle.pem"
-
 netbox:
   enabled: false
   # BMH namespace used for Metal3 management and BMC Secret RBAC in NetBox mode.
@@ -83,7 +74,6 @@ netbox:
   # Leave true unless the BMCs use untrusted certificates; a single device can
   # override it with the NetBox custom field osac_bmc_certificate_verification.
   enableBMCCertificateVerification: true
-
 bcm:
   enabled: false
   url: ""
@@ -93,7 +83,6 @@ bcm:
   insecureSkipVerify: false
   hostClass: "bcm"
   bmhNamespace: ""
-
 nico:
   enabled: false
   url: ""
@@ -107,7 +96,6 @@ nico:
     clientSecret: ""
   # Required labels identifying the Machines this installation may claim.
   machinePoolSelector: {}
-
 metal3:
   enabled: false
   namespace: ""

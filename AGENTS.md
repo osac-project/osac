@@ -107,7 +107,9 @@ for control-loop boundaries and cross-component dependencies.
   not hypothetical ones or unrelated suites.
 - Follow the [testing policy](docs/INTEGRATION-TESTING.md). Add meaningful
   behavior or regression coverage where needed, preferably in an existing suite;
-  do not add tests or harnesses merely because a file changed.
+  do not add tests or harnesses merely because a file changed. Apply the
+  [test reuse guidance](docs/INTEGRATION-TESTING.md#reuse-existing-tests) when
+  adding coverage or reviewing new coverage in a PR diff.
 - Avoid low-value tests that merely restate the edit without independently
   checking meaningful behavior or a documented external contract—for example,
   asserting that a newly added exclusion string appears in YAML. Prefer existing

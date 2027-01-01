@@ -22,6 +22,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -141,37 +143,66 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 			}),
 		)
 
-		It("holds VM provisioning while allowing deletion reconciliation", func() {
-			instance := newTestClusterOrder("cluster-order-vm-provisioning")
+		DescribeTable("starts provisioning for typed worker requests", func(name string, request osacv1alpha1.NodeRequest) {
+			instance := newTestClusterOrder("cluster-order-provisioning-" + name)
+			instance.Spec.NodeRequests = []osacv1alpha1.NodeRequest{request}
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+			DeferCleanup(func() {
+				latest := getClusterOrder(instance.Name)
+				namespace, err := reconciler.findNamespace(ctx, latest)
+				Expect(err).NotTo(HaveOccurred())
+				if namespace != nil {
+					Expect(k8sClient.DeleteAllOf(ctx, &rbacv1.RoleBinding{}, client.InNamespace(namespace.Name))).To(Succeed())
+					Expect(k8sClient.DeleteAllOf(ctx, &corev1.ServiceAccount{}, client.InNamespace(namespace.Name))).To(Succeed())
+					Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
+				}
+				latest.Finalizers = nil
+				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, latest)).To(Succeed())
+			})
+			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(statusPollInterval))
+			instance = getClusterOrder(instance.Name)
+			Expect(instance.Finalizers).To(ContainElement(osacFinalizer))
+			Expect(instance.Status.Phase).To(Equal(osacv1alpha1.ClusterOrderPhaseProgressing))
+			Expect(instance.Status.ProvisioningJobs).To(HaveLen(1))
+			Expect(instance.Status.ProvisioningJobs[0].Type).To(Equal(osacv1alpha1.JobTypeProvision))
+			Expect(instance.Status.ProvisioningJobs[0].JobID).To(Equal(provider.provisionJobID))
+			Expect(provider.provisionCallCount).To(Equal(1))
+			namespace, err := reconciler.findNamespace(ctx, instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(namespace).NotTo(BeNil())
+		},
+			Entry("bare metal", "bm", osacv1alpha1.NodeRequest{
+				NodeSet: "workers", NumberOfNodes: 3,
+				BareMetal: &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard"},
+			}),
+			Entry("virtual machine", "vm", osacv1alpha1.NodeRequest{
+				NodeSet: "workers", NumberOfNodes: 3,
+				VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
+			}),
+		)
+
+		It("reconciles VM worker deletion without a provisioning provider", func() {
+			instance := newTestClusterOrder("cluster-order-vm-deletion")
 			instance.Spec.NodeRequests = []osacv1alpha1.NodeRequest{{
 				NodeSet: "workers", NumberOfNodes: 3,
 				VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
 			}}
+			instance.Finalizers = []string{"test.osac.openshift.io/hold"}
 			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
 			DeferCleanup(func() {
 				latest := getClusterOrder(instance.Name)
 				latest.Finalizers = nil
 				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
 			})
-			request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)}
-			result, err := reconciler.Reconcile(ctx, request)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.IsZero()).To(BeTrue())
-			instance = getClusterOrder(instance.Name)
-			Expect(instance.Finalizers).To(BeEmpty())
-			Expect(instance.Status.ProvisioningJobs).To(BeEmpty())
-			Expect(provider.provisionCallCount).To(BeZero())
-			namespace, err := reconciler.findNamespace(ctx, instance)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(namespace).To(BeNil())
-
-			instance.Finalizers = []string{"test.osac.openshift.io/hold"}
-			Expect(k8sClient.Update(ctx, instance)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, instance)).To(Succeed())
 			reconciler.ProvisioningProvider = nil
-			_, err = reconciler.Reconcile(ctx, request)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(getClusterOrder(instance.Name).Status.Phase).To(Equal(osacv1alpha1.ClusterOrderPhaseDeleting))
+			Expect(provider.provisionCallCount).To(BeZero())
 		})
 	})
 

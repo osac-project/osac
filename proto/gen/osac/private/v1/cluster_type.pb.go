@@ -555,8 +555,7 @@ type ClusterSpec struct {
 	// When true and provider networking is enabled, the system creates two ExternalIPs:
 	// one for the API server endpoint and one for the ingress endpoint.
 	// The ExternalIP pool is selected automatically based on available capacity.
-	// Attachments are created once the cluster endpoints are ready. VM-backed clusters
-	// retain the addresses without attachments while cluster provisioning is unsupported.
+	// Attachments are created once the cluster endpoints are ready.
 	//
 	// Immutable after creation.
 	//
@@ -950,8 +949,7 @@ type ClusterSpec_builder struct {
 	// When true and provider networking is enabled, the system creates two ExternalIPs:
 	// one for the API server endpoint and one for the ingress endpoint.
 	// The ExternalIP pool is selected automatically based on available capacity.
-	// Attachments are created once the cluster endpoints are ready. VM-backed clusters
-	// retain the addresses without attachments while cluster provisioning is unsupported.
+	// Attachments are created once the cluster endpoints are ready.
 	//
 	// Immutable after creation.
 	//

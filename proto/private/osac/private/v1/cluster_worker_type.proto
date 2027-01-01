@@ -33,7 +33,6 @@ message ClusterBareMetalWorkers {
 }
 
 // Workers running in virtual machines.
-// VM-backed clusters support configuration only; provisioning is not yet supported.
 message ClusterVirtualMachineWorkers {
   InstanceTypeReference instance_type = 1 [(buf.validate.field).required = true];
 }

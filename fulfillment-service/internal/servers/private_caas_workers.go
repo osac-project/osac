@@ -16,6 +16,37 @@ import (
 
 const caasAutoClusterSecurityGroupPrefix = "auto-sg-"
 
+// lockWorkerClusterForCreate validates and locks a worker's parent Cluster.
+// It requires a controller caller when a parent is specified and returns nil
+// for standalone instances.
+func (s *PrivateComputeInstancesServer) lockWorkerClusterForCreate(
+	ctx context.Context, instance *privatev1.ComputeInstance,
+) (*privatev1.Cluster, error) {
+	clusterID := instance.GetStatus().GetCluster().GetId()
+	if clusterID == "" {
+		return nil, nil
+	}
+	if !auth.IsControllerServiceAccount(ctx) {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"status.cluster is accepted only for private CaaS worker creates")
+	}
+	// Match Cluster deletion's lock order: Cluster before network resources.
+	cluster, err := lockRecord(ctx, s.clustersDao, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	metadata := instance.GetMetadata()
+	clusterMetadata := cluster.GetMetadata()
+	if metadata.GetTenant() != clusterMetadata.GetTenant() || metadata.GetProject() != clusterMetadata.GetProject() {
+		return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+			"worker tenant and project must match its owning Cluster")
+	}
+	if clusterMetadata.HasDeletionTimestamp() || cluster.GetStatus().GetState() == privatev1.ClusterState_CLUSTER_STATE_DELETING {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the owning Cluster is being deleted")
+	}
+	return cluster, nil
+}
+
 func (s *PrivateBareMetalInstancesServer) validateCaaSWorkerCreate(
 	ctx context.Context,
 	instance *privatev1.BareMetalInstance,

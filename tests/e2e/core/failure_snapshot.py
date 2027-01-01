@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ BUDGET_S = 60.0
 MAX_WORKERS = 6
 SOURCE_COMMAND_TIMEOUT_S = 30
 CAAS_COMMAND_TIMEOUT_S = 5
+GUEST_LOG_NAMESPACES = {"openshift-multus", "openshift-ovn-kubernetes", "openshift-ingress", "metallb-system"}
 CHECKPOINT_BUDGET_S = 10.0
 GUEST_KINDS = (Kind.TRAFFIC_BLOCKED, Kind.TEST_SSH_FAILED, Kind.UNCLASSIFIED, Kind.ASSERTION)
 # The capture time and the boot time first, so the dump lines up with the logs and a reboot shows.
@@ -83,6 +84,7 @@ class Window:
     started_at: datetime
     logs_since: datetime | None = None
     deadline: float | None = None
+    ids: dict[str, str] = field(default_factory=dict)
 
     @property
     def log_start(self) -> datetime:
@@ -195,7 +197,9 @@ class Snapshotter:
             },
         )
         budget = min(self.budget_s, CHECKPOINT_BUDGET_S) if checkpoint else self.budget_s
-        window = Window(started_at, logs_since=logs_since, deadline=time.monotonic() + budget)
+        window = Window(
+            started_at, logs_since=logs_since, deadline=time.monotonic() + budget, ids=(record or {}).get("ids", {})
+        )
         self._run_sources(directory, window, self.sources.for_kind(kind))
         self._scrub(directory)
         return relative
@@ -298,7 +302,7 @@ def logs_source(k8s: K8sClient, namespace: str) -> SourceFn:
 
 
 def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
-    """Keep approved identity, ownership, status and guest networking configuration."""
+    """Keep approved resource identity, status and configuration fields."""
     if "items" in value:
         return {
             "apiVersion": value.get("apiVersion"),
@@ -329,6 +333,19 @@ def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
         if key in ("osac.openshift.io/tenant", "osac.openshift.io/owner-reference")
     }
     kind = value.get("kind")
+    if kind == "Machine":
+        identity["annotations"].update(
+            {
+                key: "present"
+                for key in (metadata.get("annotations") or {})
+                if key.startswith(
+                    (
+                        "pre-drain.delete.hook.machine.cluster.x-k8s.io/",
+                        "pre-terminate.delete.hook.machine.cluster.x-k8s.io/",
+                    )
+                )
+            }
+        )
     status = value.get("status") or {}
     status_fields = {
         "ClusterOrder": (
@@ -384,8 +401,34 @@ def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
             "initialization",
         ),
         "NodePool": ("conditions", "replicas", "version", "nodesInfo"),
-        "VirtualMachine": ("conditions", "printableStatus", "ready"),
-        "VirtualMachineInstance": ("conditions", "phase", "phaseTransitionTimestamps", "reason"),
+        "ComputeInstance": ("phase", "conditions", "virtualMachineReference", "tenantReference", "jobs"),
+        "VirtualMachine": ("conditions", "printableStatus", "ready", "created"),
+        "VirtualMachineInstance": ("phase", "conditions", "nodeName", "phaseTransitionTimestamps", "reason"),
+        "DataVolume": ("phase", "conditions", "progress", "claimName"),
+        "PersistentVolumeClaim": ("phase", "conditions", "capacity", "accessModes"),
+        "MachineSet": ("replicas", "readyReplicas", "availableReplicas", "observedGeneration", "conditions"),
+        "Machine": ("phase", "conditions", "nodeRef", "bootstrapReady", "infrastructureReady"),
+        "AgentMachine": ("ready", "conditions"),
+        "Namespace": ("phase", "conditions"),
+        "Deployment": (
+            "replicas",
+            "readyReplicas",
+            "availableReplicas",
+            "updatedReplicas",
+            "unavailableReplicas",
+            "observedGeneration",
+            "conditions",
+        ),
+        "DaemonSet": (
+            "desiredNumberScheduled",
+            "currentNumberScheduled",
+            "numberReady",
+            "numberAvailable",
+            "numberUnavailable",
+            "updatedNumberScheduled",
+            "observedGeneration",
+            "conditions",
+        ),
         "Node": ("conditions", "addresses", "capacity", "allocatable", "nodeInfo"),
         "Pod": (
             "phase",
@@ -424,9 +467,49 @@ def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
         "IPAddressPool": ("addresses", "autoAssign", "avoidBuggyIPs"),
         "L2Advertisement": ("ipAddressPools", "ipAddressPoolSelectors", "interfaces", "nodeSelectors"),
         "NodePool": ("clusterName", "replicas"),
+        "Node": ("unschedulable", "taints"),
+        "MachineSet": ("replicas",),
+        "Machine": ("clusterName", "infrastructureRef", "providerID"),
+        "AgentMachine": ("agentRef",),
+        "Namespace": ("finalizers",),
+        "Deployment": ("replicas",),
+        "PersistentVolumeClaim": ("resources", "storageClassName", "accessModes", "volumeMode", "volumeName"),
     }.get(kind, ())
+    spec = value.get("spec") or {}
     if safe_spec:
-        result["spec"] = {key: item for key, item in value.get("spec", {}).items() if key in safe_spec}
+        result["spec"] = {key: item for key, item in spec.items() if key in safe_spec}
+    if kind == "Pod":
+        result["spec"] = {
+            key: spec[key]
+            for key in ("nodeName", "nodeSelector", "affinity", "tolerations", "overhead", "resources", "schedulerName")
+            if key in spec
+        }
+        for group in ("containers", "initContainers"):
+            result["spec"][group] = [
+                {key: container[key] for key in ("name", "image", "resources") if key in container}
+                for container in spec.get(group, [])
+            ]
+    elif kind in ("VirtualMachine", "VirtualMachineInstance"):
+        vm_spec = (spec.get("template") or {}).get("spec", {}) if kind == "VirtualMachine" else spec
+        domain = vm_spec.get("domain") or {}
+        result["spec"] = {
+            "domain": {key: domain[key] for key in ("cpu", "memory", "resources") if key in domain},
+            "volumes": [
+                {key: volume[key] for key in ("name", "persistentVolumeClaim", "dataVolume") if key in volume}
+                for volume in vm_spec.get("volumes", [])
+                if "persistentVolumeClaim" in volume or "dataVolume" in volume
+            ],
+        }
+    elif kind == "DataVolume":
+        result["spec"] = {
+            group: {
+                key: storage[key]
+                for key in ("resources", "storageClassName", "accessModes", "volumeMode")
+                if key in storage
+            }
+            for group in ("pvc", "storage")
+            if (storage := spec.get(group))
+        }
     for key in (
         "addressType",
         "endpoints",
@@ -446,9 +529,23 @@ def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _collect_state(directory: Path, name: str, command: Callable[..., str], *args: str) -> dict[str, Any]:
+def _collect_state(
+    directory: Path, name: str, command: Callable[..., str], *args: str, related_uids: set[str] | None = None
+) -> dict[str, Any]:
     try:
         data = json.loads(command("get", *args, "-o", "json"))
+        if related_uids is not None:
+            data["items"] = [
+                item
+                for item in data.get("items", [])
+                if any(
+                    reference.get("uid") in related_uids
+                    for reference in [
+                        *item.get("metadata", {}).get("ownerReferences", []),
+                        item.get("involvedObject", {}),
+                    ]
+                )
+            ]
         write_json(directory, f"{name}.json", _resource_state(data))
         return data
     except Exception as exc:
@@ -456,39 +553,78 @@ def _collect_state(directory: Path, name: str, command: Callable[..., str], *arg
         return {}
 
 
+def _pod_log_priority(pod: dict[str, Any]) -> int:
+    status = pod.get("status") or {}
+    if status.get("phase") == "Succeeded":
+        return 3
+    containers = [*status.get("containerStatuses", []), *status.get("initContainerStatuses", [])]
+    unhealthy = (
+        status.get("phase") == "Failed"
+        or any(
+            container.get("restartCount", 0) > 0
+            or container.get("state", {}).get("terminated", {}).get("exitCode", 0) != 0
+            or container.get("state", {}).get("waiting")
+            for container in containers
+        )
+        or any(
+            condition.get("type") == "Ready" and condition.get("status") == "False"
+            for condition in status.get("conditions", [])
+        )
+    )
+    network = pod.get("metadata", {}).get("namespace") in ("openshift-multus", "openshift-ovn-kubernetes")
+    if unhealthy:
+        return 0 if network else 1
+    return 2 if network else 3
+
+
 def _pod_logs(
-    directory: Path, prefix: str, namespace: str, pods: dict[str, Any], command: Callable[..., str], window: Window
+    directory: Path,
+    prefix: str,
+    namespace: str | None,
+    pods: dict[str, Any],
+    command: Callable[..., str],
+    window: Window,
 ) -> None:
     since = window.log_start.isoformat().replace("+00:00", "Z")
-    for pod in pods.get("items", []):
+    requests = []
+    for pod in sorted(pods.get("items", []), key=_pod_log_priority):
+        status = pod.get("status") or {}
+        for container in [*status.get("initContainerStatuses", []), *status.get("containerStatuses", [])]:
+            restarted = container.get("restartCount", 0) > 0
+            if not restarted and not any(key in container.get("state", {}) for key in ("running", "terminated")):
+                continue
+            if restarted:
+                requests.append((True, pod, container["name"]))
+            requests.append((False, pod, container["name"]))
+    for previous, pod, container in sorted(requests, key=lambda item: not item[0]):
         name = pod["metadata"]["name"]
+        target = namespace if namespace is not None else pod["metadata"]["namespace"]
+        log_prefix = prefix if namespace is not None else f"{prefix}-{target}"
         pod_name = _safe(name)
         if pod_name != name:
             # Preserve identity when a long pod name is shortened for the filename.
             pod_name = f"{pod_name[:63]}-{hashlib.sha256(name.encode()).hexdigest()[:16]}"
-        spec = pod.get("spec", {})
-        for container in [*spec.get("containers", []), *spec.get("initContainers", [])]:
-            for previous in (False, True):
-                filename = f"{prefix}__{pod_name}__{_safe(container['name'])}__{'previous' if previous else 'current'}"
-                try:
-                    window.timeout()
-                    text = command(
-                        "logs",
-                        name,
-                        "-n",
-                        namespace,
-                        "-c",
-                        container["name"],
-                        "--timestamps",
-                        f"--since-time={since}",
-                        "--tail=2000",
-                        *(["--previous"] if previous else []),
-                    )
-                    write_text(directory, f"{filename}.log", text)
-                except Exception as exc:
-                    record_error(directory, filename, f"{type(exc).__name__}: {exc}")
-                if window.deadline is not None and time.monotonic() >= window.deadline:
-                    return
+        filename = f"{log_prefix}__{pod_name}__{_safe(container)}__{'previous' if previous else 'current'}"
+        try:
+            window.timeout()
+            text = command(
+                "logs",
+                name,
+                "-n",
+                target,
+                "-c",
+                container,
+                "--timestamps",
+                f"--since-time={since}",
+                "--tail=2000",
+                *(["--previous"] if previous else []),
+            )
+            write_text(directory, f"{filename}.log", text)
+        except Exception as exc:
+            record_error(directory, filename, f"{type(exc).__name__}: {exc}")
+        if window.deadline is not None and time.monotonic() >= window.deadline:
+            record_error(directory, prefix, "remaining pod logs skipped: snapshot budget exhausted")
+            return
 
 
 def kubevirt_vm_source(k8s: K8sClient, namespace: str, name: str) -> SourceFn:
@@ -512,6 +648,13 @@ def kubevirt_vm_source(k8s: K8sClient, namespace: str, name: str) -> SourceFn:
     return source
 
 
+def _cluster_orders(namespace: str, window: Window) -> tuple[str, ...]:
+    args = ("clusterorders.osac.openshift.io", "-n", namespace)
+    if cluster_id := window.ids.get("cluster"):
+        return (*args, "-l", f"osac.openshift.io/clusterorder-uuid={cluster_id}")
+    return args
+
+
 def _hosted_references(orders: dict[str, Any]) -> list[tuple[str, str]]:
     return sorted(
         {
@@ -530,9 +673,7 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
         def command(*args: str) -> str:
             return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
 
-        orders = _collect_state(
-            directory, "caas-clusterorders", command, "clusterorders.osac.openshift.io", "-n", namespace
-        )
+        orders = _collect_state(directory, "caas-clusterorders", command, *_cluster_orders(namespace, window))
         agent_namespace = os.environ.get("OSAC_AGENT_NAMESPACE") or namespace
         for resource, target in (
             ("agents.agent-install.openshift.io", agent_namespace),
@@ -555,6 +696,15 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
                 ("hostedcontrolplanes.hypershift.openshift.io", f"{hosted_namespace}-{name}"),
             ):
                 _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
+            for target in (hosted_namespace, f"{hosted_namespace}-{name}"):
+                _collect_state(directory, f"caas-{target}-namespace", command, "namespaces", target)
+            target = f"{hosted_namespace}-{name}"
+            for resource in (
+                "machinesets.cluster.x-k8s.io",
+                "machines.cluster.x-k8s.io",
+                "agentmachines.capi-provider.agent-install.openshift.io",
+            ):
+                _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
         namespaces.update(hosted_namespaces)
         pods_by_namespace = {}
         for target in sorted(namespaces, key=lambda target: (target not in hosted_namespaces, target)):
@@ -563,6 +713,120 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
             _collect_state(directory, f"{prefix}-events", command, "events", "-n", target)
         for target, pods in pods_by_namespace.items():
             _pod_logs(directory, f"caas-{target}", target, pods, command, window)
+
+    return source
+
+
+def _collect_worker_vm(directory: Path, namespace: str, name: str, command: Callable[..., str]) -> dict[str, Any]:
+    """Collect a worker VM, its boot storage and related pod/event state."""
+    uids: set[str] = set()
+    claims: set[str] = set()
+    data_volumes: set[str] = set()
+    prefix = f"caas-workers-{namespace}-{name}"
+    for resource in ("virtualmachines.kubevirt.io", "virtualmachineinstances.kubevirt.io"):
+        data = _collect_state(directory, f"{prefix}-{resource}", command, resource, name, "-n", namespace)
+        if uid := data.get("metadata", {}).get("uid"):
+            uids.add(uid)
+        spec = data.get("spec") or {}
+        if data.get("kind") == "VirtualMachine":
+            spec = (spec.get("template") or {}).get("spec") or {}
+        for volume in spec.get("volumes", []):
+            if claim := volume.get("persistentVolumeClaim", {}).get("claimName"):
+                claims.add(claim)
+            if data_volume := volume.get("dataVolume", {}).get("name"):
+                data_volumes.add(data_volume)
+    for volume in sorted(data_volumes):
+        data = _collect_state(
+            directory,
+            f"caas-workers-{namespace}-dv-{volume}",
+            command,
+            "datavolumes.cdi.kubevirt.io",
+            volume,
+            "-n",
+            namespace,
+        )
+        if uid := data.get("metadata", {}).get("uid"):
+            uids.add(uid)
+        claims.add(data.get("status", {}).get("claimName") or volume)
+    for claim in sorted(claims):
+        data = _collect_state(
+            directory,
+            f"caas-workers-{namespace}-pvc-{claim}",
+            command,
+            "persistentvolumeclaims",
+            claim,
+            "-n",
+            namespace,
+        )
+        if uid := data.get("metadata", {}).get("uid"):
+            uids.add(uid)
+    if not uids:
+        record_error(directory, prefix, "pod/event correlation unavailable: no worker resource UIDs")
+        return {}
+    pods = _collect_state(directory, f"{prefix}-pods", command, "pods", "-n", namespace, related_uids=uids)
+    uids.update(pod["metadata"]["uid"] for pod in pods.get("items", []))
+    _collect_state(directory, f"{prefix}-events", command, "events", "-n", namespace, related_uids=uids)
+    return pods
+
+
+def caas_worker_source(k8s: K8sClient, namespace: str) -> SourceFn:
+    """Inspect recorded CaaS VM workers on the configured VM cluster or co-located hub."""
+    vm_kubeconfig = os.environ.get("OSAC_VM_KUBECONFIG", "").strip()
+    vm_client = (
+        K8sClient(namespace=namespace, kubeconfig=vm_kubeconfig, as_system_admin=k8s.as_system_admin)
+        if vm_kubeconfig
+        else k8s
+    )
+
+    def source(directory: Path, window: Window) -> None:
+        def management(*args: str) -> str:
+            return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
+
+        def provider(*args: str) -> str:
+            return run(*vm_client.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
+
+        orders = json.loads(management("get", *_cluster_orders(namespace, window), "-o", "json"))
+        workers = [
+            worker
+            for order in orders.get("items", [])
+            for worker in order.get("status", {}).get("workers", [])
+            if worker.get("kind") == "ComputeInstance"
+        ]
+        if not workers:
+            return
+        worker_ids = {instance_id for worker in workers if (instance_id := worker.get("instance", {}).get("id"))}
+        if not worker_ids:
+            record_error(directory, "caas-workers", "VM workers have no recorded ComputeInstance IDs")
+            return
+        instances = json.loads(management("get", "computeinstances.osac.openshift.io", "-n", namespace, "-o", "json"))
+        instances["items"] = [
+            item
+            for item in instances.get("items", [])
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/computeinstance-uuid") in worker_ids
+        ]
+        write_json(directory, "caas-workers-computeinstances.json", _resource_state(instances))
+        observed_ids = {
+            item["metadata"]["labels"]["osac.openshift.io/computeinstance-uuid"] for item in instances["items"]
+        }
+        for instance_id in sorted(worker_ids - observed_ids):
+            record_error(directory, "caas-workers", f"ComputeInstance CR unavailable for recorded worker {instance_id}")
+        collected_pods = []
+        for instance in instances["items"]:
+            reference = instance.get("status", {}).get("virtualMachineReference") or {}
+            vm_namespace = reference.get("namespace")
+            vm_name = reference.get("kubeVirtVirtualMachineName")
+            if not vm_namespace or not vm_name:
+                record_error(
+                    directory, "caas-workers", f"ComputeInstance {instance['metadata']['name']} has no VM reference"
+                )
+                continue
+            pods = _collect_worker_vm(directory, vm_namespace, vm_name, provider)
+            collected_pods.append((vm_namespace, vm_name, pods))
+        if not collected_pods:
+            return
+        _collect_state(directory, "caas-workers-nodes", provider, "nodes")
+        for vm_namespace, vm_name, pods in collected_pods:
+            _pod_logs(directory, f"caas-workers-{vm_namespace}-{vm_name}", vm_namespace, pods, provider, window)
 
     return source
 
@@ -576,7 +840,7 @@ def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
         def management(*args: str) -> str:
             return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
 
-        orders = json.loads(management("get", "clusterorders.osac.openshift.io", "-n", namespace, "-o", "json"))
+        orders = json.loads(management("get", *_cluster_orders(namespace, window), "-o", "json"))
         references = _hosted_references(orders)
         if not references:
             record_error(directory, "caas-guest", "skipped: ClusterOrders have no hosted-cluster references")
@@ -615,25 +879,26 @@ def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
                     raise CommandFailed(result.returncode, argv, stderr=result.stderr)
                 return result.stdout.decode()
 
-            nodes = {}
+            nodes = _collect_state(directory, f"{prefix}-nodes", guest, "nodes")
+            guest_pods = _collect_state(directory, f"{prefix}-pods", guest, "pods", "-A")
+            for resource in ("events", "clusteroperators.config.openshift.io", "daemonsets.apps", "deployments.apps"):
+                _collect_state(directory, f"{prefix}-{resource}", guest, resource, "-A")
+            unhealthy, healthy = [], []
+            for pod in guest_pods.get("items", []):
+                if pod["metadata"]["namespace"] in GUEST_LOG_NAMESPACES:
+                    group = unhealthy if _pod_log_priority(pod) < 2 else healthy
+                    group.append(pod)
+            _pod_logs(directory, prefix, None, {"items": unhealthy}, guest, window)
             for resource, scope in (
-                ("nodes", ()),
                 ("certificatesigningrequests.certificates.k8s.io", ()),
-                ("events", ("-A",)),
                 ("clusterversions.config.openshift.io", ()),
-                ("clusteroperators.config.openshift.io", ()),
                 ("services", ("-n", "openshift-ingress")),
                 ("endpointslices.discovery.k8s.io", ("-n", "openshift-ingress")),
                 ("ipaddresspools.metallb.io", ("-n", "metallb-system")),
                 ("l2advertisements.metallb.io", ("-n", "metallb-system")),
             ):
-                data = _collect_state(directory, f"{prefix}-{resource}", guest, resource, *scope)
-                if resource == "nodes":
-                    nodes = data
-            guest_pods = {
-                target: _collect_state(directory, f"{prefix}-{target}-pods", guest, "pods", "-n", target)
-                for target in ("openshift-ingress", "metallb-system")
-            }
+                _collect_state(directory, f"{prefix}-{resource}", guest, resource, *scope)
+            _pod_logs(directory, prefix, None, {"items": healthy}, guest, window)
             for node in nodes.get("items", []):
                 node_name = node["metadata"]["name"]
                 try:
@@ -650,8 +915,6 @@ def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
                     write_text(directory, f"{prefix}-{_safe(node_name)}-node.log", text)
                 except Exception as exc:
                     record_error(directory, f"{prefix}:{node_name}", f"{type(exc).__name__}: {exc}")
-            for target, pods in guest_pods.items():
-                _pod_logs(directory, f"{prefix}-{target}", target, pods, guest, window)
 
     return source
 

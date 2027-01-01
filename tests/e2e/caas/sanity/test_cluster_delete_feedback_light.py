@@ -22,6 +22,7 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
+from tests.e2e.core.osac_watch import watch_osac_changes
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
@@ -52,6 +53,8 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     workers' own meters would bill a standalone host from STARTING. That is the
     no-double-billing guarantee for owned hardware, verified end to end.
     """
+    watches = contextlib.ExitStack()
+    request.addfinalizer(watches.close)
     private_grpc.ensure_bare_metal_instance_type(
         name="ci-worker-bm-short", host_label_selector={"osac.openshift.io/host-type": "default"}
     )
@@ -71,6 +74,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     )
 
     try:
+        watches.enter_context(watch_osac_changes(cli, kind="cluster", object_id=uuid))
         co_name = wait_for_cluster_order_cr(k8s=k8s_hub_client, uuid=uuid)
         assert uuid in grpc.list_cluster_ids()
 

@@ -1,5 +1,5 @@
 ---
-# The hub csi-driver install of a vmaas-ci source install (no
+# The hub csi-driver for VMaaS and CaaS CI source installs (no
 # OSAC_CHART_OCI_REF; the Makefile adds this file only then). The chart comes
 # from AAP's own project checkout, the commit AAP syncs, so no published chart
 # is needed; 0.0.0 is that source chart's version. /runner/project is the AAP

@@ -241,14 +241,19 @@ class FailureReporter:
         self._append(entry)
 
     @_guarded
-    def capture_snapshot(self, name: str) -> None:
+    def capture_snapshot(self, name: str, *, ids: dict[str, str] | None = None) -> None:
         """Take a bounded pre-delete checkpoint while leaving the test's outcome and failure cap untouched."""
         if self.enabled:
             started = datetime.fromtimestamp(self._started.get(name, time.time()), UTC)
             module_started = self._module_started.get(_module_of(name))
             logs_since = datetime.fromtimestamp(module_started, UTC) if module_started is not None else None
             path = self.snapshotter.take(
-                name, Kind.UNCLASSIFIED, started, {"reason": "before-delete"}, logs_since=logs_since, checkpoint=True
+                name,
+                Kind.UNCLASSIFIED,
+                started,
+                {"reason": "before-delete", "ids": ids or {}},
+                logs_since=logs_since,
+                checkpoint=True,
             )
             logger.info("E2E snapshot before delete: %s", sanitize_text(path))
 
@@ -272,22 +277,22 @@ def register(config: pytest.Config, *, sources: SnapshotSources = SOURCES) -> Fa
     return reporter
 
 
-def capture_failure(config: pytest.Config, exc: BaseException, name: str) -> None:
-    """Report a test-body failure before cleanup. Never raises, and does nothing without the plugin."""
+def capture_failure(config: pytest.Config, exc: BaseException, name: str, *, phase: str = "call") -> None:
+    """Capture a failure before cleanup without changing its outcome."""
     try:
         reporter = config.pluginmanager.get_plugin(PLUGIN_NAME)
         if reporter is not None:
-            reporter.capture_failure(exc, name)
+            reporter.capture_failure(exc, name, phase=phase)
     except Exception:
         _log_internal_error("E2E test failure capture hit an internal error")
 
 
-def capture_snapshot(config: pytest.Config, name: str) -> None:
+def capture_snapshot(config: pytest.Config, name: str, *, ids: dict[str, str] | None = None) -> None:
     """Capture state immediately before intentional deletion without reporting a failure."""
     try:
         reporter = config.pluginmanager.get_plugin(PLUGIN_NAME)
         if reporter is not None:
-            reporter.capture_snapshot(name)
+            reporter.capture_snapshot(name, ids=ids)
     except Exception:
         _log_internal_error("E2E checkpoint capture hit an internal error")
 

@@ -251,6 +251,7 @@ class OsacCLI:
         ssh_key: str | None = None,
         version: str | None = None,
         node_sets: dict[str, dict[str, Any]] | list[str] | None = None,
+        network_attachment: str | None = None,
         add_on_operators: list[str] | None = None,
         template_parameters: dict[str, str] | None = None,
         template_parameter_files: dict[str, str] | None = None,
@@ -267,6 +268,8 @@ class OsacCLI:
         if add_on_operators is not None:
             for operator in add_on_operators:
                 args.extend(["--add-on-operator", operator])
+        if network_attachment is not None:
+            args.extend(["--network-attachment", network_attachment])
         if node_sets is not None:
             if isinstance(node_sets, dict):
                 for key, val in node_sets.items():

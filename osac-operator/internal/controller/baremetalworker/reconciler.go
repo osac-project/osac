@@ -48,9 +48,9 @@ const (
 	bmWorkerFinalizer         = "osac.openshift.io/baremetalworker-finalizer"
 )
 
-// Reconciler is the bare-metal worker reconciler (BareMetalWorkerReconciler). It watches
-// ClusterOrder resources with bare-metal node sets, ensures a cluster-specific InfraEnv exists,
-// creates BMIs, correlates registered Agents by MAC, and converges NodePool replicas.
+// Reconciler provisions bare-metal and VM workers for ClusterOrders. It creates
+// a cluster-specific InfraEnv and worker instances, correlates registered Agents
+// by MAC, and converges NodePool replicas.
 type Reconciler struct {
 	client.Client
 	apiReader             client.Reader
@@ -133,7 +133,7 @@ func (r *Reconciler) SetWorkerNetworkConfigGate(enabled bool) {
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=networkattachments,verbs=get;list;watch
 // +kubebuilder:rbac:groups=hypershift.openshift.io,resources=nodepools,verbs=get;list;watch;patch;update
 
-// Reconcile ensures the InfraEnv for a bare-metal ClusterOrder exists, creates BMIs, correlates
+// Reconcile creates the ClusterOrder's InfraEnv and worker instances, correlates
 // registered Agents by MAC, and converges NodePool replicas.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	co := &v1alpha1.ClusterOrder{}
@@ -150,7 +150,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if v, ok := co.Annotations[managementStateAnnotation]; ok && v == managementStateUnmanaged {
 		return ctrl.Result{}, nil
 	}
-	if !co.HasBareMetalNodeSet() {
+	if len(co.Spec.NodeRequests) == 0 {
 		return ctrl.Result{}, nil
 	}
 	if err := ValidateNodeSets(co); err != nil {

@@ -79,6 +79,9 @@ func (r *Reconciler) readFreshWorkerBinding(
 	if instance == nil {
 		return workerBindingStatus{}, nil
 	}
+	if err := checkRecordedWorkerInstance(co, tenantOf(co), worker.Instance, instance); err != nil {
+		return workerBindingStatus{}, err
+	}
 	observer, err := adapter.NewObserver(ctx, co)
 	if err != nil {
 		return workerBindingStatus{}, err

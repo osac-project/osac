@@ -411,12 +411,12 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 		Expect(fc.CreateCalls()).To(HaveLen(creates), "no BMI is created while the stale worker waits for its retry")
 	})
 
-	DescribeTable("ignores ClusterOrders without a bare-metal node set", func(name string, requests []osacv1alpha1.NodeRequest) {
+	It("ignores ClusterOrders without worker requests", func() {
+		const name = "bmw-none"
 		co := &osacv1alpha1.ClusterOrder{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 			Spec: osacv1alpha1.ClusterOrderSpec{
-				TemplateID:   "test",
-				NodeRequests: requests,
+				TemplateID: "test",
 			},
 		}
 		create(co)
@@ -430,13 +430,53 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 		ie := newInfraEnv(name + "-infraenv")
 		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(ie), ie)
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
-	},
-		Entry("no node sets", "bmw-none", nil),
-		Entry("VM node set", "bmw-vm", []osacv1alpha1.NodeRequest{{
-			NodeSet: "workers", NumberOfNodes: 3,
-			VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
-		}}),
-	)
+	})
+
+	Context("VM workers", func() {
+		var co *osacv1alpha1.ClusterOrder
+
+		BeforeEach(func() {
+			preloadDiskImageChain()
+			instanceType := privatev1.InstanceTypeReference_builder{Id: "vm-type", Name: "vm-small", Tenant: "shared"}.Build()
+			fc.clusters[clusterUUID].GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
+				"workers": privatev1.ClusterNodeSet_builder{VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+					InstanceType: instanceType,
+				}.Build()}.Build(),
+			})
+			co = newBareMetalClusterOrder("bmw-vm")
+			co.Spec.NodeRequests = []osacv1alpha1.NodeRequest{{
+				NodeSet: "workers", NumberOfNodes: 1,
+				VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
+			}}
+		})
+
+		DescribeTable("delivers discovery Ignition to ComputeInstances", func(networkingEnabled bool, wantAttachmentCount int) {
+			r.NetworkingProvisioningEnabled = networkingEnabled
+			if !networkingEnabled {
+				co.Spec.NetworkAttachment = nil
+			}
+			create(co)
+			_, err := runReconcile(co.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(setWorkerIgnitionURL(ctx, co.Name+"-infraenv", testNamespace, ign.URL())).To(Succeed())
+			_, err = runReconcile(co.Name)
+			Expect(err).NotTo(HaveOccurred())
+
+			workers := getClusterOrder(co.Name).Status.Workers
+			Expect(workers).To(ConsistOf(HaveField("Kind", osacv1alpha1.WorkerKindComputeInstance)))
+			Expect(fc.ComputeCreateCount()).To(Equal(1))
+			created, err := fc.GetComputeInstance(ctx, workers[0].Instance.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(created.GetStatus().GetCluster().GetId()).To(Equal(clusterUUID))
+			Expect(created.GetStatus().GetNodeSet()).To(Equal("workers"))
+			Expect(created.GetSpec().GetUserDataSource().GetInline()).To(Equal(string(defaultIgnition)))
+			Expect(created.GetSpec().GetNetworkAttachments()).To(HaveLen(wantAttachmentCount))
+			Expect(fc.CreateCalls()).To(BeEmpty())
+		},
+			Entry("with provider networking", true, 1),
+			Entry("without provider networking", false, 0),
+		)
+	})
 
 	It("skips a ClusterOrder annotated management-state=unmanaged", func() {
 		co := newBareMetalClusterOrder("bmw-unmanaged")

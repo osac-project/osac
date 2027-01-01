@@ -72,6 +72,7 @@ type PrivateComputeInstancesServer struct {
 	secretsDao         *dao.GenericDAO[*privatev1.Secret]
 	secretStore        vault.SecretStore
 	storageTiersDao    *dao.GenericDAO[*privatev1.StorageTier]
+	clustersDao        *dao.GenericDAO[*privatev1.Cluster]
 	settings           NetworkingSettings
 	guards             *networkingGuards
 }
@@ -238,6 +239,15 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 		return
 	}
 
+	clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+		SetLogger(b.logger).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		Build()
+	if err != nil {
+		return
+	}
+
 	// Create the generic server:
 	generic, err := NewGenericServer[*privatev1.ComputeInstance]().
 		SetLogger(b.logger).
@@ -266,6 +276,7 @@ func (b *PrivateComputeInstancesServerBuilder) Build() (result *PrivateComputeIn
 	}
 	result = &PrivateComputeInstancesServer{
 		storageTiersDao:    storageTiersDao,
+		clustersDao:        clustersDao,
 		settings:           resolveNetworkingSettings(b.networkingSettings),
 		guards:             guards,
 		logger:             b.logger,
@@ -344,6 +355,10 @@ func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *pri
 // resulting image, instance type, network, and other required inputs.
 func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.ComputeInstance) (warnings []string, err error) {
 	spec := candidate.GetSpec()
+	workerCluster, err := s.lockWorkerClusterForCreate(ctx, candidate)
+	if err != nil {
+		return
+	}
 	template, catalogItemSSHKey, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return
@@ -355,7 +370,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	}
 	// Catalog rules were applied before the network attachment is resolved. Otherwise a locked network field
 	// could mistake a server-provided default for a caller override.
-	if err = s.resolveNetworkAttachments(ctx, candidate); err != nil {
+	if err = s.resolveNetworkAttachments(ctx, candidate, workerCluster); err != nil {
 		return
 	}
 
@@ -380,7 +395,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	if err = validateWindowsUserData(candidate, diskImage); err != nil {
 		return
 	}
-	if err = s.validateSshPublicKeyWithCatalogItemReference(ctx, candidate, diskImage, catalogItemSSHKey); err != nil {
+	if err = s.validateSSHKeyReference(ctx, candidate, diskImage, catalogItemSSHKey, workerCluster); err != nil {
 		return
 	}
 	err = s.validateStorageTiers(ctx, candidate)
@@ -958,46 +973,67 @@ func (s *PrivateComputeInstancesServer) lookupDiskImageForUpdate(
 	}, ref, "")
 }
 
-// validateSshPublicKey resolves the tenant-scoped Secret reference and checks that the
-// selected guest can consume the key through cloud-init.
+// validateSshPublicKey resolves the SSH-key reference and checks guest-specific
+// restrictions on key injection.
 func (s *PrivateComputeInstancesServer) validateSshPublicKey(
 	ctx context.Context,
 	ci *privatev1.ComputeInstance,
 	diskImage *privatev1.DiskImage,
 ) error {
-	return s.validateSshPublicKeyWithCatalogItemReference(ctx, ci, diskImage, nil)
+	return s.validateSSHKeyReference(ctx, ci, diskImage, nil, nil)
 }
 
-func (s *PrivateComputeInstancesServer) validateSshPublicKeyWithCatalogItemReference(
+// validateSSHKeyReference resolves the SSH key and checks guest-specific
+// restrictions on key injection.
+func (s *PrivateComputeInstancesServer) validateSSHKeyReference(
 	ctx context.Context,
 	ci *privatev1.ComputeInstance,
 	diskImage *privatev1.DiskImage,
 	catalogItemSSHKey *privatev1.SecretReference,
+	workerCluster *privatev1.Cluster,
 ) error {
 	spec := ci.GetSpec()
-	canonical, err := resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
-		ctx,
-		s.logger,
-		s.secretsDao,
-		s.secretStore,
-		s.tenancyLogic,
-		ci.GetMetadata(),
-		spec.GetSshKey(),
-		catalogItemSSHKey,
-	)
+	keyReference, err := s.resolveSSHKeyReference(ctx, ci, catalogItemSSHKey, workerCluster)
 	if err != nil {
 		return err
 	}
-	if canonical != nil {
-		spec.SetSshKey(canonical)
+	if keyReference != nil {
+		spec.SetSshKey(keyReference)
 	}
 
 	// The Windows restriction applies only when a key is actually injected;
 	// instances without spec.ssh_key keep their user-data-only validation.
-	if canonical != nil && diskImage != nil && diskImage.GetSpec().GetGuestOsFamily() == privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS {
+	if keyReference != nil && diskImage != nil && diskImage.GetSpec().GetGuestOsFamily() == privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "SSH key injection is not supported for Windows instances")
 	}
 	return nil
+}
+
+// resolveSSHKeyReference resolves and authorizes the instance's SSH-key reference.
+// A supplied workerCluster must be the instance's validated, locked parent.
+func (s *PrivateComputeInstancesServer) resolveSSHKeyReference(
+	ctx context.Context,
+	ci *privatev1.ComputeInstance,
+	catalogItemSSHKey *privatev1.SecretReference,
+	workerCluster *privatev1.Cluster,
+) (*privatev1.SecretReference, error) {
+	if workerCluster == nil {
+		return resolveAndCanonicalizeSSHKeyReferenceWithAuthorization(
+			ctx, s.logger, s.secretsDao, s.secretStore, s.tenancyLogic,
+			ci.GetMetadata(), ci.GetSpec().GetSshKey(), catalogItemSSHKey,
+		)
+	}
+	resolved, err := resolveTenantScopedSSHKeyInheritedFromCluster(
+		ctx, s.logger, s.secretsDao, s.secretStore, ci.GetMetadata().GetTenant(),
+		ci.GetSpec().GetSshKey(), "spec.ssh_key", workerCluster,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if resolved == nil {
+		return nil, nil
+	}
+	return resolved.reference, nil
 }
 
 func validateComputeInstanceImmutability(
@@ -1344,13 +1380,21 @@ func (s *PrivateComputeInstancesServer) resolveCatalogItem(
 // resolveNetworkAttachments resolves the network attachment list of a new VM and stores it with the primary attachment
 // first.
 func (s *PrivateComputeInstancesServer) resolveNetworkAttachments(ctx context.Context,
-	vm *privatev1.ComputeInstance) error {
+	vm *privatev1.ComputeInstance, workerCluster *privatev1.Cluster) error {
 	spec := vm.GetSpec()
+	if workerCluster != nil && !s.settings.ProvisioningEnabled {
+		if len(spec.GetNetworkAttachments()) != 0 {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"provider networking is disabled; a CaaS worker cannot request a tenant network attachment")
+		}
+		return nil
+	}
 	resolutions, err := resolveComputeNetworkAttachments(ctx, s.logger, s.guards, s.settings, networkAttachmentRequest{
-		tenant:            vm.GetMetadata().GetTenant(),
-		project:           vm.GetMetadata().GetProject(),
-		subnetsDao:        s.subnetsDao,
-		securityGroupsDao: s.securityGroupsDao,
+		tenant:              vm.GetMetadata().GetTenant(),
+		project:             vm.GetMetadata().GetProject(),
+		subnetsDao:          s.subnetsDao,
+		securityGroupsDao:   s.securityGroupsDao,
+		automaticGroupOwner: workerCluster.GetId(),
 	}, spec.GetNetworkAttachments())
 	if err != nil {
 		return err

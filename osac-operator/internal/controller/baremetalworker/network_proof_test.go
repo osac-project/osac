@@ -396,6 +396,7 @@ var _ = Describe("ComputeInstance Agent approval", func() {
 		co.Status.Conditions = []metav1.Condition{{Type: string(v1alpha1.ClusterOrderConditionManagementPublicationReady), Status: metav1.ConditionTrue, LastTransitionTime: metav1.NewTime(now)}}
 		co.Status.APIDNSRecordsPublishedTime = &metav1.Time{Time: now}
 		co.Status.Jobs = []v1alpha1.NetworkJobStatus{{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone, State: v1alpha1.NetworkJobStateSucceeded}}
+		co.Annotations = map[string]string{tenantAnnotationKey: "tenant"}
 		ci = readyComputeFixture(co, now, true)
 		worker = v1alpha1.WorkerStatus{Name: "worker", Kind: v1alpha1.WorkerKindComputeInstance, NodeSet: "vm-workers", Phase: workerPhaseWaitingForAgent,
 			Instance: v1alpha1.WorkerInstanceReference{Name: ci.GetMetadata().GetName(), ID: ci.GetId()}}
@@ -491,6 +492,20 @@ var _ = Describe("ComputeInstance Agent approval", func() {
 		Entry("regressed VM readiness", false, func(ci *privatev1.ComputeInstance) {
 			computeCondition(ci, privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_READY).SetStatus(privatev1.ConditionStatus_CONDITION_STATUS_FALSE)
 		}, false),
+	)
+
+	DescribeTable("rejects changed ownership on the final VM read", func(change func(*privatev1.Metadata)) {
+		worker.Agent = &v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: string(agent.GetUID())}
+		change(fc.instances[0].GetMetadata())
+		Expect(r.bindAgent(ctx, co, agent, &worker, observed)).To(MatchError(ContainSubstring("is not owned by ClusterOrder")))
+		stored := agent.DeepCopy()
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(agent), stored)).To(Succeed())
+		Expect(unstructuredNestedBool(stored, "spec", "approved")).To(BeFalse())
+	},
+		Entry("name", func(m *privatev1.Metadata) { m.SetName("other") }),
+		Entry("tenant", func(m *privatev1.Metadata) { m.SetTenant("other") }),
+		Entry("owner", func(m *privatev1.Metadata) { m.SetAnnotations(nil) }),
+		Entry("order label", func(m *privatev1.Metadata) { m.SetLabels(nil) }),
 	)
 
 	It("keeps the Agent unapproved when the fresh VM read fails", func() {
@@ -625,7 +640,10 @@ var _ = DescribeTable("rechecks provisioning before Agent approval", func(change
 	agent.SetUID("worker-agent-uid")
 	worker.Agent = &v1alpha1.WorkerAgentReference{Name: agent.GetName(), UID: string(agent.GetUID())}
 
+	co.Annotations = map[string]string{tenantAnnotationKey: "tenant"}
+	worker.Instance.Name = "bm-worker"
 	cachedBMI := observation.instances[worker.Kind].byID[worker.Instance.ID].(bareMetalInstance).BareMetalInstance
+	cachedBMI.SetMetadata(ownedBMIFixture(co, worker.Instance.Name, worker.Instance.ID).GetMetadata())
 	if !providerNetworking {
 		cachedBMI.GetStatus().SetConditions(append(cachedBMI.GetStatus().GetConditions(),
 			privatev1.BareMetalInstanceCondition_builder{

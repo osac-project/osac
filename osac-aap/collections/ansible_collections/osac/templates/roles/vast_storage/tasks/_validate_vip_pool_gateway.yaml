@@ -1,0 +1,15 @@
+---
+- name: Reject a VAST VIP gateway outside the configured supernet
+  ansible.builtin.fail:
+    msg: >-
+      VAST_VIP_POOL_GW_IP must be a valid IPv4 address within
+      VAST_VIP_POOL_SUPERNET.
+  when:
+    - vast_storage_vip_pool_gw_ip | default('') | string | length > 0
+    - vast_storage_vip_pool_supernet | default('') | string | length > 0
+    - >-
+      (vast_storage_vip_pool_gw_ip | ansible.utils.ipaddr('ipv4')) != vast_storage_vip_pool_gw_ip
+      or
+      (vast_storage_vip_pool_gw_ip | ansible.utils.ipaddr('address')) != vast_storage_vip_pool_gw_ip
+      or
+      (vast_storage_vip_pool_gw_ip | ansible.utils.ipaddr(vast_storage_vip_pool_supernet)) != vast_storage_vip_pool_gw_ip

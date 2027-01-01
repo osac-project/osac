@@ -1,0 +1,26 @@
+---
+- name: Exercise the VAST VIP gateway validator
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _provider_tiers:
+      - name: fixture
+        backend_id: fixture-backend
+    _provider_backend_connections:
+      fixture-backend:
+        endpoint: "{{ endpoint_value }}"
+        username: fixture-user
+        password: fixture-password
+  tasks:
+    - name: Resolve the backend endpoint through the real VAST credential task
+      ansible.builtin.include_tasks: >-
+        ../../../collections/ansible_collections/osac/templates/roles/vast_storage/tasks/read_credentials.yaml
+
+    - name: Confirm legacy URL schemes are removed from the VAST endpoint
+      ansible.builtin.assert:
+        that:
+          - vast_endpoint == expected_endpoint
+
+    - name: Run the role's real gateway validation task
+      ansible.builtin.include_tasks: >-
+        ../../../collections/ansible_collections/osac/templates/roles/vast_storage/tasks/_validate_vip_pool_gateway.yaml

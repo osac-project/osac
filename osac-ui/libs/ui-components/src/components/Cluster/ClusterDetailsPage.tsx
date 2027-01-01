@@ -3,11 +3,11 @@ import { Code, ConnectError } from '@connectrpc/connect';
 
 import { Clusters } from '@osac/types';
 
+import ClusterDetailsPageContent from './Details/ClusterDetailsPageContent';
 import { useGetResource } from '../../api/use-resource';
 import { isUnauthorizedError } from '../../utils/unauthorizedError';
 import { ResourceDetailsPageError } from '../Resource/ResourceDetailsPageError';
 import { ResourceDetailsPageLoading } from '../Resource/ResourceDetailsPageLoading';
-import ClusterDetailsPageContent from './Details/ClusterDetailsPageContent';
 
 export const ClusterDetailsPage = () => {
   const { clusterId } = useParams() as { clusterId: string };

@@ -9,7 +9,6 @@ import {
   StackItem,
   Title,
 } from '@patternfly/react-core';
-import type { TFunction } from 'i18next';
 
 import {
   AddOnOperatorInstallState,
@@ -20,36 +19,7 @@ import {
 
 import { useGetResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { ResourceStatusLabel, type StatusKind } from '../../Resource/ResourceStatusLabel';
-
-const operatorStateLabel = (state: AddOnOperatorInstallState, t: TFunction): string => {
-  switch (state) {
-    case AddOnOperatorInstallState.PENDING:
-      return t('Pending');
-    case AddOnOperatorInstallState.INSTALLING:
-      return t('Installing');
-    case AddOnOperatorInstallState.INSTALLED:
-      return t('Installed');
-    case AddOnOperatorInstallState.FAILED:
-      return t('Failed');
-    default:
-      return t('Unknown');
-  }
-};
-
-const statusKind = (state: AddOnOperatorInstallState): StatusKind => {
-  switch (state) {
-    case AddOnOperatorInstallState.INSTALLED:
-      return 'ready';
-    case AddOnOperatorInstallState.FAILED:
-      return 'failed';
-    case AddOnOperatorInstallState.INSTALLING:
-    case AddOnOperatorInstallState.PENDING:
-      return 'progressing';
-    default:
-      return 'unspecified';
-  }
-};
+import AddOnOperatorInstallStatusLabel from '../AddOnOperatorInstallStatusLabel';
 
 interface ClusterAddOnOperatorStatusProps {
   status: AddOnOperatorStatus;
@@ -79,10 +49,7 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
               </Title>
             </FlexItem>
             <FlexItem>
-              <ResourceStatusLabel
-                status={statusKind(status.state)}
-                text={operatorStateLabel(status.state, t)}
-              />
+              <AddOnOperatorInstallStatusLabel state={status.state} />
             </FlexItem>
           </Flex>
         </StackItem>

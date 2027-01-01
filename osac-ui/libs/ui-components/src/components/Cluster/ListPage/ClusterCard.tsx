@@ -7,19 +7,22 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import ClusterActionsMenu from '../ClusterActionsMenu';
 import { formatClusterCreatedAt } from './clusterDisplay';
+import ClusterOperatorStatusCell from './ClusterOperatorStatusCell';
 import ClusterResources from './ClusterResources';
 import { ClusterStatusLabel } from './ClusterStatusLabel';
 
 interface ClusterCardProps {
   cluster: Cluster;
   clusterVersion?: ClusterVersion;
+  showOperatorStatus?: boolean;
 }
 
-const ClusterCard = ({ cluster, clusterVersion }: ClusterCardProps) => {
+const ClusterCard = ({ cluster, clusterVersion, showOperatorStatus = false }: ClusterCardProps) => {
   const { t } = useTranslation();
 
   const locked = cluster.status?.state === ClusterState.DELETING;
-  const detailsUrl = locked ? undefined : `/clusters/${encodeURIComponent(cluster.id)}`;
+  const detailsUrl =
+    locked && !showOperatorStatus ? undefined : `/clusters/${encodeURIComponent(cluster.id)}`;
   const consoleUrl = cluster.status?.consoleUrl?.trim();
   const canOpenConsole = cluster.status?.state === ClusterState.READY && consoleUrl;
   const createdAt = formatClusterCreatedAt(cluster.metadata);
@@ -39,6 +42,11 @@ const ClusterCard = ({ cluster, clusterVersion }: ClusterCardProps) => {
       body={<ClusterResources cluster={cluster} clusterVersion={clusterVersion} />}
       footer={
         <Flex direction={{ default: 'column' }} gap={{ default: 'gapSm' }}>
+          {showOperatorStatus && (
+            <FlexItem>
+              <ClusterOperatorStatusCell cluster={cluster} />
+            </FlexItem>
+          )}
           <FlexItem>
             <Flex
               flexWrap={{ default: 'nowrap' }}

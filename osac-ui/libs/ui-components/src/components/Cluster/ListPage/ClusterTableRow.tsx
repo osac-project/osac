@@ -5,6 +5,7 @@ import ClusterResources from '@osac/ui-components/components/Cluster/ListPage/Cl
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import ClusterOperatorStatusCell from './ClusterOperatorStatusCell';
 import ClusterActionsMenu from '../ClusterActionsMenu';
 import { formatClusterCreatedAt } from './clusterDisplay';
 import { ClusterStatusLabel } from './ClusterStatusLabel';
@@ -13,6 +14,8 @@ export type ClusterTableColumn =
   | 'name'
   | 'status'
   | 'project'
+  | 'catalog'
+  | 'operators'
   | 'configuration'
   | 'created'
   | 'actions';
@@ -21,12 +24,14 @@ interface ClusterTableRowProps {
   cluster: Cluster;
   clusterVersion?: ClusterVersion;
   columnLabels: Record<ClusterTableColumn, string>;
+  showOperatorStatus?: boolean;
 }
 
 export const ClusterTableRow = ({
   cluster,
   clusterVersion,
   columnLabels,
+  showOperatorStatus = false,
 }: ClusterTableRowProps) => {
   const { t } = useTranslation();
   const locked = cluster.status?.state === ClusterState.DELETING;
@@ -36,13 +41,27 @@ export const ClusterTableRow = ({
       <Td dataLabel={columnLabels.name}>
         <ResourceNameField
           resource={cluster}
-          detailsUrl={locked ? undefined : `/clusters/${encodeURIComponent(cluster.id)}`}
+          detailsUrl={
+            locked && !showOperatorStatus
+              ? undefined
+              : `/clusters/${encodeURIComponent(cluster.id)}`
+          }
         />
       </Td>
       <Td dataLabel={columnLabels.status}>
         <ClusterStatusLabel state={cluster.status?.state} />
       </Td>
       <Td dataLabel={columnLabels.project}>{cluster.metadata?.project || t('Default')}</Td>
+      {showOperatorStatus && (
+        <Td dataLabel={columnLabels.catalog}>
+          {cluster.spec?.catalogItem?.name || cluster.spec?.catalogItem?.id || '—'}
+        </Td>
+      )}
+      {showOperatorStatus && (
+        <Td dataLabel={columnLabels.operators}>
+          <ClusterOperatorStatusCell cluster={cluster} />
+        </Td>
+      )}
       <Td dataLabel={columnLabels.configuration}>
         <ClusterResources cluster={cluster} clusterVersion={clusterVersion} />
       </Td>

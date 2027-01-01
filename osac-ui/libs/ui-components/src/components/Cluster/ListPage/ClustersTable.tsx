@@ -8,10 +8,15 @@ import { useTranslation } from '../../../hooks/useTranslation';
 
 interface ClustersTableProps {
   clusters: Cluster[];
+  showOperatorStatus?: boolean;
   resolveClusterVersion: (cluster: Cluster) => ClusterVersion | undefined;
 }
 
-export const ClustersTable = ({ clusters, resolveClusterVersion }: ClustersTableProps) => {
+export const ClustersTable = ({
+  clusters,
+  resolveClusterVersion,
+  showOperatorStatus = false,
+}: ClustersTableProps) => {
   const { t } = useTranslation();
 
   const columnLabels = useMemo(
@@ -19,6 +24,8 @@ export const ClustersTable = ({ clusters, resolveClusterVersion }: ClustersTable
       name: t('Name'),
       status: t('Status'),
       project: t('Project'),
+      catalog: t('Catalog item'),
+      operators: t('Operator failures'),
       configuration: t('Configuration'),
       created: t('Created'),
       actions: t('Actions'),
@@ -33,6 +40,8 @@ export const ClustersTable = ({ clusters, resolveClusterVersion }: ClustersTable
           <Th>{columnLabels.name}</Th>
           <Th>{columnLabels.status}</Th>
           <Th>{columnLabels.project}</Th>
+          {showOperatorStatus && <Th>{columnLabels.catalog}</Th>}
+          {showOperatorStatus && <Th>{columnLabels.operators}</Th>}
           <Th>{columnLabels.configuration}</Th>
           <Th>{columnLabels.created}</Th>
           <Th aria-label={columnLabels.actions} />
@@ -45,6 +54,7 @@ export const ClustersTable = ({ clusters, resolveClusterVersion }: ClustersTable
             cluster={cluster}
             clusterVersion={resolveClusterVersion(cluster)}
             columnLabels={columnLabels}
+            showOperatorStatus={showOperatorStatus}
           />
         ))}
       </Tbody>

@@ -6,6 +6,7 @@ import type { AddOnOperator as PrivateAddOnOperator } from '@osac/types/private'
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import AddOnOperatorFleetSummary from './AddOnOperatorFleetSummary';
 import AddOnOperatorPublicationAction from './AddOnOperatorPublicationAction';
 
 interface AddOnOperatorCardProps {
@@ -32,7 +33,10 @@ const AddOnOperatorCard = ({ operator }: AddOnOperatorCardProps) => {
       actionMenu={<AddOnOperatorPublicationAction operator={operator} variant="switch" />}
     >
       <CardBody>
-        <Content component="p">{operator.description || t('No description available.')}</Content>
+        <Content component="p" className="pf-v6-u-text-break-word">
+          {operator.description || t('No description available.')}
+        </Content>
+        <AddOnOperatorFleetSummary operator={operator} />
       </CardBody>
     </ListPageCard>
   );

@@ -529,6 +529,35 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(modelcatalog.ModelGitFinalizer))
 	})
 
+	ginkgo.It("checks a nonzero resource version before deleting a model", func() {
+		created, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id: "versioned-delete", Metadata: privatev1.Metadata_builder{Name: "versioned-delete"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					Model:    privatev1.ModelSource_builder{Uri: "hf://versioned-delete"}.Build(),
+					Replicas: proto.Int32(1), Placement: privatev1.ModelPlacement_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		version := created.GetObject().GetMetadata().GetVersion()
+
+		_, err = server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{
+			Id: created.GetObject().GetId(), ResourceVersion: version + 1,
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.Aborted))
+
+		stored, err := server.Get(ctx, privatev1.ModelsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeFalse())
+
+		deleted, err := server.Delete(ctx, privatev1.ModelsDeleteRequest_builder{
+			Id: created.GetObject().GetId(), ResourceVersion: version,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("creates and lists Models through the public API backed by PostgreSQL", func() {
 		workloadClusters := &eligibleModelsWorkloadClustersServer{}
 		publicServer, err := NewModelsServer().
@@ -572,7 +601,9 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(filtered.GetTotal()).To(gomega.Equal(int32(1)))
 		gomega.Expect(filtered.GetItems()).To(gomega.HaveLen(1))
 
-		deleted, err := publicServer.Delete(ctx, publicv1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+		deleted, err := publicServer.Delete(ctx, publicv1.ModelsDeleteRequest_builder{
+			Id: "granite-3b", ResourceVersion: created.GetObject().GetMetadata().GetVersion(),
+		}.Build())
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(deleted.GetObject().GetId()).To(gomega.Equal("granite-3b"))
 		gomega.Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())

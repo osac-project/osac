@@ -70,11 +70,9 @@ message ModelSpec {
   // Autoscaling configuration. Can't be used together with `replicas`.
   ModelScaling scaling = 7;
 
-  // Clusters to deploy the model to. It is required, and it must name at least one cluster with a single `name`
-  // match label or a single `name In [...]` requirement. Each cluster that a create or an update adds must be the
-  // `metadata.name` of one of the clusters returned by the `PlacementClusters.List` method, otherwise the request is
-  // rejected with an `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can
-  // be kept.
+  // Clusters to deploy the model to. Each cluster that a create or an update adds must be the `metadata.name` of one
+  // of the clusters returned by the `PlacementClusters.List` method, otherwise the request is rejected with an
+  // `InvalidArgument` error that names the cluster. Clusters that the model is already placed on can be kept.
   ModelPlacement placement = 8;
 
   // Rollout configuration. The only supported strategy is `MODEL_ROLLOUT_STRATEGY_ALL`, which is also the default.
@@ -192,8 +190,46 @@ message ModelKedaTrigger {
 // Placement of a model.
 message ModelPlacement {
   // Clusters to deploy the model to, from the placement clusters returned by the `PlacementClusters.List` method.
-  // Each cluster may appear only once.
+  // Each cluster may appear only once. This field is returned for compatibility; new requests can use
+  // `label_selector` instead.
   repeated PlacementClusterReference clusters = 1;
+
+  // Selects clusters by name. It must contain exactly one `name` match label or one `name In [...]` requirement.
+  // When both this field and `clusters` are provided, they must identify the same clusters.
+  ModelLabelSelector label_selector = 2;
+}
+
+// Label selector for model placement clusters.
+message ModelLabelSelector {
+  option (buf.validate.message).cel = {
+    id: "model_label_selector.cluster_names"
+    message: "must select clusters with one name match label or one name In requirement"
+    expression: "(size(this.match_labels) == 1 && 'name' in this.match_labels && size(this.match_labels['name']) > 0 && size(this.match_expressions) == 0) || (size(this.match_labels) == 0 && size(this.match_expressions) == 1 && this.match_expressions[0].key == 'name' && this.match_expressions[0].operator == 'In' && size(this.match_expressions[0].values) > 0)"
+  };
+
+  // Simple key-value label matches.
+  map<string, string> match_labels = 1 [(buf.validate.field).map = {
+    keys: {string: {min_len: 1}}
+    values: {string: {min_len: 1}}
+  }];
+
+  // Set-based label requirements.
+  repeated ModelLabelSelectorRequirement match_expressions = 2;
+}
+
+// One set-based label requirement.
+message ModelLabelSelectorRequirement {
+  // Label key. Model placement supports only `name`.
+  string key = 1 [(buf.validate.field).string.min_len = 1];
+
+  // Selector operator. Model placement supports only `In`.
+  string operator = 2 [(buf.validate.field).string.min_len = 1];
+
+  // Names selected by the `In` operator.
+  repeated string values = 3 [(buf.validate.field).repeated = {
+    min_items: 1
+    items: {string: {min_len: 1}}
+  }];
 }
 
 // Rollout configuration of a model.

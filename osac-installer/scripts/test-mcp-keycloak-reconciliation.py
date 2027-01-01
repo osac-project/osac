@@ -583,6 +583,106 @@ fi
         self.assertEqual(command_log.count("get secret keycloak-client-secrets"), 2)
         self.assertIn("create secret generic osac-mcp-exchange-credentials", command_log)
 
+    def run_realm_secret_resolver(self, *, mcp_enabled: bool, existing_secret: bool) -> str:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = pathlib.Path(temporary_directory)
+            command_log = temporary_path / "oc.log"
+            resolved_realm = temporary_path / "realm.json"
+            fake_oc = temporary_path / "oc"
+            fake_oc.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$OC_LOG"
+if [[ "$1" == "get" ]]; then
+    has_jsonpath=false
+    for argument in "$@"; do
+        if [[ "$argument" == "-o" || "$argument" == -o* ]]; then
+            has_jsonpath=true
+        fi
+    done
+    if [[ "$has_jsonpath" == false ]]; then
+        if [[ "$EXISTING_SECRET" == "true" ]]; then
+            exit 0
+        fi
+        exit 1
+    fi
+    for argument in "$@"; do
+        case "$argument" in
+            *osac-aap-secret-reader*) printf '1|%s' "$(printf 'aap-reader-secret' | base64)"; exit 0;;
+            *osac-controller*) printf '%s' "$(printf 'controller-secret' | base64)"; exit 0;;
+            *osac-admin*) printf '%s' "$(printf 'admin-secret' | base64)"; exit 0;;
+            *osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)"; exit 0;;
+            *osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)"; exit 0;;
+            *osac-notifications*) printf '%s' "$(printf 'notifications-secret' | base64)"; exit 0;;
+            *osac-mcp-exchange*) exit 0;;
+        esac
+    done
+fi
+if [[ "$1" == "create" ]]; then
+    keys=()
+    for argument in "$@"; do
+        if [[ "$argument" == --from-literal=* ]]; then
+            key="${argument#--from-literal=}"
+            key="${key%%=*}"
+            for existing_key in ${keys[@]+"${keys[@]}"}; do
+                if [[ "$existing_key" == "$key" ]]; then
+                    echo "error: cannot add key ${key}, another key by that name already exists" >&2
+                    exit 1
+                fi
+            done
+            keys+=("$key")
+        fi
+    done
+fi
+exit 0
+""",
+                encoding="utf-8",
+            )
+            fake_oc.chmod(0o755)
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "PATH": f"{temporary_path}:{environment['PATH']}",
+                    "OC_LOG": str(command_log),
+                    "EXISTING_SECRET": "true" if existing_secret else "false",
+                    "MCP_ENABLED": "true" if mcp_enabled else "false",
+                    "REALM_RAW_PATH": str(INSTALLER / "charts/osac-infra/files/realm.json"),
+                    "REALM_OUTPUT_PATH": str(resolved_realm),
+                    "REALM_ADMIN_USERNAME": "admin",
+                    "REALM_ADMIN_PASSWORD": "admin",
+                    "OSAC_UI_URL": "http://ui.osac.localhost:8080",
+                }
+            )
+            hook_path = INSTALLER / "charts/osac-infra/files/hooks/resolve-realm-secrets.sh"
+            result = subprocess.run(
+                ["bash", str(hook_path)], check=False, capture_output=True, text=True, env=environment
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(resolved_realm.is_file())
+            return command_log.read_text(encoding="utf-8")
+
+    def test_realm_secret_resolver_creates_unique_keys_for_enabled_mcp(self) -> None:
+        command_log = self.run_realm_secret_resolver(mcp_enabled=True, existing_secret=False)
+
+        self.assertEqual(command_log.count("--from-literal=osac-ui-backend="), 1)
+        self.assertIn("osac-mcp-exchange", command_log)
+
+    def test_realm_secret_resolver_omits_mcp_exchange_when_disabled(self) -> None:
+        command_log = self.run_realm_secret_resolver(mcp_enabled=False, existing_secret=False)
+
+        self.assertNotIn("osac-mcp-exchange", command_log)
+
+    def test_realm_secret_resolver_upgrade_omits_mcp_exchange_when_disabled(self) -> None:
+        command_log = self.run_realm_secret_resolver(mcp_enabled=False, existing_secret=True)
+
+        self.assertNotIn("osac-mcp-exchange", command_log)
+
+    def test_realm_secret_resolver_upgrade_repairs_mcp_exchange_when_enabled(self) -> None:
+        command_log = self.run_realm_secret_resolver(mcp_enabled=True, existing_secret=True)
+
+        self.assertIn("osac-mcp-exchange", command_log)
+        self.assertIn("patch secret keycloak-client-secrets", command_log)
+
     def run_keycloak_wait_hook(self, existing_key: str, *, simulate_conflict: bool = False) -> tuple[str, str | None]:
         with tempfile.TemporaryDirectory() as temporary_directory:
             temporary_path = pathlib.Path(temporary_directory)
@@ -721,6 +821,8 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             str(INSTALLER / "charts/osac-infra"),
             "--values",
             str(INSTALLER / "values/dev/kind-infra.yaml"),
+            "--values",
+            str(INSTALLER / "values/dev/mcp.yaml"),
         ]
 
         def render_documents(extra_args: list[str] | None = None) -> list[dict[str, Any]]:
@@ -786,13 +888,6 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             any(
                 doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
                 for doc in no_fixture_documents
-            )
-        )
-        fixture_only_documents = render_documents(["--set", "keycloak.mcpResourceURL="])
-        self.assertTrue(
-            any(
-                doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
-                for doc in fixture_only_documents
             )
         )
         no_fixture_jobs = {
@@ -874,7 +969,16 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         mcp_resource_url = scope_environment["MCP_RESOURCE_URL"]["value"]
         self.assertEqual(mcp_resource_url, "https://mcp.osac.localhost:8443/")
         unconfigured_documents = render_documents(
-            ["--set", "keycloak.devFixtures.enabled=false", "--set", "keycloak.mcpResourceURL="]
+            [
+                "--set",
+                "keycloak.devFixtures.enabled=false",
+                "--set",
+                "global.mcp.enabled=false",
+                "--set-string",
+                "global.mcp.publicURL=",
+                "--set-string",
+                "global.mcp.exchangeClientID=",
+            ]
         )
         unconfigured_job = next(
             doc
@@ -903,7 +1007,7 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         unconfigured_credential_environment = {
             item["name"]: item["value"] for item in unconfigured_credential_container["env"]
         }
-        self.assertEqual(unconfigured_credential_environment["MCP_RESOURCE_URL"], "")
+        self.assertNotIn("MCP_RESOURCE_URL", unconfigured_credential_environment)
         self.assertIn("keycloak-ca", {item["name"] for item in scope_container["volumeMounts"]})
         self.assertIn("keycloak-ca", {item["name"] for item in scope_pod["volumes"]})
         self.assertFalse(

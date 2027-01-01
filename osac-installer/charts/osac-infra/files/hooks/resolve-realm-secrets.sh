@@ -21,8 +21,11 @@ if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}"; then
         --from-literal=osac-admin="$(openssl rand -base64 18)" \
         --from-literal=osac-csi-driver="$(openssl rand -base64 18)" \
         --from-literal=osac-ui-backend="$(openssl rand -base64 18)" \
-        --from-literal=osac-mcp-exchange="$(openssl rand -base64 18)" \
         --from-literal=osac-notifications="$(openssl rand -base64 18)"
+    if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+        oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
+            -p "{\"data\":{\"osac-mcp-exchange\":\"$(printf '%s' "$(openssl rand -base64 18)" | base64 -w0)\"}}"
+    fi
 else
     # Upgrade path: add osac-csi-driver key if the Secret exists but predates
     # this client (i.e. was created before OSAC-4261).
@@ -50,7 +53,9 @@ else
         oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
             -p "{\"data\":{\"osac-notifications\":\"$(printf '%s' "${NOTIFICATIONS_NEW}" | base64 -w0)\"}}"
     fi
-    ensure_mcp_exchange_secret "${NAMESPACE}" "${SECRET_NAME}"
+    if [[ "${MCP_ENABLED:-false}" == "true" ]]; then
+        ensure_mcp_exchange_secret "${NAMESPACE}" "${SECRET_NAME}"
+    fi
 fi
 
 AAP_READER_SECRET=$(ensure_aap_reader_secret "${NAMESPACE}")

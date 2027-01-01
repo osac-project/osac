@@ -19,7 +19,8 @@ default_node_request:
 allowed_resource_classes: []
 
 spec_defaults:
-  version_name: "4.21.0"
+  version:
+    name: "4-22-0"
 
 # PARAMETER CONTRACT (keep in sync): the parameters below are the ONLY AAP-settable
 # inputs (short names). Each MUST have a matching line in the role's tasks/install.yaml

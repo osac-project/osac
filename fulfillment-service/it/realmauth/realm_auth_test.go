@@ -213,7 +213,7 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 				Expect(credentialRejected).To(BeTrue(), "Keycloak must reject the wrong client secret with HTTP 401 / unauthorized_client")
 			}, SpecTimeout(5*time.Minute))
 
-			for _, clientID := range []string{"osac-controller", "osac-admin", "osac-ui-backend"} {
+			for _, clientID := range []string{"osac-controller", "osac-admin", "osac-ui-backend", "osac-notifications"} {
 				if source == "prerequisites" && clientID == "osac-ui-backend" {
 					It("records the missing prerequisites/UI positive contract (OSAC-8052)", func(ctx SpecContext) {
 						// The real resolver leaves the placeholder untouched. Use the

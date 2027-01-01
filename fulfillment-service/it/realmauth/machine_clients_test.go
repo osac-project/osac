@@ -179,9 +179,16 @@ func exerciseMachineClient(ctx context.Context, source string, fixture keycloakF
 	// These are method authorization probes, not DB-backed business operations.
 	// Both named admin accounts have all-method grants; no fake forbidden
 	// business method is invented for them. UI has the generic public list grant.
+	// The notifications runtime role grants only its own private methods,
+	// so none of these probes may reach a handler.
 	privateStatus, userStatus, privateCalls, userCalls := codes.OK, codes.OK, int32(1), int32(1)
+	publicClusterStatus, publicClusterCalls := codes.OK, int32(1)
 	if clientID == "osac-ui-backend" {
 		privateStatus, userStatus, privateCalls, userCalls = codes.PermissionDenied, codes.PermissionDenied, 0, 0
+	}
+	if clientID == "osac-notifications" {
+		privateStatus, userStatus, privateCalls, userCalls = codes.PermissionDenied, codes.PermissionDenied, 0, 0
+		publicClusterStatus, publicClusterCalls = codes.PermissionDenied, 0
 	}
 	for _, probe := range []struct {
 		method   string
@@ -192,7 +199,7 @@ func exerciseMachineClient(ctx context.Context, source string, fixture keycloakF
 	}{
 		{"private.Volumes/List", volumeErr, volumes.calls.Load(), privateStatus, privateCalls},
 		{"private.Clusters/List", privateClusterErr, privateClusters.calls.Load(), privateStatus, privateCalls},
-		{"public.Clusters/List", publicClusterErr, publicClusters.calls.Load(), codes.OK, 1},
+		{"public.Clusters/List", publicClusterErr, publicClusters.calls.Load(), publicClusterStatus, publicClusterCalls},
 		{"public.Users/Create", userErr, users.calls.Load(), userStatus, userCalls},
 	} {
 		_, err = fmt.Fprintf(GinkgoWriter, "matrix_rpc artifact=%s client=%s method=%s status=%s handler_calls=%d\n",

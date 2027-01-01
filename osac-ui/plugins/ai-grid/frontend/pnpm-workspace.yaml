@@ -9,7 +9,7 @@ overrides:
   # Use patched versions within the major versions used by Perses and its tooling.
   'dompurify@>=3.0.0 <3.5.1': 3.5.1
   'undici@>=7.0.0 <7.30.5': 7.30.5
-  'ws@>=8.0.0 <8.23.1': 8.23.1
+  'ws@>=8.0.0 <8.23.1': 8.23.4
   # The React Hooks ESLint plugin and its validation formatter both support Zod 4.
   'eslint-plugin-react-hooks>zod': 4.6.7
   # GHSA-w74x-v6f9-j3xg (URI scheme spoofing): @perses-dev/plugin-system 0.56.0-beta.1 pins

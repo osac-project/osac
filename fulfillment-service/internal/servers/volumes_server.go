@@ -426,8 +426,10 @@ func (s *VolumesServer) Update(ctx context.Context,
 	return
 }
 
-// Delete removes a volume by ID. It checks that the volume exists (returns NotFound for missing
-// or archived volumes) before delegating to the private server.
+// Delete removes a volume by ID. It checks that the volume exists (returns NotFound for
+// missing or archived volumes) and that no workload owns it (returns FailedPrecondition)
+// before delegating to the private server. A delete that was already accepted is
+// idempotent: the guard is skipped and the stored object is returned.
 func (s *VolumesServer) Delete(ctx context.Context,
 	request *publicv1.VolumesDeleteRequest) (response *publicv1.VolumesDeleteResponse, err error) {
 	id := request.GetId()
@@ -436,9 +438,23 @@ func (s *VolumesServer) Delete(ctx context.Context,
 	// success for missing volumes; the public API should return NotFound.
 	getRequest := &privatev1.VolumesGetRequest{}
 	getRequest.SetId(id)
-	_, err = s.delegate.Get(ctx, getRequest)
+	getResponse, err := s.delegate.Get(ctx, getRequest)
 	if err != nil {
 		return nil, err
+	}
+	storedVolume := getResponse.GetObject()
+
+	// A volume that is already being deleted must not hit the guard below: its
+	// owner's cleanup (deleting the VM, say) removed it through the private API,
+	// which has no guard. A user retrying the public delete while that cleanup
+	// finishes should get an idempotent OK, not a rejection.
+	if !deleteAlreadyAccepted(storedVolume.GetMetadata()) {
+		// A volume a workload owns is removed by that workload's own lifecycle, never
+		// directly: deleting the record under a running workload strands its disk
+		// references and breaks its storage view (OSAC-9517).
+		if err = rejectVolumeDeleteWhileOwned(storedVolume); err != nil {
+			return nil, err
+		}
 	}
 
 	// Delegate to the private server:
@@ -465,4 +481,32 @@ func (s *VolumesServer) Delete(ctx context.Context,
 	response = &publicv1.VolumesDeleteResponse{}
 	response.SetObject(publicVolume)
 	return
+}
+
+// rejectVolumeDeleteWhileOwned rejects the public delete of a volume that a workload owns
+// per spec.owner: the owner is assigned by the system at creation (the CSI driver or disk
+// registration) and is immutable, and the owner's lifecycle removes the volume, so a
+// direct delete must not strand the workload's disks (OSAC-9517, OSAC-8707).
+func rejectVolumeDeleteWhileOwned(volume *privatev1.Volume) error {
+	kind, id, ok := volumeWorkloadOwner(volume)
+	if !ok {
+		return nil
+	}
+	return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		"cannot delete Volume '%s' (id '%s'): it is owned by %s '%s'; the owner's "+
+			"lifecycle removes the volume, so delete the owning %s to remove it",
+		volume.GetMetadata().GetName(), volume.GetId(), kind, id, kind)
+}
+
+// volumeWorkloadOwner returns the kind and identifier of the workload that owns the volume
+// per spec.owner, and false when no workload owns it. The owner is assigned by the system
+// at creation (the CSI driver or disk registration) and is immutable afterward.
+func volumeWorkloadOwner(volume *privatev1.Volume) (kind string, id string, ok bool) {
+	if owner := volume.GetSpec().GetComputeInstance(); owner != nil {
+		return "ComputeInstance", owner.GetId(), true
+	}
+	if owner := volume.GetSpec().GetCluster(); owner != nil {
+		return "Cluster", owner.GetId(), true
+	}
+	return "", "", false
 }

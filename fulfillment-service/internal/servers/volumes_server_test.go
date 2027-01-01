@@ -701,6 +701,112 @@ var _ = Describe("Public volumes server", func() {
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(grpccodes.NotFound))
 		})
+
+		// TC-D3: A volume with a system-assigned workload owner is deleted by its
+		// owner's lifecycle, never directly (OSAC-9517, OSAC-8707).
+		DescribeTable("Rejects deleting a volume owned by a workload",
+			func(name string, owner *privatev1.VolumeSpec, kind, ownerID string) {
+				// The owner is system-managed, so the record is seeded through the DAO
+				// the way the CSI driver or disk registration would.
+				volumes := fixtureDAO[*privatev1.Volume]()
+				created, err := volumes.Create().SetObject(privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Tenant: testTenant, Name: name,
+					}.Build(),
+					Spec: owner,
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				st, ok := grpcstatus.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(grpccodes.FailedPrecondition))
+				// The message names the volume, the owner and the way out.
+				Expect(st.Message()).To(ContainSubstring("cannot delete Volume '" + name + "'"))
+				Expect(st.Message()).To(ContainSubstring("owned by " + kind + " '" + ownerID + "'"))
+				Expect(st.Message()).To(ContainSubstring("delete the owning " + kind))
+
+				// The rejected delete leaves the volume available to its owner and readers.
+				stored, getErr := server.Get(ctx, publicv1.VolumesGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(getErr).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetId()).To(Equal(created.GetObject().GetId()))
+			},
+			Entry("compute instance owner", "pub-vol-owned-by-ci",
+				privatev1.VolumeSpec_builder{
+					StorageTier:     "standard-block",
+					SizeGib:         10,
+					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-owner-1"}.Build(),
+				}.Build(), "ComputeInstance", "ci-owner-1"),
+			Entry("cluster owner", "pub-vol-owned-by-cluster",
+				privatev1.VolumeSpec_builder{
+					StorageTier: "standard-block",
+					SizeGib:     10,
+					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					Cluster:     privatev1.ClusterLocalReference_builder{Id: "cluster-owner-1"}.Build(),
+				}.Build(), "Cluster", "cluster-owner-1"),
+		)
+
+		// TC-D3b: A delete that was already accepted is idempotent: a retry during the
+		// owner's cleanup window returns OK instead of FailedPrecondition. The volume
+		// carries an owner, so a retry that wrongly ran the guard would be rejected:
+		// the spec protects the accepted-delete exception, not just the happy path.
+		DescribeTable("Returns OK for a delete that was already accepted",
+			func(name string, owner *privatev1.VolumeSpec) {
+				// The owner is system-managed, so the record is seeded through the DAO
+				// the way the CSI driver or disk registration would.
+				volumes := fixtureDAO[*privatev1.Volume]()
+				created, err := volumes.Create().SetObject(privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Tenant: testTenant, Name: name,
+					}.Build(),
+					Spec: owner,
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				volumeID := created.GetObject().GetId()
+
+				// Give the volume a finalizer, then accept its deletion the way the
+				// owner's cleanup does: the record stays soft-deleted while cleanup
+				// is in flight.
+				stored, getErr := volumes.Get().SetId(volumeID).Do(ctx)
+				Expect(getErr).ToNot(HaveOccurred())
+				stored.GetObject().GetMetadata().SetFinalizers([]string{"test-cleanup"})
+				_, err = volumes.Update().SetObject(stored.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				accepted, err := volumes.Delete().SetId(volumeID).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				acceptedTs := accepted.GetObject().GetMetadata().GetDeletionTimestamp()
+				Expect(acceptedTs).ToNot(BeNil())
+
+				// The public retry runs no guard, stamps no new deletion time and
+				// returns the stored object unchanged.
+				response, delErr := server.Delete(ctx, publicv1.VolumesDeleteRequest_builder{
+					Id: volumeID,
+				}.Build())
+				Expect(delErr).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetId()).To(Equal(volumeID))
+				Expect(response.GetObject().GetMetadata().GetDeletionTimestamp().AsTime()).
+					To(Equal(acceptedTs.AsTime()))
+			},
+			Entry("compute instance owner", "pub-vol-delete-accepted-ci",
+				privatev1.VolumeSpec_builder{
+					StorageTier:     "standard-block",
+					SizeGib:         10,
+					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-owner-1"}.Build(),
+				}.Build()),
+			Entry("cluster owner", "pub-vol-delete-accepted-cluster",
+				privatev1.VolumeSpec_builder{
+					StorageTier: "standard-block",
+					SizeGib:     10,
+					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					Cluster:     privatev1.ClusterLocalReference_builder{Id: "cluster-owner-1"}.Build(),
+				}.Build()),
+		)
 	})
 
 	// Guards the private→public field-hiding contract at the schema level.
@@ -758,6 +864,33 @@ var _ = Describe("Public volumes server", func() {
 		})
 	})
 })
+
+// TC-D5: The owner helper names the owning workload kind and id, per spec.owner
+// (OSAC-9517, OSAC-8707).
+var _ = DescribeTable("volumeWorkloadOwner",
+	func(volume *privatev1.Volume, kind, id string) {
+		gotKind, gotID, ok := volumeWorkloadOwner(volume)
+		if kind == "" {
+			Expect(ok).To(BeFalse())
+			return
+		}
+		Expect(ok).To(BeTrue())
+		Expect(gotKind).To(Equal(kind))
+		Expect(gotID).To(Equal(id))
+	},
+	Entry("nil volume has no owner", nil, "", ""),
+	Entry("volume without spec has no owner", &privatev1.Volume{}, "", ""),
+	Entry("spec without an owner arm has no owner",
+		privatev1.Volume_builder{Spec: privatev1.VolumeSpec_builder{}.Build()}.Build(), "", ""),
+	Entry("compute instance owner",
+		privatev1.Volume_builder{Spec: privatev1.VolumeSpec_builder{
+			ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-1"}.Build(),
+		}.Build()}.Build(), "ComputeInstance", "ci-1"),
+	Entry("cluster owner",
+		privatev1.Volume_builder{Spec: privatev1.VolumeSpec_builder{
+			Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-1"}.Build(),
+		}.Build()}.Build(), "Cluster", "cl-1"),
+)
 
 // volumesListSpy wraps a privatev1.VolumesServer and captures the order value
 // passed to List. All other methods delegate unchanged.

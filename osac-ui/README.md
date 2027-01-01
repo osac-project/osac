@@ -72,6 +72,12 @@ To use another project, set `OSAC_UI_NAMESPACE`, for example:
 OSAC_UI_NAMESPACE="other_ns" FULFILLMENT_API_URL=https://fulfillment.your-env.example.com pnpm dev
 ```
 
+Browser login from `http://localhost:5173` works on fresh installs: the
+Keycloak realm template registers the local-development callback
+`http://localhost:5173/callback` on the `osac-ui` client. Clusters installed
+before this need that redirect URI added to the client once in the Keycloak
+admin console.
+
 Values already set in `OIDC_ISSUER_URL`, `OIDC_SERVICE_CLIENT_ID`, or
 `OIDC_SERVICE_CLIENT_SECRET` take precedence over cluster values. When all
 three are set, the development proxy skips the `oc` lookup. If `oc` cannot

@@ -4,7 +4,8 @@ absolute redirectUris that match the browser-facing UI URL.
 
 Keycloak does not resolve a relative redirectUri (e.g. "/*") against the Route
 hostname, so shipping one makes browser login fail with "Invalid parameter:
-redirect_uri".
+redirect_uri". It also pins the local-development callback URI so `pnpm dev`
+login works on fresh installs.
 
 No CI job drives the osac-ui browser authorization-code flow (CI leaves
 Keycloak in-cluster and the e2e suites authenticate through the osac-cli
@@ -42,6 +43,11 @@ RESOLVE_HOOK = CHART_DIR / "files" / "hooks" / "resolve-realm-secrets.sh"
 
 TEST_UI_URL = "https://osac-ui-osac.apps.example.com"
 TEST_LOCAL_UI_URL = "http://ui.osac.localhost:8080"
+
+# Local-development callback URI registered on the osac-ui client for
+# `pnpm dev`: the host pins port 5173 (strictPort), matching the proxy's
+# BASE_UI_URL default.
+DEV_REDIRECT_URIS = ["http://localhost:5173/callback"]
 
 # Stub `oc` so the hook's client-secret bootstrap runs without a cluster: the
 # existence check reports "not found" (forcing the generate branch), then each
@@ -162,8 +168,14 @@ def assert_resolved_ui_client(realm_file: pathlib.Path, expected_url: str, descr
     if not redirects:
         errors.append("redirectUris is empty")
     for uri in redirects:
-        if not uri.startswith(expected_url + "/"):
-            errors.append(f"redirectUri {uri!r} is not absolute under {expected_url!r}")
+        if not uri.startswith(expected_url + "/") and uri not in DEV_REDIRECT_URIS:
+            errors.append(
+                f"redirectUri {uri!r} is not absolute under {expected_url!r} "
+                "or a local-development URI"
+            )
+    missing_dev = [u for u in DEV_REDIRECT_URIS if u not in redirects]
+    if missing_dev:
+        errors.append(f"redirectUris is missing local-development entries {missing_dev}")
     if f"{expected_url}/callback" not in redirects:
         errors.append(f"redirectUris is missing the UI callback {expected_url}/callback")
     if client.get("webOrigins") != [expected_url]:
@@ -182,14 +194,22 @@ def test_committed_realms_template_the_url() -> None:
         if client is None:
             fail(f"{realm_path}: realm.json has no osac-ui client")
             continue
-        relative = [u for u in (client.get("redirectUris") or []) if not u.startswith("__OSAC_UI_URL__/")]
-        if (
-            relative
-            or client.get("rootUrl") != "__OSAC_UI_URL__"
-            or client.get("webOrigins") != ["__OSAC_UI_URL__"]
-        ):
+        other = [
+            u
+            for u in (client.get("redirectUris") or [])
+            if not u.startswith("__OSAC_UI_URL__/") and u not in DEV_REDIRECT_URIS
+        ]
+        missing_dev = [u for u in DEV_REDIRECT_URIS if u not in (client.get("redirectUris") or [])]
+        if other:
             fail(
-                f"{realm_path}: osac-ui rootUrl/redirectUris/webOrigins must all be "
+                f"{realm_path}: osac-ui redirectUris must be built from the "
+                f"__OSAC_UI_URL__ placeholder or the local-development URIs, found {other}"
+            )
+        if missing_dev:
+            fail(f"{realm_path}: osac-ui redirectUris is missing local-development entries {missing_dev}")
+        if client.get("rootUrl") != "__OSAC_UI_URL__" or client.get("webOrigins") != ["__OSAC_UI_URL__"]:
+            fail(
+                f"{realm_path}: osac-ui rootUrl/webOrigins must be "
                 "built from the __OSAC_UI_URL__ placeholder"
             )
 

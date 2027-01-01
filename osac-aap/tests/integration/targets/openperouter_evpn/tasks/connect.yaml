@@ -1,30 +1,30 @@
 ---
 # The OSAC namespace of the fixture cluster, the kubeconfig of its
-# osac-remote-access account, and the proxy the jobs reach the cluster through.
+# job account, and the proxy the jobs reach the cluster through.
 - name: Create the OSAC namespace and its service accounts
   kubernetes.core.k8s:
     state: present
     definition:
       - {apiVersion: v1, kind: Namespace, metadata: {name: "{{ ope_namespace }}"}}
-      - {apiVersion: v1, kind: ServiceAccount, metadata: {name: osac-remote-access, namespace: "{{ ope_namespace }}"}}
+      - {apiVersion: v1, kind: ServiceAccount, metadata: {name: osac-sa, namespace: "{{ ope_namespace }}"}}
       - apiVersion: rbac.authorization.k8s.io/v1
         kind: ClusterRoleBinding
         metadata: {name: "{{ ope_namespace }}"}
         roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
-        subjects: [{kind: ServiceAccount, name: osac-remote-access, namespace: "{{ ope_namespace }}"}]
+        subjects: [{kind: ServiceAccount, name: osac-sa, namespace: "{{ ope_namespace }}"}]
       - apiVersion: v1
         kind: Secret
         type: kubernetes.io/service-account-token
         metadata:
-          name: osac-remote-access
+          name: osac-sa
           namespace: "{{ ope_namespace }}"
-          annotations: {kubernetes.io/service-account.name: osac-remote-access}
+          annotations: {kubernetes.io/service-account.name: osac-sa}
 
-- name: Wait for the token of the remote access account
+- name: Wait for the token of the job account
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Secret
-    name: osac-remote-access
+    name: osac-sa
     namespace: "{{ ope_namespace }}"
   register: _ope_token
   until: _ope_token.resources | selectattr('data.token', 'defined') | length > 0
@@ -38,12 +38,12 @@
     state: directory
     mode: "0700"
 
-- name: Write the kubeconfig of the remote access account
+- name: Write the kubeconfig of the job account
   vars:
     _admin: "{{ lookup('ansible.builtin.file', sft.kubeconfig) | from_yaml }}"
     _context: "{{ (_admin.contexts | selectattr('name', 'equalto', _admin['current-context']) | first).context }}"
   ansible.builtin.copy:
-    dest: "{{ sft.root }}/remote-access"
+    dest: "{{ sft.root }}/job-account"
     mode: "0600"
     content: >-
       {{ {'apiVersion': 'v1', 'kind': 'Config', 'current-context': 'c',
@@ -52,10 +52,10 @@
           'users': [{'name': 'c', 'user': {'token': _ope_token.resources[0].data.token | b64decode}}]} | to_json }}
   no_log: true
 
-- name: Give another cluster the administrator's kubeconfig
+- name: Keep the administrator's kubeconfig, which is no service account's
   ansible.builtin.copy:
     src: "{{ sft.kubeconfig }}"
-    dest: "{{ sft.root }}/clusters/wrong-identity"
+    dest: "{{ sft.root }}/clusters/administrator"
     mode: "0600"
 
 - name: Let the status controller hold nothing back
@@ -70,7 +70,7 @@
       - "{{ ansible_playbook_python }}"
       - "{{ (playbook_dir ~ '/../files/status_controller.py') | realpath }}"
       - --kubeconfig
-      - "{{ sft.root }}/remote-access"
+      - "{{ sft.root }}/job-account"
       - --holds
       - "{{ sft.root }}/holds.json"
       - --tenant
@@ -85,7 +85,7 @@
       - "{{ ansible_playbook_python }}"
       - "{{ (playbook_dir ~ '/../files/nad_controller.py') | realpath }}"
       - --kubeconfig
-      - "{{ sft.root }}/remote-access"
+      - "{{ sft.root }}/job-account"
   async: 3600
   poll: 0
   changed_when: false
@@ -96,7 +96,7 @@
       - "{{ ansible_playbook_python }}"
       - "{{ (playbook_dir ~ '/../../../fixtures/kube/fault_proxy.py') | realpath }}"
       - --kubeconfig
-      - "{{ sft.root }}/remote-access"
+      - "{{ sft.root }}/job-account"
       - --port-file
       - "{{ sft.root }}/proxy-port"
       - --out-kubeconfig

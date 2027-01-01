@@ -17,7 +17,6 @@ from typing import Any
 MANAGER = "openperouter_evpn"
 MAX_VNI = 16777215
 MAX_EXCLUDE_SUBNETS = 25
-REMOTE_ACCESS_ACCOUNT = "osac-remote-access"
 
 ROUTER_NAMESPACE = "openperouter-system"
 OPENPEROUTER_API = "network.openperouter.io/v1alpha1"
@@ -237,8 +236,8 @@ def openperouter_evpn_plan(job: Any) -> dict:
 
 
 def openperouter_evpn_osac_namespace(username: Any) -> str:
-    """The namespace of the osac-remote-access service account, "" for any other user."""
-    match = re.fullmatch(rf"system:serviceaccount:([^:]+):{REMOTE_ACCESS_ACCOUNT}", username or "")
+    """The namespace of the job's service account, "" for a user that is none."""
+    match = re.fullmatch(r"system:serviceaccount:([^:]+):[^:]+", username or "")
     return match.group(1) if match else ""
 
 

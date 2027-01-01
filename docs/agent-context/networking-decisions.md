@@ -274,9 +274,18 @@ as follows:
 - **Manager of a VirtualNetwork:** a VirtualNetwork CR records the Kubernetes
   Manager of its `spec.interfaceRole` as its own
   `status.networkManagers.kubernetes`, and its Subnets and SecurityGroups copy
-  it, so every task, delete included, runs on that manager. Until a cluster is
-  recorded for the secondary manager (its tasks need `cluster.id`), a
-  secondary-role VirtualNetwork fails before any job. Nothing records one yet.
+  it, so every task, delete included, runs on that manager.
+- **Cluster of the secondary manager:** the NetworkClass records the hub of its
+  `osac.openshift.io/vm-cluster` annotation as
+  `status.networkManagers.secondaryKubernetes.cluster` and is FAILED without the
+  annotation. Every task of that manager gets the recorded name as `cluster.id`.
+  With a Fabric Manager the primary manager records no cluster and gets no
+  `cluster.id`.
+- **Credential of the secondary manager:** VMs run only on the hub, so
+  `openperouter_evpn` acts there with the job pod's service account, like
+  `cudn_evpn` and `k8s_only`; `cluster.id` selects no credential yet. The
+  per-cluster kubeconfigs of contract section 4.12 come with OSAC-7305, for all
+  managers together.
 - **VM services:** VirtualNetwork, Subnet, SecurityGroup and NetworkAttachment
   tasks of a resource with a Kubernetes Manager get the launch key `vm_services:
   {dhcp, default_route}`, never stored in `status.taskInput`. `default_route` is

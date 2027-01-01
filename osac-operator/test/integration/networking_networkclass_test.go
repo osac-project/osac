@@ -133,14 +133,19 @@ func createNetworkClass(name, fabric, k8s string, eastWest bool) {
 }
 
 // createSecondaryNetworkClass is createNetworkClass for a class that also
-// selects a secondary Kubernetes Manager.
+// selects a secondary Kubernetes Manager. Like Fulfillment, it names the hub
+// that hosts the VMs in an annotation.
 func createSecondaryNetworkClass(name, fabric, k8s, secondary string) {
 	spec := networkClassSpec(fabric, k8s, false)
 	spec["secondaryK8sManager"] = secondary
 	if fabric == "" {
 		spec["externalIPProtocolPorts"] = []any{map[string]any{"protocol": "TCP", "port": int64(22)}}
 	}
-	mustCreate(withAPIID(newObject("NetworkClass", name, spec), name))
+	obj := withAPIID(newObject("NetworkClass", name, spec), name)
+	annotations := obj.GetAnnotations()
+	annotations[vmClusterAnnotation] = networkingTestHub
+	obj.SetAnnotations(annotations)
+	mustCreate(obj)
 }
 
 // expectNetworkClassFailed waits for Ready=False Failed with the exact message
@@ -517,7 +522,8 @@ var _ = Describe("NetworkClass resolution "+
 			managers, _, err := unstructured.NestedMap(nc.Object, "status", "networkManagers")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(managers).To(HaveKeyWithValue("secondaryKubernetes",
-				map[string]any{"name": secondaryName, "ansibleRole": "osac.templates.k8s_" + secondaryName}),
+				map[string]any{"name": secondaryName, "ansibleRole": "osac.templates.k8s_" + secondaryName,
+					"cluster": networkingTestHub}),
 				"status.networkManagers: %v", managers)
 			return nc
 		}
@@ -562,6 +568,17 @@ var _ = Describe("NetworkClass resolution "+
 			By("creating the registration: the operator re-resolves the Failed NetworkClass")
 			createRegistration(secondaryRegistration(nil))
 			expectResolved()
+		})
+
+		It("fails without the hub annotation", func() {
+			createRegistration(fabricRegistration(fabricCM, fabricName, nil))
+			createRegistration(k8sRegistration(k8sCM, k8sName, nil))
+			createRegistration(secondaryRegistration(nil))
+			spec := networkClassSpec(fabricName, k8sName, false)
+			spec["secondaryK8sManager"] = secondaryName
+			mustCreate(withAPIID(newObject("NetworkClass", ncName, spec), ncName))
+			expectNetworkClassFailed(ncName, "a NetworkClass with a secondary_k8s_manager needs the "+vmClusterAnnotation+
+				" annotation: it names the cluster that manager's tasks act on")
 		})
 
 		DescribeTable("records security_group_icmp only when the secondary manager declares it too",

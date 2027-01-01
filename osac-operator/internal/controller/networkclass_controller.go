@@ -50,8 +50,9 @@ var (
 	osacNetworkClassIDLabel           = fmt.Sprintf("%s/networkclass-uuid", osacPrefix)
 	osacNetworkClassFeedbackFinalizer = fmt.Sprintf("%s/networkclass-feedback", osacPrefix)
 	// vmClusterAnnotation names the registered management hub that hosts VM-targeted
-	// networking. Fulfillment writes it on the NetworkClass CR, and a standalone
-	// NetworkClass forwards it as cluster.id to every Kubernetes Manager task.
+	// networking. Fulfillment writes it on the NetworkClass CR. The Kubernetes
+	// Manager of a standalone NetworkClass and the secondary Kubernetes Manager
+	// get it as cluster.id in every task.
 	vmClusterAnnotation = fmt.Sprintf("%s/vm-cluster", osacPrefix)
 )
 
@@ -117,6 +118,10 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			err = fmt.Errorf("a standalone NetworkClass needs the %s annotation: it names the hub whose "+
 				"credential runs its Kubernetes Manager tasks", vmClusterAnnotation)
 		}
+		if err == nil && resolution.SecondaryKubernetes != nil && nc.Annotations[vmClusterAnnotation] == "" {
+			err = fmt.Errorf("a NetworkClass with a secondary_k8s_manager needs the %s annotation: it names the "+
+				"cluster that manager's tasks act on", vmClusterAnnotation)
+		}
 		if err != nil {
 			log.Info("NetworkClass resolution failed", "reason", err.Error())
 			nc.Status.NetworkManagers = nil
@@ -152,6 +157,7 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			if resolution.SecondaryKubernetes != nil {
 				managers.SecondaryKubernetes = &v1alpha1.NetworkManagerRef{
 					Name: resolution.SecondaryKubernetes.Name, AnsibleRole: resolution.SecondaryKubernetes.AnsibleRole,
+					Cluster: nc.Annotations[vmClusterAnnotation],
 				}
 			}
 			nc.Status.NetworkManagers = managers

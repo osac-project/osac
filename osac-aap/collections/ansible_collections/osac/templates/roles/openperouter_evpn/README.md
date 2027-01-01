@@ -77,10 +77,15 @@ VirtualNetworks on network type `evpn`. OSAC runs each task through
 
 ## Cluster and credential
 
-A task acts only on the cluster named by `osac_job_vars.cluster.id`, with the
-kubeconfig file `/var/run/secrets/osac/clusters/<id>`. The kubeconfig must
-authenticate as the service account `osac-remote-access`; its namespace is the
-OSAC namespace on that cluster. The job pod's own service account is never used.
+VMs run only on the hub, so every task acts on the hub with the job's default
+credential, like `cudn_evpn` and `k8s_only`: the job pod's service account, or
+the kubeconfig in `K8S_AUTH_KUBECONFIG` when the job pods run elsewhere. It must
+be a service account; its namespace is the OSAC namespace.
+
+`osac_job_vars.cluster.id` is required and names the hub in messages, but does
+not select a credential yet. VMs on other clusters need the per-cluster
+kubeconfig of the network manager contract (section 4.12), which arrives with
+OSAC-7305. `tasks/_start.yaml` is the only place that chooses it.
 
 ## Cluster prerequisites
 

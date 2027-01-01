@@ -20,8 +20,7 @@
       vm_services: {dhcp: kubernetes, default_route: true}
       network_segment: {type: evpn, l2_vni: 10400}
     _in: "{{ _common | combine({'virtual_network': _vn}) }}"
-    # cudn_evpn uses the default kubeconfig.
-    _entry: {expect: success, env: {K8S_AUTH_KUBECONFIG: "{{ sft.root }}/clusters/{{ ope_cluster }}"}}
+    _entry: {expect: success}
     _sg: "{{ ope_jobs.create_security_group.resource | combine({'id': ope_id.primary_sg}) }}"
     _attachment: {subnet: "{{ ope_id.primary_subnet }}", interface: {type: overlay}, security_group_ids: ["{{ ope_id.primary_sg }}"]}
   ansible.builtin.set_fact:

@@ -55,15 +55,15 @@
         expect: final
         search: cluster.id must be a
         job: "{{ ope_jobs.create_virtual_network | dict2items | rejectattr('key', 'equalto', 'cluster') | items2dict }}"
-      - label: sg-cluster-outside-directory
+      - label: sg-cluster-no-name
         expect: final
         search: cluster.id must be a cluster name
-        job: "{{ ope_jobs.create_security_group | combine({'cluster': {'id': '../remote-access'}}) }}"
+        job: "{{ ope_jobs.create_security_group | combine({'cluster': {'id': '../vm-cluster-1'}}) }}"
 
 - name: Check these never reached the cluster
   ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
 
-- name: Run the tasks without an L3 VNI or a kubeconfig
+- name: Run the tasks without an L3 VNI or a service account
   ansible.builtin.include_tasks: run_batch.yaml
   vars:
     _no_vni: "{{ ope_vn | combine({'status': {}}) }}"
@@ -76,30 +76,13 @@
         expect: final
         search: "VirtualNetwork {{ ope_id.vn }} has no valid status.l3Vni"
         job: "{{ ope_jobs.create_subnet | combine({'virtual_network': _no_vni}) }}"
-      - label: vn-without-kubeconfig
+      - label: vn-no-service-account
         expect: retryable
-        error: No kubeconfig is available for cluster vm-cluster-2
-        job: "{{ ope_jobs.create_virtual_network | combine({'cluster': {'id': 'vm-cluster-2'}}) }}"
-      - label: vn-wrong-identity
-        expect: retryable
-        error: The kubeconfig of cluster wrong-identity does not authenticate as the service account osac-remote-access
-        job: "{{ ope_jobs.create_virtual_network | combine({'cluster': {'id': 'wrong-identity'}}) }}"
+        error: The job does not authenticate as a service account on cluster vm-cluster-1, so its OSAC namespace is unknown
+        env: {K8S_AUTH_KUBECONFIG: "{{ sft.root }}/clusters/administrator"}
+        job: "{{ ope_jobs.create_virtual_network }}"
 
-- name: Check they never reached another cluster
-  ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
-
-- name: Run every delete task without a kubeconfig
-  ansible.builtin.include_tasks: run_batch.yaml
-  vars:
-    _missing: {expect: retryable, error: No kubeconfig is available for cluster vm-cluster-2}
-    _elsewhere: {cluster: {id: vm-cluster-2}}
-    ope_batch:
-      - "{{ _missing | combine({'label': 'vn-delete-no-kubeconfig', 'job': ope_jobs.delete_virtual_network | combine(_elsewhere)}) }}"
-      - "{{ _missing | combine({'label': 'subnet-delete-no-kubeconfig', 'job': ope_jobs.delete_subnet | combine(_elsewhere)}) }}"
-      - "{{ _missing | combine({'label': 'sg-delete-no-kubeconfig', 'job': ope_jobs.delete_security_group | combine(_elsewhere)}) }}"
-      - "{{ _missing | combine({'label': 'detach-no-kubeconfig', 'job': ope_jobs.delete_network_attachment | combine(_elsewhere)}) }}"
-
-- name: Check they never reached another cluster either
+- name: Check none called the API server as the job account
   ansible.builtin.assert: {that: ope_calls | length == 0, quiet: true}
 
 - name: Fail a request of the prerequisite checks

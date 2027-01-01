@@ -46,6 +46,8 @@ const (
 	fabricManagerLabel    = "osac.openshift.io/network-fabric-manager"
 	k8sManagerLabel       = "osac.openshift.io/network-k8s-manager"
 	networkingTestTenant  = "networking-it"
+	networkingTestHub     = "hub"
+	vmClusterAnnotation   = "osac.openshift.io/vm-cluster"
 	networkingCommandWait = 30 * time.Second
 	// readyTimeout bounds how long a deployed controller may take to reconcile
 	// a networking CR (watch delivery plus the 10 s wait requeue).

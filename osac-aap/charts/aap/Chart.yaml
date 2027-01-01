@@ -3,3 +3,6 @@ name: osac-aap
 description: OSAC AAP integration - bootstrap and configuration
 type: application
 version: 0.0.0
+annotations:
+  maintainer: "Red Hat cloud extensions (OSAC) Team <ecoeng-sovereign-cloud@redhat.com>"
+  summary: "Red Hat cloud extensions AAP Chart"

@@ -298,6 +298,7 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		settings:                resolveNetworkingSettings(b.networkingSettings),
 	}
 	result.lifecycle = newExternalIPLifecycle(
+		b.logger,
 		externalIPDao,
 		externalIPAttachmentDao,
 		nil,

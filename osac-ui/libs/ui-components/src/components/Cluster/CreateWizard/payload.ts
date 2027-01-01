@@ -13,7 +13,7 @@ export const buildClusterCreatePayload = (
     },
   };
 
-  if (!values.spec.pullSecretSecret.locked) {
+  if (!values.spec.pullSecretSecret.locked && values.spec.pullSecretSecret.value) {
     spec.pullSecretSecret = {
       name: values.spec.pullSecretSecret.value,
     };

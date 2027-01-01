@@ -14,8 +14,12 @@ from tests.e2e.core.osac_cli import OsacCLI
 
 logger = logging.getLogger(__name__)
 
-TENANT_ADMIN_USER = "tenant1_admin"
-TENANT_USER = "tenant1_user"
+# User references resolve against the OSAC resource name (metadata.name), not
+# the Keycloak username in spec.username. The realm ships "tenant1_admin" and
+# the User is created as "tenant1-admin", so the underscore form never
+# resolves. The rest of the suite already uses the hyphen form.
+TENANT_ADMIN_USER = "tenant1-admin"
+TENANT_USER = "tenant1-user"
 TENANT_ADMIN_ROLE = "tenant-admin"
 
 

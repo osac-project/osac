@@ -630,6 +630,11 @@ and run the installation again, or `scripts/setup-remote-cluster.sh prepare` wit
 `evpn.secondaryVtepCIDR` and every `secondaryUplinks` while `evpn.enabled` is
 still true: with `evpn.enabled: false` the hook does not run.
 
+When every cluster that hosts VMs is prepared, select the manager with
+`global.networking.secondaryK8sManager`
+([Networking Configuration](#networking-configuration)). It is fixed at
+installation.
+
 The Netris fabric side stays external: the fabric admin configures the links,
 VTEP range, and switch-side node ASN. VMs use the cluster DNS that
 OVN-Kubernetes DHCP gives on the primary network, and OSAC configures no
@@ -1034,7 +1039,8 @@ For the complete external AAP workflow, see the externally managed AAP part of t
 Networking is configured under `global.networking`: `provisioningEnabled`
 (fixed at installation), `excludedIpv4Cidrs`, the required `fabricManager`
 (the name in the provider's Fabric Manager registration), `k8sManager`
-(`cudn_evpn`, required with VMaaS), and `networkClass` (tenant defaults,
+(`cudn_evpn`, required with VMaaS), `secondaryK8sManager` (`openperouter_evpn`
+for secondary VM interfaces, or empty), and `networkClass` (tenant defaults,
 east-west capabilities and the optional address plan). Network manager
 settings and credentials go in `aap.instanceGroups.networkFulfillment.config`
 and `.secret`. The admin applies the Fabric Manager registration ConfigMap;

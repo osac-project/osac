@@ -141,6 +141,12 @@ global:
     fabricManager: ""
     # OSAC Kubernetes Manager; required with VMaaS. "" or cudn_evpn.
     k8sManager: ""
+    # OSAC Kubernetes Manager of the VMs' secondary interfaces. "" (not
+    # offered) or openperouter_evpn, which needs k8sManager, VMaaS and
+    # provisioningEnabled. Prepare every cluster that hosts VMs for it first
+    # (evpn.secondaryVtepCIDR of the osac-infra chart); this chart cannot
+    # check that.
+    secondaryK8sManager: ""
     # [AgentlessNet only] Provider-owned IPv4 pool that every VirtualNetwork
     # transit /31 is allocated from. Required when fabricManager is
     # agentless_net and provisioningEnabled is true. /19 or shorter: it must

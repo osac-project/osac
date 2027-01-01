@@ -232,6 +232,28 @@ class NetworkClassStepTest(unittest.TestCase):
         for share in ("overlay", "fabric", "lb_vip"):
             self.assertIsInstance(body["spec"]["address_plan"][share], float)
 
+    def test_create_sends_the_secondary_k8s_manager_only_when_set(self):
+        self.input["secondary_k8s_manager"] = "openperouter_evpn"
+        self.assertEqual(self.run_step(), "created")
+        self.assertEqual(self.api.requests[-1][2]["secondary_k8s_manager"], "openperouter_evpn")
+        self.assertEqual(self.run_step(), "unchanged")
+
+        self.api.network_classes = []
+        self.input["secondary_k8s_manager"] = ""
+        self.assertEqual(self.run_step(), "created")
+        self.assertNotIn("secondary_k8s_manager", self.api.requests[-1][2])
+
+    def test_changed_secondary_k8s_manager_fails(self):
+        message = (
+            "NetworkClass secondary_k8s_manager cannot change after installation; see Replacing the NetworkClass"
+        )
+        for stored, wanted in ((None, "openperouter_evpn"), ("openperouter_evpn", "")):
+            with self.subTest(stored=stored, wanted=wanted):
+                self.api.network_classes = [stored_class(secondary_k8s_manager=stored)]
+                self.input["secondary_k8s_manager"] = wanted
+                self.assert_fails(message)
+        self.assertNotIn("POST", self.api.methods())
+
     def test_create_retries_on_failed_precondition(self):
         self.api.errors["POST"] = [(400, step.FAILED_PRECONDITION, "previous NetworkClass is deleting")] * 2
         self.assertEqual(self.run_step(), "created")
@@ -400,6 +422,26 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(plan=plan):
                 self.input["address_plan"] = plan
                 self.assert_invalid(step.PLAN_PATH + (" " if suffix.startswith("shares") else "") + suffix)
+
+    def test_secondary_k8s_manager_rules(self):
+        self.input["secondary_k8s_manager"] = "openperouter_evpn"
+        step.validate(self.input)
+        name = "global.networking.secondaryK8sManager"
+        bmaas_only = {"vmaas": False, "bmaas": True, "caas": False}
+        cases = [
+            ({"provisioning_enabled": False}, "secondaryK8sManager needs provider networking enabled"),
+            ({"k8s_manager": ""}, f"{name} needs global.networking.k8sManager (set cudn_evpn)"),
+            (
+                {"fabric_manager": "", "k8s_manager": "k8s_only"},
+                f"{name} needs a Fabric Manager: the Kubernetes-only profile does not support it",
+            ),
+            ({"services": bmaas_only}, f"{name} needs VMaaS: set global.services.vmaas.enabled=true"),
+        ]
+        valid = self.input
+        for changes, message in cases:
+            with self.subTest(message=message):
+                self.input = {**valid, **changes}
+                self.assert_invalid(message)
 
     def test_prefix_limits(self):
         for plan, limit in [

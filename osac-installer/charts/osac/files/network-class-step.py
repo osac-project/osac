@@ -3,10 +3,10 @@
 
 Creates the NetworkClass through the fulfillment private API when none exists.
 When one exists, it fails on a changed fabric_manager, k8s_manager,
-spec.defaults, spec.east_west_capabilities, spec.external_ip_protocol_ports or
-spec.address_plan: the NetworkClass spec is immutable after creation. While a
-record is still deleting, the step waits for it to disappear: the
-one-NetworkClass gate blocks its replacement.
+secondary_k8s_manager, spec.defaults, spec.east_west_capabilities,
+spec.external_ip_protocol_ports or spec.address_plan: the NetworkClass spec is
+immutable after creation. While a record is still deleting, the step waits for
+it to disappear: the one-NetworkClass gate blocks its replacement.
 
 Input: the JSON in NETWORK_CLASS_STEP_INPUT (rendered by the osac chart's
 osac.networking.stepInput helper), the access token in AUTH_TOKEN, the API URL
@@ -36,6 +36,7 @@ FAILED_PRECONDITION = 9
 DEFAULTS_PATH = "global.networking.networkClass.defaults"
 PLAN_PATH = "global.networking.networkClass.addressPlan"
 EXCLUDED_PATH = "global.networking.excludedIpv4Cidrs"
+SECONDARY_PATH = "global.networking.secondaryK8sManager"
 PAIRS_PATH = "global.networking.kubernetesOnly.externalIPProtocolPorts"
 PLAN_SHARES = (("overlay", "overlay"), ("fabric", "fabric"), ("lb_vip", "lbVip"))
 
@@ -131,6 +132,15 @@ def validate(inp: dict) -> None:
     """Re-check the values the chart validated, plus the rules render time cannot."""
     services = inp.get("services", {})
     k8s_manager = inp.get("k8s_manager") or ""
+    if inp.get("secondary_k8s_manager"):
+        if not inp["provisioning_enabled"]:
+            raise StepError("secondaryK8sManager needs provider networking enabled")
+        if not k8s_manager:
+            raise StepError(f"{SECONDARY_PATH} needs global.networking.k8sManager (set cudn_evpn)")
+        if not inp["fabric_manager"]:
+            raise StepError(f"{SECONDARY_PATH} needs a Fabric Manager: the Kubernetes-only profile does not support it")
+        if not services.get("vmaas"):
+            raise StepError(f"{SECONDARY_PATH} needs VMaaS: set global.services.vmaas.enabled=true")
     plan = normalize_plan(inp["address_plan"])
     for share, name in PLAN_SHARES:
         value = plan[share]
@@ -242,6 +252,8 @@ def changed_fields(stored: dict, inp: dict) -> list[str]:
         fields.append("fabric_manager")
     if (stored.get("k8s_manager") or "") != (inp.get("k8s_manager") or ""):
         fields.append("k8s_manager")
+    if (stored.get("secondary_k8s_manager") or "") != (inp.get("secondary_k8s_manager") or ""):
+        fields.append("secondary_k8s_manager")
     if _defaults(spec.get("defaults")) != _defaults(inp["defaults"]):
         fields.append("spec.defaults")
     if stored_ew != wanted_ew:
@@ -279,6 +291,8 @@ def create_body(inp: dict) -> dict:
     }
     if inp.get("k8s_manager"):
         body["k8s_manager"] = inp["k8s_manager"]
+    if inp.get("secondary_k8s_manager"):
+        body["secondary_k8s_manager"] = inp["secondary_k8s_manager"]
     return body
 
 

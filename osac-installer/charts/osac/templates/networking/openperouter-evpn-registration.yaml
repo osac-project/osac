@@ -1,0 +1,24 @@
+{{- if eq (.Values.global.networking.secondaryK8sManager | default "") "openperouter_evpn" }}
+{{/*
+Registration of OSAC's openperouter_evpn Kubernetes Manager (network manager
+contract section 4.2), which builds secondary VM interfaces only. It declares
+no capabilities: a MultiNetworkPolicy cannot match ICMP. The chart does not
+check that the clusters are prepared for it, because their evpn values belong
+to the osac-infra chart. It is immutable; only metadata (Helm labels) changes
+on upgrade.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-network-k8s-manager-openperouter-evpn
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+    osac.openshift.io/network-k8s-manager: "true"
+immutable: true
+data:
+  name: openperouter_evpn
+  ansible_role: osac.templates.openperouter_evpn
+  network_type: evpn
+  interface_roles: secondary
+{{- end }}

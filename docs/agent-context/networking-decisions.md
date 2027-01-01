@@ -229,7 +229,8 @@ as follows:
   `fabric_manager`, pairs with the Fabric Manager's `network_types` like the
   primary, and cannot set `fabric_manager_required: false` or
   `egress_guard_required: true`. Only the NetworkClass records it, as
-  `status.networkManagers.secondaryKubernetes`.
+  `status.networkManagers.secondaryKubernetes`. Helm selects it with
+  `global.networking.secondaryK8sManager` (`openperouter_evpn` or empty).
 - **Secondary interface discovery:** the public and private Capabilities
   responses report `networking.secondary_interfaces`, true only when provider
   networking is enabled and the NetworkClass is READY with

@@ -133,6 +133,14 @@ Flow tags:
   create_vm, delete_vm, full_vm - VM lifecycle
   create_vm_power, full_vm_power - VM Start/Stop/Restart buttons on the VM details page
   full_vm_delete_provisioning - delete the VM while it is still provisioning
+  vm_create_validation - OPT-IN VM-10 create-validation suite; NOT part of
+    vmaas_all: it submits rejected creates on purpose and verifies the same
+    cause in the UI, the public API and the CLI. The quota journey is enabled
+    by any non-empty OSAC_QUOTA_TENANT (the value is a switch, not the
+    target) and zeroes the compute.vcpus quota of the run's own tenant —
+    derived from extravars.yaml and --instance — during the run; it reports
+    Not run without the variable. Use a fresh --instance index.
+    Equivalent to --project=vmaas-vm-create-validation.
   full_vm_registration_hold - OPT-IN held VM registration flow; NOT part of vmaas_all:
     it restarts the fulfillment controller twice on the target cluster, so it must
     not share the cluster with any other run. It needs the registration-hold fixture
@@ -260,6 +268,7 @@ declare -A FLOW_CONFIG=(
   [create_vm_power]='vm-flow-power-actions|create||false'
   [full_vm_power]='vm-flow-power-actions|full||false'
   [full_vm_delete_provisioning]='vm-flow-delete-provisioning|full||false'
+  [vm_create_validation]='vmaas-vm-create-validation|full||false'
   [full_vm_registration_hold]='vmaas-storage-registration-hold|full||false'
 )
 

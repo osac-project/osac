@@ -1,0 +1,49 @@
+---
+name: Warm Netris grpcurl cache
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    # GitHub scopes cache entries to the calling repository and ref.
+    if: >-
+      github.repository == 'osac-project/osac' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the OSAC revision that triggered the run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/workflows/warm-netris-grpcurl-cache.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check out the shared cache action from test-infra main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: refs/heads/main
+          path: .cache/osac-test-infra
+          sparse-checkout: |
+            /.github/actions/prepare-netris-grpcurl/action.yml
+            /infra/netris/Makefile
+            /infra/netris/netris-lab/roles/prerequisites/files/grpcurl-release
+            /infra/netris/netris-lab/roles/prerequisites/files/prepare-grpcurl.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Skip gracefully if the reusable workflows and their action have not landed yet.
+      - name: Warm the grpcurl archive without installing it
+        if: hashFiles('.cache/osac-test-infra/.github/actions/prepare-netris-grpcurl/action.yml') != ''
+        uses: ./.cache/osac-test-infra/.github/actions/prepare-netris-grpcurl
+        with:
+          allow-save: 'true'
+          cache-only: 'true'

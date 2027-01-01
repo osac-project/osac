@@ -827,6 +827,12 @@ integration-tests-osac-aap:
 integration-tests-osac-installer-preflight:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/**,fulfillment-service/charts/**,bare-metal-fulfillment-operator/charts/**,osac-metering/charts/**,osac-ui/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 
+# Advisory workflow wiring and the Buf runner.
+advisory-api-csi:
+  - .github/workflows/advisory-buf.yaml
+advisory-buf:
+  - tools/advisory-buf-breaking.sh
+
 # --- Gateway API ingress-driver suite gating (used by .github/e2e-policy.yml) ---
 # The ingress driver's own surfaces: the gateway-api and ingress-proxy chart
 # templates, the gatewayapi-conditional deployment and UI templates, the

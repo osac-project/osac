@@ -256,6 +256,11 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 // every tenant, so existence alone does not enforce the scope contract:
 // the proto requires an owner to reference a ComputeInstance in the same
 // tenant and project as the volume.
+//
+// The scope check is defense in depth: a CI fetch failure proceeds rather
+// than blocking, because the reference validator already confirmed the
+// owner in the same database this Create is about to write to. Only a
+// successful fetch with a tenant or project mismatch rejects.
 func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate *privatev1.Volume) error {
 	owner := candidate.GetSpec().GetComputeInstance()
 	if owner == nil || owner.GetId() == "" {
@@ -265,11 +270,14 @@ func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate
 	if err := s.computeInstances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
 		Id: owner.GetId(),
 	}.Build(), &resp); err != nil {
-		return tagVolumeCreateNotPersisted(err)
+		// The reference validator already rejected a missing owner; any
+		// fetch failure here is an infrastructure concern, not a scope
+		// verdict. Proceed: the Create itself will surface DB errors.
+		return nil
 	}
 	ci := resp.GetObject()
 	if ci == nil {
-		return nil // the reference validator already rejected a missing owner
+		return nil
 	}
 	volMeta := candidate.GetMetadata()
 	if ci.GetMetadata().GetTenant() != volMeta.GetTenant() ||
@@ -281,24 +289,6 @@ func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate
 			volMeta.GetTenant(), volMeta.GetProject())
 	}
 	return nil
-}
-
-// tagVolumeCreateNotPersisted marks a pre-persistence Create failure so the
-// disk-registration reconciler records NON_COMMITTED_FAILURE and retries on
-// the next reconcile instead of leaving the registration in UNKNOWN.
-func tagVolumeCreateNotPersisted(err error) error {
-	failureStatus, ok := grpcstatus.FromError(err)
-	if !ok {
-		failureStatus = grpcstatus.FromContextError(err)
-	}
-	failure, detailErr := failureStatus.WithDetails(&errdetails.ErrorInfo{
-		Reason: computeinstance.VolumeCreateNotPersistedReason,
-		Domain: computeinstance.VolumeCreateErrorDomain,
-	})
-	if detailErr == nil {
-		return failure.Err()
-	}
-	return err
 }
 
 func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error {

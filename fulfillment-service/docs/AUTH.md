@@ -18,6 +18,7 @@ and configure the necessary mappings and authorization rules.
 1. [Prerequisites](#prerequisites)
 2. [Installing Keycloak](#installing-keycloak)
 3. [Keycloak Configuration](#keycloak-configuration)
+   - [E-mail login hints](#e-mail-login-hints)
 4. [Fulfillment Service Configuration](#fulfillment-service-configuration)
    - [Service-account credential lifecycle](#service-account-credential-lifecycle)
 5. [User and Group Mapping](#user-and-group-mapping)
@@ -254,6 +255,28 @@ The realm has Keycloak Organizations enabled (`organizationsEnabled: true`). Whe
 configured, the `organization` claim is included in JWT tokens via the `oidc-organization-membership-mapper`.
 This claim is used by the authorization policy to determine the user's tenant (see [Subject
 Resolution](#subject-resolution)).
+
+### E-mail login hints
+
+When `--user` contains an e-mail address and no password is supplied, `osac login` selects the
+authorization-code flow and sends the full address as the standard OIDC `login_hint`. Keycloak uses
+the e-mail domain to select the matching Organization identity provider. Keycloak 26.8 stores this
+as automatic routing on the Organization domain. The hint is routing input only; it does not
+authenticate the user, bypass the external identity provider, or remove a user's existing local
+first-factor credentials.
+
+OSAC owns empty routes, routes to providers linked to the Organization, and routes being
+removed for an OSAC-managed provider during deletion or rollback cleanup. When exactly one
+enabled linked provider exists, OSAC assigns that provider and enables automatic routing;
+otherwise it clears the owned routes. A manual per-domain choice among linked providers is
+therefore not preserved. Routes pointing to providers outside the Organization are preserved
+because they may be externally managed per-domain choices.
+
+For privacy, the CLI shows a loopback-only link with a random `/osac/login/<token>` path rather
+than the full authorization URL in terminal output and logs. The local response is marked
+`Cache-Control: no-store`. Opening that local link redirects the user's browser to the full
+authorization request, which contains `login_hint`; the browser and authorization server therefore
+still receive the address.
 
 ### Accessing Keycloak Admin Console
 

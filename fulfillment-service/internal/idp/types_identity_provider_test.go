@@ -55,4 +55,22 @@ var _ = Describe("Keycloak identity provider conversion", func() {
 
 		Expect(provider.Config).To(Equal(map[string]string{"clientId": "example-client"}))
 	})
+
+	It("drops only legacy organization routing settings", func() {
+		keycloakProvider := &keycloakIdentityProvider{
+			Alias:      "tenant-example",
+			ProviderID: "oidc",
+			Config: map[string]string{
+				"clientId": "example-client",
+				"kc.org.broker.redirect.mode.email-matches": "true",
+				"kc.org.domain": "example.com",
+			},
+		}
+
+		provider := fromKeycloakIdentityProvider(keycloakProvider)
+
+		Expect(provider.Config).To(Equal(map[string]string{"clientId": "example-client"}))
+		Expect(keycloakProvider.Config).To(HaveKey("kc.org.broker.redirect.mode.email-matches"))
+		Expect(keycloakProvider.Config).To(HaveKey("kc.org.domain"))
+	})
 })

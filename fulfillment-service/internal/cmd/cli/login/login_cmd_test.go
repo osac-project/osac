@@ -244,6 +244,41 @@ var _ = Describe("inferFlow", func() {
 		Expect(runner.args.flow).To(Equal(string(oauth.PasswordFlow)))
 	})
 
+	It("infers code flow when only --user is an e-mail address", func() {
+		Expect(runner.flags.Parse([]string{"--user=my-user@example.com"})).To(Succeed())
+		Expect(runner.inferFlow(context.Background())).To(Succeed())
+		Expect(runner.args.flow).To(Equal(string(oauth.CodeFlow)))
+	})
+
+	It("keeps password flow when --user is a plain username", func() {
+		Expect(runner.flags.Parse([]string{"--user=my-user"})).To(Succeed())
+		Expect(runner.inferFlow(context.Background())).To(Succeed())
+		Expect(runner.args.flow).To(Equal(string(oauth.PasswordFlow)))
+	})
+
+	It("infers code flow when --user-file contains an e-mail address", func() {
+		f, err := os.CreateTemp("", "user-file-*")
+		Expect(err).To(Succeed())
+		DeferCleanup(func() { Expect(os.Remove(f.Name())).To(Succeed()) })
+		Expect(os.WriteFile(f.Name(), []byte("my-user@example.com\n"), 0600)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+		Expect(runner.flags.Parse([]string{"--user-file=" + f.Name()})).To(Succeed())
+		Expect(runner.resolveAndInferFlow(context.Background())).To(Succeed())
+		Expect(runner.args.flow).To(Equal(string(oauth.CodeFlow)))
+	})
+
+	It("keeps password flow when --user is an e-mail address and --password is provided", func() {
+		Expect(runner.flags.Parse([]string{"--user=my-user@example.com", "--password=test"})).To(Succeed())
+		Expect(runner.inferFlow(context.Background())).To(Succeed())
+		Expect(runner.args.flow).To(Equal(string(oauth.PasswordFlow)))
+	})
+
+	It("does not change flow when --flow=device is explicitly set", func() {
+		Expect(runner.flags.Parse([]string{"--flow=device", "--user=my-user@example.com"})).To(Succeed())
+		Expect(runner.inferFlow(context.Background())).To(Succeed())
+		Expect(runner.args.flow).To(Equal(string(oauth.DeviceFlow)))
+	})
+
 	It("sets password flow when --password-file is provided", func() {
 		Expect(runner.flags.Parse([]string{"--password-file=foo"})).To(Succeed())
 		Expect(runner.inferFlow(context.Background())).To(Succeed())

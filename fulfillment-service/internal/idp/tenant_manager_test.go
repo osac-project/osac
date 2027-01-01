@@ -38,7 +38,6 @@ type mockClient struct {
 	failTenantGet       bool                          // Trigger tenant get failure
 	failTenantUpdate    bool                          // Trigger tenant update failure
 	returnNilTenant     bool                          // GetTenant returns nil without error
-	tenantUpdateCalled  bool                          // Track whether UpdateTenant was called
 }
 
 func (m *mockClient) CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
@@ -65,16 +64,26 @@ func (m *mockClient) GetTenant(ctx context.Context, name string) (*Tenant, error
 	return m.createdTenant, nil
 }
 
-func (m *mockClient) UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
-	m.tenantUpdateCalled = true
+func (m *mockClient) EnsureTenantDomainRouting(ctx context.Context, tenantName string, _ ...string) error {
+	return nil
+}
+
+func (m *mockClient) UpdateTenantDomains(
+	ctx context.Context, tenantName string, domains []string,
+) (*Tenant, error) {
+	tenant, err := m.GetTenant(ctx, tenantName)
+	if err != nil {
+		return nil, err
+	}
+	if tenant == nil {
+		return nil, fmt.Errorf("tenant %q not found", tenantName)
+	}
 	if m.failTenantUpdate {
 		return nil, fmt.Errorf("simulated update tenant failure")
 	}
-	if m.createdTenant != nil {
-		m.createdTenant.Domains = tenant.Domains
-		m.createdTenant.Enabled = tenant.Enabled
-	}
-	return m.createdTenant, nil
+
+	tenant.Domains = tenantDomainsFromNames(domains)
+	return tenant, nil
 }
 
 func (m *mockClient) DeleteTenant(ctx context.Context, name string) error {
@@ -521,25 +530,6 @@ var _ = Describe("TenantManager", func() {
 	})
 
 	Describe("UpdateTenant", func() {
-		It("skips the IDP update when domains already match", func() {
-			config := &TenantConfig{
-				Name:               "test-tenant",
-				Enabled:            new(true),
-				Domains:            []string{"a.example.com", "b.example.com"},
-				BreakGlassPassword: testBreakGlassPassword,
-			}
-			_, err := manager.CreateTenant(ctx, config)
-			Expect(err).ToNot(HaveOccurred())
-
-			mock.tenantUpdateCalled = false
-			err = manager.UpdateTenant(
-				ctx, "test-tenant", []string{"b.example.com", "a.example.com"},
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(mock.tenantUpdateCalled).To(BeFalse())
-			Expect(mock.createdTenant.Domains).To(ConsistOf("a.example.com", "b.example.com"))
-		})
-
 		It("updates the tenant domains", func() {
 			config := &TenantConfig{
 				Name:               "test-tenant",
@@ -552,7 +542,7 @@ var _ = Describe("TenantManager", func() {
 
 			err = manager.UpdateTenant(ctx, "test-tenant", []string{"new.example.com", "corp.example.org"})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(mock.createdTenant.Domains).To(ConsistOf("new.example.com", "corp.example.org"))
+			Expect(tenantDomainNames(mock.createdTenant.Domains)).To(ConsistOf("new.example.com", "corp.example.org"))
 		})
 
 		It("clears domains when given an empty list", func() {
@@ -564,7 +554,7 @@ var _ = Describe("TenantManager", func() {
 			}
 			_, err := manager.CreateTenant(ctx, config)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(mock.createdTenant.Domains).To(ConsistOf("example.com"))
+			Expect(tenantDomainNames(mock.createdTenant.Domains)).To(ConsistOf("example.com"))
 
 			err = manager.UpdateTenant(ctx, "test-tenant", []string{})
 			Expect(err).ToNot(HaveOccurred())
@@ -604,7 +594,7 @@ var _ = Describe("TenantManager", func() {
 
 			err = failingManager.UpdateTenant(ctx, "test-tenant", []string{"example.com"})
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("failed to get tenant from IdP for update"))
+			Expect(err.Error()).To(ContainSubstring("failed to update tenant in IdP"))
 		})
 
 		It("returns an error when the tenant does not exist in IdP", func() {

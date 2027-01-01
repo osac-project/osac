@@ -612,8 +612,8 @@ var _ = Describe("IDP Sync", func() {
 			CreateTenant(gomock.Any(), gomock.Any()).
 			DoAndReturn(func(ctx context.Context, org *idp.Tenant) (*idp.Tenant, error) {
 				Expect(org.Domains).To(ConsistOf(
-					"example.com",
-					"corp.example.org",
+					idp.TenantDomain{Name: "example.com"},
+					idp.TenantDomain{Name: "corp.example.org"},
 				))
 				return &idp.Tenant{
 					Name:    "domain-org",
@@ -665,25 +665,17 @@ var _ = Describe("IDP Sync", func() {
 		}.Build()
 
 		mockClient.EXPECT().
-			GetTenant(gomock.Any(), "update-org").
+			UpdateTenantDomains(
+				gomock.Any(), "update-org", []string{"new.example.com", "new.corp.example.org"},
+			).
 			Return(&idp.Tenant{
 				Name:    "update-org",
 				Enabled: true,
-				Domains: []string{
-					"old.example.com",
+				Domains: []idp.TenantDomain{
+					{Name: "new.example.com"},
+					{Name: "new.corp.example.org"},
 				},
 			}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			UpdateTenant(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, org *idp.Tenant) (*idp.Tenant, error) {
-				Expect(org.Domains).To(ConsistOf(
-					"new.example.com",
-					"new.corp.example.org",
-				))
-				return org, nil
-			}).
 			Times(1)
 
 		task := &task{
@@ -720,16 +712,7 @@ var _ = Describe("IDP Sync", func() {
 		}.Build()
 
 		mockClient.EXPECT().
-			GetTenant(gomock.Any(), "update-org").
-			Return(&idp.Tenant{
-				Name:    "update-org",
-				Enabled: true,
-				Domains: []string{"old.example.com"},
-			}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			UpdateTenant(gomock.Any(), gomock.Any()).
+			UpdateTenantDomains(gomock.Any(), "update-org", []string{"new.example.com"}).
 			Return(nil, grpcstatus.Error(grpccodes.Unavailable, "keycloak is restarting")).
 			Times(1)
 
@@ -770,16 +753,7 @@ var _ = Describe("IDP Sync", func() {
 		}.Build()
 
 		mockClient.EXPECT().
-			GetTenant(gomock.Any(), "netfail-org").
-			Return(&idp.Tenant{
-				Name:    "netfail-org",
-				Enabled: true,
-				Domains: []string{"old.example.com"},
-			}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			UpdateTenant(gomock.Any(), gomock.Any()).
+			UpdateTenantDomains(gomock.Any(), "netfail-org", []string{"new.example.com"}).
 			Return(&idp.Tenant{Name: "netfail-org", Enabled: true}, nil).
 			Times(1)
 
@@ -1260,7 +1234,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				IdpTenantName: "test-org",
 			}.Build(),
 		}.Build()
-		mockClient.EXPECT().GetTenant(gomock.Any(), "test-org").Return(&idp.Tenant{Name: "test-org"}, nil)
+		mockClient.EXPECT().
+			UpdateTenantDomains(gomock.Any(), "test-org", nil).
+			Return(&idp.Tenant{Name: "test-org"}, nil)
 		err := (&task{r: reconciler, tenant: tenant}).update(ctx)
 		Expect(err).To(HaveOccurred())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
@@ -2305,12 +2281,7 @@ var _ = Describe("Skip Reconciliation", func() {
 		}.Build()
 
 		mockClient.EXPECT().
-			GetTenant(gomock.Any(), "test-org").
-			Return(&idp.Tenant{Name: "test-org", Enabled: true}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			UpdateTenant(gomock.Any(), gomock.Any()).
+			UpdateTenantDomains(gomock.Any(), "test-org", []string{"example.com"}).
 			Return(&idp.Tenant{Name: "test-org", Enabled: true}, nil).
 			Times(1)
 
@@ -2673,7 +2644,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), tenantName).
+			UpdateTenantDomains(gomock.Any(), tenantName, nil).
 			Return(&idp.Tenant{Name: tenantName}, nil).Times(2)
 		mockVaultClient.EXPECT().
 			EnsureTenantNamespace(gomock.Any(), tenantName).
@@ -2716,7 +2687,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), "no-vault-org").
+			UpdateTenantDomains(gomock.Any(), "no-vault-org", nil).
 			Return(&idp.Tenant{Name: "no-vault-org"}, nil)
 
 		t := &task{r: reconciler, tenant: tenant}
@@ -2748,7 +2719,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), "retry-org").
+			UpdateTenantDomains(gomock.Any(), "retry-org", nil).
 			Return(&idp.Tenant{Name: "retry-org"}, nil)
 
 		mockVaultClient.EXPECT().
@@ -2813,7 +2784,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), tenantName).
+			UpdateTenantDomains(gomock.Any(), tenantName, nil).
 			Return(&idp.Tenant{Name: tenantName}, nil)
 		mockVaultClient.EXPECT().
 			EnsureTenantNamespace(gomock.Any(), tenantName).
@@ -2869,7 +2840,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 				},
 			}.Build(),
 		}.Build()
-		mockIDPClient.EXPECT().GetTenant(gomock.Any(), tenantName).
+		mockIDPClient.EXPECT().UpdateTenantDomains(gomock.Any(), tenantName, nil).
 			Return(&idp.Tenant{Name: tenantName}, nil).Times(2)
 		gomock.InOrder(
 			mockVaultClient.EXPECT().EnsureTenantNamespace(gomock.Any(), tenantName).
@@ -2968,7 +2939,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), "synced-vault-fail-org").
+			UpdateTenantDomains(gomock.Any(), "synced-vault-fail-org", nil).
 			Return(&idp.Tenant{Name: "synced-vault-fail-org"}, nil)
 
 		mockVaultClient.EXPECT().
@@ -3007,7 +2978,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		}.Build()
 
 		mockIDPClient.EXPECT().
-			GetTenant(gomock.Any(), auth.SystemTenant).
+			UpdateTenantDomains(gomock.Any(), auth.SystemTenant, nil).
 			Return(&idp.Tenant{Name: auth.SystemTenant}, nil)
 		mockVaultClient.EXPECT().
 			EnsureTenantNamespace(gomock.Any(), auth.SystemTenant).

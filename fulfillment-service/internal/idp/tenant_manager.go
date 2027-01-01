@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/password"
@@ -164,7 +163,7 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		Name:        config.Name,
 		DisplayName: config.DisplayName,
 		Enabled:     enabled,
-		Domains:     config.Domains,
+		Domains:     tenantDomainsFromNames(config.Domains),
 	}
 	createdTenant, err := m.client.CreateTenant(ctx, tenant)
 	if err != nil {
@@ -190,8 +189,9 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 	return credentials, nil
 }
 
-// UpdateTenant updates an existing tenant in the identity provider. It fetches the current
-// tenant by name, applies the updated domains, and sends the update to the IdP.
+// UpdateTenant replaces a tenant's domain names in the identity provider. The
+// client performs the fresh read, merge, routing update, and write while holding
+// the Organization lock.
 func (m *TenantManager) UpdateTenant(ctx context.Context, name string, domains []string) error {
 	if name == "" {
 		return errors.New("tenant name is mandatory")
@@ -201,27 +201,7 @@ func (m *TenantManager) UpdateTenant(ctx context.Context, name string, domains [
 		slog.String("tenant", name),
 	)
 
-	tenant, err := m.client.GetTenant(ctx, name)
-	if err != nil {
-		return fmt.Errorf("failed to get tenant from IdP for update: %w", err)
-	}
-	if tenant == nil {
-		return fmt.Errorf("tenant '%s' not found in IdP", name)
-	}
-
-	currentDomains := slices.Clone(tenant.Domains)
-	desiredDomains := slices.Clone(domains)
-	slices.Sort(currentDomains)
-	slices.Sort(desiredDomains)
-	if slices.Equal(currentDomains, desiredDomains) {
-		m.logger.DebugContext(ctx, "IdP tenant domains already up to date, skipping update",
-			slog.String("tenant", name),
-		)
-		return nil
-	}
-
-	tenant.Domains = domains
-	_, err = m.client.UpdateTenant(ctx, tenant)
+	_, err := m.client.UpdateTenantDomains(ctx, name, domains)
 	if err != nil {
 		return fmt.Errorf("failed to update tenant in IdP: %w", err)
 	}

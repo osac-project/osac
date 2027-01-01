@@ -316,7 +316,7 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 		reconciler.idpManager = manager
 		failure := errors.New("subsystem unavailable")
 		if subsystem == "IDP" {
-			idpClient.EXPECT().GetTenant(gomock.Any(), "tenant-a").Return(nil, failure)
+			idpClient.EXPECT().UpdateTenantDomains(gomock.Any(), "tenant-a", nil).Return(nil, failure)
 			observe(clientWith(object(osacv1alpha1.TenantPhaseReady)))
 			Expect(reconciler.Run(ctx, tenant)).To(MatchError(ContainSubstring("subsystem unavailable")))
 			Expect(tenants.updates).To(HaveLen(1))
@@ -324,7 +324,7 @@ var _ = Describe("Tenant compute infrastructure readiness", func() {
 			Expect(saved.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 			Expect(condition(saved).GetStatus()).To(Equal(ready))
 		} else {
-			idpClient.EXPECT().GetTenant(gomock.Any(), "tenant-a").Return(&idp.Tenant{Name: "tenant-a"}, nil)
+			idpClient.EXPECT().UpdateTenantDomains(gomock.Any(), "tenant-a", nil).Return(&idp.Tenant{Name: "tenant-a"}, nil)
 			if subsystem == "vault" {
 				tenant.GetStatus().GetConditions()[0].SetStatus(notReady)
 				vaultClient := vault.NewMockLifecycleClient(ctrl)

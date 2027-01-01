@@ -24,7 +24,7 @@ RUN case "$FRONTEND_BUILD" in \
     *) echo "FRONTEND_BUILD must be standalone or plugin" >&2; exit 2 ;; \
   esac
 
-FROM --platform=$BUILDPLATFORM registry.access.redhat.com/ubi9/go-toolset:1794208304@sha256:0e3894cea4fc077084245e8aa2befc8a7d91a4f60fbf850f0b5b555cbe62ee26 AS bff-builder
+FROM --platform=$BUILDPLATFORM registry.access.redhat.com/ubi9/go-toolset:1798007888@sha256:b330e355bcb9e53e7f9f0f37cab8d67367a7849a7138b6c840bd67840a733109 AS bff-builder
 ARG TARGETOS
 ARG TARGETARCH
 # Not VERSION: go-toolset sets ENV VERSION (its Go version), which would override the build arg.

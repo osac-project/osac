@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -1349,7 +1350,7 @@ var _ = Describe("Clusters server", func() {
 			Expect(getResponse.GetObject().GetStatus().GetConsoleUrl()).To(BeEmpty())
 		})
 
-		It("Delete object", func() {
+		It("persists DELETING in public Delete, Get and List through late feedback and retries", func() {
 			// Create the object:
 			createResponse, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
@@ -1364,35 +1365,131 @@ var _ = Describe("Clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			// Add a finalizer, as otherwise the object will be immediately deleted and archived and it
-			// won't be possible to verify the deletion timestamp. This can't be done using the server
-			// because this is a public object, and public objects don't have the finalizers field.
-			tx, err := database.TxFromContext(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			_, err = tx.Exec(
-				ctx,
-				`update clusters set finalizers = '{"a"}' where id = $1`,
-				object.GetId(),
-			)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Delete the object:
-			deleteResponse, err := server.Delete(ctx, publicv1.ClustersDeleteRequest_builder{
-				Id: object.GetId(),
+			// The private controller adds its finalizer before provisioning and feeds back READY.
+			getRequest := privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build()
+			stored, err := server.private.Get(ctx, getRequest)
+			Expect(err).NotTo(HaveOccurred())
+			ready := stored.GetObject()
+			ready.GetMetadata().SetFinalizers([]string{"test-cleanup"})
+			ready.SetStatus(privatev1.ClusterStatus_builder{
+				State:               privatev1.ClusterState_CLUSTER_STATE_READY,
+				StateTransitionTime: timestamppb.New(time.Now().Add(-time.Minute).Truncate(time.Second)),
 			}.Build())
-			Expect(err).ToNot(HaveOccurred())
+			readyResponse, err := server.private.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object: ready,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"metadata.finalizers", "status.state", "status.state_transition_time",
+				}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			deleteRequest := publicv1.ClustersDeleteRequest_builder{Id: object.GetId()}.Build()
+			deleteResponse, err := server.Delete(ctx, deleteRequest)
+			Expect(err).NotTo(HaveOccurred())
 			deleted := deleteResponse.GetObject()
-			Expect(deleted).ToNot(BeNil())
 			Expect(deleted.GetId()).To(Equal(object.GetId()))
 			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(deleted.GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
 
-			// Get and verify:
-			getResponse, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{
-				Id: object.GetId(),
+			expectDeleting := func() {
+				GinkgoHelper()
+				got, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got.GetObject().GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
+				Expect(proto.Equal(got.GetObject().GetMetadata().GetDeletionTimestamp(), deleted.GetMetadata().GetDeletionTimestamp())).To(BeTrue())
+				listed, err := server.List(ctx, publicv1.ClustersListRequest_builder{
+					Filter: new(fmt.Sprintf("this.id == %q", object.GetId())),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(listed.GetItems()).To(HaveLen(1))
+				Expect(listed.GetItems()[0].GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
+			}
+			expectDeleting()
+
+			pending, err := server.private.Get(ctx, getRequest)
+			Expect(err).NotTo(HaveOccurred())
+			deletingTime := pending.GetObject().GetStatus().GetStateTransitionTime()
+			Expect(deletingTime).NotTo(BeNil())
+			Expect(deletingTime.AsTime()).To(BeTemporally(">", ready.GetStatus().GetStateTransitionTime().AsTime()))
+
+			// A feedback update based on a pre-delete snapshot still carries useful status.
+			stale := readyResponse.GetObject()
+			stale.GetStatus().SetApiUrl("https://api.example.test:6443")
+			feedback, err := server.private.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object: stale,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"status.state", "status.state_transition_time", "status.api_url",
+				}},
 			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			object = getResponse.GetObject()
-			Expect(object.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(feedback.GetObject().GetStatus().GetApiUrl()).To(Equal(stale.GetStatus().GetApiUrl()))
+			Expect(proto.Equal(feedback.GetObject().GetStatus().GetStateTransitionTime(), deletingTime)).To(BeTrue())
+			expectDeleting()
+
+			retried, err := server.Delete(ctx, deleteRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(retried.GetObject().GetMetadata().GetDeletionTimestamp(), deleted.GetMetadata().GetDeletionTimestamp())).To(BeTrue())
+			Expect(retried.GetObject().GetStatus().GetState()).To(Equal(publicv1.ClusterState_CLUSTER_STATE_DELETING))
+			Expect(retried.GetObject().GetMetadata().GetVersion()).To(Equal(feedback.GetObject().GetMetadata().GetVersion()))
+
+			finalized := feedback.GetObject()
+			finalized.GetMetadata().SetFinalizers(nil)
+			_, err = server.private.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object:     finalized,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+				Lock:       true,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		})
+
+		It("rolls back a legacy deletion repair when public Update projection fails", func() {
+			private := server.private.(*PrivateClustersServer)
+			created, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Metadata: publicv1.Metadata_builder{Name: "test-cluster"}.Build(),
+					Spec: publicv1.ClusterSpec_builder{
+						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+			legacy, err := private.generic.dao.Delete().SetId(id).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(legacy.GetObject().GetMetadata().GetFinalizers()).NotTo(BeEmpty())
+			subject := auth.SubjectFromContext(ctx)
+			commitSuiteTxFixtures()
+			caller := jwtSubjectContext(ctx, subject)
+
+			// A strict public mapper fails on private-only fields after the write.
+			strictMapper := *server.outMapper
+			strictMapper.strict = true
+			failingServer := *server.ClustersServer
+			failingServer.outMapper = &strictMapper
+			interceptor, err := database.NewTxInterceptor().SetLogger(logger).SetManager(tm).Build()
+			Expect(err).NotTo(HaveOccurred())
+			request := publicv1.ClustersUpdateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Id:       id,
+					Metadata: publicv1.Metadata_builder{Labels: map[string]string{"test": "updated"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build()
+			_, err = interceptor.UnaryServer(caller, request, &grpc.UnaryServerInfo{
+				FullMethod: publicv1.Clusters_Update_FullMethodName,
+			}, func(txCtx context.Context, _ any) (any, error) {
+				return failingServer.Update(txCtx, request)
+			})
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Internal))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal("failed to process cluster"))
+
+			stored, err := database.WithNewTx(caller, func(txCtx context.Context) (*privatev1.ClustersGetResponse, error) {
+				return private.Get(txCtx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(stored.GetObject(), legacy.GetObject())).To(BeTrue(), "the repair and label write must roll back")
 		})
 
 		It("Returns not found error when deleting object that doesn't exist", func() {

@@ -559,6 +559,22 @@ account reference, scoped by its name, project, and tenant. It identifies the pr
 including credentials. Events without an actor leave this field unset; the public Event contract
 is unchanged.
 
+### Tenant status visibility
+
+Tenant Admins and Tenant Users can read their own Tenant through the public
+`Tenants` API and receive only `status.onboarded`. Cloud Provider Admins
+receive the four sanitized onboarding conditions and approved reason/message
+pairs through the private `Tenants` API. When a stored
+`COMPUTE_INFRASTRUCTURE_READY` condition exists, Cloud Provider Admins also
+receive that condition as a separate sanitized compute-readiness signal; it
+does not participate in `status.onboarded` and is omitted when no stored
+compute condition exists. Create, Get, List, Update, and Delete all use the
+same caller-aware private response projection. The fulfillment controller
+service account retains the raw stored status.
+
+Tenant events are notification-only. A client that receives a Tenant event
+must re-read the Tenant to obtain its current status.
+
 ## Request and response messages
 
 Request and response messages are named after the service, following the pattern

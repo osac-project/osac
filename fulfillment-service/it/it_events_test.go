@@ -32,6 +32,43 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+func startPublicEventsWatch(
+	ctx context.Context,
+	client publicv1.EventsClient,
+) (context.Context, <-chan *publicv1.Event, <-chan error) {
+	GinkgoHelper()
+
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	watch, err := client.Watch(watchCtx, publicv1.EventsWatchRequest_builder{}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	events := make(chan *publicv1.Event, 32)
+	watchErrors := make(chan error, 1)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		for {
+			response, recvErr := watch.Recv()
+			if recvErr != nil {
+				if watchCtx.Err() == nil {
+					watchErrors <- recvErr
+				}
+				return
+			}
+			select {
+			case events <- response.GetEvent():
+			case <-watchCtx.Done():
+				return
+			}
+		}
+	}()
+	DeferCleanup(func() {
+		cancelWatch()
+		<-watchDone
+	})
+
+	return watchCtx, events, watchErrors
+}
+
 var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "area:core"), func() {
 	It("suppresses protected events and delivers visible controls in order", func(ctx context.Context) {
 		tenantName := "watch-" + uuid.New()[24:]
@@ -88,35 +125,8 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 		Expect(tenants.GetTotal()).To(BeZero())
 
 		By("starting an authenticated Watch before creating the tenant")
-		watchCtx, cancelWatch := context.WithCancel(ctx)
-		watch, err := publicv1.NewEventsClient(conn).Watch(
-			watchCtx, publicv1.EventsWatchRequest_builder{}.Build(),
-		)
-		Expect(err).NotTo(HaveOccurred())
-		events := make(chan *publicv1.Event, 32)
-		watchErrors := make(chan error, 1)
-		watchDone := make(chan struct{})
-		go func() {
-			defer close(watchDone)
-			for {
-				response, recvErr := watch.Recv()
-				if recvErr != nil {
-					if watchCtx.Err() == nil {
-						watchErrors <- recvErr
-					}
-					return
-				}
-				select {
-				case events <- response.GetEvent():
-				case <-watchCtx.Done():
-					return
-				}
-			}
-		}()
-		DeferCleanup(func() {
-			cancelWatch()
-			<-watchDone
-		})
+		_, events, watchErrors := startPublicEventsWatch(
+			ctx, publicv1.NewEventsClient(conn))
 		// Let the deployed handler establish its subscription while this unique tenant's topic is still absent.
 		select {
 		case watchErr := <-watchErrors:
@@ -134,8 +144,6 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "a
 		tenantID := createdTenant.GetObject().GetId()
 		secretIDs := make([]string, 0, 3)
 		DeferCleanup(func(cleanupCtx context.Context) {
-			cancelWatch()
-			<-watchDone
 			for _, id := range secretIDs {
 				_, deleteErr := secretsAdmin.Delete(cleanupCtx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
 				if !isGRPCCode(deleteErr, grpccodes.NotFound) {

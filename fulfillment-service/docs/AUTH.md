@@ -731,6 +731,22 @@ The authorization system enforces several additional constraints beyond role-bas
 - **Visible Tenants:** Users see objects from their tenants + shared tenant
 - **Admin Default Tenant:** When admins have universal tenant access (`*`), the default tenant is `shared` (cannot store universal set in database)
 
+#### Tenant status visibility
+
+- Tenant Admins and Tenant Users can read their own Tenant and receive only
+  `status.onboarded`.
+- Cloud Provider Admins receive the four sanitized onboarding conditions and
+  approved reason/message pairs through the private `Tenants` API.
+- When a stored `COMPUTE_INFRASTRUCTURE_READY` condition exists, Cloud Provider
+  Admins also receive it as a separate sanitized compute-readiness signal. It
+  is omitted when no compute condition is stored and does not affect
+  `status.onboarded`.
+- Create, Get, List, Update, and Delete use the same caller-aware private
+  response projection.
+- The fulfillment controller service account retains the raw stored status.
+- Tenant events are notification-only; clients must re-read the Tenant for
+  current status.
+
 #### Attribution Constraints
 
 - **Default Attribution:** Creator = User ID (resolved from username via `UserIDResolver`)

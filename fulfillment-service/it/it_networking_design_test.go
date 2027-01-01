@@ -1811,7 +1811,7 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 
 			By("checking DefaultNetworkingReady=True/ProvisioningDisabled")
 			ndExpectDefaultNetworkingCondition(ctx, c, tenantID, privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-				"ProvisioningDisabled", "provider networking is disabled")
+				"ProvisioningDisabled", "Default networking is ready; provider extras are disabled")
 
 			By("reporting the default SecurityGroup FAILED")
 			ndSetSecurityGroupStatus(ctx, c, group.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED,

@@ -32,13 +32,14 @@ import (
 
 var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func() {
 	It("reports ready after Tenant status feedback", func(ctx context.Context) {
-		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
+		adminTenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
+		controllerTenants := privatev1.NewTenantsClient(tool.InternalView().ControllerConn())
 		projects := privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 		name := fmt.Sprintf("test-compute-%s", uuid.New())
-		id := createTenant(ctx, tenants, name)
-		DeferCleanup(func(cleanupCtx context.Context) { deleteTenant(cleanupCtx, tenants, projects, id, name) })
+		id := createTenant(ctx, adminTenants, name)
+		DeferCleanup(func(cleanupCtx context.Context) { deleteTenant(cleanupCtx, adminTenants, projects, id, name) })
 
-		waitForTenantSynced(ctx, tenants, id)
+		waitForTenantSynced(ctx, adminTenants, id)
 
 		key := crclient.ObjectKey{Namespace: hubNamespace, Name: name}
 		Eventually(func(g Gomega) {
@@ -55,12 +56,31 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 			object.Status.Phase = osacv1alpha1.TenantPhaseReady
 			g.Expect(tool.KubeClient().Status().Update(ctx, object)).To(Succeed())
 		}, time.Minute, time.Second).Should(Succeed())
-		_, err := tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
+		_, err := adminTenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
+
+		computeMessage := func(reason string) string {
+			switch reason {
+			case "InfrastructureReady":
+				return "Tenant compute infrastructure is ready on all participating hubs"
+			case "InfrastructurePending":
+				return "Tenant compute infrastructure is still being prepared"
+			case "InfrastructureFailed":
+				return "Tenant compute infrastructure preparation failed"
+			case "InfrastructureDeleting":
+				return "Tenant compute infrastructure is being removed"
+			case "InfrastructureStatusUnknown":
+				return "Tenant compute infrastructure readiness could not be determined"
+			case "InfrastructureNotProvisioned":
+				return "Tenant compute infrastructure has not been provisioned"
+			default:
+				return "Tenant compute infrastructure readiness could not be determined"
+			}
+		}
 
 		expectComputeCondition := func(want privatev1.ConditionStatus, reason string, timeout time.Duration) {
 			Eventually(func(g Gomega) {
-				response, err := tenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+				response, err := controllerTenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
 				g.Expect(err).NotTo(HaveOccurred())
 				object := response.GetObject()
 				g.Expect(object.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
@@ -76,6 +96,20 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 
 				network := findTenantCondition(object.GetStatus().GetConditions(), privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY)
 				g.Expect(network).NotTo(BeNil())
+
+				adminResponse, err := adminTenants.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+				g.Expect(err).NotTo(HaveOccurred())
+				adminObject := adminResponse.GetObject()
+				g.Expect(adminObject.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+				g.Expect(adminObject.GetStatus().GetConditions()).To(HaveLen(5))
+				adminCompute := findTenantCondition(
+					adminObject.GetStatus().GetConditions(),
+					privatev1.TenantConditionType_TENANT_CONDITION_TYPE_COMPUTE_INFRASTRUCTURE_READY,
+				)
+				g.Expect(adminCompute).NotTo(BeNil())
+				g.Expect(adminCompute.GetStatus()).To(Equal(want))
+				g.Expect(adminCompute.GetReason()).To(Equal(reason))
+				g.Expect(adminCompute.GetMessage()).To(Equal(computeMessage(reason)))
 			}, timeout, time.Second).Should(Succeed())
 		}
 
@@ -97,7 +131,7 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 		DeferCleanup(func(cleanupCtx context.Context) {
 			_ = tool.KubeClient().Delete(cleanupCtx, duplicate)
 		})
-		_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
+		_, err = adminTenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		expectComputeCondition(privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED, "InfrastructureStatusUnknown", 15*time.Second)
 
@@ -120,7 +154,7 @@ var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func()
 			})
 			g.Expect(tool.KubeClient().Status().Update(ctx, object)).To(Succeed())
 		}, time.Minute, time.Second).Should(Succeed())
-		_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
+		_, err = adminTenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
 		expectComputeCondition(privatev1.ConditionStatus_CONDITION_STATUS_TRUE, "InfrastructureReady", 15*time.Second)

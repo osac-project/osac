@@ -248,6 +248,50 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(listResp.Items[0].Metadata.Name).To(Equal("my-tenant"))
 	})
 
+	It("Restricts non-controller List filters to public Tenant fields", func() {
+		privateMessage := "private detail"
+		createReq := privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: "filter-visibility-tenant",
+				}.Build(),
+				Status: privatev1.TenantStatus_builder{
+					Message: &privateMessage,
+				}.Build(),
+			}.Build(),
+		}.Build()
+		_, err := tenantsServer.Create(ctx, createReq)
+		Expect(err).ToNot(HaveOccurred())
+
+		providerAdminCtx := auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
+			User:               "provider-admin",
+			CloudProviderAdmin: true,
+		}), "jwt")
+		privateFilter := `this.status.message == "private detail"`
+		_, err = tenantsServer.List(ctx, &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+		_, err = tenantsServer.List(providerAdminCtx, &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+		controllerList, err := tenantsServer.List(controllerContext(ctx), &privatev1.TenantsListRequest{
+			Filter: new(privateFilter),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(controllerList.Total).To(Equal(int32(1)))
+
+		publicFilter := `this.metadata.name == "filter-visibility-tenant" && this.status.onboarded == false`
+		publicList, err := tenantsServer.List(ctx, &privatev1.TenantsListRequest{
+			Filter: new(publicFilter),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(publicList.Total).To(Equal(int32(1)))
+	})
+
 	It("Gets a tenant by ID", func() {
 		createReq := privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
@@ -470,7 +514,22 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		}.Build()
 		updateResp, err := tenantsServer.Update(ctx, updateReq)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(updateResp.Object.Status.State).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		Expect(updateResp.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+
+		ordinaryGet, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
+			Id: createResp.Object.Id,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ordinaryGet.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_UNSPECIFIED))
+
+		controllerGet, err := tenantsServer.Get(controllerContext(ctx), privatev1.TenantsGetRequest_builder{
+			Id: createResp.Object.Id,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(controllerGet.Object.Status.State).
+			To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
 	It("Rejects creation of a tenant with an empty name", func() {

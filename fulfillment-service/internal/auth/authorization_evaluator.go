@@ -69,6 +69,8 @@ type AuthzDecision struct {
 	// ServiceAccountID is the resource ID of the authenticated managed service account.
 	// It is empty for service accounts that aren't Fulfillment resources.
 	ServiceAccountID string
+	// CloudProviderAdmin reports a live built-in Cloud Provider Admin assignment.
+	CloudProviderAdmin bool
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants                   map[string]*authz.Grants
 	AllowSystemRoleBindingMutation bool
@@ -442,9 +444,7 @@ func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, me
 			return privileged
 		}
 		allowedTenants[assignment.tenant] = struct{}{}
-		if IsBuiltInHumanRole(assignment.key, TenantAdminRole) {
-			decision.TenantAdminTenants = append(decision.TenantAdminTenants, assignment.tenant)
-		}
+		s.recordAssignedRole(assignment)
 	}
 	_, targetAllowed := allowedTenants[identity.Tenant]
 	_, sharedGrant := allowedTenants[SharedTenant]
@@ -527,6 +527,16 @@ func canManageBindings(grants *authz.Grants) bool {
 	return false
 }
 
+func (s *authorizationSubject) recordAssignedRole(assignment roleAssignment) {
+	if IsBuiltInHumanRole(assignment.key, TenantAdminRole) {
+		s.decision.TenantAdminTenants = append(s.decision.TenantAdminTenants, assignment.tenant)
+	}
+	if assignment.tenant == SystemTenant &&
+		IsBuiltInHumanRole(assignment.key, CloudProviderAdminRole) {
+		s.decision.CloudProviderAdmin = true
+	}
+}
+
 func (s *authorizationSubject) evaluatePrivilegedAssignment(
 	mutation, systemRoleBindingMutation bool,
 	assignment roleAssignment,
@@ -547,6 +557,7 @@ func (s *authorizationSubject) evaluatePrivilegedAssignment(
 		return nil, false
 	}
 	s.decision.AllowSystemRoleBindingMutation = false
+	s.decision.CloudProviderAdmin = platformAdmin
 	s.decision.TenantGrants = nil
 	s.usePlatformScope("")
 	s.decision.Allowed = true

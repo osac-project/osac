@@ -1264,6 +1264,18 @@ func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *e
 	return preparedChange{change: change, event: event, err: err}
 }
 
+// redactTenantEvent keeps a Tenant event notification-only.
+func redactTenantEvent(event *privatev1.Event) {
+	if event == nil {
+		return
+	}
+	tenant := event.GetTenant()
+	if tenant == nil {
+		return
+	}
+	tenant.SetStatus(privatev1.TenantStatus_builder{Onboarded: false}.Build())
+}
+
 // redactEvent removes secrets and computed values that should not be written
 // to Kafka.
 func (p *EventPublisher) redactEvent(event *privatev1.Event) {
@@ -1271,10 +1283,7 @@ func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 	case event.HasSecret():
 		event.GetSecret().SetData(nil)
 	case event.HasTenant():
-		status := event.GetTenant().GetStatus()
-		if status != nil {
-			status.SetOnboarded(false)
-		}
+		redactTenantEvent(event)
 	case event.HasHub():
 		spec := event.GetHub().GetSpec()
 		if spec != nil {

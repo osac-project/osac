@@ -526,6 +526,7 @@ func (s *privateEventsServerSubscription) processMessage(message *sarama.Consume
 			message.Topic, message.Partition, message.Offset, err,
 		)
 	}
+	redactTenantEvent(event)
 	accepted := true
 	if s.filterPrg != nil {
 		accepted, err = s.server.evalFilter(s.ctx, s.filterPrg, event)

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -27,10 +28,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	tenantcontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 const defaultRoleField = "spec.default_role"
@@ -47,12 +50,14 @@ var _ privatev1.TenantsServer = (*PrivateTenantsServer)(nil)
 
 type PrivateTenantsServer struct {
 	privatev1.UnimplementedTenantsServer
-	logger     *slog.Logger
-	generic    *GenericServer[*privatev1.Tenant]
-	dao        *dao.GenericDAO[*privatev1.Tenant]
-	secretsDao *dao.GenericDAO[*privatev1.Secret]
-	rolesDao   *dao.GenericDAO[*privatev1.Role]
-	guards     *networkingGuards
+	logger              *slog.Logger
+	generic             *GenericServer[*privatev1.Tenant]
+	projectedGeneric    *GenericServer[*privatev1.Tenant]
+	dao                 *dao.GenericDAO[*privatev1.Tenant]
+	secretsDao          *dao.GenericDAO[*privatev1.Secret]
+	rolesDao            *dao.GenericDAO[*privatev1.Role]
+	guards              *networkingGuards
+	onboardingProjector *tenantcontroller.TenantOnboardingStatusProjector
 }
 
 func NewPrivateTenantsServer() *PrivateTenantsServerBuilder {
@@ -113,6 +118,22 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		return
 	}
 
+	// Human callers filter against the public Tenant surface even when they call
+	// the private API directly. This prevents List totals from revealing status
+	// fields that response projection removes.
+	projectedGeneric, err := NewGenericServer[*privatev1.Tenant]().
+		SetLogger(b.logger).
+		SetService(privatev1.Tenants_ServiceDesc.ServiceName).
+		SetTableName("tenants").
+		SetAttributionLogic(b.attributionLogic).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		SetFilterDesc((*publicv1.Tenant)(nil).ProtoReflect().Descriptor()).
+		Build()
+	if err != nil {
+		return
+	}
+
 	// Create the DAO:
 	tenantsDao, err := dao.NewGenericDAO[*privatev1.Tenant]().
 		SetLogger(b.logger).
@@ -147,26 +168,71 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		return
 	}
 	result = &PrivateTenantsServer{
-		guards:     guards,
-		logger:     b.logger,
-		generic:    generic,
-		dao:        tenantsDao,
-		secretsDao: secretsDao,
-		rolesDao:   rolesDao,
+		guards:              guards,
+		logger:              b.logger,
+		generic:             generic,
+		projectedGeneric:    projectedGeneric,
+		dao:                 tenantsDao,
+		secretsDao:          secretsDao,
+		rolesDao:            rolesDao,
+		onboardingProjector: tenantcontroller.NewTenantOnboardingStatusProjector(),
 	}
 	return
 }
 
 func (s *PrivateTenantsServer) List(ctx context.Context,
 	request *privatev1.TenantsListRequest) (response *privatev1.TenantsListResponse, err error) {
-	err = s.generic.List(ctx, request, &response)
+	listServer := s.projectedGeneric
+	if auth.IsControllerServiceAccount(ctx) {
+		listServer = s.generic
+	}
+	err = listServer.List(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	for i, item := range response.GetItems() {
+		response.Items[i] = s.projectTenantForCaller(ctx, item)
+	}
 	return
 }
 
 func (s *PrivateTenantsServer) Get(ctx context.Context,
 	request *privatev1.TenantsGetRequest) (response *privatev1.TenantsGetResponse, err error) {
 	err = s.generic.Get(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
+}
+
+func (s *PrivateTenantsServer) projectTenantForCaller(
+	ctx context.Context,
+	object *privatev1.Tenant,
+) *privatev1.Tenant {
+	if object == nil || auth.IsControllerServiceAccount(ctx) {
+		return object
+	}
+
+	projected := proto.Clone(object).(*privatev1.Tenant)
+	status := projected.GetStatus()
+
+	projectedStatus := privatev1.TenantStatus_builder{
+		Onboarded: status.GetOnboarded(),
+	}.Build()
+	if auth.IsCloudProviderAdmin(ctx) {
+		projectedStatus.SetState(status.GetState())
+		projectedStatus.SetIdpTenantName(status.GetIdpTenantName())
+		projectedStatus.SetBreakGlassUserId(status.GetBreakGlassUserId())
+
+		conditions := s.onboardingProjector.ProjectConditions(projected, time.Now())
+		if compute := tenantcontroller.ProjectComputeReadinessCondition(projected); compute != nil {
+			conditions = append(conditions, compute)
+		}
+		projectedStatus.SetConditions(conditions)
+	}
+	projected.SetStatus(projectedStatus)
+	return projected
 }
 
 func (s *PrivateTenantsServer) Create(ctx context.Context,
@@ -232,6 +298,7 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 		return
 	}
 
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 
@@ -260,6 +327,7 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 	if err = s.clearStaleBreakGlassCredentialsSecretRef(ctx, response.GetObject()); err != nil {
 		return
 	}
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 
@@ -425,6 +493,7 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 	if err != nil {
 		return
 	}
+	response.SetObject(s.projectTenantForCaller(ctx, response.GetObject()))
 	return
 }
 

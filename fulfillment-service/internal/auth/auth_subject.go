@@ -50,6 +50,9 @@ type Subject struct {
 	// TenantAdminTenants contains tenants with a live built-in Tenant Admin assignment.
 	TenantAdminTenants []string
 
+	// CloudProviderAdmin reports a live built-in Cloud Provider Admin assignment.
+	CloudProviderAdmin bool
+
 	// RestrictSharedVisibility limits shared objects to an explicit method grant.
 	RestrictSharedVisibility bool
 

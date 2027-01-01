@@ -2514,15 +2514,27 @@ var _ = Describe("Default networking readiness", func() {
 		}
 	})
 
-	It("initializes the condition as FALSE for a non-SYNCED tenant", func() {
+	It("initializes approved pending conditions for a non-SYNCED tenant", func() {
 		tenant := newSyncedTenant("pending-tenant")
 		tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
 		t := &task{r: reconciler, tenant: tenant}
 		t.setDefaults()
 		t.setConditionDefaults()
+
 		cond := findCondition(tenant)
 		Expect(cond).ToNot(BeNil())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
+
+		vault := findOnboardingCondition(
+			tenant.GetStatus().GetConditions(),
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+		)
+		Expect(vault).ToNot(BeNil())
+		Expect(vault.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(vault.GetReason()).To(Equal("SecretStorageProvisioningPending"))
+		Expect(vault.GetMessage()).To(Equal("Secret storage provisioning is pending"))
 	})
 
 	DescribeTable("reports reserved tenants as ready",
@@ -2542,7 +2554,7 @@ var _ = Describe("Default networking readiness", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(Equal("no NetworkClass is configured"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
 	})
 
 	It("waits while the NetworkClass isn't READY", func() {
@@ -2550,7 +2562,7 @@ var _ = Describe("Default networking readiness", func() {
 		cond, err := check(newSyncedTenant("tenant-a"), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(ContainSubstring("the NetworkClass is not READY"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
 	})
 
 	It("lists the missing and pending default resources", func() {
@@ -2563,15 +2575,14 @@ var _ = Describe("Default networking readiness", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(Equal("Default networking resources pending: VirtualNetwork/default, " +
-			"Subnet/default-ipv4, SecurityGroup/default, ExternalIP/default-nat, NATGateway/default"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
 	})
 
 	It("rechecks every 30 seconds while there is no READY pool", func() {
 		cond, err := check(newSyncedTenant("tenant-a"), defaultnetworking.ErrNoReadyPool)
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
 		Expect(cond.GetReason()).To(Equal("ResourcesPending"))
-		Expect(cond.GetMessage()).To(HaveSuffix("; no READY IPv4 ExternalIPPool"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources are pending"))
 	})
 
 	It("fails when every READY pool is full", func() {
@@ -2579,7 +2590,7 @@ var _ = Describe("Default networking readiness", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(cond.GetReason()).To(Equal("ResourceFailed"))
-		Expect(cond.GetMessage()).To(ContainSubstring("capacity"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources failed"))
 	})
 
 	It("fails when a default resource is FAILED", func() {
@@ -2588,7 +2599,7 @@ var _ = Describe("Default networking readiness", func() {
 		cond, err := check(newSyncedTenant("tenant-a"), nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(cond.GetReason()).To(Equal("ResourceFailed"))
-		Expect(cond.GetMessage()).To(ContainSubstring("Subnet/default-ipv4"))
+		Expect(cond.GetMessage()).To(Equal("Default networking resources failed"))
 	})
 
 	It("is ready when all five default resources are ready", func() {
@@ -2666,7 +2677,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 					privatev1.TenantCondition_builder{
 						Type:   condType,
 						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-						Reason: new("NamespaceReady"),
+						Reason: new("SecretStorageReady"),
 					}.Build(),
 				},
 			}.Build(),
@@ -2686,7 +2697,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 			cond := findCondition(t.tenant)
 			Expect(cond).ToNot(BeNil())
 			Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-			Expect(cond.GetReason()).To(Equal("NamespaceReady"))
+			Expect(cond.GetReason()).To(Equal("SecretStorageReady"))
 			if readyCondition == nil {
 				readyCondition = proto.Clone(cond).(*privatev1.TenantCondition)
 			} else {
@@ -2761,7 +2772,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		cond := findCondition(tenant)
 		Expect(cond).ToNot(BeNil())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-		Expect(cond.GetReason()).To(Equal("NamespaceReady"))
+		Expect(cond.GetReason()).To(Equal("SecretStorageReady"))
 	})
 
 	It("skips vault provisioning for failed tenants", func() {
@@ -2864,7 +2875,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 					privatev1.TenantCondition_builder{
 						Type:   condType,
 						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-						Reason: new("NamespaceReady"),
+						Reason: new("SecretStorageReady"),
 					}.Build(),
 				},
 			}.Build(),
@@ -2882,7 +2893,7 @@ var _ = Describe("Vault namespace provisioning", func() {
 		Expect(updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.conditions"))
 		persisted := updates[0].GetObject()
 		Expect(findCondition(persisted).GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-		Expect(findCondition(persisted).GetReason()).To(Equal("ProvisionFailed"))
+		Expect(findCondition(persisted).GetReason()).To(Equal("SecretStorageProvisionFailed"))
 		Expect(persisted.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 		for _, sentinel := range []string{testHost, testBody, testToken} {
 			Expect(logs.String()).ToNot(ContainSubstring(sentinel))
@@ -2895,16 +2906,16 @@ var _ = Describe("Vault namespace provisioning", func() {
 		Expect(record).To(HaveKeyWithValue("tenant_name", tenantName))
 		Expect(record).To(HaveKeyWithValue("error_code", expectedCode.String()))
 		Expect(record).ToNot(HaveKey("error"))
-		expectedMessage := "Failed to provision vault namespace (" + expectedCode.String() + ")"
+		expectedMessage := "Failed to provision the tenant secret store"
 		Expect(findCondition(persisted).GetMessage()).To(Equal(expectedMessage))
 		Expect(reconciler.Run(ctx, proto.Clone(persisted).(*privatev1.Tenant))).To(Succeed())
 		Expect(updates).To(HaveLen(2))
 		Expect(findCondition(persisted).GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-		Expect(findCondition(persisted).GetReason()).To(Equal("ProvisionFailed"))
+		Expect(findCondition(persisted).GetReason()).To(Equal("SecretStorageProvisionFailed"))
 		Expect(findCondition(persisted).GetMessage()).To(Equal(expectedMessage))
 		Expect(persisted.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 		Expect(findCondition(updates[1].GetObject()).GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-		Expect(findCondition(updates[1].GetObject()).GetReason()).To(Equal("NamespaceReady"))
+		Expect(findCondition(updates[1].GetObject()).GetReason()).To(Equal("SecretStorageReady"))
 		Expect(updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	},
 		Entry("ordinary tenant transport failure", "retry-transit", true, 0, grpccodes.Unavailable),
@@ -2943,8 +2954,8 @@ var _ = Describe("Vault namespace provisioning", func() {
 		cond := findCondition(tenant)
 		Expect(cond).ToNot(BeNil())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-		Expect(cond.GetReason()).To(Equal("ProvisionFailed"))
-		Expect(cond.GetMessage()).To(Equal("Failed to provision vault namespace (Internal)"))
+		Expect(cond.GetReason()).To(Equal("SecretStorageProvisionFailed"))
+		Expect(cond.GetMessage()).To(Equal("Failed to provision the tenant secret store"))
 	})
 
 	It("stays SYNCED with condition FALSE when vault provisioning fails for synced tenant", func() {
@@ -2982,8 +2993,8 @@ var _ = Describe("Vault namespace provisioning", func() {
 		cond := findCondition(tenant)
 		Expect(cond).ToNot(BeNil())
 		Expect(cond.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
-		Expect(cond.GetReason()).To(Equal("ProvisionFailed"))
-		Expect(cond.GetMessage()).To(Equal("Failed to provision vault namespace (Internal)"))
+		Expect(cond.GetReason()).To(Equal("SecretStorageProvisionFailed"))
+		Expect(cond.GetMessage()).To(Equal("Failed to provision the tenant secret store"))
 	})
 
 	It("provisions a vault namespace for the system tenant", func() {

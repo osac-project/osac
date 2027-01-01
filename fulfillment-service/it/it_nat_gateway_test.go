@@ -369,6 +369,17 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ipResp.GetObject().GetStatus().GetAttached()).To(BeFalse())
 
+		// The consuming resource is part of the ExternalIP status, so a single
+		// public read reports which resource uses the IP.
+		publicIPResp, err := externalIPsClient.Get(ctx, publicv1.ExternalIPsGetRequest_builder{
+			Id: externalIPId,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		attribution := publicIPResp.GetObject().GetStatus().GetAttribution()
+		Expect(attribution).ToNot(BeNil())
+		Expect(attribution.GetNatGateway().GetId()).To(Equal(ngId))
+		Expect(attribution.GetNatGateway().GetName()).To(Equal(ng.GetMetadata().GetName()))
+
 		// Get
 		getResponse, err := natGatewaysClient.Get(ctx, publicv1.NATGatewaysGetRequest_builder{
 			Id: ngId,
@@ -495,7 +506,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 	})
 
-	It("Deleting NATGateway leaves ExternalIP attachment output unset", func() {
+	It("Deleting NATGateway clears the consuming resource and leaves attachment output unset", func() {
 		ngId := fmt.Sprintf("test-ng-%s", uuid.New())
 		_, err := natGatewaysClient.Create(ctx, publicv1.NATGatewaysCreateRequest_builder{
 			Object: publicv1.NATGateway_builder{
@@ -517,6 +528,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ipResp.GetObject().GetStatus().GetAttached()).To(BeFalse())
+		Expect(ipResp.GetObject().GetStatus().GetAttribution().GetNatGateway().GetId()).To(Equal(ngId))
 
 		_, err = natGatewaysClient.Delete(ctx, publicv1.NATGatewaysDeleteRequest_builder{
 			Id: ngId,
@@ -528,6 +540,7 @@ var _ = Describe("NATGateway lifecycle", Label("area:networking"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ipResp.GetObject().GetStatus().GetAttached()).To(BeFalse())
+		Expect(ipResp.GetObject().GetStatus().GetAttribution()).To(BeNil())
 	})
 
 })

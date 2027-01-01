@@ -104,6 +104,19 @@ func registerReferenceLookups(
 	references.RegisterDAOLookup(validator, "osac.private.v1.ExternalIPLocalReference", externalIPsDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.ExternalIPLocalReference", externalIPsDAO)
 
+	natGatewaysDAO, err := dao.NewGenericDAO[*privatev1.NATGateway]().
+		SetLogger(logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create NATGateway DAO for reference lookups: %w", err)
+	}
+	// The NATGateway reference is reachable from the ExternalIP status
+	// attribution, which callers cannot set but the validator still scans.
+	references.RegisterDAOLookup(validator, "osac.private.v1.NATGatewayLocalReference", natGatewaysDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.NATGatewayLocalReference", natGatewaysDAO)
+
 	externalIPPoolsDAO, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
 		SetLogger(logger).
 		SetTenancyLogic(tenancyLogic).

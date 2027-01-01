@@ -35,7 +35,8 @@ option (cleanapi.file).package = "osac.public.v1";
 //
 // Attachment to a target resource (e.g., ComputeInstance, Cluster, BareMetalInstance) is managed
 // by a separate ExternalIPAttachment resource. The status.attached boolean indicates whether an
-// ExternalIPAttachment currently exists for this ExternalIP.
+// ExternalIPAttachment currently exists for this ExternalIP, and status.attribution identifies
+// the resource that currently consumes it (attachment target or NATGateway).
 //
 // The lifecycle follows: PENDING (awaiting allocation) -> ALLOCATED (IP assigned).
 // FAILED is a terminal error state for provisioning failures. DELETING is set during deprovisioning.
@@ -117,9 +118,13 @@ message ExternalIPStatus {
   // on the target hub cluster. Used for tracking which cluster the IP resources reside on.
   string hub = 6 [(cleanapi.field).private = true];
 
-  // Settled target attribution reported by the operator.
+  // Settled attribution of the resource that currently consumes this
+  // ExternalIP: an attachment target (ComputeInstance, Cluster or
+  // BareMetalInstance) while an ExternalIPAttachment holds the ExternalIP in
+  // READY state, or the NATGateway that uses it as its SNAT source address.
+  // Unset while the ExternalIP is not consumed. It is system-managed and kept
+  // up to date as attachments and NAT gateways are created and removed.
   ExternalIPAttribution attribution = 7 [
-    (cleanapi.field).private = true,
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_VARIES transition_time: "status.attachment_transition_time"}
   ];
 

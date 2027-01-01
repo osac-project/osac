@@ -578,4 +578,91 @@ var _ = Describe("Public external IPs server", func() {
 			expectNoSentinels(listResp)
 		})
 	})
+
+	Describe("Consuming resource visibility", func() {
+		var (
+			publicServer  *ExternalIPsServer
+			externalIPDao *dao.GenericDAO[*privatev1.ExternalIP]
+			poolID        string
+		)
+
+		BeforeEach(func() {
+			var err error
+			publicServer, err = NewExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			externalIPDao, err = dao.NewGenericDAO[*privatev1.ExternalIP]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			poolDao, err := dao.NewGenericDAO[*privatev1.ExternalIPPool]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			poolResp, err := poolDao.Create().SetObject(privatev1.ExternalIPPool_builder{
+				Metadata: privatev1.Metadata_builder{Name: "test-pool", Tenant: auth.SharedTenant}.Build(),
+				Spec:     privatev1.ExternalIPPoolSpec_builder{Cidrs: []string{"10.0.0.0/24"}}.Build(),
+				Status: privatev1.ExternalIPPoolStatus_builder{
+					State:     privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
+					Total:     100,
+					Allocated: 0,
+					Available: 100,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			poolID = poolResp.GetObject().GetId()
+		})
+
+		It("serves the consuming resource from the public status", func() {
+			createResp, err := publicServer.Create(ctx, publicv1.ExternalIPsCreateRequest_builder{
+				Object: publicv1.ExternalIP_builder{
+					Metadata: publicv1.Metadata_builder{Name: "test-eip", Tenant: testTenant}.Build(),
+					Spec:     publicv1.ExternalIPSpec_builder{Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build()}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			objectID := createResp.GetObject().GetId()
+
+			// Settle the attribution the way the NATGateway lifecycle does.
+			privateRow, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			privateObject := privateRow.GetObject()
+			privateObject.GetStatus().SetAttribution(privatev1.ExternalIPAttribution_builder{
+				NatGateway: privatev1.NATGatewayLocalReference_builder{
+					Id:   "nat-gateway-id",
+					Name: "nat-gateway",
+				}.Build(),
+			}.Build())
+			privateObject.GetStatus().SetAttachmentTransitionTime(timestamppb.Now())
+			_, err = externalIPDao.Update().SetObject(privateObject).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			getResp, err := publicServer.Get(ctx, publicv1.ExternalIPsGetRequest_builder{
+				Id: objectID,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			attribution := getResp.GetObject().GetStatus().GetAttribution()
+			Expect(attribution).ToNot(BeNil())
+			Expect(attribution.GetNatGateway().GetId()).To(Equal("nat-gateway-id"))
+			Expect(attribution.GetNatGateway().GetName()).To(Equal("nat-gateway"))
+
+			listResp, err := publicServer.List(ctx, publicv1.ExternalIPsListRequest_builder{}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			var listed bool
+			for _, item := range listResp.GetItems() {
+				if item.GetId() == objectID {
+					listed = true
+					Expect(item.GetStatus().GetAttribution().GetNatGateway().GetId()).To(Equal("nat-gateway-id"))
+				}
+			}
+			Expect(listed).To(BeTrue(), "authorized public response must contain the allocation")
+		})
+	})
 })

@@ -18,6 +18,7 @@ package osac.public.v1;
 import "google/api/field_behavior.proto";
 import "osac/public/v1/metadata_type.proto";
 import "osac/public/v1/external_ip_pool_type.proto";
+import "osac/public/v1/external_ip_attribution_type.proto";
 
 // Represents an external IP address allocated from an ExternalIPPool.
 //
@@ -28,7 +29,8 @@ import "osac/public/v1/external_ip_pool_type.proto";
 //
 // Attachment to a target resource (e.g., ComputeInstance, Cluster, BareMetalInstance) is managed
 // by a separate ExternalIPAttachment resource. The status.attached boolean indicates whether an
-// ExternalIPAttachment currently exists for this ExternalIP.
+// ExternalIPAttachment currently exists for this ExternalIP, and status.attribution identifies
+// the resource that currently consumes it (attachment target or NATGateway).
 //
 // The lifecycle follows: PENDING (awaiting allocation) -> ALLOCATED (IP assigned).
 // FAILED is a terminal error state for provisioning failures. DELETING is set during deprovisioning.
@@ -92,6 +94,14 @@ message ExternalIPStatus {
   // Set to false when the ExternalIPAttachment is deleted. An ExternalIP with attached = true
   // cannot be deleted; the ExternalIPAttachment must be deleted first.
   bool attached = 5;
+
+  // Settled attribution of the resource that currently consumes this
+  // ExternalIP: an attachment target (ComputeInstance, Cluster or
+  // BareMetalInstance) while an ExternalIPAttachment holds the ExternalIP in
+  // READY state, or the NATGateway that uses it as its SNAT source address.
+  // Unset while the ExternalIP is not consumed. It is system-managed and kept
+  // up to date as attachments and NAT gateways are created and removed.
+  ExternalIPAttribution attribution = 7;
 
 }
 

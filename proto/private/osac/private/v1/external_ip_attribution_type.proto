@@ -35,13 +35,18 @@ enum ExternalIPAttachmentEndpoint {
   EXTERNAL_IP_ATTACHMENT_ENDPOINT_INGRESS = 2;
 }
 
-// Settled target attribution for an ExternalIP.
+// Settled target attribution for an ExternalIP: the resource that currently
+// consumes the ExternalIP.
+//
+// For ExternalIPAttachment consumers, the attribution settles when the
+// attachment reaches READY state and clears when it no longer holds the
+// ExternalIP. For a NATGateway consumer, the attribution is set when the
+// NATGateway is created and cleared when it is deleted.
 message ExternalIPAttribution {
-  option (cleanapi.message).private = true;
   option (buf.validate.message).cel = {
     id: "external_ip_attribution_target_id"
     message: "the selected target must have a non-empty id"
-    expression: "has(this.compute_instance) ? this.compute_instance.id != '' : has(this.cluster) ? this.cluster.id != '' : this.baremetal_instance.id != ''"
+    expression: "has(this.compute_instance) ? this.compute_instance.id != '' : has(this.cluster) ? this.cluster.id != '' : has(this.baremetal_instance) ? this.baremetal_instance.id != '' : this.nat_gateway.id != ''"
   };
   option (buf.validate.message).cel = {
     id: "external_ip_attribution_endpoint"
@@ -60,8 +65,21 @@ message ExternalIPAttribution {
 
     // BareMetalInstance to which the ExternalIP is attached.
     BareMetalInstanceLocalReference baremetal_instance = 3;
+
+    // NATGateway that uses the ExternalIP as its SNAT source address.
+    NATGatewayLocalReference nat_gateway = 5;
   }
 
   // Cluster endpoint targeted by the attachment. It must be UNSPECIFIED for non-cluster targets.
   ExternalIPAttachmentEndpoint endpoint = 4 [(buf.validate.field).enum.defined_only = true];
+}
+
+// Local reference to a NATGateway resource.
+//
+// Defined here rather than in nat_gateway_type.proto because NATGatewaySpec
+// references ExternalIPLocalReference, which would make the two type files
+// import each other.
+message NATGatewayLocalReference {
+  string id = 1;
+  string name = 2;
 }

@@ -1298,6 +1298,133 @@ var _ = Describe("Private NAT gateways server", func() {
 			Expect(err).To(MatchError(ContainSubstring("belongs to tenant")))
 		})
 
+		It("sets the consuming NATGateway on the ExternalIP status on Create", func() {
+			vnID := createVirtualNetwork()
+			eip := createAllocatedExternalIP()
+			createResponse, err := natGatewaysServer.Create(ctx, privatev1.NATGatewaysCreateRequest_builder{
+				Object: privatev1.NATGateway_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:       "attribution-nat-gateway",
+						Finalizers: []string{"test-finalizer"},
+						Tenant:     testTenant,
+					}.Build(),
+					Spec: privatev1.NATGatewaySpec_builder{
+						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
+						ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			created := createResponse.GetObject()
+
+			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			status := getResp.GetObject().GetStatus()
+			Expect(status.GetAttached()).To(BeFalse())
+			attribution := status.GetAttribution()
+			Expect(attribution).ToNot(BeNil())
+			Expect(attribution.GetNatGateway().GetId()).To(Equal(created.GetId()))
+			Expect(attribution.GetNatGateway().GetName()).To(Equal("attribution-nat-gateway"))
+			Expect(status.GetAttachmentTransitionTime()).ToNot(BeNil())
+		})
+
+		It("clears the consuming NATGateway from the ExternalIP status on Delete", func() {
+			vnID := createVirtualNetwork()
+			eip := createAllocatedExternalIP()
+			createResponse, err := natGatewaysServer.Create(ctx, privatev1.NATGatewaysCreateRequest_builder{
+				Object: privatev1.NATGateway_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:       "attribution-clear-nat-gateway",
+						Finalizers: []string{"test-finalizer"},
+						Tenant:     testTenant,
+					}.Build(),
+					Spec: privatev1.NATGatewaySpec_builder{
+						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
+						ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{
+				Id: createResponse.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResp.GetObject().GetStatus().GetAttached()).To(BeFalse())
+			Expect(getResp.GetObject().GetStatus().GetAttribution()).To(BeNil())
+			Expect(getResp.GetObject().GetStatus().GetAttachmentTransitionTime()).ToNot(BeNil())
+		})
+
+		It("leaves the ExternalIP status unchanged when a legacy NATGateway without attribution is deleted", func() {
+			vnID := createVirtualNetwork()
+			eip := createAllocatedExternalIP()
+			natGatewayDao, err := dao.NewGenericDAO[*privatev1.NATGateway]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			// Create the NATGateway directly, simulating a row written before the
+			// attribution settled on create.
+			createResponse, err := natGatewayDao.Create().SetObject(privatev1.NATGateway_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:       "legacy-nat-gateway",
+					Finalizers: []string{"test-finalizer"},
+					Tenant:     testTenant,
+				}.Build(),
+				Spec: privatev1.NATGatewaySpec_builder{
+					VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
+					ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{
+				Id: createResponse.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResp.GetObject().GetStatus().GetAttribution()).To(BeNil())
+			Expect(getResp.GetObject().GetStatus().GetAttachmentTransitionTime()).To(BeNil())
+		})
+
+		It("does not settle the consuming NATGateway on a dry-run Create", func() {
+			vnID := createVirtualNetwork()
+			eip := createAllocatedExternalIP()
+			createResponse, err := natGatewaysServer.Create(dryRunCtx(), privatev1.NATGatewaysCreateRequest_builder{
+				Object: privatev1.NATGateway_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   "dry-run-nat-gateway",
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.NATGatewaySpec_builder{
+						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
+						ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(createResponse.GetObject().GetSpec().GetExternalIp().GetId()).To(Equal(eip.GetId()))
+
+			// The candidate is returned unsaved and the parent status stays
+			// unsettled: a dry run must not record a consumer that was never
+			// created.
+			natGateways, err := natGatewaysServer.List(ctx, privatev1.NATGatewaysListRequest_builder{
+				Filter: new("this.metadata.name == \"dry-run-nat-gateway\""),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(natGateways.GetItems()).To(BeEmpty())
+
+			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResp.GetObject().GetStatus().GetAttribution()).To(BeNil())
+			Expect(getResp.GetObject().GetStatus().GetAttachmentTransitionTime()).To(BeNil())
+		})
+
 		Describe("Create with references by name", func() {
 			const otherTenant = "name-other-tenant"
 			var createByName func(tenant, networkName, externalIPID, externalIPName, name string) (

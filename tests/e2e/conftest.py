@@ -150,6 +150,7 @@ def pytest_configure(config: pytest.Config) -> None:
     pace; gather-osac-logs.sh merges the per-worker files back into one sorted
     e2e.log artifact.
     """
+    config.addinivalue_line("markers", "iam: hub identity and access management tests (tenant onboarding, IdP, RBAC)")
     config.addinivalue_line("markers", "metering: test verifies metering events via the test adapter HTTP API")
     config.addinivalue_line("markers", "caas_cluster_create_focus: temporarily isolate the primary CaaS PR E2E")
     config.addinivalue_line("markers", "requires_caas: test requires the CaaS service to be enabled")
@@ -693,7 +694,7 @@ def tenant_setup() -> Callable[[GRPCClient], None]:
     return _require_existing_test_tenants if _conformance_target() else _create_missing_test_tenants
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def ensure_tenants(
     quota_defaults: None,
     private_grpc: GRPCClient,
@@ -705,7 +706,7 @@ def ensure_tenants(
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _wait_for_default_networking_ready(
+def tenant_environment(
     ensure_jwt_users: None,
     setup_organization_memberships: None,
     grpc: GRPCClient,
@@ -713,7 +714,9 @@ def _wait_for_default_networking_ready(
     jwt_tenant: str,
     networking_provisioning_enabled: bool,
 ) -> None:
-    """Wait for tenant defaults, including the default SecurityGroup, to be READY.
+    """Set up the sample tenants and wait for their default networking.
+
+    A suite that provisions its own tenant identity can override this fixture.
 
     Tenant creation triggers the DefaultNetworkingProvisioner which creates a
     default VirtualNetwork, Subnet, and SecurityGroup. The tenant's
@@ -764,7 +767,7 @@ def _wait_for_default_networking_ready(
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
     """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
     if _conformance_target():
@@ -843,7 +846,7 @@ def keycloak_admin_password() -> str:
     return env("OSAC_KEYCLOAK_ADMIN_PASSWORD", "admin")
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def setup_organization_memberships(ensure_tenants: None) -> None:
     """
     Add test users to their corresponding Keycloak organizations.

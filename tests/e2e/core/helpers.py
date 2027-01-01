@@ -235,18 +235,18 @@ def wait_for_cr(*, k8s: K8sClient, uuid: str) -> str:
         until=lambda v: v != "",
         retries=30,
         delay=2,
-        description=f"CR for {uuid} to appear",
+        description=f"ComputeInstance CR for {uuid} to appear",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
     )
 
 
-def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
+def wait_for_provision(*, k8s: K8sClient, name: str, retries: int = 120, delay: int = 5) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_condition_status(name=name, condition_type="Provisioned", checked=False),
         until=lambda v: v == "True",
-        retries=120,
-        delay=5,
+        retries=retries,
+        delay=delay,
         description=f"{name} Provisioned condition",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=name,

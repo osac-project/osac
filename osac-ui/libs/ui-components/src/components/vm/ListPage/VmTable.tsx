@@ -36,10 +36,10 @@ export const VmTable = ({ vms }: VmTableProps) => {
         <Tr>
           <Th>{columnLabels.name}</Th>
           <Th>{columnLabels.status}</Th>
-          <Th>{columnLabels.project}</Th>
           <Th>{columnLabels.instanceType}</Th>
           <Th>{columnLabels.diskImage}</Th>
           <Th>{columnLabels.externalIP}</Th>
+          <Th>{columnLabels.project}</Th>
           <Th>{columnLabels.created}</Th>
           <Th>{columnLabels.actions}</Th>
         </Tr>
@@ -58,12 +58,12 @@ export const VmTable = ({ vms }: VmTableProps) => {
               <Td dataLabel={columnLabels.status}>
                 <VmStatusLabel state={state} />
               </Td>
-              <Td dataLabel={columnLabels.project}>{vm.metadata?.project || t('Default')}</Td>
               <Td dataLabel={columnLabels.instanceType}>{vm.spec?.instanceType?.name || '-'}</Td>
               <Td dataLabel={columnLabels.diskImage}>
                 {locked ? '—' : vm.spec?.diskImage?.name || '—'}
               </Td>
               <Td dataLabel={columnLabels.externalIP}>{locked ? '—' : externalIp || '—'}</Td>
+              <Td dataLabel={columnLabels.project}>{vm.metadata?.project || t('Default')}</Td>
               <Td dataLabel={columnLabels.created}>
                 <Timestamp value={vm.metadata?.creationTimestamp} />
               </Td>

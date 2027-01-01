@@ -306,6 +306,8 @@ import {
 } from '@osac/types/private';
 
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
+import { diskImageMatchesListFilter } from './disk-image-list-filter';
+import { vmMatchesListFilter } from './vm-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
 /**
@@ -1667,11 +1669,8 @@ export const createMockConnectTransport = (
           if (overrides.onComputeInstanceList) {
             return overrides.onComputeInstanceList(req);
           }
-          return {
-            items: computeInstances,
-            size: computeInstances.length,
-            total: computeInstances.length,
-          };
+          const items = computeInstances.filter((vm) => vmMatchesListFilter(vm, req.filter));
+          return { items, size: items.length, total: items.length };
         },
         create: (req) => {
           if (overrides.onComputeInstanceCreate) {
@@ -1972,9 +1971,7 @@ export const createMockConnectTransport = (
           if (overrides.onDiskImageList) {
             return overrides.onDiskImageList(req);
           }
-          const items = diskImages.filter((item) =>
-            matchesDiskImageLifecycleFilter(req.filter, item.spec?.lifecycle),
-          );
+          const items = diskImages.filter((item) => diskImageMatchesListFilter(item, req.filter));
           return { items, size: items.length, total: items.length };
         },
         get: (req) => {

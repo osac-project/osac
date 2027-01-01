@@ -278,7 +278,14 @@ describe('DiskImageField', () => {
       >
         {({ values }) => (
           <>
-            <DiskImageField name="spec.diskImage" guestOsFamilyName="spec.guestOsFamily" />
+            {/* The single Windows image would otherwise be auto-selected once
+                the mock applies the guest OS family filter; disable that to
+                observe the clear under test. */}
+            <DiskImageField
+              name="spec.diskImage"
+              guestOsFamilyName="spec.guestOsFamily"
+              autoSelectSingleOption={false}
+            />
             <output aria-label="selected-image">{JSON.stringify(values.spec.diskImage)}</output>
           </>
         )}

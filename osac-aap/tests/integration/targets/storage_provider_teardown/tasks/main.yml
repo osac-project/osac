@@ -1091,15 +1091,16 @@
       failed_when: false
 
 # ── Tenant-credentials-only teardown cases ──
-# A connection entry with an endpoint and no username or password selects the
-# mode. The dispatcher's ignore_errors on its looped include_tasks does not catch
+# An absent connection entry cannot supply admin credentials. Teardown may
+# report no work only after the hub Secret lookup succeeds and finds no Secret.
+# The dispatcher's ignore_errors on its looped include_tasks does not catch
 # failures raised inside included files (verified on ansible-core 2.18.5), so
 # cases A to C call the vast_storage role directly to observe the role's own
 # failure and message; case D runs through the dispatcher. Each case is its own
 # play with its tenant and backend as play vars, so a run started with
 # --start-at-task at its clean slate has what it needs.
 
-# Case A: nothing to clean up, so the role skips without error and no VAST calls.
+# Case A: no connection entry and no Secret, so teardown skips without VAST calls.
 - name: "Storage Provider TCO Teardown - Case A, nothing to clean"
   hosts: localhost
   gather_facts: false
@@ -1140,9 +1141,7 @@
             protocol: nfs
             provider: vast
             backend_id: "{{ _tco_backend }}"
-        _provider_backend_connections:
-          be-td-tco-a:
-            endpoint: "127.0.0.1:18443"
+        _provider_backend_connections: {}
 
     - name: Get mock server call log after case A
       ansible.builtin.uri:
@@ -1159,7 +1158,7 @@
         fail_msg: "Teardown without admin credentials and without a hub Secret made {{ _tco_a_calls.json | length }} VAST calls"
         success_msg: "Case A: nothing to clean, no VAST calls"
 
-# Case B: admin-flow leftovers exist, so the role must refuse rather than skip.
+# Case B: no connection entry but a Secret exists, so teardown must refuse.
 - name: "Storage Provider TCO Teardown - Case B, admin-flow leftovers"
   hosts: localhost
   gather_facts: false
@@ -1213,9 +1212,7 @@
                 protocol: nfs
                 provider: vast
                 backend_id: "{{ _tco_backend }}"
-            _provider_backend_connections:
-              be-td-tco-b:
-                endpoint: "127.0.0.1:18443"
+            _provider_backend_connections: {}
 
         - name: Fail test if teardown succeeded despite leftovers
           ansible.builtin.fail:
@@ -1252,7 +1249,7 @@
               Message: {{ ansible_failed_result.msg | default('unknown error') }}
             success_msg: "Case B: refused to skip past admin-flow leftovers"
 
-# Case C: the hub Secret cannot be read, so the role must refuse, not assume absent.
+# Case C: no connection entry and the hub Secret cannot be read; refuse, not assume absent.
 - name: "Storage Provider TCO Teardown - Case C, unreadable hub secret"
   hosts: localhost
   gather_facts: false
@@ -1299,9 +1296,7 @@
                 protocol: nfs
                 provider: vast
                 backend_id: "{{ _tco_backend }}"
-            _provider_backend_connections:
-              be-td-tco-c:
-                endpoint: "127.0.0.1:18443"
+            _provider_backend_connections: {}
 
         - name: Fail test if teardown succeeded without reading the hub Secret
           ansible.builtin.fail:

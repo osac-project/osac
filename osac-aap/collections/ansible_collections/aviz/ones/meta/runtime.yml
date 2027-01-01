@@ -1,0 +1,12 @@
+---
+requires_ansible: ">=2.15.0"
+action_groups:
+  ones:
+    - ones_tenant
+    - ones_tenant_server
+    - ones_tenant_info
+    - ones_tenant_name
+    - ones_tenant_internet_access
+    - ones_external_ip_pool
+    - ones_external_ip_reservation
+    - ones_elastic_ip

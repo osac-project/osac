@@ -1,0 +1,35 @@
+---
+# Remove the NAT pool of the VirtualNetwork's ONES tenant before OSAC releases
+# the ExternalIP: PUT .../tenants/<t>/gateway/internet-access {pool: []} while
+# the tenant still has elastic IPs (they keep working inbound), DELETE of its
+# internet access otherwise. On an ONES Fabric Manager without that route the
+# legacy PUT .../gateways/<ONES_GATEWAY>/tenants/<t>/internet-access
+# {enabled: false} is sent. A tenant that is gone, or that is not on the
+# gateway, is a success. A tenant with the name but without our owner marker
+# is refused (final).
+- name: Delete the NATGateway from ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric, gateway]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+      vars:
+        ones_require_parents: [virtual_network]
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Turn off internet access of the tenant
+      aviz.ones.ones_tenant_internet_access:
+        tenant: "{{ ones_names.tenant }}"
+        gateway: "{{ ones_gateway }}"
+        state: absent
+        owner_marker: "{{ ones_names.owner_marker }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

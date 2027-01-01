@@ -1,0 +1,21 @@
+---
+# The only place that builds ONES object names from API IDs.
+# Needs ones_in from _input.yaml, or ones_names_ids ({virtual_network_id}).
+# Sets ones_names {tenant, candidates, owner_marker}: tenant is the candidate
+# ONES holds for this VirtualNetwork, else the first free one.
+- name: Build the ONES object names
+  ansible.builtin.set_fact:
+    ones_names: "{{ ones_names_ids | default(ones_in) | osac.templates.ones_contract_names }}"
+
+- name: Pick the tenant name of this VirtualNetwork
+  when: ones_names.candidates | length > 0
+  block:
+    - name: Read the candidate tenant names
+      aviz.ones.ones_tenant_name:
+        candidates: "{{ ones_names.candidates }}"
+        owner_marker: "{{ ones_names.owner_marker }}"
+      register: _ones_name_pick
+
+    - name: Use the picked tenant name
+      ansible.builtin.set_fact:
+        ones_names: "{{ ones_names | combine({'tenant': _ones_name_pick.name}) }}"

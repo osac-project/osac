@@ -1,0 +1,8 @@
+---
+# A documented no-op: log what ONES would do and publish nothing.
+# Input: ones_noop, a short phrase.
+- name: Log the no-op
+  ansible.builtin.debug:
+    msg: >-
+      ONES {{ osac_job_vars.task | default('task') }} is a documented no-op;
+      {{ ones_noop | default('nothing to do') }}.

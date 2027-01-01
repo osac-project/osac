@@ -1,0 +1,37 @@
+---
+# ExternalIP -> a reservation keyed by the ExternalIP API ID in the ONES pool
+# osac-<pool API ID> (POST .../external-ip-pools/<pool>/reservations {id}).
+# ONES allocates, so two jobs never get one address, and a rerun returns the
+# same address. A full pool is final. Result: external_ip {address}.
+- name: Create the ExternalIP on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Read the pool
+      ansible.builtin.include_tasks: _external_plan.yaml
+
+    - name: Reserve an address of the pool
+      aviz.ones.ones_external_ip_reservation:
+        pool: "{{ ones_ext.pool_name }}"
+        id: "{{ ones_ext.reservation_id }}"
+        cidr: "{{ ones_ext.cidr }}"
+        state: present
+      register: _ones_reservation
+
+    - name: Return the address
+      ansible.builtin.include_tasks: _publish.yaml
+      vars:
+        ones_result:
+          external_ip:
+            address: "{{ _ones_reservation.address }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

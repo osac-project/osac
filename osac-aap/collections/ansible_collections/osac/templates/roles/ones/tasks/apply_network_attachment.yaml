@@ -1,0 +1,89 @@
+---
+# NetworkAttachment -> ONES. An overlay interface is a documented no-op (the
+# Kubernetes manager binds the VM). A physical interface adds the host
+# (target.host_name, the ONES server name) to the tenant of the VirtualNetwork;
+# ONES moves the host's leaf ports into the tenant's VLAN/VRF from the fabric
+# topology. With ONES_BM_PROVISIONING_TENANT set, the host first leaves that
+# tenant. A host in any other tenant is refused (final). Rerun-safe. Nothing
+# is published.
+# Known limit: ONES moves whole servers; interface.name is not used to pick a
+# single port.
+- name: Apply the NetworkAttachment on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the interface of the attachment
+      ansible.builtin.set_fact:
+        _ones_att: "{{ osac_job_vars | osac.templates.ones_attachment_plan }}"
+
+    - name: Stop on an invalid attachment input
+      vars:
+        ones_fail:
+          message: "{{ _ones_att.error }}"
+          retryable: false
+      when: _ones_att.error | length > 0
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Skip an overlay interface
+      when: _ones_att.kind == 'overlay'
+      ansible.builtin.include_tasks: _noop.yaml
+      vars:
+        ones_noop: the Kubernetes manager binds an overlay attachment
+
+    - name: Add the host of a physical interface to the tenant
+      when: _ones_att.kind == 'physical'
+      block:
+        - name: Check the settings
+          ansible.builtin.include_tasks: _settings.yaml
+          vars:
+            ones_require: [connection, fabric, bm_provisioning_tenant]
+
+        - name: Check the task input
+          ansible.builtin.include_tasks: _input.yaml
+          vars:
+            ones_require_parents: [virtual_network, subnet]
+
+        - name: Check the network type
+          ansible.builtin.include_tasks: _network_type.yaml
+
+        - name: Build the object names
+          ansible.builtin.include_tasks: _names.yaml
+
+        - name: Read the tenant of the VirtualNetwork
+          aviz.ones.ones_tenant_info:
+            name: "{{ ones_names.tenant }}"
+          register: _ones_info
+
+        - name: Wait for the tenant of the VirtualNetwork
+          vars:
+            ones_fail:
+              message: >-
+                ONES tenant {{ ones_names.tenant }} does not exist yet; the VirtualNetwork must be
+                created first. OSAC retries the task.
+              retryable: true
+          when: _ones_info.tenant is none
+          ansible.builtin.include_tasks: _fail.yaml
+
+        - name: Take the host off the provisioning tenant
+          when: ones_bm_provisioning_tenant | length > 0
+          aviz.ones.ones_tenant_server:
+            tenant: "{{ ones_bm_provisioning_tenant }}"
+            server: "{{ _ones_att.host_name }}"
+            state: absent
+
+        - name: Add the host to the tenant
+          aviz.ones.ones_tenant_server:
+            tenant: "{{ ones_names.tenant }}"
+            server: "{{ _ones_att.host_name }}"
+            state: present
+            owner_marker: "{{ ones_names.owner_marker }}"
+          register: _ones_add
+
+        - name: Show the attachment
+          ansible.builtin.debug:
+            msg: >-
+              Host {{ _ones_att.host_name }} is in ONES tenant {{ ones_names.tenant }}
+              {{ '(already)' if not _ones_add.changed else '' }}
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

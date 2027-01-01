@@ -1,0 +1,30 @@
+---
+# ExternalIPPool -> an ONES external address pool named osac-<pool API ID>
+# with the pool's one CIDR (POST/DELETE /fabrics/<f>/external-ip-pools). The
+# pool lives in the ONES Fabric Manager; the Aviz Gateway announces an address
+# as a /32 only once it is in use (NAT pool or elastic IP), so every address
+# of the CIDR is usable. An existing pool with other CIDRs is final. No
+# result.
+- name: Create the ExternalIPPool on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Read the pool
+      ansible.builtin.include_tasks: _external_plan.yaml
+
+    - name: Create the ONES pool
+      aviz.ones.ones_external_ip_pool:
+        name: "{{ ones_ext.pool_name }}"
+        cidrs: ["{{ ones_ext.cidr }}"]
+        state: present
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

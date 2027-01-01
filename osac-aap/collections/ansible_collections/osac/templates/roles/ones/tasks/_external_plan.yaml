@@ -1,0 +1,15 @@
+---
+# Read the input of an external address task (ones_external_plan).
+# Sets ones_ext {pool_name, cidr, reservation_id, external, local,
+# virtual_network_id}. A malformed input fails as final.
+- name: Read the external address input
+  ansible.builtin.set_fact:
+    ones_ext: "{{ osac_job_vars | osac.templates.ones_external_plan }}"
+
+- name: Stop on an invalid external address input
+  when: ones_ext.error | length > 0
+  ansible.builtin.include_tasks: _fail.yaml
+  vars:
+    ones_fail:
+      message: "{{ ones_ext.error }}"
+      retryable: false

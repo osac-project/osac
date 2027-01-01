@@ -1,0 +1,29 @@
+---
+# Delete the ONES tenant of a VirtualNetwork; its VLAN, VNIs and VRF are freed.
+# A tenant that is already gone is a success. A tenant with the name but
+# without our owner marker is never deleted (final). A tenant that still holds
+# servers is refused by ONES (409 GPUS_ALLOCATED); OSAC retries once the
+# attachments are deleted.
+- name: Delete the VirtualNetwork from ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Delete the tenant
+      aviz.ones.ones_tenant:
+        name: "{{ ones_names.tenant }}"
+        state: absent
+        owner_marker: "{{ ones_names.owner_marker }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

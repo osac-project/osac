@@ -2,8 +2,9 @@
 """Render tests for the osac chart's networking values (global.networking).
 
 Covers the values schema, the render-time validation messages, the NetworkClass
-step input, the cudn_evpn registration, the ValidatingAdmissionPolicy, and the
-networking values the subcharts receive.
+step input, the cudn_evpn registration, the ValidatingAdmissionPolicy, the
+networking values the subcharts receive, and the operator's namespaced Service
+RBAC.
 """
 
 from __future__ import annotations
@@ -744,6 +745,160 @@ class ManifestsTest(unittest.TestCase):
         ]
         self.assertIn('"system:serviceaccount:osac:custom-operator"', identities)
         self.assertIn('"system:serviceaccount:osac:custom-bmf"', identities)
+
+    def test_networking_service_rbac(self):
+        """Service mutations reach the operator only in its release namespace."""
+        for name, overrides, expected_account in (
+            ("defaults", {}, "osac-operator"),
+            (
+                "service account overrides",
+                {
+                    "operator": {"serviceAccount": {"name": "custom-operator"}},
+                    "bmf": {"serviceAccount": {"name": "custom-bmf"}},
+                },
+                "custom-operator",
+            ),
+        ):
+            with self.subTest(name):
+                docs = render(overrides)
+                deployment = find(docs, "Deployment", "osac-operator")
+                account = deployment["spec"]["template"]["spec"]["serviceAccountName"]
+                self.assertEqual(account, expected_account)
+
+                networking_namespace = next(
+                    (
+                        env
+                        for container in deployment["spec"]["template"]["spec"]["containers"]
+                        for env in container.get("env", [])
+                        if env["name"] == "OSAC_NETWORKING_NAMESPACE"
+                    ),
+                    None,
+                )
+                self.assertIsNotNone(
+                    networking_namespace, "operator Deployment lacks OSAC_NETWORKING_NAMESPACE"
+                )
+                self.assertEqual(
+                    networking_namespace["valueFrom"]["fieldRef"]["fieldPath"], "metadata.namespace"
+                )
+
+                binding = find(docs, "RoleBinding", "osac-operator-networking-services")
+                self.assertEqual(binding["metadata"]["namespace"], "osac")
+                self.assertEqual(binding["roleRef"]["apiGroup"], "rbac.authorization.k8s.io")
+                self.assertEqual(binding["roleRef"]["kind"], "Role")
+                role = find(docs, "Role", binding["roleRef"]["name"])
+                self.assertEqual(role["metadata"]["namespace"], "osac")
+                self.assertEqual(
+                    binding["subjects"],
+                    [{"kind": "ServiceAccount", "name": account, "namespace": "osac"}],
+                )
+                referring = [
+                    doc
+                    for doc in docs
+                    if doc["kind"] == "RoleBinding"
+                    and doc["metadata"].get("namespace") == "osac"
+                    and doc.get("roleRef", {}).get("name") == role["metadata"]["name"]
+                ]
+                self.assertEqual(len(referring), 1, referring)
+
+                self.assertEqual(len(role["rules"]), 1)
+                rule = role["rules"][0]
+                self.assertEqual(rule["apiGroups"], [""])
+                self.assertEqual(rule["resources"], ["services"])
+                self.assertEqual(set(rule["verbs"]), {"create", "patch", "delete"})
+                self.assertNotIn("resourceNames", rule)
+
+                manager_binding = find(docs, "ClusterRoleBinding", "osac-operator-manager")
+                self.assertEqual(manager_binding["roleRef"]["kind"], "ClusterRole")
+                self.assertEqual(
+                    manager_binding["subjects"],
+                    [{"kind": "ServiceAccount", "name": account, "namespace": "osac"}],
+                )
+                manager_role = find(docs, "ClusterRole", manager_binding["roleRef"]["name"])
+                # Match rules that can reach core Services, including wildcard
+                # subresource selectors: RBAC matches "*/status" for a
+                # services/status request.
+                service_rules = [
+                    r
+                    for r in manager_role["rules"]
+                    if ("*" in r.get("apiGroups", []) or "" in r.get("apiGroups", []))
+                    and any(
+                        resource == "*"
+                        or resource == "services"
+                        or resource.startswith(("services/", "*/"))
+                        for resource in r.get("resources", [])
+                    )
+                ]
+                # No matching rule may carry a write verb, not even a
+                # resourceNames-restricted one.
+                all_verbs = {verb for r in service_rules for verb in r["verbs"]}
+                self.assertEqual(all_verbs, {"get", "list", "watch"})
+                # The unrestricted rules that name the parent resource alone
+                # must cover every read verb: a resourceNames-restricted rule
+                # or a subresource-only rule grants no ordinary reads.
+                unrestricted = [
+                    r
+                    for r in service_rules
+                    if "resourceNames" not in r
+                    and any(resource in ("*", "services") for resource in r.get("resources", []))
+                ]
+                read_verbs = {verb for r in unrestricted for verb in r["verbs"]}
+                self.assertEqual(read_verbs, {"get", "list", "watch"})
+                self.assertEqual(
+                    read_verbs | set(rule["verbs"]),
+                    {"get", "list", "watch", "create", "patch", "delete"},
+                )
+
+        # The render helper pins namespace osac, so render the operator chart
+        # directly in a different namespace to catch hard-coded namespaces.
+        operator_chart = INSTALLER.parent / "osac-operator" / "charts" / "operator"
+        result = subprocess.run(
+            [HELM, "template", "osac", str(operator_chart), "--namespace", "osac-rbac-check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+        operators = [
+            doc
+            for doc in docs
+            if doc["kind"] == "Deployment"
+            and any(
+                env["name"] == "OSAC_NETWORKING_NAMESPACE"
+                for container in doc["spec"]["template"]["spec"]["containers"]
+                for env in container.get("env", [])
+            )
+        ]
+        self.assertEqual(len(operators), 1)
+        account = operators[0]["spec"]["template"]["spec"]["serviceAccountName"]
+        operator_bindings = [
+            doc
+            for doc in docs
+            if doc["kind"] == "ClusterRoleBinding"
+            and any(
+                subject.get("kind") == "ServiceAccount" and subject.get("name") == account
+                for subject in doc.get("subjects", [])
+            )
+        ]
+        self.assertGreater(len(operator_bindings), 0)
+        for binding in operator_bindings:
+            with self.subTest(binding=binding["metadata"]["name"]):
+                for subject in binding["subjects"]:
+                    if subject.get("name") == account:
+                        self.assertEqual(subject.get("namespace"), "osac-rbac-check")
+        bindings = [
+            doc
+            for doc in docs
+            if doc["kind"] == "RoleBinding" and doc["metadata"]["name"].endswith("-networking-services")
+        ]
+        self.assertEqual(len(bindings), 1)
+        binding = bindings[0]
+        self.assertEqual(binding["metadata"]["namespace"], "osac-rbac-check")
+        self.assertEqual(
+            binding["subjects"],
+            [{"kind": "ServiceAccount", "name": account, "namespace": "osac-rbac-check"}],
+        )
+        role = find(docs, "Role", binding["roleRef"]["name"])
+        self.assertEqual(role["metadata"]["namespace"], "osac-rbac-check")
 
     def test_hub_access_can_manage_network_classes(self):
         docs = render({"hubAccess": {"enabled": True}})

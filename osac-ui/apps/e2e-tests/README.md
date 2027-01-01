@@ -640,3 +640,44 @@ creation without a recorded key retain resources for verified manual recovery.
 When run state proves key creation never started, tenant cleanup can proceed
 after verifying that no tenant VMs exist. Legacy state without this marker is
 treated as unknown and retains the tenant.
+
+## Browser guest consoles
+
+The opt-in `vmaas-console` project provisions a Fedora guest and its cloud-init
+user-data secret for each test, then deletes both. It uses a fixed ASCII guest
+username and a randomly generated lowercase hexadecimal password. Set
+`tenant_name` in `extravars.yaml` before running the project. It uses the same tenant,
+catalog, disk image, and storage tier setup as the other full VMaaS flows.
+The workspace installs the VNC OCR engine and English model with the other
+test dependencies. The AAP VM template must be configured to read Fulfillment
+user-data secrets.
+
+With the VMaaS runner credentials and environment configured, run the console
+project from `osac-ui/`:
+
+```bash
+bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_console
+```
+
+The console flow runs separately from `vmaas_all` because it needs the AAP
+support above. The runner creates one
+`osac-console-guest-<instance>-<vm-name>.json` file per guest in its temporary
+directory. The record contains the tenant and the shared name of the VM and
+its user-data secret. It stays there until cleanup succeeds.
+
+For a [container run](container/README.md), create a new private host directory
+for each run. Keep the printed path for recovery:
+
+```bash
+state_root="$HOME/.local/state/osac-ui-e2e"
+install -d -m 700 "$state_root"
+state_dir=$(mktemp -d "$state_root/run.XXXXXXXX")
+printf 'Recovery directory: %s\n' "$state_dir"
+```
+
+Add the following options to the documented rootless `podman run` command before
+the image name, so that recovery records survive container removal:
+
+```bash
+-v "$state_dir:/var/tmp/osac-ui-e2e:Z" -e TMPDIR=/var/tmp/osac-ui-e2e
+```

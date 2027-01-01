@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { fillPassword } from '../../../../libs/test-utils/src/general/fill_password';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
+import { pasteConsolePassword } from '../../../../libs/test-utils/src/general/paste_console_password';
 
 const password = process.env.PASSWORD_TEST_SECRET ?? '';
 const replacement = process.env.PASSWORD_TEST_REPLACEMENT ?? '';
@@ -109,5 +110,43 @@ for (const requireUpdate of [false, true]) {
           .evaluate((element, value) => (element as HTMLInputElement).value === value, replacement),
       ).toBe(true);
     }
+  });
+}
+
+for (const failAfterEntry of [false, true]) {
+  test(`console password paste ${failAfterEntry ? 'before failure' : 'succeeds'}`, async ({
+    page,
+  }) => {
+    const guestPassword = process.env.PASSWORD_TEST_CONSOLE ?? '';
+    const url = 'http://localhost/';
+    await page.route(url, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<button>Paste from clipboard</button><script>
+          document.querySelector('button').onclick = async () => {
+            window.received = await navigator.clipboard.readText();
+          };
+        </script>`,
+      }),
+    );
+    await page.goto(url);
+    await pasteConsolePassword(
+      page,
+      page.getByRole('button', { name: 'Paste from clipboard' }),
+      guestPassword,
+      async () => {
+        await expect
+          .poll(() =>
+            page.evaluate(
+              (expected) => (window as Window & { received?: string }).received === expected + '\n',
+              guestPassword,
+            ),
+          )
+          .toBe(true);
+        if (failAfterEntry) {
+          throw new Error('synthetic failure after console password entry');
+        }
+      },
+    );
   });
 }

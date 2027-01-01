@@ -12,6 +12,7 @@ type VmsLocator =
         | 'grid'
         | 'heading'
         | 'link'
+        | 'option'
         | 'radio'
         | 'radiogroup'
         | 'switch'
@@ -83,9 +84,21 @@ export const VmDetailsPage = {
 } as const satisfies Record<string, VmsLocator>;
 
 export const VmDetailsActionButtons = {
+  openConsole: ['button', { name: 'Open console', exact: true }],
   start: ['button', { name: 'Start', exact: true }],
   stop: ['button', { name: 'Stop', exact: true }],
   restart: ['button', { name: 'Restart', exact: true }],
+} as const satisfies Record<string, VmsLocator>;
+
+export const VmConsolePage = {
+  vncViewerId: ['vnc-console-viewer'],
+  serialViewerId: ['serial-console-viewer'],
+  canvas: ['canvas'],
+  terminalInput: ['textarea'],
+  selectType: ['button', { name: 'Select console type', exact: true }],
+  paste: ['button', { name: 'Paste from clipboard', exact: true }],
+  serial: ['option', { name: 'Serial console', exact: true }],
+  vnc: ['option', { name: 'VNC console', exact: true }],
 } as const satisfies Record<string, VmsLocator>;
 
 export const VmCreatePage = {

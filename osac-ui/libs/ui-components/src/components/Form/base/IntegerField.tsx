@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { FormGroup, Stack, TextInput } from '@patternfly/react-core';
 import { useField } from 'formik';
 
@@ -15,6 +16,8 @@ interface IntegerFieldProps {
   fieldId: string;
   isRequired?: boolean;
   isDisabled?: boolean;
+  /** Keep invalid input visible so the form schema can report it. */
+  allowInvalidInput?: boolean;
   helperText?: string;
   placeholder?: string;
   asFormGroup?: boolean;
@@ -27,13 +30,22 @@ const IntegerField = ({
   fieldId,
   isRequired = false,
   isDisabled = false,
+  allowInvalidInput = false,
   helperText,
   placeholder,
   asFormGroup = true,
   labelInfo,
 }: React.PropsWithChildren<IntegerFieldProps>) => {
   const [field, meta, helpers] = useField<number | undefined>(name);
-  const trimmedInput = useTrimmedInput(field.value?.toString(), (value) => {
+  const [invalidInput, setInvalidInput] = useState('');
+  const inputValue =
+    allowInvalidInput && Number.isNaN(field.value) ? invalidInput : field.value?.toString();
+  const trimmedInput = useTrimmedInput(inputValue, (value) => {
+    if (allowInvalidInput && value !== '' && !/^-?\d+$/.test(value)) {
+      setInvalidInput(value);
+      void helpers.setValue(NaN);
+      return;
+    }
     void helpers.setValue(value === '' ? undefined : Number(value));
   });
   const showValidationErrors = useShowFieldValidationErrors();
@@ -46,19 +58,19 @@ const IntegerField = ({
       <TextInput
         id={fieldId}
         name={name}
-        type="number"
+        type={allowInvalidInput ? 'text' : 'number'}
         inputMode="numeric"
         value={trimmedInput.value}
         placeholder={placeholder}
-        min={0}
-        max={INT32_MAX}
+        min={allowInvalidInput ? undefined : 0}
+        max={allowInvalidInput ? undefined : INT32_MAX}
         onKeyDown={(event) => {
-          if (INVALID_NUMBER_INPUT_KEYS.has(event.key)) {
+          if (!allowInvalidInput && INVALID_NUMBER_INPUT_KEYS.has(event.key)) {
             event.preventDefault();
           }
         }}
         onChange={(event, value) => {
-          if (!NON_NEGATIVE_NUMBER_INPUT_PATTERN.test(value)) {
+          if (!allowInvalidInput && !NON_NEGATIVE_NUMBER_INPUT_PATTERN.test(value)) {
             event.currentTarget.value = trimmedInput.value;
             return;
           }

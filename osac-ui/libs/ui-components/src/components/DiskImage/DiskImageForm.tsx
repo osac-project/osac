@@ -25,6 +25,7 @@ import { useCreateResource, useListResource } from '../../api/use-resource';
 import { useSession } from '../../hooks/use-session';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
+import IntegerField from '../Form/base/IntegerField';
 import TextField from '../Form/base/TextField';
 import LeaveFormConfirmation from '../Form/LeaveFormConfirmation';
 import { MultiSelectField } from '../Form/MultiSelectField';
@@ -37,6 +38,7 @@ export const DISK_IMAGES_LIST_ROUTE = '/admin/infrastructure/disk-images';
 const FIELD_ERROR_MATCHERS: { pattern: RegExp; field: string }[] = [
   { pattern: /source_ref/, field: 'spec.sourceRef' },
   { pattern: /architecture/, field: 'spec.architecture' },
+  { pattern: /minimum_boot_volume_size_gib/, field: 'spec.minimumBootVolumeSizeGib' },
 ];
 
 const mapInvalidArgumentToField = (message: string): string | undefined =>
@@ -101,6 +103,7 @@ const DiskImageForm = () => {
             sourceRef: values.spec.sourceRef,
             guestOsFamily: values.spec.guestOsFamily,
             architecture: values.spec.architecture,
+            minimumBootVolumeSizeGib: values.spec.minimumBootVolumeSizeGib,
           },
         },
       });
@@ -160,6 +163,13 @@ const DiskImageForm = () => {
                   fieldId={diskImageFieldIds.architecture}
                   isRequired
                   options={architectureOptions}
+                />
+                <IntegerField
+                  name="spec.minimumBootVolumeSizeGib"
+                  label={t('Minimum boot volume size (GiB)')}
+                  fieldId={diskImageFieldIds.minimumBootVolumeSizeGib}
+                  allowInvalidInput
+                  helperText={t('The minimum is fixed after creation.')}
                 />
                 {isAdmin && (
                   <SelectField

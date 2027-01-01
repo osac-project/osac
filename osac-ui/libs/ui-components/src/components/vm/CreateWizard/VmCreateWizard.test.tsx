@@ -321,6 +321,58 @@ describe('VmCreateWizard', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it('keeps Review open and shows the exact boot volume mismatch from the server', async () => {
+    const catalogItem = create(ComputeInstanceCatalogItemSchema, {
+      id: vmCatalogItem.id,
+      metadata: vmCatalogItem.metadata,
+      title: vmCatalogItem.title,
+      published: true,
+      fields: {
+        runStrategy: vmCatalogItem.fields?.runStrategy,
+        instanceType: vmCatalogItem.fields?.instanceType,
+        diskImage: vmCatalogItem.fields?.diskImage,
+        bootDisk: {
+          storageTier: vmCatalogItem.fields?.bootDisk?.storageTier,
+          sizeGib: { behavior: { case: 'editable', value: { defaultValue: 40 } } },
+        },
+      },
+    });
+    const message = 'This disk image requires at least 30 GiB. The boot volume is set to 20 GiB.';
+    const onComputeInstanceCreate = vi.fn((_request: ComputeInstancesCreateRequest) => {
+      throw new ConnectError(message, Code.InvalidArgument);
+    });
+    const onClosed = vi.fn();
+    const { user } = renderWithProviders(<VmCreateWizard onClosed={onClosed} />, {
+      apiFixtures: { catalogItems: [catalogItem] },
+      transportOverrides: { onComputeInstanceCreate },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'my-vm');
+    const next = () => user.click(screen.getByRole('button', { name: 'Next' }));
+    await next();
+    await next();
+
+    const size = await screen.findByRole('spinbutton', { name: 'Boot disk size' });
+    expect(size).toHaveValue(40);
+    await user.clear(size);
+    await user.type(size, '20');
+    await next();
+    await next();
+    await next();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    const alertBody = await screen.findByText(message);
+    expect(alertBody.textContent).toBe(message);
+    expect(alertBody.parentElement).toContainElement(
+      screen.getByRole('heading', { name: /Failed to create resource/ }),
+    );
+    expect(screen.getByRole('button', { name: 'Review', current: 'step' })).toBeInTheDocument();
+    expect(onComputeInstanceCreate.mock.calls[0][0].object?.spec?.bootDisk?.sizeGib).toBe(20);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
   it('calls onClosed when Cancel is clicked', async () => {
     const onClosed = vi.fn();
     const { user } = renderWizard(onClosed);

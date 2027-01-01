@@ -427,6 +427,7 @@ class OsacCLI:
         user_data: str | None = None,
         network_attachments: list[str] | None = None,
         external_ip_attachment: bool = False,
+        run_strategy: str | None = None,
     ) -> tuple[str, list[str]]:
         args: list[str] = ["create", "baremetalinstance", "--name", name, "--catalog-item", catalog_item]
         if instance_type is not None:
@@ -439,6 +440,9 @@ class OsacCLI:
             args.extend(["--user-data", user_data])
         if external_ip_attachment:
             args.extend(["--external-ip-attachment"])
+        # CLI accepts Always|Halted (case-insensitive). Used by FR-12 create-time Halted coverage.
+        if run_strategy is not None:
+            args.extend(["--run-strategy", run_strategy])
         for na in network_attachments or []:
             args.extend(["--network-attachment", na])
 

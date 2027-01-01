@@ -10,7 +10,7 @@ import pytest
 
 from tests.conformance.cleaner import Cleaner
 from tests.conformance.model import ObjectState
-from tests.e2e.core.conformance import child_cleaner, mark_kept, track_automatic, track_create
+from tests.e2e.core.conformance import child_cleaner, grpc_status, mark_kept, track_automatic, track_create
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.wait_kinds import WaitResourceKind
@@ -113,6 +113,20 @@ def test_partial_helper_create_only_deletes_confirmed_uids(
     assert leftover.object == f"Kubernetes/{lost_kind.lower()}"
     assert leftover.state is ObjectState.PENDING
     assert parent.records()[0].state is ObjectState.DELETED
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("  Code: InvalidArgument", True),
+        ("rpc error: code = InvalidArgument desc = interface not found", True),
+        ("rpc error: code = NotFound desc = missing", False),
+        ("connection timed out", False),
+    ],
+)
+def test_grpc_status_matches_grpcurl_and_osac_cli(output: str, expected: bool) -> None:
+    error = subprocess.CalledProcessError(1, ["command"], stderr=output)
+    assert grpc_status(error, "InvalidArgument") is expected
 
 
 def test_keep_and_rejected_create_distinguish_owned_objects(parent: Cleaner) -> None:

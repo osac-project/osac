@@ -27,8 +27,11 @@ def child_cleaner() -> Cleaner | None:
 
 
 def grpc_status(error: subprocess.CalledProcessError, code: str) -> bool:
-    """Match grpcurl's explicit RPC status, not an arbitrary transport failure."""
-    return bool(re.search(rf"(?m)^\s*Code:\s*{code}\s*$", f"{error.stderr or ''}\n{error.stdout or ''}"))
+    """Match an explicit RPC status, not an arbitrary transport failure."""
+    output = f"{error.stderr or ''}\n{error.stdout or ''}"
+    return bool(
+        re.search(rf"(?m)^\s*Code:\s*{code}\s*$", output) or re.search(rf"\brpc error: code = {code} desc = ", output)
+    )
 
 
 def track_create(kind: str, name: str, create: Callable[[], _T], identity: Callable[[_T], str]) -> _T:

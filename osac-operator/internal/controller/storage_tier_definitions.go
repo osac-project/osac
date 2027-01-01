@@ -489,6 +489,65 @@ func storageProtocolToString(p privatev1.StorageProtocol) string {
 	}
 }
 
+// caasExcludedProviders lists storage providers whose tiers are never
+// provisioned on CaaS guest clusters. LVMS is not needed on CaaS guest clusters
+// so its tier is excluded.
+var caasExcludedProviders = map[string]struct{}{"lvms": {}}
+
+// normalizeProviderName matches osac-aap's provider name normalization:
+// hyphens read as underscores and a trailing _storage is removed, so lvms,
+// lvms_storage and lvms-storage all count as the same provider.
+func normalizeProviderName(provider string) string {
+	return strings.TrimSuffix(strings.ReplaceAll(provider, "-", "_"), "_storage")
+}
+
+// filterCaasProvisionableTiers returns the subset of tiers that may be
+// provisioned on CaaS guest clusters, dropping tiers served by providers
+// excluded for CaaS. It is applied symmetrically to provisioning and teardown
+// and to the StorageClass readiness expectation, so a ClusterOrder never
+// waits for — or is marked ready by — a tier that is intentionally absent
+// from the guest.
+func filterCaasProvisionableTiers(tiers []provisioning.TierDefinition) []provisioning.TierDefinition {
+	filtered := make([]provisioning.TierDefinition, 0, len(tiers))
+	for _, tier := range tiers {
+		_, excluded := caasExcludedProviders[normalizeProviderName(tier.Provider)]
+
+		if excluded {
+			continue
+		}
+		filtered = append(filtered, tier)
+	}
+	return filtered
+}
+
+// filterLaunchedCaasTiers drops launched tiers the catalog serves through a
+// CaaS-excluded provider. Job records carry tier names only — no provider —
+// so provider-based filtering cannot see an lvms tier recorded by a
+// pre-upgrade job; names are matched case-insensitively against the catalog
+// instead. Launched tiers absent from the catalog are kept: the cluster is
+// judged by what its job installed, and the tier may have been removed
+// since.
+func filterLaunchedCaasTiers(launched, catalog []provisioning.TierDefinition) []provisioning.TierDefinition {
+	excluded := make(map[string]struct{})
+	for _, tier := range catalog {
+		_, excludedProvider := caasExcludedProviders[normalizeProviderName(tier.Provider)]
+		if excludedProvider {
+			excluded[strings.ToLower(tier.Name)] = struct{}{}
+		}
+	}
+	if len(excluded) == 0 {
+		return launched
+	}
+	filtered := make([]provisioning.TierDefinition, 0, len(launched))
+	for _, tier := range launched {
+		if _, drop := excluded[strings.ToLower(tier.Name)]; drop {
+			continue
+		}
+		filtered = append(filtered, tier)
+	}
+	return filtered
+}
+
 // missingTierNames returns the sorted names of tiers in defined that have no
 // matching entry in resolved and are not already flagged in ambiguousTiers.
 // Ambiguous tiers (multiple StorageClasses matched) are a distinct, separately

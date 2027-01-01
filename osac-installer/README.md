@@ -154,12 +154,15 @@ In the `osac` mono-repo, component charts are sibling directories referenced via
 make helm-deps
 ```
 
-Infrastructure installation and chart validation download the TopoLVM version pinned in
-[`charts/osac-infra/Chart.yaml`](charts/osac-infra/Chart.yaml) if its
-archive is missing. Downloaded chart archives are ignored by Git.
+Infrastructure installation and chart validation download the TopoLVM and NetBox
+versions pinned in [`charts/osac-infra/Chart.yaml`](charts/osac-infra/Chart.yaml)
+from `quay.io/osac-project/charts` (the OSAC mirror of the upstream charts, see
+[`.github/helm-mirror.yaml`](../.github/helm-mirror.yaml)) if their archives are
+missing. Downloaded chart archives are ignored by Git.
 `make helm-deps` builds only the OSAC and devstack dependencies. Helm requires
-the TopoLVM archive when rendering or installing `osac-infra`, even when
-`topolvm.enabled` is false; the applicable targets prepare it automatically.
+both archives when rendering or installing `osac-infra`, even when
+`topolvm.enabled` and `netbox.enabled` are false; the applicable targets
+prepare them automatically.
 
 #### 2. Populate Local Secrets
 

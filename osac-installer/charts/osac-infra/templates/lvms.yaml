@@ -15,7 +15,7 @@ data:
     kind: LVMCluster
     metadata:
       name: lvms-cluster
-      namespace: openshift-storage
+      namespace: openshift-lvm-storage
     spec:
       storage:
         deviceClasses:

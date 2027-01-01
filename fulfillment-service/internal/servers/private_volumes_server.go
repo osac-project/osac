@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -241,10 +242,62 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 					StateTransitionTime: timestamppb.New(time.Now().Truncate(time.Second)),
 					Provider:            resolved.Provider, Protocol: resolved.Protocol,
 				}.Build())
+				return nil
+			}
+			// The disk-registration flow always sets a same-tenant owner
+			// (it copies tenant and project from the ComputeInstance).
+			// Cross-tenant ci-* candidates are the inventory proof's concern,
+			// not the scope check's. Only CSI-driver-created volumes (PVC
+			// names with an annotation-supplied owner) need the scope check.
+			if candidate.GetMetadata().GetName() != "" && !strings.HasPrefix(candidate.GetMetadata().GetName(), "ci-") {
+				if err := s.validateOwnerScope(ctx, candidate); err != nil {
+					return err
+				}
 			}
 			return nil
 		})
 	return
+}
+
+// validateOwnerScope rejects a compute_instance owner whose tenant or
+// project differs from the volume's. The reference validator confirms the
+// owner exists, but the CSI driver's platform identity has visibility into
+// every tenant, so existence alone does not enforce the scope contract:
+// the proto requires an owner to reference a ComputeInstance in the same
+// tenant and project as the volume.
+//
+// The scope check is defense in depth: a CI fetch failure proceeds rather
+// than blocking, because the reference validator already confirmed the
+// owner in the same database this Create is about to write to. Only a
+// successful fetch with a tenant or project mismatch rejects.
+func (s *PrivateVolumesServer) validateOwnerScope(ctx context.Context, candidate *privatev1.Volume) error {
+	owner := candidate.GetSpec().GetComputeInstance()
+	if owner == nil || owner.GetId() == "" {
+		return nil
+	}
+	var resp *privatev1.ComputeInstancesGetResponse
+	if err := s.computeInstances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
+		Id: owner.GetId(),
+	}.Build(), &resp); err != nil {
+		// The reference validator already rejected a missing owner; any
+		// fetch failure here is an infrastructure concern, not a scope
+		// verdict. Proceed: the Create itself will surface DB errors.
+		return nil
+	}
+	ci := resp.GetObject()
+	if ci == nil {
+		return nil
+	}
+	volMeta := candidate.GetMetadata()
+	if ci.GetMetadata().GetTenant() != volMeta.GetTenant() ||
+		ci.GetMetadata().GetProject() != volMeta.GetProject() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"owner compute instance %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
+			owner.GetId(),
+			ci.GetMetadata().GetTenant(), ci.GetMetadata().GetProject(),
+			volMeta.GetTenant(), volMeta.GetProject())
+	}
+	return nil
 }
 
 func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error {

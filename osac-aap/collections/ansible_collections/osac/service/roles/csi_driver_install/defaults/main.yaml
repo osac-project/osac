@@ -2,11 +2,11 @@
 # OSAC CSI driver Helm chart install — defaults use this role's own name
 # prefix, matching every sibling osac.service role's convention.
 # Helm installation is gated by csi_driver_install_enabled (default false).
-# When disabled, it skips vendor discovery, lease acquisition, and Helm actions.
-# Local StorageClass creation has its own independent opt-in below. AAP installs
-# the driver from hub storage dispatches only when enabled and a servable
-# provider (supported vendor or lvms) is dispatched; lvms-only dispatches
-# install the driver core with the "none" attach route.
+# When disabled, it skips vendor discovery, lease acquisition, Helm actions,
+# and tenant-tier StorageClass creation. AAP installs the driver from hub
+# storage dispatches only when enabled and a servable provider (supported
+# vendor or lvms) is dispatched; lvms-only dispatches install the driver
+# core with the "none" attach route.
 csi_driver_install_enabled: false
 
 csi_driver_install_chart_registry: "oci://ghcr.io/osac-project/charts"
@@ -140,13 +140,13 @@ csi_driver_install_kubeconfig: ""
 # carries a matching CA, so the default false validates normally.
 csi_driver_install_kubeconfig_insecure: false
 
-# Local-tier StorageClass creation is independent of Helm installation and
-# network-vendor enablement: LVMS has no vendor controller Service.
-csi_driver_install_lvms_storage_class_enabled: false
-# Internal Stage 1 guard: backend setup must defer local StorageClass creation
-# until Stage 2 confirms the tenant's storage backend is ready.
-csi_driver_install_skip_lvms_storage_class: false
-csi_driver_install_local_provider: lvms
+# Tenant-tier StorageClass creation follows the driver-install gate but is
+# independent of the dispatched network vendors: every tier gets the same
+# class shape, and fulfillment resolves the serving vendor from the tier at
+# provision time.
+# Internal Stage 1 guard: backend setup must defer tenant-tier StorageClass
+# creation until Stage 2 confirms the tenant's storage backend is ready.
+csi_driver_install_skip_storage_class: false
 csi_driver_install_storage_class_provisioner: csi.osac.openshift.io
 csi_driver_install_storage_class_reclaim_policy: Delete
 csi_driver_install_storage_class_volume_binding_mode: WaitForFirstConsumer

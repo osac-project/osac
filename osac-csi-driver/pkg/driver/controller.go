@@ -47,6 +47,11 @@ type ControllerServer struct {
 	// from the driver's own configuration, never from request parameters or PV
 	// attributes.
 	tenant string
+	// readPVCAnnotations resolves the annotations of the PVC a volume is
+	// created for. A controller that is neither cluster-owned nor
+	// tenant-pinned requires it: the PVC annotations carry the owning
+	// ComputeInstance and the project. Tests inject a fake.
+	readPVCAnnotations pvcAnnotations
 
 	pollInitialInterval time.Duration
 	pollMaxInterval     time.Duration
@@ -62,6 +67,14 @@ func WithTenant(tenant string) ControllerOption {
 	}
 }
 
+// WithPVCAnnotations overrides how the controller reads PVC annotations.
+// Tests inject a fake; production uses the lazy in-cluster reader.
+func WithPVCAnnotations(reader pvcAnnotations) ControllerOption {
+	return func(c *ControllerServer) {
+		c.readPVCAnnotations = reader
+	}
+}
+
 // NewControllerServer creates a new CSI controller server. vendorControllers maps
 // an "osac.backend" provider to the gRPC endpoint of that vendor's CSI controller.
 func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, vendorControllers map[string]string, clusterID string, opts ...ControllerOption) *ControllerServer {
@@ -70,6 +83,7 @@ func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, v
 		proxyMgr:            proxyMgr,
 		vendorControllers:   normalizeVendorControllers(vendorControllers),
 		clusterID:           clusterID,
+		readPVCAnnotations:  newInClusterPVCAnnotations(),
 		pollInitialInterval: defaultPollInitialInterval,
 		pollMaxInterval:     defaultPollMaxInterval,
 	}
@@ -107,6 +121,22 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 	}
 	project := req.GetParameters()["project"]
 
+	// A cluster-scoped controller (--cluster-id, optionally --tenant) records
+	// its cluster as the owner, as before. A controller serving a VMaaS
+	// target is neither: it resolves the owning ComputeInstance and the
+	// project from the PVC's annotations, which the AAP VM workflow stamps
+	// on the DataVolume and CDI copies onto the PVC. The compute instance
+	// annotation is mandatory there — every PVC created against these
+	// StorageClasses is a VM disk, so its absence means the annotation chain
+	// broke and the volume must not be created without its owner.
+	var computeInstanceID string
+	if c.clusterID == "" && c.tenant == "" {
+		computeInstanceID, project, err = c.resolveVMDiskScope(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var sizeBytes int64
 	if cr := req.GetCapacityRange(); cr != nil {
 		sizeBytes = cr.GetRequiredBytes()
@@ -123,14 +153,15 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 	}
 
 	params := fulfillment.CreateVolumeParams{
-		Tenant:     tenant,
-		Project:    project,
-		Tier:       tier,
-		SizeBytes:  sizeBytes,
-		AccessMode: accessMode,
-		ClusterID:  c.clusterID,
-		PVCRef:     req.GetName(),
-		Topology:   preferredVolumeTopology(req),
+		Tenant:            tenant,
+		Project:           project,
+		Tier:              tier,
+		SizeBytes:         sizeBytes,
+		AccessMode:        accessMode,
+		ClusterID:         c.clusterID,
+		ComputeInstanceID: computeInstanceID,
+		PVCRef:            req.GetName(),
+		Topology:          preferredVolumeTopology(req),
 	}
 
 	vol, err := c.volumes.CreateVolume(ctx, params)
@@ -149,6 +180,13 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 				return nil, status.Errorf(codes.AlreadyExists,
 					"volume %q already exists with owner cluster %q, not %q",
 					req.GetName(), vol.OwnerClusterID, c.clusterID)
+			}
+			// A VM disk retry adopts only a volume owned by the same
+			// ComputeInstance this request resolved from the PVC.
+			if vol.OwnerComputeInstanceID != computeInstanceID {
+				return nil, status.Errorf(codes.AlreadyExists,
+					"volume %q already exists with owner compute instance %q, not %q",
+					req.GetName(), vol.OwnerComputeInstanceID, computeInstanceID)
 			}
 			if !capacityCompatible(vol.CapacityBytes, req.GetCapacityRange()) {
 				return nil, status.Errorf(codes.AlreadyExists,

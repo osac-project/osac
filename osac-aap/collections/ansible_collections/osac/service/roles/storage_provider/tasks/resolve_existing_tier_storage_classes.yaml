@@ -1,0 +1,37 @@
+---
+# Map each tenant tier to an already-provisioned StorageClass on the target
+# cluster, matched by the osac.openshift.io/tenant and osac.openshift.io/storage-tier
+# labels rather than by name: the hub CSI driver install provisions classes
+# named osac-<tenant>-<tier> for every dispatched tier, which differs from the
+# provider roles' own naming conventions for vast and pure tiers.
+#
+# Sets:
+#   _storage_provider_existing_tier_classes — {tier name: StorageClass name};
+#     the first class found wins, so a tier with duplicate labeled classes
+#     reports one name while the skip decision stays unambiguous.
+#
+# Requires tenant_name. Honors the same optional target-kubeconfig variables
+# as the provider roles' own StorageClass reads.
+
+- name: Read tenant-tier StorageClasses on the target cluster
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ storage_provider_target_kubeconfig | default(omit, true) }}"
+    validate_certs: "{{ false if (storage_provider_target_kubeconfig_insecure | default(false) | bool) else omit }}"
+    api_version: storage.k8s.io/v1
+    kind: StorageClass
+    label_selectors:
+      - "osac.openshift.io/tenant={{ tenant_name }}"
+      - "osac.openshift.io/storage-tier"
+  register: _storage_provider_tier_classes
+
+- name: Map tiers to their existing StorageClasses
+  ansible.builtin.set_fact:
+    _storage_provider_existing_tier_classes: >-
+      {% set classes = {} -%}
+      {% for sc in _storage_provider_tier_classes.resources | default([]) -%}
+      {% set tier = sc.metadata.labels['osac.openshift.io/storage-tier'] -%}
+      {% if tier not in classes -%}
+      {% set _ = classes.update({tier: sc.metadata.name}) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ classes }}

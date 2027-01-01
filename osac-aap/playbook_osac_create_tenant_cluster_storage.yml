@@ -181,11 +181,9 @@
     # The optional OSAC CSI role uses the AAP execution environment's default
     # context, so keep it separate from native provider driver setup and never
     # invoke it for ClusterOrder guest-cluster storage.
-    - name: Install OSAC CSI driver or create local-tier StorageClasses on the hub
+    - name: Install the OSAC CSI driver and its tenant-tier StorageClasses
       when:
-        - >-
-          (csi_driver_install_enabled | default(false) | bool) or
-          (csi_driver_install_lvms_storage_class_enabled | default(false) | bool)
+        - csi_driver_install_enabled | default(false) | bool
         - osac_job_vars.resource.kind == 'Tenant'
       block:
         - name: Resolve the CSI installer target
@@ -236,10 +234,11 @@
               {{ osac_job_vars.storage_tier_definitions
                  | rejectattr('name', 'in', _vast_nfs_tier_names) | list }}
 
-    # Keep the provider dispatch even when the CSI role created the LVMS class:
-    # it provisions network classes and publishes the common class-name output.
-    # The LVMS ensure task checks the tenant-managed class name and creates only
-    # missing classes, so it leaves the CSI provisioner intact for an opted-in tier.
+    # Keep the provider dispatch even when the CSI role created the tenant-tier
+    # class: it provisions network classes and publishes the common class-name
+    # output. Provider ensure tasks skip tiers whose class already exists (a
+    # class with the tenant and storage-tier labels), so they leave the CSI
+    # provisioner intact for a served tier.
     - name: Provision StorageClasses for all configured tiers
       when: _storage_tiers | length > 0
       block:

@@ -1,8 +1,12 @@
 ---
-# OSAC-4361 overlay cases for the csi_driver_install integration target from
-# PR #361. These verify that local StorageClass creation is independently
-# opt-in from the network-vendor Helm release.
-- name: "CSI Driver Install - Local-tier StorageClass selector defaults off"
+# Tenant-tier StorageClass coverage for the csi_driver_install integration
+# target. The role creates a csi.osac.openshift.io StorageClass for every
+# dispatched tier whenever the install runs, so the cases below pin: the
+# install-disabled dispatch creates nothing, an enabled dispatch refuses an
+# incompatible pre-existing class, an enabled dispatch creates and preserves
+# the CSI class around the legacy provider dispatch, and Stage 1 defers class
+# creation to Stage 2.
+- name: "CSI Driver Install - Install-disabled dispatch creates no StorageClasses"
   hosts: localhost
   gather_facts: false
 
@@ -14,11 +18,6 @@
         backend_id: "lvms-backend-1"
     tenant_name: test-local-tier
     tenant_namespace: test-local-tier-ns
-    # This play runs after main.yml's Cleanup removed the release and the
-    # osac-csi namespace, so its enabled=true lvms-only role call performs a
-    # fresh driver install — pin the same chart version the local registry
-    # packages (the role's 0.0.1 default is not pushed there).
-    csi_driver_install_chart_version: "0.1.1"
 
   tasks:
     - name: Remove any previous local-tier StorageClass
@@ -29,14 +28,96 @@
         name: osac-test-local-tier-local
       failed_when: false
 
-    - name: Create the driver namespace fixture (fresh lvms-only install)
-      ansible.builtin.include_tasks: driver_ns_fixture.yml
-
-    - name: Call csi_driver_install with generic installation enabled and the local selector unset
+    - name: Call csi_driver_install with the install disabled
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
       vars:
-        csi_driver_install_enabled: true
+        csi_driver_install_enabled: false
+        csi_driver_install_skip_storage_class: false
+
+    - name: Read local-tier StorageClass after the disabled role call
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: osac-test-local-tier-local
+      register: _local_storage_class_disabled
+
+    - name: Assert the disabled dispatch creates no StorageClass
+      ansible.builtin.assert:
+        that:
+          - _local_storage_class_disabled.resources | length == 0
+        fail_msg: >-
+          An install-disabled dispatch must not create tenant-tier
+          StorageClasses: {{ _local_storage_class_disabled.resources | to_json }}
+        success_msg: "The install-disabled dispatch created no StorageClass"
+
+    - name: Run legacy LVMS ensure_storage_class with the install disabled
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: ensure_storage_class
+        storage_provider_tiers: "{{ csi_driver_install_tiers }}"
+        storage_provider_backend_connections: {}
+
+    - name: Read the local-tier StorageClass created by the legacy LVMS dispatch
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: osac-test-local-tier-local
+      register: _legacy_local_storage_class
+
+    - name: Assert the disabled path preserves the direct TopoLVM StorageClass
+      ansible.builtin.assert:
+        that:
+          - _legacy_local_storage_class.resources | length == 1
+          - _legacy_local_storage_class.resources[0].provisioner == 'topolvm.io'
+          - _legacy_local_storage_class.resources[0].parameters['topolvm.io/device-class'] is defined
+        fail_msg: >-
+          The install-disabled path must leave local StorageClass creation to
+          the legacy TopoLVM provider: {{ _legacy_local_storage_class.resources | to_json }}
+        success_msg: "The install-disabled path created the direct TopoLVM StorageClass"
+
+- name: "CSI Driver Install - Enabled dispatch refuses an incompatible existing StorageClass"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+    tenant_name: test-local-tier
+    tenant_namespace: test-local-tier-ns
+    # This play performs a fresh driver install (main.yml's cleanup removed
+    # the release and the osac-csi namespace) — pin the same chart version
+    # the local registry packages (the role's 0.0.1 default is not pushed
+    # there).
+    csi_driver_install_chart_version: "0.1.1"
+
+  tasks:
+    - name: Create the driver namespace fixture (fresh lvms-only install)
+      ansible.builtin.include_tasks: driver_ns_fixture.yml
+
+    - name: Run the enabled install against the retained legacy StorageClass
+      block:
+        - name: Call csi_driver_install with the legacy class in place
+          ansible.builtin.include_role:
+            name: osac.service.csi_driver_install
+          vars:
+            csi_driver_install_enabled: true
+            csi_driver_install_skip_storage_class: false
+
+        - name: Reject unexpected migration success
+          ansible.builtin.fail:
+            msg: The CSI role must refuse an incompatible existing StorageClass
+      rescue:
+        - name: Assert the failure explains the migration prerequisite
+          ansible.builtin.assert:
+            that:
+              - "'immutable' in (ansible_failed_result | to_json)"
+              - "'PVC/PV' in (ansible_failed_result | to_json)"
+              - "'not deleted' in (ansible_failed_result | to_json)"
 
     - name: Read the freshly installed csi-driver release (lvms-only dispatch)
       kubernetes.core.helm_info:
@@ -63,68 +144,6 @@
           fulfillment wiring, and no vendor plugins: {{ _driver_release_fresh_lvms.status['values'] }}
         success_msg: "lvms-only fresh install carries the attach no-op route and fulfillment wiring only"
 
-    - name: Read local-tier StorageClass while the local selector uses its default
-      kubernetes.core.k8s_info:
-        api_version: storage.k8s.io/v1
-        kind: StorageClass
-        name: osac-test-local-tier-local
-      register: _local_storage_class_default_off
-
-    - name: Assert the default-off local selector does not create a CSI StorageClass
-      ansible.builtin.assert:
-        that:
-          - _local_storage_class_default_off.resources | length == 0
-        fail_msg: >-
-          The local CSI StorageClass must not be created unless
-          csi_driver_install_lvms_storage_class_enabled is enabled.
-        success_msg: "The local CSI StorageClass selector defaults off"
-
-    - name: Run legacy LVMS ensure_storage_class with the CSI selector off
-      ansible.builtin.include_role:
-        name: osac.service.storage_provider
-      vars:
-        storage_provider_action: ensure_storage_class
-        storage_provider_tiers: "{{ csi_driver_install_tiers }}"
-        storage_provider_backend_connections: {}
-
-    - name: Read the local-tier StorageClass created by the legacy LVMS dispatch
-      kubernetes.core.k8s_info:
-        api_version: storage.k8s.io/v1
-        kind: StorageClass
-        name: osac-test-local-tier-local
-      register: _legacy_local_storage_class
-
-    - name: Assert default-off preserves the direct TopoLVM StorageClass
-      ansible.builtin.assert:
-        that:
-          - _legacy_local_storage_class.resources | length == 1
-          - _legacy_local_storage_class.resources[0].provisioner == 'topolvm.io'
-          - _legacy_local_storage_class.resources[0].parameters['topolvm.io/device-class'] is defined
-        fail_msg: >-
-          The default-off path must leave local StorageClass creation to the
-          legacy TopoLVM provider: {{ _legacy_local_storage_class.resources | to_json }}
-        success_msg: "The default-off path created the direct TopoLVM StorageClass"
-
-    - name: Verify CSI opt-in refuses an existing legacy StorageClass
-      block:
-        - name: Opt into CSI while retaining the legacy class
-          ansible.builtin.include_role:
-            name: osac.service.csi_driver_install
-          vars:
-            csi_driver_install_enabled: false
-            csi_driver_install_lvms_storage_class_enabled: true
-
-        - name: Reject unexpected migration success
-          ansible.builtin.fail:
-            msg: The CSI role must refuse an incompatible existing StorageClass
-      rescue:
-        - name: Assert the failure explains the migration prerequisite
-          ansible.builtin.assert:
-            that:
-              - "'immutable' in (ansible_failed_result | to_json)"
-              - "'PVC/PV' in (ansible_failed_result | to_json)"
-              - "'not deleted' in (ansible_failed_result | to_json)"
-
     - name: Read the retained legacy StorageClass
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
@@ -146,52 +165,7 @@
         kind: StorageClass
         name: osac-test-local-tier-local
 
-- name: "CSI Driver Install - Stage 1 defers local StorageClass creation"
-  hosts: localhost
-  gather_facts: false
-
-  vars:
-    csi_driver_install_tiers:
-      - name: local
-        protocol: block
-        provider: lvms
-        backend_id: "lvms-backend-1"
-    tenant_name: test-local-tier
-
-  tasks:
-    - name: Remove any previous local-tier StorageClass
-      kubernetes.core.k8s:
-        state: absent
-        api_version: storage.k8s.io/v1
-        kind: StorageClass
-        name: osac-test-local-tier-local
-      failed_when: false
-
-    - name: Call csi_driver_install with the Stage 1 suppression flag
-      ansible.builtin.include_role:
-        name: osac.service.csi_driver_install
-      vars:
-        csi_driver_install_enabled: false
-        csi_driver_install_lvms_storage_class_enabled: true
-        csi_driver_install_skip_lvms_storage_class: true
-
-    - name: Read local-tier StorageClass after the Stage 1 role call
-      kubernetes.core.k8s_info:
-        api_version: storage.k8s.io/v1
-        kind: StorageClass
-        name: osac-test-local-tier-local
-      register: _local_storage_class_after_stage1
-
-    - name: Assert Stage 1 suppression leaves class creation for Stage 2
-      ansible.builtin.assert:
-        that:
-          - _local_storage_class_after_stage1.resources | length == 0
-        fail_msg: >-
-          Stage 1 must not create the local CSI StorageClass before backend
-          readiness: {{ _local_storage_class_after_stage1.resources | to_json }}
-        success_msg: "Stage 1 deferred local CSI StorageClass creation"
-
-- name: "CSI Driver Install - Local-tier StorageClass"
+- name: "CSI Driver Install - Enabled dispatch creates tenant-tier StorageClasses"
   hosts: localhost
   gather_facts: false
 
@@ -203,6 +177,7 @@
         backend_id: "lvms-backend-1"
     tenant_name: test-local-tier
     tenant_namespace: test-local-tier-ns
+    csi_driver_install_chart_version: "0.1.1"
 
   tasks:
     - name: Remove any previous local-tier StorageClass
@@ -217,8 +192,8 @@
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
       vars:
-        csi_driver_install_enabled: false
-        csi_driver_install_lvms_storage_class_enabled: true
+        csi_driver_install_enabled: true
+        csi_driver_install_skip_storage_class: false
 
     - name: Read local-tier StorageClass
       kubernetes.core.k8s_info:
@@ -267,7 +242,7 @@
             _local_storage_class_after_legacy_dispatch.resources[0].parameters ==
             {'osac.tier': 'local', 'tenant': tenant_name}
         fail_msg: >-
-          The legacy LVMS dispatch must not replace the opt-in CSI StorageClass:
+          The legacy LVMS dispatch must not replace the CSI StorageClass:
           {{ _local_storage_class_after_legacy_dispatch.resources | to_json }}
         success_msg: "The LVMS dispatch left the CSI StorageClass intact"
 
@@ -275,8 +250,8 @@
       ansible.builtin.include_role:
         name: osac.service.csi_driver_install
       vars:
-        csi_driver_install_enabled: false
-        csi_driver_install_lvms_storage_class_enabled: true
+        csi_driver_install_enabled: true
+        csi_driver_install_skip_storage_class: false
 
     - name: Read local-tier StorageClass after the idempotent re-run
       kubernetes.core.k8s_info:
@@ -298,3 +273,48 @@
         api_version: storage.k8s.io/v1
         kind: StorageClass
         name: osac-test-local-tier-local
+
+- name: "CSI Driver Install - Stage 1 defers StorageClass creation"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    csi_driver_install_tiers:
+      - name: local
+        protocol: block
+        provider: lvms
+        backend_id: "lvms-backend-1"
+    tenant_name: test-local-tier
+    csi_driver_install_chart_version: "0.1.1"
+
+  tasks:
+    - name: Remove any previous local-tier StorageClass
+      kubernetes.core.k8s:
+        state: absent
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: osac-test-local-tier-local
+      failed_when: false
+
+    - name: Call csi_driver_install with the Stage 1 suppression flag
+      ansible.builtin.include_role:
+        name: osac.service.csi_driver_install
+      vars:
+        csi_driver_install_enabled: true
+        csi_driver_install_skip_storage_class: true
+
+    - name: Read local-tier StorageClass after the Stage 1 role call
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: osac-test-local-tier-local
+      register: _local_storage_class_after_stage1
+
+    - name: Assert Stage 1 suppression leaves class creation for Stage 2
+      ansible.builtin.assert:
+        that:
+          - _local_storage_class_after_stage1.resources | length == 0
+        fail_msg: >-
+          Stage 1 must not create the tenant-tier StorageClass before backend
+          readiness: {{ _local_storage_class_after_stage1.resources | to_json }}
+        success_msg: "Stage 1 deferred tenant-tier StorageClass creation"

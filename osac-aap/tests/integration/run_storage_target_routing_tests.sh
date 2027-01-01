@@ -115,8 +115,7 @@ routing_vars+=(-e "routing_test_tenant_uid=${ROUTING_TENANT_UID}")
 echo "Checking single-cluster Tenant provisioning and teardown..."
 run_without_remote_kubeconfig "${create_playbook}" \
   -e "@${tenant_fixture}" "${routing_vars[@]}" \
-  -e csi_driver_install_enabled=false \
-  -e csi_driver_install_lvms_storage_class_enabled=false
+  -e csi_driver_install_enabled=false
 run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
   "${routing_vars[@]}" -e routing_test_management_count=1 -e routing_test_workload_count=0
 run_without_remote_kubeconfig "${delete_playbook}" \
@@ -127,8 +126,7 @@ run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
 echo "Checking split-cluster Tenant provisioning and teardown..."
 OSAC_REMOTE_CLUSTER_KUBECONFIG="${TARGET_KUBECONFIG}" run_ansible_playbook "${create_playbook}" \
   -e "@${tenant_fixture}" "${routing_vars[@]}" \
-  -e csi_driver_install_enabled=false \
-  -e csi_driver_install_lvms_storage_class_enabled=false
+  -e csi_driver_install_enabled=false
 run_ansible_playbook targets/storage_target_routing/tasks/verify.yml \
   "${routing_vars[@]}" -e routing_test_management_count=0 -e routing_test_workload_count=1
 run_ansible_playbook targets/storage_target_routing/tasks/seed_management.yml "${routing_vars[@]}"

@@ -13,13 +13,10 @@ and the guides for administering and consuming storage.
 > passes `csi_driver_install_enabled` to the tenant storage-dispatch AAP jobs
 > (enabled with `operator.vmaasCsiDriverInstall.enabled` in the installer profile),
 > and their `csi_driver_install` role Helm-installs the driver for every
-> provider it serves — `vast`, `netapp`, `pure` and `lvms`. An LVMS-only
-> dispatch installs the bare driver core: the `lvms=none` attach no-op, the
-> platform's TopoLVM node socket through the chart defaults, real fulfillment
-> wiring, and no vendor plugins. Creating the local `csi.osac.openshift.io`
-> StorageClasses stays a separate opt-in
-> (`csi_driver_install_lvms_storage_class_enabled`) described
-> in [Local LVMS CSI StorageClasses](../../osac-aap/README.md#local-lvms-csi-storageclasses).
+> provider it serves — `vast`, `netapp`, `pure` and `lvms` — and creates the
+> `csi.osac.openshift.io` tenant-tier StorageClasses in the same dispatch,
+> described
+> in [Tenant-tier OSAC CSI StorageClasses](../../osac-aap/README.md#tenant-tier-osac-csi-storageclasses).
 > Vendor CSI drivers (for example, Trident for NetApp) are prepared and
 > operated according to the [ownership model](#how-to-read-these-documents)
 > selected for the deployment.
@@ -57,7 +54,7 @@ deployment is a *profile* that combines one choice from each dimension; the
 | Dedicated-SVM CSP-managed profiles | Planned |
 | CaaS tenant-cluster storage tiers | Dev Preview |
 | OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | GA in practice — de facto CSI driver for VMaaS and CaaS ([driver overview](../../osac-csi-driver/README.md)) |
-| Local LVMS StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#local-lvms-csi-storageclasses) |
+| VMaaS tenant-tier StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#tenant-tier-osac-csi-storageclasses) |
 | File API | Planned |
 
 ## Reading paths

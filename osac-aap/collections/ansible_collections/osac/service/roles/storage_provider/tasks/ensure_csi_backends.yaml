@@ -127,6 +127,21 @@
         release_namespace: "{{ storage_provider_csi_backends_namespace }}"
       register: _csi_backends_release_info
 
+    - name: Read the hub CA bundle for the VAST controllers
+      when: "'vast' in _csi_backends_enabled_vendors"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        namespace: "{{ storage_provider_csi_backends_vast_ca_source_namespace }}"
+        name: "{{ storage_provider_csi_backends_vast_ca_source_config_map }}"
+      register: _csi_backends_vast_ca_info
+
+    - name: Keep the hub CA bundle, empty when it is missing
+      ansible.builtin.set_fact:
+        _csi_backends_vast_ca: >-
+          {{ ((_csi_backends_vast_ca_info.resources | default([]) | first | default({})).data
+              | default({}, true))[storage_provider_csi_backends_vast_ca_source_key] | default('') }}
+
     # Bracket notation (['values']): the release dict's "values" key collides with
     # the dict values() method under dot notation.
     - name: Build csi-backends chart values from the cumulative vendor and protocol sets
@@ -149,9 +164,14 @@
         # already in the release is kept otherwise. The vast_storage role variable is
         # not loaded yet at this point in the dispatch, so read its env var.
         _csi_backends_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') }}"
+        _csi_backends_vast_config: >-
+          {{ ({'verifySsl': _csi_backends_validate_certs | bool | ternary('true', 'false')}
+              if _csi_backends_validate_certs | length > 0 else {})
+             | combine({'caBundle': {'configMap': storage_provider_csi_backends_vast_ca_config_map,
+                                     'key': storage_provider_csi_backends_vast_ca_source_key}}
+                       if _csi_backends_vast_ca | length > 0 else {}) }}
         _csi_backends_vast_config_values: >-
-          {{ {'config': {'verifySsl': _csi_backends_validate_certs | bool | ternary('true', 'false')}}
-             if _csi_backends_validate_certs | length > 0 else {} }}
+          {{ {'config': _csi_backends_vast_config} if _csi_backends_vast_config | length > 0 else {} }}
         _csi_backends_computed_values: >-
           {{ {'namespace': storage_provider_csi_backends_namespace,
               'vast': {'enabled': 'vast' in _csi_backends_enabled_vendors}
@@ -160,6 +180,21 @@
                                 if 'vast' in _csi_backends_enabled_vendors else {}),
               'trident': {'enabled': 'trident' in _csi_backends_enabled_vendors},
               'pure': {'enabled': 'pure' in _csi_backends_enabled_vendors}} }}
+
+    # The driver image has no CA certificates of its own, so a verifying
+    # controller without the bundle refuses every request. A job for another
+    # vendor still goes ahead.
+    - name: Require the hub CA bundle when the VAST controllers verify certificates
+      when:
+        - "'vast' in _this_tenant_vendors"
+        - _csi_backends_vast_ca | length == 0
+        - (_csi_backends_values.vast.config | default({}, true)).verifySsl | default('true', true) | bool
+      ansible.builtin.fail:
+        msg: >-
+          CA ConfigMap {{ storage_provider_csi_backends_vast_ca_source_namespace }}/{{ storage_provider_csi_backends_vast_ca_source_config_map }}
+          is missing or has no key {{ storage_provider_csi_backends_vast_ca_source_key }}.
+          The VAST controllers verify the VMS certificate with this
+          trust-manager bundle. Install or upgrade osac-infra to create it.
 
     # Pure is absent on purpose: the chart renders only its ClusterRole, and the
     # tenant's own pure-csi-<hash> Deployment is created and waited for in
@@ -195,6 +230,20 @@
             labels:
               pod-security.kubernetes.io/enforce: privileged
               pod-security.kubernetes.io/warn: privileged
+
+    - name: Copy the hub CA bundle into the csi-backends namespace
+      when: _csi_backends_vast_ca | length > 0
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "{{ storage_provider_csi_backends_vast_ca_config_map }}"
+            namespace: "{{ storage_provider_csi_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+          data: "{{ {storage_provider_csi_backends_vast_ca_source_key: _csi_backends_vast_ca} }}"
 
     - name: Install or upgrade csi-backends Helm chart
       when: _csi_backends_any_enabled | bool

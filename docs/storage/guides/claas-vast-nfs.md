@@ -81,6 +81,7 @@ For more on admin access, see the
 |---|---|
 | Register the VAST StorageBackend with its management endpoint | [StorageBackend](../concepts/storagebackend.md) |
 | Create an NFS StorageTier on that backend | [StorageTier](../concepts/storagetier.md) |
+| Add the CA that signed the VAST management certificate | [VAST management certificate](#vast-management-certificate) |
 | Only when quota enforcement is on: give the tenant its limits right after you create it | [Quota limits](#quota-limits) |
 | Supply the tenant's VAST settings and credential | [VAST NFS preparation for CLaaS](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
 | Turn on the CSI install and VAST NFS | [OSAC values](#osac-values) |
@@ -156,6 +157,33 @@ osac --tenant <tenant> get subnet
 
 To set a dimension for every tenant instead, use the QuotaDefaultLimits API
 (`/api/private/v1/quota_default_limits`).
+
+### VAST management certificate
+
+The VAST NFS controller checks the certificate of the VAST management endpoint
+against the hub's `ca-bundle` ConfigMap. Two things must hold:
+
+- `ca-bundle` contains the CA that signed the certificate. Add it as described
+  in [Adding CA roots to the shared bundle at runtime](../../guides/installation/helm-deployment-guide.md#adding-ca-roots-to-the-shared-bundle-at-runtime).
+  Public CAs are not in `ca-bundle` by default, so add the root for a publicly
+  signed certificate too.
+- The certificate names the host in the StorageBackend's endpoint. If the
+  endpoint is an IP address, the certificate needs that address as a subject
+  alternative name. The certificate that VAST ships with has none.
+
+Add the CA before the tenant creates a cluster. The cluster storage job copies
+`ca-bundle` to the controller, and OSAC does not refresh the copy when the
+bundle changes. If you add a CA later, relaunch the last
+`<prefix>-create-tenant-cluster-storage` job of a cluster with a VAST NFS tier
+in AAP. The running controller trusts the new CA a minute or two after the job
+finishes, without a restart, and claims that were Pending because of it then
+bind by themselves.
+
+For a test appliance without a usable certificate, you can turn the check off:
+enable `aap.instanceGroups.storageFulfillment` and set
+`VAST_VALIDATE_CERTS: "false"` in its `config`. The hub then sends the tenant's
+VAST credential to whatever answers at the endpoint, so do not do this in
+production.
 
 ### Check that the tenant is ready
 
@@ -489,6 +517,7 @@ Common failures:
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
 | Claim Pending, `ProvisioningFailed` with `NotFound: storage tier "<tier>" not found` | The StorageClass names a tier that does not exist in OSAC | Tenant: use a StorageClass that OSAC created. CSP if that one fails too: check that the tier still exists |
 | Claim Pending, `ProvisioningFailed` with `volume provisioning failed` | OSAC refused the volume, for example over quota, or the backend could not create it. The claim event does not say which | CSP: check the Volume on the hub. If there is none, read the log of that cluster's OSAC CSI controller |
+| Claim Pending, `ProvisioningFailed` with `DeadlineExceeded`, and `CERTIFICATE_VERIFY_FAILED` in the `vast-csi-controller-nfs` log | The controller does not trust the VAST management certificate, or it does not name the endpoint's host | CSP: see [VAST management certificate](#vast-management-certificate) |
 | Pod stuck, `FailedMount` with `connection refused` on a `csi.vast.vastdata.com-nfs` socket | The VAST NFS node plugin is not running on that worker | Tenant: `oc -n osac-csi get daemonset`. CSP if it stays down |
 | Pod stuck, `FailedMount` with `Unavailable`, "storage endpoint is not reachable" | The worker cannot reach or resolve the mount address | CSP: fix routing or DNS. See [driver troubleshooting](../../../osac-csi-driver/README.md#troubleshooting) |
 

@@ -24,8 +24,12 @@ with open(os.environ["OSAC_MODULE_CAPTURE"], "a") as capture:
 """
 
 # Without a name it lists the Deployments in OSAC_EXISTING_DEPLOYMENTS; with
-# a name it reports one available replica.
+# a name it reports one available replica. OSAC_CA_BUNDLE is the content of the
+# hub's ca-bundle ConfigMap; empty means it does not exist.
 K8S_INFO_STUB = 'MODULE = "k8s_info"\n' + STUB_HEADER + """
+if module.params["kind"] == "ConfigMap":
+    bundle = os.environ["OSAC_CA_BUNDLE"]
+    module.exit_json(changed=False, resources=[{"data": {"bundle.pem": bundle}}] if bundle else [])
 if module.params.get("name"):
     module.exit_json(changed=False, resources=[{"status": {"availableReplicas": 1}}])
 existing = json.loads(os.environ.get("OSAC_EXISTING_DEPLOYMENTS", "[]"))
@@ -44,7 +48,8 @@ K8S_STUB = 'MODULE = "k8s"\n' + STUB_HEADER + "module.exit_json(changed=False)\n
 HELM_STUB = 'MODULE = "helm"\n' + STUB_HEADER + "module.exit_json(changed=True)\n"
 
 
-def run_ensure_csi_backends(unique_providers, vast_protocols=None, existing=(), prior_values=None):
+def run_ensure_csi_backends(unique_providers, vast_protocols=None, existing=(), prior_values=None,
+                            ca_bundle="hub-cas"):
     """Run ensure_csi_backends.yaml with stubbed modules and return the recorded calls."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -80,6 +85,7 @@ def run_ensure_csi_backends(unique_providers, vast_protocols=None, existing=(), 
         )
         env["OSAC_MODULE_CAPTURE"] = str(capture)
         env["OSAC_EXISTING_DEPLOYMENTS"] = json.dumps(list(existing))
+        env["OSAC_CA_BUNDLE"] = ca_bundle
         env["POD_NAMESPACE"] = "osac-test"
         env["POD_NAME"] = "job-pod"
         env["POD_UID"] = "job-pod-uid"
@@ -112,7 +118,7 @@ def waited_deployments(calls):
     return sorted(
         c["params"]["name"]
         for c in calls
-        if c["module"] == "k8s_info" and c["params"].get("name")
+        if c["module"] == "k8s_info" and c["params"]["kind"] == "Deployment" and c["params"].get("name")
     )
 
 
@@ -175,13 +181,47 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
         values = helm_values(
             run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": True}}, prior_values=prior),
         )
-        self.assertEqual(values["vast"]["config"], {"vmsHost": "vms.example"})
+        self.assertEqual(values["vast"]["config"]["vmsHost"], "vms.example")
+        self.assertNotIn("verifySsl", values["vast"]["config"])
 
     def test_vast_validate_certs_sets_verify_ssl_and_keeps_the_rest(self):
         prior = {"vast": {"enabled": True, "config": {"vmsHost": "vms.example", "verifySsl": "true"}}}
         with mock.patch.dict(os.environ, {"VAST_VALIDATE_CERTS": "false"}):
             values = helm_values(run_ensure_csi_backends(["vast"], prior_values=prior))
-        self.assertEqual(values["vast"]["config"], {"vmsHost": "vms.example", "verifySsl": "false"})
+        self.assertEqual(values["vast"]["config"]["vmsHost"], "vms.example")
+        self.assertEqual(values["vast"]["config"]["verifySsl"], "false")
+
+    def test_vast_controller_gets_a_copy_of_the_hub_ca_bundle(self):
+        calls = run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": True}})
+        read = next(c["params"] for c in calls if c["params"].get("kind") == "ConfigMap")
+        self.assertEqual((read["namespace"], read["name"]), ("osac-test", "ca-bundle"))
+        copy = next(
+            i for i, c in enumerate(calls)
+            if c["module"] == "k8s" and c["params"]["definition"]["kind"] == "ConfigMap"
+        )
+        definition = calls[copy]["params"]["definition"]
+        self.assertEqual(definition["metadata"]["namespace"], "osac-csi-backends")
+        self.assertEqual(definition["data"], {"bundle.pem": "hub-cas"})
+        self.assertEqual(
+            helm_values(calls)["vast"]["config"]["caBundle"],
+            {"configMap": definition["metadata"]["name"], "key": "bundle.pem"},
+        )
+        self.assertLess(copy, [c["module"] for c in calls].index("helm"))
+
+    def test_missing_ca_bundle_fails_a_vast_job_that_verifies(self):
+        with self.assertRaisesRegex(AssertionError, r"osac-test/ca-bundle\s.*bundle\.pem"):
+            run_ensure_csi_backends(["vast"], ca_bundle="")
+
+    def test_missing_ca_bundle_is_accepted_without_verification(self):
+        prior = {"vast": {"config": {"verifySsl": "false"}}}
+        values = helm_values(run_ensure_csi_backends(["vast"], prior_values=prior, ca_bundle=""))
+        self.assertEqual(values["vast"]["config"], {"verifySsl": "false"})
+
+    def test_missing_ca_bundle_does_not_stop_another_vendor(self):
+        values = helm_values(
+            run_ensure_csi_backends(["netapp"], existing=["vast-csi-controller-nfs"], ca_bundle=""),
+        )
+        self.assertIs(values["trident"]["enabled"], True)
 
     def test_disabled_request_still_enables_block(self):
         calls = run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": False}})
@@ -202,7 +242,8 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
         guarded = [
             i for i, c in enumerate(calls)
             if c["module"] in ("helm", "helm_info")
-            or c["module"] == "k8s_info" and not c["params"].get("name")
+            or c["module"] == "k8s_info" and c["params"]["kind"] == "Deployment"
+            and not c["params"].get("name")
         ]
         self.assertEqual(
             [calls[i]["module"] for i in guarded], ["k8s_info", "helm_info", "helm"],
@@ -212,7 +253,8 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
         # A controller can take minutes to start, longer than another job waits.
         waits = [
             i for i, c in enumerate(calls)
-            if c["module"] == "k8s_info" and c["params"].get("name")
+            if c["module"] == "k8s_info" and c["params"]["kind"] == "Deployment"
+            and c["params"].get("name")
         ]
         self.assertLess(lease_states[1][0], min(waits))
 

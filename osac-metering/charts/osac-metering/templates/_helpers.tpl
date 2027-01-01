@@ -166,3 +166,68 @@ Args: adapter user name (also the consumer group name)
     - Read
   host: "*"
 {{- end -}}
+
+{{/*
+Return "true" when this chart should render its ServiceMonitor. A standalone
+install sets serviceMonitor.enabled; the umbrella chart enables it through
+global.observability, the only value Helm propagates into subcharts.
+*/}}
+{{- define "osac-metering.serviceMonitorEnabled" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- if or $serviceMonitor.enabled $globalObservability.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Resolve the scrape interval. The standalone serviceMonitor.interval wins when
+set; otherwise the umbrella's global.observability.collection.osacControlPlane
+is used. Fails rather than defaulting so no template hardcodes an interval.
+
+Keep this in sync with the identical helper in the fulfillment chart. A
+subchart cannot call a parent or sibling template, so the resolution is
+duplicated.
+*/}}
+{{- define "osac-metering.serviceMonitorInterval" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $interval := $serviceMonitor.interval | default "" | toString -}}
+{{- if not $interval -}}
+{{- $interval = $collection.osacControlPlane | default "" | toString -}}
+{{- end -}}
+{{- if not $interval -}}
+{{- fail "serviceMonitor.interval or global.observability.collection.osacControlPlane must be set" -}}
+{{- end -}}
+{{- $interval -}}
+{{- end -}}
+
+{{/*
+Emit the metricRelabelings that stamp every scraped sample with a visibility
+label: default platform, overridden to provider for the provider-class families.
+The list comes from the umbrella's global.observability.collection.
+providerOnlyMetrics so this stamp and the admin gate's platform scope stay in
+sync; a standalone install may override via serviceMonitor.providerOnlyMetrics.
+When no provider family is configured only the platform default is emitted.
+
+Keep this in sync with the identical helper in the sibling charts. A subchart
+cannot call a parent or sibling template, so the resolution is duplicated.
+*/}}
+{{- define "osac-metering.visibilityMetricRelabelings" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $providerMetrics := $serviceMonitor.providerOnlyMetrics | default $collection.providerOnlyMetrics | default (list) -}}
+- targetLabel: visibility
+  replacement: platform
+# Only the inventory exporter may publish the owner-info families: an
+# application scrape that emits them is untrusted and dropped at scrape time.
+- sourceLabels: [__name__]
+  action: drop
+  regex: osac_(vm|volume|hosted_cluster)_owner_info
+{{- if $providerMetrics }}
+- sourceLabels: [__name__]
+  regex: {{ printf "(%s)" (join "|" $providerMetrics) | quote }}
+  targetLabel: visibility
+  replacement: provider
+{{- end }}
+{{- end -}}

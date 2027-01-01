@@ -33,6 +33,7 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -91,24 +92,20 @@ func createCatalogItemStorageTierFixture(ctx context.Context) string {
 }
 
 func createCatalogItemStorageTierFixtureForProvider(ctx context.Context, provider string) string {
-	return createCatalogItemStorageTierFixtureForBackend(ctx, provider, false)
-}
-
-func createCatalogItemStorageTierFixtureForBackend(ctx context.Context, provider string, cspManaged bool) string {
 	GinkgoHelper()
 	backends := privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())
+	spec := privatev1.StorageBackendSpec_builder{Provider: provider}.Build()
+	if provider != storagebackend.ProviderCSPManaged {
+		spec.SetEndpoint("https://storage.example.com")
+		spec.SetCredentials(privatev1.StorageBackendCredentials_builder{
+			Username: "integration-test",
+			Password: tool.secret,
+		}.Build())
+	}
 	backend, err := backends.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 		Object: privatev1.StorageBackend_builder{
 			Metadata: resourceFixtureMetadata("shared", ""),
-			Spec: privatev1.StorageBackendSpec_builder{
-				Provider:   provider,
-				CspManaged: cspManaged,
-				Endpoint:   "https://storage.example.com",
-				Credentials: privatev1.StorageBackendCredentials_builder{
-					Username: "integration-test",
-					Password: tool.secret,
-				}.Build(),
-			}.Build(),
+			Spec:     spec,
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())

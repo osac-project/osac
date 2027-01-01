@@ -23,7 +23,10 @@ import { ResourceDetailsPageLoading } from '../../components/Resource/ResourceDe
 import StorageBackendDetailsActionButtons from '../../components/Storage/StorageBackendDetailsActionButtons';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue } from '../../utils/detailFormatters';
-import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
+import {
+  CSP_MANAGED_PROVIDER,
+  getStorageBackendProviderLabel,
+} from '../../utils/storageBackendProvider';
 
 const BACKENDS_LIST_PATH = '/admin/infrastructure/storage/backends';
 
@@ -112,7 +115,9 @@ export const StorageBackendDetailsPage = () => {
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Ownership mode')}</DescriptionListTerm>
                 <DescriptionListDescription>
-                  {backend.spec?.cspManaged ? t('CSP-managed') : t('OSAC-managed')}
+                  {backend.spec?.provider === CSP_MANAGED_PROVIDER
+                    ? t('CSP-managed')
+                    : t('OSAC-managed')}
                 </DescriptionListDescription>
               </DescriptionListGroup>
               <DescriptionListGroup>

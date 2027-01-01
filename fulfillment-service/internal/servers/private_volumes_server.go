@@ -32,6 +32,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // TierResolution holds the result of resolving a StorageTier name to a
@@ -232,6 +233,12 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 				}, candidate)
 			if err != nil {
 				return err
+			}
+			// OSAC-8258: CSP-managed tiers can register verified VM disks as inventory.
+			if !inventory && resolved.Provider == storagebackend.ProviderCSPManaged {
+				return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+					"storage tier %q is CSP-managed. To create a standalone volume, choose an OSAC-managed tier",
+					candidate.GetSpec().GetStorageTier())
 			}
 			if inventory {
 				// For 0.4 only: ticket - OSAC-7670

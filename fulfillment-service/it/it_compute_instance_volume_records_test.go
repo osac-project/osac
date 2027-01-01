@@ -38,6 +38,7 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -57,12 +58,12 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		computeInstanceSpec *publicv1.ComputeInstanceSpec
 	)
 
-	// Ginkgo cancels this context when BeforeEach returns; each It uses its own.
-	BeforeEach(func(ctx context.Context) {
+	setup := func(ctx context.Context, provider string) {
+		GinkgoHelper()
 		network = createNetworkFixture(ctx, usersGroup, "")
 		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
-		storageTierID := createCatalogItemStorageTierFixtureForBackend(ctx, "vast", true)
+		storageTierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tierResponse, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: storageTierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -82,9 +83,10 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build()
-	})
+	}
 
 	It("recovers the original record after a committed Create response is lost", func(ctx context.Context) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
 		instance := createIsolatedDiskRegistrationInstance(ctx, templateID, network)
 		parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -154,7 +156,9 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Expect(after.GetItems()[0].GetId()).To(Equal(committedID))
 	})
 
+	// The same-name seeds are standalone volumes because no disk registration intent exists yet.
 	It("recovers a matching same-name record through real API uniqueness", func(ctx context.Context) {
+		setup(ctx, "vast")
 		instance := createIsolatedDiskRegistrationInstance(ctx, templateID, network)
 		parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -187,6 +191,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 	})
 
 	It("does not adopt a conflicting same-name record from the real API", func(ctx context.Context) {
+		setup(ctx, "vast")
 		instance := createIsolatedDiskRegistrationInstance(ctx, templateID, network)
 		parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -279,6 +284,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 	})
 
 	It("allows only one concurrent reconciler to dispatch a same-name Create", func(ctx context.Context) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
 		instance := createIsolatedDiskRegistrationInstance(ctx, templateID, network)
 		parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -362,6 +368,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 	})
 
 	It("keeps a committed attempted marker blocked after a pre-call interruption", func(ctx context.Context) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
 		instance := createIsolatedDiskRegistrationInstance(ctx, templateID, network)
 		parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
@@ -473,6 +480,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 	})
 
 	It("retains the parent until its saved Volume ID is confirmed absent", func(ctx context.Context) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
 		instance := createDiskRegistrationAPIContractInstance(ctx, computeInstanceSpec)
 		waitForDiskRegistrationFinalizer(ctx, computeInstances, instance.GetId())
 
@@ -531,6 +539,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 	})
 
 	DescribeTable("recovers provider-backed disk records after a lost Create response", func(ctx context.Context, provider string) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
 		tierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tier, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
@@ -631,8 +640,9 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 		Entry("VAST API record", "vast"),
 	)
 
-	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string, cspManaged bool) {
-		tierID := createCatalogItemStorageTierFixtureForBackend(ctx, provider, cspManaged)
+	DescribeTable("registers and removes disk records through a supported storage tier", func(ctx context.Context, provider string) {
+		setup(ctx, storagebackend.ProviderCSPManaged)
+		tierID := createCatalogItemStorageTierFixtureForProvider(ctx, provider)
 		storageTiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		tier, err := storageTiers.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: tierID}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -785,8 +795,8 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 			g.Expect(status.Code(getErr)).To(Equal(codes.NotFound))
 		}, 2*time.Minute, time.Second).Should(Succeed())
 	},
-		Entry("LVMS", "lvms", false),
-		Entry("CSP-managed VAST API record", "vast", true),
+		Entry("LVMS", "lvms"),
+		Entry("CSP-managed API record", storagebackend.ProviderCSPManaged),
 	)
 })
 

@@ -24,6 +24,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -84,7 +85,10 @@ func (t *task) diskRegistrationOwners(ctx context.Context) (map[string]bool, err
 				if spec.GetProvider() == "" {
 					return nil, fmt.Errorf("StorageBackend for disk %q has no provider", input.key)
 				}
-				register = spec.GetCspManaged() || spec.GetProvider() == "lvms"
+				if storagebackend.HasRetiredOwnershipField(spec) {
+					return nil, fmt.Errorf("StorageBackend for disk %q uses the retired csp_managed field", input.key)
+				}
+				register = spec.GetProvider() == storagebackend.ProviderCSPManaged || spec.GetProvider() == "lvms"
 				backends[backendID] = register
 			}
 			tiers[tierID] = register

@@ -331,8 +331,8 @@ value is refused). It picks the role in this order:
 On `vmaas` only rules 2 to 4 apply, so existing VMaaS routing is unchanged. Before the
 resolver runs, a `vmaas` `ensure_storage_class` or `teardown_cluster_storage` dispatch fails
 for a provider outside `storage_provider_vmaas_supported_providers` (default
-`[vast, lvms, pure]`), naming the provider and its gap (netapp: the API accepts it only
-with `cspManaged: true`). Backend `setup` and
+`[vast, lvms, pure]`), naming the provider and its gap (netapp: the API requires provider
+`csp-managed` for NetApp storage (`netapp_unsupported`)). Backend `setup` and
 `teardown_backend` are not affected. On `caas`, every
 tier (nfs or block) of a non-guest-native provider routes to `osac_csi_storage`. On `caas`,
 VAST block tiers are refused after all other StorageClasses are created (reason
@@ -370,12 +370,9 @@ volume path uses.
 - The mode is selected by missing credentials, so credentials that resolve empty (or
   renamed keys) imitate it. Check what the operator passes if a backend unexpectedly
   skips VAST work.
-- Limitation: this mode is not reachable through the API today: fulfillment-service
-  refuses a non-CSP storage backend without admin credentials ("credentials are required
-  for OSAC-managed storage backends"). It stays dormant until the API accepts a non-CSP
-  backend without admin credentials, which is expected under OSAC-7839. When it becomes
-  reachable, readiness for these backends has to come from the per-tenant record, because
-  a backend in this mode writes no hub Secret.
+- The API accepts OSAC-managed VAST backends without backend-wide credentials for NFS tiers.
+  Readiness for those tiers comes from the tenant/backend preparation record because this mode
+  writes no hub Secret.
 - `setup` and `teardown_backend` first read the hub Secret
   (`<prefix><tenant>-<backend_id>`) through the Kubernetes API, so the role needs hub
   access even without admin credentials. They refuse, and fail the job, when an
@@ -392,10 +389,10 @@ volume path uses.
 - `teardown_backend` must not be dispatched with a guest kubeconfig: the hub Secret
   lookup would miss and the teardown would report nothing to remove.
 
-**NetApp provider specifics (`netapp_storage`):** The `netapp_storage` role serves
-OSAC-managed NetApp ONTAP block tiers on VMaaS through NetApp Trident (`ontap-san`
-driver). It never calls the ONTAP API itself: Trident on the target cluster does,
-and Trident must already be installed there. The role writes no hub Secret.
+**NetApp provider specifics (`netapp_storage`):** The `netapp_storage` role
+implements automation for NetApp ONTAP block tiers on VMaaS through NetApp
+Trident (`ontap-san` driver). Trident must already be installed on the target
+cluster and handles calls to the ONTAP API. The role writes no hub Secret.
 
 The role does not prepare worker nodes. Before any workload attaches a volume, the
 target cluster's workers must be prepared for the SAN transport in
@@ -410,10 +407,12 @@ attaches a disk. The
 has the failure messages, an example MachineConfig for the multipath
 configuration, and the per-node check.
 
-No OSAC workflow calls this role yet. Three separate changes gate it: the service
-dispatcher routes the `netapp` product key to `osac_csi_storage`, osac-operator does
-not send `tenant_preparation` or `provider_config`, and the API accepts a `netapp`
-StorageBackend only with `cspManaged: true` (`netapp_requires_csp_managed`).
+No OSAC workflow calls this role yet. The AAP service dispatcher routes the
+`netapp` product key to `osac_csi_storage`, and osac-operator omits
+`tenant_preparation` and `provider_config`. The private API rejects `netapp`
+as a StorageBackend provider. Register shared NetApp storage with
+`spec.provider: csp-managed`. The operator resolves the CSP-provided
+StorageClasses without dispatching provider automation.
 
 Each dispatched `backend_id` uses exactly one of two modes, selected by its
 `storage_provider_backend_connections` entry:

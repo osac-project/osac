@@ -119,8 +119,8 @@ argument_specs:
         required: false
         default:
           netapp: >-
-            the API accepts a netapp StorageBackend only with cspManaged: true
-            (netapp_requires_csp_managed)
+            the API requires provider 'csp-managed' for NetApp storage
+            (netapp_unsupported)
         description: >
           Why the vmaas target refuses a provider, keyed by provider name. The
           refusal message names this reason; a provider without one gets a

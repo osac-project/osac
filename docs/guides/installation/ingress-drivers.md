@@ -5,19 +5,20 @@ selected with the `service.ingress.driver` value:
 
 | Driver | Default | Mechanism | Platforms |
 |---|---|---|---|
-| `envoy` | yes | The bundled Envoy ingress proxy (`fulfillment-ingress-proxy`) | OpenShift, Kind |
-| `gatewayapi` | no | The OpenShift CIO-managed Gateway API | OpenShift only |
+| `gatewayapi` | yes | The cluster's own Gateway API (OpenShift CIO on OpenShift, Envoy Gateway on Kind) | OpenShift, Kind |
+| `envoy` | no | The bundled Envoy ingress proxy (`fulfillment-ingress-proxy`) | OpenShift, Kind |
 
 Both drivers serve the same hostnames (`fulfillment-api` and
 `fulfillment-internal-api`, plus their namespace-qualified forms) on the
-same ports, and both sit behind the OpenShift Routes the chart always
-creates. Application traffic and credentials are identical across the
+same ports. Application traffic and credentials are identical across the
 drivers; what changes is what terminates and routes the TLS inside the
-cluster.
+cluster. The external hostname Route exists only under the envoy driver;
+under gatewayapi external clients reach the API through the Gateway's
+LoadBalancer (see below).
 
 ## The envoy driver (explicit opt-in)
 
-The default deploys the `fulfillment-ingress-proxy` Deployment and
+The explicit opt-in deploys the `fulfillment-ingress-proxy` Deployment and
 Service alongside the API servers. The Routes pass TLS through to it
 (passthrough termination), Envoy terminates TLS with the frontend
 certificate, routes by SNI across the public and internal listeners
@@ -27,11 +28,26 @@ TLS 1.3 with its own upstream certificates.
 This driver needs no configuration. The `service.images.envoy` values
 control its image.
 
+## Gateway API implementations per platform
+
+One driver, two controllers — the same Gateway, HTTPRoute and
+BackendTLSPolicy objects render on every platform; only the controller
+that reconciles them differs:
+
+* **OpenShift**: the CIO-managed Gateway (embedded Sail/Istio,
+  controller `openshift.io/gateway-controller/v1`).
+* **Kind**: the Envoy Gateway project (envoyproxy.io) as the Gateway
+  API implementation — not to be confused with the bundled Envoy
+  *proxy* of the explicit envoy driver. Kind has no CIO; the Envoy
+  Gateway terminates TLS and serves the same hostnames, shared mode
+  only.
+
 ## The gatewayapi driver (default)
 
-The alternative replaces the bundled Envoy with the cluster's own
+The default replaces the bundled Envoy with the cluster's own
 Gateway API implementation: OpenShift's built-in ingress, the CIO-managed
-Gateway (embedded Sail/Istio, controller `openshift.io/gateway-controller/v1`).
+Gateway (embedded Sail/Istio, controller `openshift.io/gateway-controller/v1`),
+or the Envoy Gateway on Kind.
 Nothing proxy-shaped is deployed by the release; the routing objects are
 rendered by the chart and reconciled by the cluster.
 
@@ -111,8 +127,10 @@ instead.
   own CA, backed by a trust-manager `Bundle` sourced from the
   ClusterIssuer CA Secret.
 * The `fulfillment-api` and `fulfillment-internal-api` Services become
-  **selectorless**: nothing the chart owns selects their pods. The
-  bridge below wires them to the gateway's endpoints instead.
+  **selectorless**: nothing the chart owns selects their pods. Every
+  in-cluster caller dials the Gateway's own Service instead, and
+  external clients resolve the external hostname to the Gateway's
+  LoadBalancer.
 
 ### Route precedence and timeouts
 
@@ -144,55 +162,24 @@ origins from the API's own external hostname plus the
 narrower than the Envoy driver, whose edge filter echoed any origin —
 with credentials. Verified live in both directions on OSAC-7867.
 
-### The installer bridge
+### External access and DNS
 
-In shared mode, in-cluster callers (the UI, the operator, CLI pods)
-reach the APIs through the well-known Service DNS names, so the
-selectorless Services must still resolve to something. In split mode
-the callers dial the private Gateway's own Service instead and the
-bridge serves only the public names. The installer's
-`scripts/gateway-bridge.sh` runs alongside `helm install --wait`, as the
-installing admin, and maintains `EndpointSlice`s that point those
-Services at the ready gateway Pod IPs.
+Under gatewayapi the external hostname Route does not exist: an
+OpenShift Route cannot target the Gateway's cross-namespace Service,
+and the installer bridge that used to wire the release-namespace
+Services to the gateway pods was removed (OSAC-9197) — a gateway Pod
+replacement left its EndpointSlices pointing at the dead Pod until an
+installer re-run, while the CIO reconciles the Gateway's own
+LoadBalancer with no downtime. External clients therefore resolve the
+external hostname to the Gateway's LoadBalancer address (the
+`osac-gateway-<namespace>-<class>` Service in the gateway namespace).
+A provider-side DNS record — or ExternalDNS — must point the external
+hostname at that address; the wildcard `*.apps` name the envoy driver
+gets for free does not serve the public API under gatewayapi.
 
-The bridge runs outside the cluster because OpenShift's
-`RestrictedEndpointsAdmission` rejects EndpointSlice addresses inside
-the pod or service network for identities that lack the
-`endpointslices/restricted` permission (see OSAC-8179 below). The
-installer happens to use the installing admin's credentials, which
-carry that permission; a least-privilege identity works as well. The
-bridge removes Envoy-era leftovers at their source when switching
-drivers, and the install re-runs it once after Helm succeeds so a
-release change cannot leave the bridge slices missing.
-
-An automatic in-cluster reconciliation of the bridge (a controller with
-a least-privilege Role) is planned; see OSAC-8179. The blocker for that
-is already resolved: OpenShift's RestrictedEndpointsAdmission authorizes
-the restricted-address writes as `create` on `endpointslices/restricted`
-in `discovery.k8s.io`. Ordinary identities need that permission — the
-installer bridge runs with the installing admin's credentials today,
-and 8179's in-cluster controller would use a namespace-scoped Role
-granting exactly that verb.
-
-### The pre-install values gate
-
-`INGRESS_DRIVER=gatewayapi` enables a parse-time check that refuses
-installs whose values would conflict with the bridge. The chart also
-supports a static `ingress.gatewayapi.gatewayAddress` (chart-managed
-slices) — the two mechanisms use identical EndpointSlice names, so they
-cannot coexist. The gate rejects:
-
-* a static `gatewayAddress` set through `EXTRA_HELM_ARGS` or through any
-  values file on the effective list (profile-selected files and
-  `-f` overlays included; quoted, flow-style, anchored and tagged YAML
-  spellings are all read),
-* values URLs (`-f https://...`), which cannot be checked without
-  racing Helm's own download,
-* a `Make` older than 4.4 (see prerequisites).
-
-Each error names the offending file or URL. The gate is fail-closed: a
-check that cannot run (missing uv, unreadable file, invalid YAML) fails
-the install rather than reading as "no conflict".
+The frontend certificate carries the external and internal hostnames
+and the Service forms as SANs, so TLS verification works through the
+LoadBalancer with the SNI set to the external hostname.
 
 ### Choosing a gateway identity
 
@@ -281,8 +268,8 @@ gateway, and a TLS/ALPN round (h2 and http/1.1 negotiation, TLS 1.2
 accepted with AEAD ciphers like the Envoy listener, wrong SNI rejected,
 wrong CA and hostname-mismatch verification failures). A December 2025
 run of the full OSAC-7867 checklist on a fresh install added: all six
-listener hostnames serving with validated TLS through both the bridge
-and the gateway LoadBalancer; the public/private isolation pair (the
+listener hostnames serving with validated TLS through the gateway
+LoadBalancer; the public/private isolation pair (the
 private API path routed on the internal hostname, 404 on the external);
 the CORS allowlist in both directions; reflection requiring
 authentication (no anonymous metadata surface); a Watch stream held
@@ -296,49 +283,11 @@ under OSAC-8548.
 
 ### Limitations
 
-* OpenShift only — no Kind support.
-* The bridge publishes IPv4 endpoints only, so a dual-stack gateway
-  Service is not fully bridged. The static `gatewayAddress` path is
-  chart-direct, not a make target — the values gate refuses a static
-  address on the make path so the two slice mechanisms cannot mix —
-  and it bridges a single address family: the value takes one address,
-  and the chart-managed slices derive one address type from it. A
-  dual-stack Service therefore stays single-family until the
-  in-cluster bridge (OSAC-8179) grows dual-stack support.
-
-  The bootstrap sequence for the static path, which needs a gateway
-  Pod IP that does not exist before the first install:
-
-  1. Install once the default way; the installer bridge wires the
-     Services.
-  2. Read the address: `oc -n <gateway-namespace> get pod -l
-     gateway.networking.k8s.io/gateway-name=<gateway-name> -o
-     jsonpath='{.items[0].status.podIP}'`.
-  3. Delete the bridge's two EndpointSlices — `oc -n <namespace>
-     delete endpointslice fulfillment-api-gateway
-     fulfillment-internal-api-gateway`. They were applied with
-     kubectl and carry no Helm ownership metadata, so a chart-direct
-     upgrade that renders the same names would fail Helm's ownership
-     check. The Services have no endpoints between the delete and the
-     upgrade — the same unrouted window a driver switch passes
-     through (OSAC-8553).
-  4. Run `helm upgrade --install` against the chart with the release's
-     existing values (the same `-f` files as the original install, or
-     `--reuse-values`) plus
-     `--set service.ingress.gatewayapi.gatewayAddress=<address>`. The
-     chart now renders the same-named slices as Helm-owned objects.
-
-  A gateway Pod replacement is not followed until the next `helm
-  upgrade` with the re-read address — the same limitation as the
-  installer bridge, which OSAC-8179 tracks. Once the chart owns the
-  slices, replacements need only the upgrade; the step-3 delete never
-  repeats.
-* The bridge is maintained by the installer, not reconciled in-cluster;
-  a gateway Pod replacement between installs is not followed until the
-  next install run (OSAC-8179 tracks the fix).
 * Switching from `gatewayapi` back to `envoy` on an existing release
   works (tested live) but passes through a window where the internal
-  hostname is unrouted while Envoy comes up (OSAC-8553).
+  hostname is unrouted while Envoy comes up (OSAC-8553). Installs that
+  predate the bridge removal may carry legacy bridge EndpointSlices;
+  the installer retires them on the next envoy install or uninstall.
 
 ## Related documentation
 

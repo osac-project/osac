@@ -89,17 +89,20 @@ The `osac` chart creates its database configuration Secrets and Certificate
 resources in this phase; cert-manager populates their client-certificate
 Secrets.
 
-The chart's APIs are served by one of two ingress drivers — the bundled
-Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
-Gateway API. Selecting `gatewayapi` for the Phase 2 release also
-requires the cluster-scoped GatewayClass in the Phase 1b step — set
+The chart's APIs are served by one of two ingress drivers — the
+cluster's own Gateway API (default) or the bundled Envoy proxy as the
+explicit opt-in. The default `gatewayapi` driver requires the
+cluster-scoped GatewayClass in the Phase 1b step — set
 `gatewayapi: {enabled: true}` in `my-infra-values.yaml`, or pass
 `--set gatewayapi.enabled=true` on the Phase 1b `helm install`
 command (the installer path spells it
-`INFRA_HELM_ARGS='--set gatewayapi.enabled=true'`). Nothing else in
-the phased flow changes. See the
+`INFRA_HELM_ARGS='--set gatewayapi.enabled=true'`) — and picks an
+exposure mode on OpenShift: `INTERNAL_GATEWAY_CLASS_NAME` for split
+mode, or `INTERNAL_SHARED_INGRESS=true` for single-network installs
+(Kind defaults to shared). Nothing else in the phased flow changes.
+See the
 [ingress drivers guide](ingress-drivers.md) for the driver comparison,
-prerequisites, and the installer bridge the `gatewayapi` driver uses.
+prerequisites, and the DNS contract the `gatewayapi` driver needs.
 
 ### Post-Install Hooks
 
@@ -809,17 +812,20 @@ resource. Helm 3 does not support `--force-conflicts`.
 reference, and verification steps; see the
 [customer install guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/customer-install-guide.md).
 
-## Gateway API ingress (experimental)
+## Gateway API ingress (default)
 
-The default ingress driver is the bundled Envoy proxy. As an alternative,
-`INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
-Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
-`openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
-to the Gateway's Service. Internal callers (the fulfillment controller,
-REST gateway, MCP server and UI proxy) dial the Gateway's own Service
-directly (OSAC-9197) — the CIO reconciles its endpoints on Pod
-replacement, so those callers need no bridge. OpenShift only — on Kind/dev
-the Envoy Gateway above stays.
+The default ingress driver is the cluster's own Gateway API:
+`INGRESS_DRIVER=gatewayapi` (the default) serves the same traffic
+through the OpenShift CIO-managed Istio gateway (Sail, no OLM
+operator), or through the Envoy Gateway on Kind. Every in-cluster
+caller (the fulfillment controller, REST gateway, MCP server and UI
+proxy) dials the Gateway's own Service directly (OSAC-9197) — the
+gateway reconciles its endpoints on Pod replacement. External clients
+resolve the external hostname to the Gateway's LoadBalancer; the
+external hostname Route exists only under the explicit envoy opt-in.
+On OpenShift a default install picks an exposure mode:
+`INTERNAL_GATEWAY_CLASS_NAME` for split mode, or
+`INTERNAL_SHARED_INGRESS=true` for single-network installs.
 
 Prerequisites beyond the usual `oc`, Helm and git:
 

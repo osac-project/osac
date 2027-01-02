@@ -511,25 +511,38 @@ def cluster_domain() -> str:
     return _cluster_domain()
 
 
-def _in_cluster_gatewayapi(namespace: str) -> str | None:
-    """The CIO-managed Gateway's Service DNS, or None.
+def _gatewayapi_address(namespace: str) -> str | None:
+    """The dial address of the Gateway in gatewayapi mode, or None.
 
-    In gatewayapi mode the release-namespace fulfillment Services have no
-    Envoy selector and the Routes off-cluster remain the browser path, so an
-    in-cluster runner (KUBERNETES_SERVICE_HOST set) dials the Gateway's own
-    Service instead — the same address the deployed callers use, exercising
-    the direct path the E2E harness runs on. Off-cluster runners keep the
-    Route hostname defaults; an explicit OSAC_FULFILLMENT_*_ADDRESS wins in
-    both cases.
+    In gatewayapi mode (the default since OSAC-9187) the release-namespace
+    fulfillment Services have no Envoy selector and the external hostname
+    Route is gone (OSAC-9197 removed the bridge that served it). An
+    in-cluster runner (KUBERNETES_SERVICE_HOST set) dials the Gateway's
+    own Service — the same address the deployed callers use. An
+    off-cluster runner dials the Gateway's LoadBalancer, resolved from
+    the cluster: that is what the external hostname points at. An
+    explicit OSAC_FULFILLMENT_*_ADDRESS always wins.
     """
-    if env("OSAC_INGRESS_DRIVER", "envoy") != "gatewayapi":
-        return None
-    if not os.environ.get("KUBERNETES_SERVICE_HOST"):
+    if env("OSAC_INGRESS_DRIVER", "gatewayapi") != "gatewayapi":
         return None
     gateway_name = env("OSAC_GATEWAY_NAME", f"osac-gateway-{namespace}")
     class_name = env("OSAC_GATEWAY_CLASS_NAME", "openshift-default")
     gateway_namespace = env("OSAC_GATEWAY_NAMESPACE", "openshift-ingress")
-    return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
+    service = f"{gateway_name}-{class_name}"
+    if os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return f"{service}.{gateway_namespace}.svc:443"
+    # Off-cluster: the Service DNS does not resolve here. Resolve the
+    # LoadBalancer address the external hostname also points at.
+    from tests.e2e.core.k8s_client import K8sClient
+
+    client = K8sClient(namespace=gateway_namespace)
+    svc = client.get_json(resource="service", name=service, namespace=gateway_namespace)
+    ingresses = (svc.get("status") or {}).get("loadBalancer", {}).get("ingress") or []
+    for ingress in ingresses:
+        address = ingress.get("ip") or ingress.get("hostname")
+        if address:
+            return f"{address}:443"
+    return None
 
 
 def _fulfillment_address(namespace: str, get_domain: Callable[[], str], *, private: bool = False) -> str:
@@ -537,7 +550,7 @@ def _fulfillment_address(namespace: str, get_domain: Callable[[], str], *, priva
     if configured is not None:
         return configured
     route = "fulfillment-internal-api" if private else "fulfillment-api"
-    return _in_cluster_gatewayapi(namespace) or f"{route}-{namespace}.{get_domain()}:443"
+    return _gatewayapi_address(namespace) or f"{route}-{namespace}.{get_domain()}:443"
 
 
 @pytest.fixture(scope="session")

@@ -21,15 +21,17 @@
 #                            from INGRESS_DRIVER rejected (empty is the
 #                            chart's envoy default; --set-file compares
 #                            the file's contents)
-#  4  gatewayAddress      -> rejected with the installer bridge enabled
+#  4  (removed: the installer bridge is gone, OSAC-9197)
 #  5  GatewayClass missing-> fails fast with the install-infra pointer,
 #                            helm never runs
-#  6  custom gateway      -> preflight, helm args and bridge discovery all
-#                            use the custom name/class/namespace
+#  6  custom gateway      -> preflight and helm args use the custom
+#                            name/class/namespace
 #  7  envoy uninstall     -> succeeds without oc on PATH
 #  8  gatewayapi uninstll -> fails loudly without oc, with manual steps
-#  9  gatewayapi uninstll -> removes the bridge slices when oc exists
-# 10  envoy install       -> no bridge, no GatewayClass preflight
+#  9  gatewayapi uninstll -> removes legacy bridge slices when oc exists
+# 10  envoy install       -> explicit envoy: no preflight, no cleanup
+# 10z default install     -> selects gatewayapi (OSAC-9187) and fails
+#                            closed when the GatewayClass is missing
 # 16 gatewayapi w/o private Gateway class
 #                         -> fails closed at make level, helm never runs
 # 16b private Gateway class
@@ -96,49 +98,24 @@ case "\$1" in
       exit 0
     fi
     if [[ "\$*" == *"endpointslices"* ]]; then
-      # Discovery snapshot: ready,terminating,addresses per line, matching
-      # the bridge's single-query jsonpath (comma fields so an absent
-      # terminating condition keeps its position; the second line omits
-      # it). With OC_BRIDGE_STALL=1 the query succeeds but reports no
-      # ready addresses, so the bridge parks in its discovery retry loop
-      # (scenario 1b): only a kill from the installer recipe can end it.
-      # With OC_SWEEP_FAIL=1 the query fails once the bridge has applied
-      # its slices (scenario 11): the post-apply verification must not
-      # report a failed query as a clean sweep.
-      if [ "\${OC_SWEEP_FAIL:-}" = "1" ] && [ -f "\$GW_LOG_DIR/bridge-applied" ]; then
-        echo 'Error from server (Forbidden): stub' >&2; exit 1
-      fi
+      # Readiness listing for the envoy-path legacy cleanup: name,ready per
+      # line. OC_ENVOY_DELAY=<n> reports no ready endpoint for the first n
+      # readiness queries and readiness afterwards, so scenarios can place
+      # Envoy readiness inside the inline retry or after it (the detached
+      # watcher).
       if [[ "\$*" == *"conditions.ready"* && "\$*" == *"metadata.name"* ]]; then
-        # Readiness listing for the envoy-path cleanup: name,ready per line.
-        # OC_ENVOY_DELAY=<n> reports no ready endpoint for the first n
-        # readiness queries and readiness afterwards, so scenarios can
-        # place Envoy readiness inside the inline retry or after it (the
-        # detached watcher).
         n=0; [ -f "\$GW_LOG_DIR/envoy-ready-calls" ] && n=\$(cat "\$GW_LOG_DIR/envoy-ready-calls" 2>/dev/null || echo 0)
         n=\$((n + 1)); echo "\$n" > "\$GW_LOG_DIR/envoy-ready-calls"
         if [ "\$n" -gt "\${OC_ENVOY_DELAY:-0}" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
         exit 0
       fi
-      if [[ "\$*" == *"conditions.ready"* ]]; then
-        if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then printf 'true,false,10.10.10.10\ntrue,,10.10.10.11\n'; fi
-      else
-        # A name-listing query (stale cleanup, post-apply sweep): return a
-        # name ending in -gateway so the bridge's own-name exclusion filters
-        # it, as a real bridge slice would be.
-        echo "stub-slice-gateway"
-      fi
+      # A name-listing query (the stale-slice sweep of the legacy
+      # cleanup): return a name ending in -gateway, as a leftover bridge
+      # slice from a pre-removal release would carry.
+      echo "stub-slice-gateway"
     fi
     exit 0 ;;
   apply)
-    input=\$(cat)
-    if printf '%s' "\$input" | grep -q EndpointSlice; then
-      touch "\$GW_LOG_DIR/bridge-applied"
-      printf '%s\n' "\$input" >> "\$GW_LOG_DIR/applies.log"
-    fi
-    if [ "\${OC_APPLY_FAIL:-}" = "1" ] && printf '%s' "\$input" | grep -q EndpointSlice; then
-      echo "stub: endpointslice apply rejected" >> "\$GW_LOG_DIR/oc.log"
-      exit 1
-    fi
     exit 0 ;;
   delete)
     if [[ "\$*" == *"endpointslice"* ]]; then exit 0; fi
@@ -258,28 +235,6 @@ if ! ok "$rc" && log_has "$WORK/s1" "stub: helm upgrade failed" && helm_has "$WO
   pass "1 helm failure fails the install"
 else fail "1 helm failure fails the install (rc=$rc)"; fi
 
-# ---------------------------------------------------------------- 1b
-# Helm failing while the bridge is still discovering must stop the bridge
-# instead of letting its retry loop run to the 1800s deadline (~30 wasted
-# minutes). The stalled stub keeps the bridge in its discovery loop; only
-# the recipe's kill can end the install promptly.
-start=$SECONDS
-rc=$(RUN_TIMEOUT=90 run_make "$WORK/s1b" HELM_EXIT=1 OC_BRIDGE_STALL=1 -- install-osac INGRESS_DRIVER=gatewayapi)
-elapsed=$((SECONDS - start))
-if ! ok "$rc" && [ "$rc" -ne 124 ] \
-   && log_has "$WORK/s1b" "stopping the gateway bridge discovery loop" \
-   && [ "$elapsed" -lt 60 ]; then
-  pass "1b helm failure stops a still-discovering bridge (${elapsed}s)"
-else fail "1b helm failure stops a still-discovering bridge (rc=$rc, ${elapsed}s)"; fi
-
-# ---------------------------------------------------------------- 2
-rc=$(run_make "$WORK/s2" OC_APPLY_FAIL=1 -- install-osac INGRESS_DRIVER=gatewayapi)
-if ! ok "$rc" && helm_has "$WORK/s2" "upgrade --install" \
-   && log_has "$WORK/s2" "the gateway bridge failed" \
-   && oc_has "$WORK/s2" "endpointslice apply rejected"; then
-  pass "2 bridge failure fails the install despite helm success"
-else fail "2 bridge failure fails the install despite helm success (rc=$rc)"; fi
-
 # ---------------------------------------------------------------- 3
 rc=$(run_make "$WORK/s3" -- install-osac EXTRA_HELM_ARGS="--set service.ingress.driver=gatewayapi")
 if ! ok "$rc" && log_has "$WORK/s3" "set the ingress driver with INGRESS_DRIVER" \
@@ -326,12 +281,13 @@ if ! ok "$rc" && log_has "$WORK/s3e" "the global driver mirror must match INGRES
   pass "3e global driver mirror differing from INGRESS_DRIVER rejected"
 else fail "3e global driver mirror differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
 
-# An empty mirror value is the chart's envoy default; the metering
-# integration targets pass it with the default driver and must keep working.
+# An empty mirror value means the helper's envoy default, which cannot
+# match the flipped gatewayapi default: rejected exactly like the explicit
+# gatewayapi case (the metering IT targets pin their driver instead).
 rc=$(run_make "$WORK/s3f" -- install-osac EXTRA_HELM_ARGS="--set global.ingressDriver=")
-if ok "$rc"; then
-  pass "3f empty global driver mirror allowed with the default driver"
-else fail "3f empty global driver mirror allowed with the default driver (rc=$rc)"; fi
+if ! ok "$rc" && log_has "$WORK/s3f" "the global driver mirror must match INGRESS_DRIVER"; then
+  pass "3f empty global driver mirror rejected with the default driver"
+else fail "3f empty global driver mirror rejected with the default driver (rc=$rc)"; fi
 
 # The same empty value against gatewayapi would flip the dial URL back
 # to the internal listener, so it is rejected too.
@@ -356,12 +312,6 @@ if ! ok "$rc" && log_has "$WORK/s3i" "the global driver mirror must match INGRES
   pass "3i file-backed driver differing from INGRESS_DRIVER rejected"
 else fail "3i file-backed driver differing from INGRESS_DRIVER rejected (rc=$rc)"; fi
 
-# ---------------------------------------------------------------- 4
-rc=$(run_make "$WORK/s4" -- install-osac INGRESS_DRIVER=gatewayapi EXTRA_HELM_ARGS="--set service.ingress.gatewayapi.gatewayAddress=1.2.3.4")
-if ! ok "$rc" && log_has "$WORK/s4" "gatewayAddress"; then
-  pass "4 gatewayAddress with installer bridge rejected"
-else fail "4 gatewayAddress with installer bridge rejected (rc=$rc)"; fi
-
 # ---------------------------------------------------------------- 5
 rc=$(run_make "$WORK/s5" OC_GWCLASS_MISSING=1 -- install-osac INGRESS_DRIVER=gatewayapi)
 if ! ok "$rc" && log_has "$WORK/s5" "run install-infra with gatewayapi.enabled=true" \
@@ -375,14 +325,9 @@ rc=$(run_make "$WORK/s6" -- install-osac INGRESS_DRIVER=gatewayapi \
 if ok "$rc" && oc_has "$WORK/s6" "get gatewayclass custom-class" \
    && helm_has "$WORK/s6" "gatewayName=custom-gw" \
    && helm_has "$WORK/s6" "gatewayClassName=custom-class" \
-   && helm_has "$WORK/s6" "gatewayNamespace=custom-ns" \
-   && oc_has "$WORK/s6" "service-name=custom-gw-custom-class" \
-   && oc_has "$WORK/s6" "get endpointslices -n custom-ns" \
-   && grep -q "10.10.10.10" "$WORK/s6/logs/applies.log" 2>/dev/null \
-   && grep -q "10.10.10.11" "$WORK/s6/logs/applies.log" 2>/dev/null \
-   && [ "$(grep -c "kind: EndpointSlice" "$WORK/s6/logs/applies.log" 2>/dev/null || echo 0)" -ge 4 ]; then
-  pass "6 custom gateway settings reach preflight, helm and the bridge"
-else fail "6 custom gateway settings reach preflight, helm and the bridge (rc=$rc)"; fi
+   && helm_has "$WORK/s6" "gatewayNamespace=custom-ns"; then
+  pass "6 custom gateway settings reach preflight and helm"
+else fail "6 custom gateway settings reach preflight and helm (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 7-9
 uninstall_rc() { # <dir> <values-json> <path>
@@ -433,12 +378,22 @@ unset HELM_VALUES_ERROR
 if ok "$rc"; then pass "9c uninstall succeeds when no release exists"; else fail "9c uninstall succeeds when no release exists (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10
-rc=$(run_make "$WORK/s10" -- install-osac)
+rc=$(run_make "$WORK/s10" -- install-osac INGRESS_DRIVER=envoy)
 if ok "$rc" && ! grep -q "get endpointslices" "$WORK/s10/logs/oc.log" \
    && ! grep -q "get gatewayclass" "$WORK/s10/logs/oc.log" \
    && ! grep -q "Bridge EndpointSlices" "$WORK/s10/out.log"; then
-  pass "10 default envoy install runs no bridge or preflight"
-else fail "10 default envoy install runs no bridge or preflight (rc=$rc)"; fi
+  pass "10 explicit envoy install runs no preflight or legacy cleanup"
+else fail "10 explicit envoy install runs no preflight or legacy cleanup (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 10z
+# The default driver is gatewayapi (OSAC-9187): an install with no
+# INGRESS_DRIVER runs the GatewayClass preflight and fails closed when
+# the class is missing.
+rc=$(run_make "$WORK/s10z" OC_GWCLASS_MISSING=1 -- install-osac)
+if ! ok "$rc" && log_has "$WORK/s10z" "run install-infra with gatewayapi.enabled=true" \
+   && helm_not "$WORK/s10z" "upgrade --install"; then
+  pass "10z default install selects gatewayapi (preflight fails closed)"
+else fail "10z default install selects gatewayapi (preflight fails closed) (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10c
 # Switching to envoy must remove the installer-owned bridge slices, but
@@ -446,7 +401,7 @@ else fail "10 default envoy install runs no bridge or preflight (rc=$rc)"; fi
 # On OpenShift the cleanup uses oc (kubectl is not in the documented
 # OpenShift prerequisites), so the delete must reach oc.log and never
 # kubectl.log.
-rc=$(run_make "$WORK/s10c" OC_SVC_SELECTED=1 -- install-osac)
+rc=$(run_make "$WORK/s10c" OC_SVC_SELECTED=1 -- install-osac INGRESS_DRIVER=envoy)
 if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
    && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
    && { [ ! -f "$WORK/s10c/logs/kubectl.log" ] || ! grep -q "delete endpointslice" "$WORK/s10c/logs/kubectl.log"; }; then
@@ -458,18 +413,18 @@ else fail "10c envoy install removes stale bridge slices via oc on OpenShift (rc
 # preflight (no endpointslice discovery, no gatewayclass lookup, no bridge
 # apply); the CI helm-unit suite caught an oc call here on 2776d7fd. The
 # driver-switch cleanup delete is expected in oc.log (10c).
-rc=$(run_make "$WORK/s10d" -- install-osac)
+rc=$(run_make "$WORK/s10d" -- install-osac INGRESS_DRIVER=envoy)
 if ok "$rc" && ! grep -qE "^get endpointslices|^get gatewayclass" "$WORK/s10d/logs/oc.log" 2>/dev/null \
    && ! grep -q "Bridge EndpointSlices" "$WORK/s10d/out.log"; then
-  pass "10d envoy install runs no bridge or preflight"
-else fail "10d envoy install runs no bridge or preflight (rc=$rc)"; fi
+  pass "10d envoy install runs no preflight"
+else fail "10d envoy install runs no preflight (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10e
 # The Kind CLI environment (kubectl and helm, no oc) must complete the
 # envoy cleanup through kubectl: the Kind platform branch may not grow an
 # oc dependency. PLATFORM/PROFILE are overridden after COMMON so the last
 # assignment wins.
-rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" OC_SVC_SELECTED=1 -- install-osac PLATFORM=kind PROFILE=dev)
+rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" OC_SVC_SELECTED=1 -- install-osac INGRESS_DRIVER=envoy PLATFORM=kind PROFILE=dev)
 if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
    && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
    && grep -q -- "--context kind-" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
@@ -477,123 +432,16 @@ if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" 
   pass "10e kind envoy cleanup uses kubectl without oc, on the kind target"
 else fail "10e kind envoy cleanup uses kubectl without oc, on the kind target (rc=$rc)"; fi
 
-# ---------------------------------------------------------------- 15a
-# Helm failing before it restores the Services' Envoy selectors must keep
-# the bridge slices: the selectorless Services would have no endpoints at
-# all otherwise, and in-cluster callers lose the APIs until a later
-# install succeeds. The default stub reports selectorless Services.
-rc=$(run_make "$WORK/s15a" HELM_EXIT=1 -- install-osac)
-if ! ok "$rc" && ! grep -q "delete endpointslice" "$WORK/s15a/logs/oc.log" 2>/dev/null \
-   && ! grep -q "delete endpointslice" "$WORK/s15a/logs/kubectl.log" 2>/dev/null; then
-  pass "15a helm failure before selector restore keeps the bridge slices"
-else fail "15a helm failure before selector restore keeps the bridge slices (rc=$rc)"; fi
-
-# ---------------------------------------------------------------- 15b
-# Helm failing after it restored the selectors must still remove the
-# bridge slices: Envoy owns the Services with a ready endpoint, and
-# leaving the bridge would split traffic between the gateway and the
-# new Envoy.
-rc=$(run_make "$WORK/s15b" HELM_EXIT=1 OC_SVC_SELECTED=1 -- install-osac)
-if ! ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null \
-   && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null; then
-  pass "15b helm failure after selector restore still removes the bridge slices"
-else fail "15b helm failure after selector restore still removes the bridge slices (rc=$rc)"; fi
-
-# ---------------------------------------------------------------- 15c
-# A restored selector with no ready Envoy endpoint must keep the bridge
-# slice: deleting it would leave the Service with no ready endpoints at
-# all. Covers a helm failure (or early --wait exit) after the Service
-# update but before the Envoy rollout reports readiness. The watcher is
-# bounded (2 attempts, 1s) and Envoy never reports readiness.
-rc=$(run_make "$WORK/s15c" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=99 \
-      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
-if ! ok "$rc" && ! grep -q "delete endpointslice" "$WORK/s15c/logs/oc.log" 2>/dev/null \
-   && ! grep -q "delete endpointslice" "$WORK/s15c/logs/kubectl.log" 2>/dev/null \
-   && grep -q "keeping its bridge slice" "$WORK/s15c/out.log"; then
-  pass "15c no ready Envoy endpoint keeps the bridge slice"
-else fail "15c no ready Envoy endpoint keeps the bridge slice (rc=$rc)"; fi
-
-# ---------------------------------------------------------------- 15d
-# Envoy readiness arriving AFTER the inline retry window must still
-# remove the bridge slice: the detached watcher keeps checking once the
-# make has exited and deletes the slice as soon as Envoy can serve. The
-# stub reports no readiness for the first 3 queries (the inline retry)
-# and readiness from the watcher's first poll on.
-rc=$(run_make "$WORK/s15d" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=3 \
-      ENVOY_CLEANUP_WATCH_ATTEMPTS=10 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
-late_delete=1
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15d/logs/oc.log" 2>/dev/null \
-     && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15d/logs/oc.log" 2>/dev/null; then
-    late_delete=0; break
-  fi
-  sleep 1
-done
-if ! ok "$rc" && grep -q "keeping its bridge slice" "$WORK/s15d/out.log" \
-   && [ "$late_delete" -eq 0 ]; then
-  pass "15d late Envoy readiness still removes the bridge slice"
-else fail "15d late Envoy readiness still removes the bridge slice (rc=$rc, late_delete=$late_delete)"; fi
-
-# ---------------------------------------------------------------- 15e
-# A stale cleanup watcher must not delete a bridge that belongs to a
-# LATER gatewayapi install: the fence re-checks the Service selector
-# before deleting, and a switch back to gatewayapi makes it selectorless
-# again. OC_SVC_FLIP=2 serves the two inline selector queries (one per
-# Service) and reports selectorless from the watcher's fence check on;
-# OC_ENVOY_DELAY=6 keeps all six inline readiness checks (three per
-# Service) unready. The 20s watch interval keeps the watcher polls off
-# the inline loops (they span ~15s), so the watchers see readiness only
-# on their own polls - and the fence stops the delete.
-rc=$(run_make "$WORK/s15e" HELM_EXIT=1 OC_SVC_FLIP=2 OC_ENVOY_DELAY=6 \
-      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=20 -- install-osac)
-# Cover both watcher polls (~20s and ~35s after their spawns) before
-# concluding that no delete happened.
-sleep 45
-stale_delete=0
-if grep -q "delete endpointslice" "$WORK/s15e/logs/oc.log" 2>/dev/null; then
-  stale_delete=1
-fi
-if ! ok "$rc" && grep -q "keeping its bridge slice" "$WORK/s15e/out.log" \
-   && [ "$stale_delete" -eq 0 ]; then
-  pass "15e stale watcher does not delete a later gatewayapi bridge"
-else fail "15e stale watcher does not delete a later gatewayapi bridge (rc=$rc, stale_delete=$stale_delete)"; fi
-
-# ---------------------------------------------------------------- 15f
-# Reconciliation after the watcher expires: Envoy readiness arriving
-# past the watcher's bounded window is handled by the NEXT install -
-# its inline cleanup sees the ready endpoint and removes the bridge
-# slice. First run: watcher expires unready. Second run (same log dir,
-# readiness now immediate): the delete lands.
-rc=$(run_make "$WORK/s15f" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=99 \
-      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
-if ok "$rc" || grep -q "delete endpointslice" "$WORK/s15f/logs/oc.log" 2>/dev/null; then
-  fail "15f watcher-expiry precondition failed (rc=$rc)"; else
-  rc2=$(run_make "$WORK/s15f" OC_SVC_SELECTED=1 OC_ENVOY_DELAY=0 -- install-osac)
-  if ok "$rc2" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15f/logs/oc.log" 2>/dev/null \
-     && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15f/logs/oc.log" 2>/dev/null; then
-    pass "15f a later install reconciles an expired watcher's bridge"
-  else fail "15f a later install reconciles an expired watcher's bridge (rc=$rc2)"; fi
-fi
-
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the
-# installer: INGRESS_DRIVER=envoy (the default) still forces envoy in the
+# installer: an explicit INGRESS_DRIVER=envoy still forces envoy in the
 # helm arguments, so the chart and the installer cannot disagree.
-rc=$(run_make "$WORK/s10b" INSTANCE_VALUES_EXTRA="-f $WORK/gatewayapi-overlay.yaml" -- install-osac)
+rc=$(run_make "$WORK/s10b" INSTANCE_VALUES_EXTRA="-f $WORK/gatewayapi-overlay.yaml" -- install-osac INGRESS_DRIVER=envoy)
 if ok "$rc" && helm_has "$WORK/s10b" "service.ingress.driver=envoy" \
    && helm_not "$WORK/s10b" "service.ingress.driver=gatewayapi" \
    && ! grep -q "get endpointslices" "$WORK/s10b/logs/oc.log"; then
   pass "10b values-overlay driver cannot override INGRESS_DRIVER"
 else fail "10b values-overlay driver cannot override INGRESS_DRIVER (rc=$rc)"; fi
-
-# ---------------------------------------------------------------- 11
-# A failed post-apply verification query must fail the bridge (and with it
-# the install) instead of reporting an unverified bridge as success.
-rc=$(run_make "$WORK/s11" OC_SWEEP_FAIL=1 -- install-osac INGRESS_DRIVER=gatewayapi)
-if ! ok "$rc" && log_has "$WORK/s11" "the bridge is unverified" \
-   && log_has "$WORK/s11" "the gateway bridge failed"; then
-  pass "11 failed verification query fails the install"
-else fail "11 failed verification query fails the install (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 12
 # The Service Mesh exclusion check in the GatewayClass wait hook: only the
@@ -663,200 +511,6 @@ rc=$(run_make "$WORK/s13b" INGRESS_DRIVER="envoy gatewayapi" -- install-osac)
 if ! ok "$rc" && log_has "$WORK/s13b" "INGRESS_DRIVER must be envoy or gatewayapi"; then
   pass "13b multiword INGRESS_DRIVER rejected"
 else fail "13b multiword INGRESS_DRIVER rejected (rc=$rc)"; fi
-
-# ---------------------------------------------------------------- 14
-# A static gatewayAddress in an instance values file (or -f overlay) must
-# be rejected exactly like the EXTRA_HELM_ARGS spelling: the chart's static
-# slices and the installer bridge use identical slice names, and a release
-# that later clears the value deletes the slices the bridge applied.
-# The overlays are passed as make command-line variables: the guard runs
-# after the values-list freeze, and an environment-spelled variable is
-# reset by the Makefile's own profile selection before it gets there.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: 192.0.2.99\n' > "$WORK/gwaddr-overlay.yaml"
-rc=$(run_make "$WORK/s14a" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14a" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14a" "gwaddr-overlay.yaml"; then
-  pass "14a values-file gatewayAddress rejected with the offending file"
-else fail "14a values-file gatewayAddress rejected with the offending file (rc=$rc)"; fi
-
-# A quoted non-empty address counts as set too; only "" / '' / null / ~
-# mean unset.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-quoted-overlay.yaml"
-rc=$(run_make "$WORK/s14c" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-quoted-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14c" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14c" "gwaddr-quoted-overlay.yaml"; then
-  pass "14c quoted values-file gatewayAddress rejected"
-else fail "14c quoted values-file gatewayAddress rejected (rc=$rc)"; fi
-
-# The profile-selected values file is checked too, not just caller
-# overlays: run the gate from a copied tree whose vmaas-ci profile file
-# (selected by the standard PLATFORM/PROFILE pair, not passed by the
-# caller) sets a static gatewayAddress.
-cp -a "$ROOT" "$WORK/tree"
-sed -i '/^service:/a\  ingress:\n    gatewayapi:\n      gatewayAddress: 192.0.2.99' "$WORK/tree/values/vmaas-ci/instance.yaml"
-rc=$(RUN_CWD="$WORK/tree" run_make "$WORK/s14d" -- install-osac INGRESS_DRIVER=gatewayapi)
-if ! ok "$rc" && log_has "$WORK/s14d" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14d" "vmaas-ci/instance.yaml"; then
-  pass "14d profile-selected values file gatewayAddress rejected"
-else fail "14d profile-selected values file gatewayAddress rejected (rc=$rc)"; fi
-
-# A file name carrying a shell metacharacter (with no whitespace, so it
-# survives the recipe's unquoted word-splitting) reaches Helm as one -f
-# argument and is checked like any file: the values lists travel to the
-# check through the environment, never the command line.
-meta="$WORK/gwaddr~semi.yaml"
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$meta"
-rc=$(run_make "$WORK/s14e" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $meta")
-if ok "$rc" && helm_has "$WORK/s14e" "$meta" && ! log_has "$WORK/s14e" "cannot be combined"; then
-  pass "14e metacharacter filename reaches Helm as one argument"
-else fail "14e metacharacter filename reaches Helm as one argument (rc=$rc)"; fi
-
-# Flow-style mappings carry the setting too, on one line or nested.
-printf 'service:\n  ingress:\n    gatewayapi: {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-flow-overlay.yaml"
-rc=$(run_make "$WORK/s14f" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-flow-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14f" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14f" "gwaddr-flow-overlay.yaml"; then
-  pass "14f flow-style values-file gatewayAddress rejected"
-else fail "14f flow-style values-file gatewayAddress rejected (rc=$rc)"; fi
-
-printf 'service: {ingress: {gatewayapi: {gatewayAddress: "192.0.2.99"}}}\n' > "$WORK/gwaddr-flow1-overlay.yaml"
-rc=$(run_make "$WORK/s14g" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-flow1-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14g" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14g" "gwaddr-flow1-overlay.yaml"; then
-  pass "14g single-line flow gatewayAddress rejected"
-else fail "14g single-line flow gatewayAddress rejected (rc=$rc)"; fi
-
-# A quoted string that merely mentions the key is not a setting.
-printf 'service:\n  ingress:\n    gatewayapi: {note: "gatewayAddress: 192.0.2.99"}\n' > "$WORK/gwaddr-note-overlay.yaml"
-rc=$(run_make "$WORK/s14h" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-note-overlay.yaml")
-if ok "$rc"; then
-  pass "14h quoted string mentioning gatewayAddress is not a setting"
-else fail "14h quoted string mentioning gatewayAddress is not a setting (rc=$rc)"; fi
-
-# Quoted keys are keys: "gatewayAddress" sets the same value.
-printf 'service:\n  ingress:\n    gatewayapi:\n      "gatewayAddress": "192.0.2.99"\n' > "$WORK/gwaddr-qkey-overlay.yaml"
-rc=$(run_make "$WORK/s14i" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-qkey-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14i" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14i" "gwaddr-qkey-overlay.yaml"; then
-  pass "14i quoted-key values-file gatewayAddress rejected"
-else fail "14i quoted-key values-file gatewayAddress rejected (rc=$rc)"; fi
-
-printf 'service: {"ingress": {"gatewayapi": {"gatewayAddress": "192.0.2.99"}}}\n' > "$WORK/gwaddr-qkey1-overlay.yaml"
-rc=$(run_make "$WORK/s14j" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-qkey1-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14j" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14j" "gwaddr-qkey1-overlay.yaml"; then
-  pass "14j quoted-key single-line flow gatewayAddress rejected"
-else fail "14j quoted-key single-line flow gatewayAddress rejected (rc=$rc)"; fi
-
-# An anchored flow mapping (&name {…}) sets the value like any other.
-printf 'service:\n  ingress:\n    gatewayapi: &gateway {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-anchor-overlay.yaml"
-rc=$(run_make "$WORK/s14k" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-anchor-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14k" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14k" "gwaddr-anchor-overlay.yaml"; then
-  pass "14k anchored flow values-file gatewayAddress rejected"
-else fail "14k anchored flow values-file gatewayAddress rejected (rc=$rc)"; fi
-
-# A value on its own line, under the key, is a set value.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress:\n        "192.0.2.99"\n' > "$WORK/gwaddr-nextline-overlay.yaml"
-rc=$(run_make "$WORK/s14l" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-nextline-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14l" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14l" "gwaddr-nextline-overlay.yaml"; then
-  pass "14l next-line values-file gatewayAddress rejected"
-else fail "14l next-line values-file gatewayAddress rejected (rc=$rc)"; fi
-
-# An explicit tag (alone or with an anchor) before the flow mapping.
-printf 'service:\n  ingress:\n    gatewayapi: &a !!map {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-tag-overlay.yaml"
-rc=$(run_make "$WORK/s14m" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-tag-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14m" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14m" "gwaddr-tag-overlay.yaml"; then
-  pass "14m tagged flow values-file gatewayAddress rejected"
-else fail "14m tagged flow values-file gatewayAddress rejected (rc=$rc)"; fi
-
-# A globbed overlay expands the same way for the check as it does for
-# the Helm recipe that word-splits the list unquoted.
-mkdir -p "$WORK/gwaddr-glob"
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-glob/a-empty.yaml"
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-glob/b-set.yaml"
-rc=$(run_make "$WORK/s14n" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-glob/*.yaml")
-if ! ok "$rc" && log_has "$WORK/s14n" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14n" "b-set.yaml" && ! log_has "$WORK/s14n" "a-empty.yaml"; then
-  pass "14n globbed overlay gatewayAddress rejected with the offending file"
-else fail "14n globbed overlay gatewayAddress rejected with the offending file (rc=$rc)"; fi
-
-# A values URL cannot be checked without racing Helm's own download, so
-# the gate rejects the spelling in gatewayapi mode outright.
-rc=$(run_make "$WORK/s14o" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f https://example.com/overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14o" "values URLs cannot be checked" \
-   && log_has "$WORK/s14o" "https://example.com/overlay.yaml" \
-   && ! log_has "$WORK/s14o" "helm upgrade" ; then
-  pass "14o values URL rejected with the download-it-locally message"
-else fail "14o values URL rejected with the download-it-locally message (rc=$rc)"; fi
-
-# The attached --values=<url> spelling reaches Helm too (pflag accepts
-# --flag=value); it must be rejected like the detached URL form.
-rc=$(run_make "$WORK/s14p" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="--values=https://example.com/overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14p" "values URLs cannot be checked" \
-   && log_has "$WORK/s14p" "https://example.com/overlay.yaml" \
-   && ! log_has "$WORK/s14p" "helm upgrade" ; then
-  pass "14p attached --values URL rejected"
-else fail "14p attached --values URL rejected (rc=$rc)"; fi
-
-# Helm's values flag is a string slice: -f a.yaml,b.yaml is two files.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-cs-empty.yaml"
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-cs-set.yaml"
-rc=$(run_make "$WORK/s14q" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-cs-empty.yaml,$WORK/gwaddr-cs-set.yaml")
-if ! ok "$rc" && log_has "$WORK/s14q" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14q" "gwaddr-cs-set.yaml" && ! log_has "$WORK/s14q" "gwaddr-cs-empty.yaml"; then
-  pass "14q comma-separated values files checked individually"
-else fail "14q comma-separated values files checked individually (rc=$rc)"; fi
-
-# pflag also accepts the shorthand with the value glued on (-fx, no =).
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-glued-overlay.yaml"
-rc=$(run_make "$WORK/s14r" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f$WORK/gwaddr-glued-overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14r" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14r" "gwaddr-glued-overlay.yaml"; then
-  pass "14r glued -f<file> overlay checked"
-else fail "14r glued -f<file> overlay checked (rc=$rc)"; fi
-
-rc=$(run_make "$WORK/s14s" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-fhttps://example.com/overlay.yaml")
-if ! ok "$rc" && log_has "$WORK/s14s" "values URLs cannot be checked" \
-   && log_has "$WORK/s14s" "https://example.com/overlay.yaml" \
-   && ! log_has "$WORK/s14s" "helm upgrade" ; then
-  pass "14s glued -f<url> rejected"
-else fail "14s glued -f<url> rejected (rc=$rc)"; fi
-
-# Teardown must not be blocked by the values gate: an operator with a
-# stale driver setting and a rejected overlay can still uninstall.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-stale-overlay.yaml"
-rc=$(run_make "$WORK/s14t" -- uninstall-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-stale-overlay.yaml")
-if ok "$rc" && ! log_has "$WORK/s14t" "cannot be combined"; then
-  pass "14t uninstall skips the values gate"
-else fail "14t uninstall skips the values gate (rc=$rc)"; fi
-
-# A CSV-quoted field keeps its commas: -f "site,blue.yaml" reaches the
-# recipe as one argument carrying literal quotes (the shell does not
-# strip quotes from an unquoted expansion, so Helm receives them too);
-# the checker decodes them with shlex.split, so it is one file to the
-# checker as well.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/site,blue.yaml"
-rc=$(run_make "$WORK/s14u" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f \"${WORK}/site,blue.yaml\"")
-if ! ok "$rc" && log_has "$WORK/s14u" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
-   && log_has "$WORK/s14u" "site,blue.yaml"; then
-  pass "14u CSV-quoted comma filename checked as one file"
-else fail "14u CSV-quoted comma filename checked as one file (rc=$rc)"; fi
-
-# A quoted key in EXTRA_HELM_ARGS is caught like the unquoted spelling.
-rc=$(run_make "$WORK/s14v" EXTRA_HELM_ARGS='--set-string "service.ingress.driver"=gatewayapi' -- install-osac)
-if ! ok "$rc" && log_has "$WORK/s14v" "set the ingress driver with INGRESS_DRIVER="; then
-  pass "14v quoted EXTRA_HELM_ARGS driver key rejected"
-else fail "14v quoted EXTRA_HELM_ARGS driver key rejected (rc=$rc)"; fi
-
-# An explicitly empty gatewayAddress stays allowed.
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
-rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")
-if ok "$rc"; then
-  pass "14b empty values-file gatewayAddress allowed"
-else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi
 
 # ------------------------------------------------------- 16
 # gatewayapi without the private Gateway class and without the

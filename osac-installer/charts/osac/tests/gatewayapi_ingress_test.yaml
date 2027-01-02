@@ -8,7 +8,6 @@ templates:
   - charts/service/templates/gateway-api/httproute-gateway-service.yaml
   - charts/service/templates/gateway-api/backendtlspolicy.yaml
   - charts/service/templates/gateway-api/backend-ca-bundle.yaml
-  - charts/service/templates/gateway-api/bridge.yaml
   - charts/service/templates/ingress-proxy/deployment.yaml
   - charts/service/templates/ingress-proxy/service.yaml
 values:
@@ -21,6 +20,10 @@ tests:
   # renders the Gateway API objects and deploys no Envoy proxy; envoy is
   # the explicit opt-in. ---
   - it: renders the Gateway with no explicit driver (default gatewayapi)
+    # A default install picks an exposure mode (OSAC-9187): the
+    # single-network shape opts into the shared Gateway.
+    set:
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/gateway-api/gateway.yaml
     asserts:
@@ -34,9 +37,12 @@ tests:
           value: openshift-default
 
   - it: renders no envoy deployment with no explicit driver
+    # A default install picks an exposure mode (OSAC-9187): the
+    # single-network shape opts into the shared Gateway.
+    set:
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/ingress-proxy/deployment.yaml
-      - charts/service/templates/gateway-api/bridge.yaml
     asserts:
       - hasDocuments:
           count: 0
@@ -55,16 +61,6 @@ tests:
       - charts/service/templates/gateway-api/httproute-gateway-service.yaml
       - charts/service/templates/gateway-api/backendtlspolicy.yaml
       - charts/service/templates/gateway-api/backend-ca-bundle.yaml
-      - charts/service/templates/gateway-api/bridge.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-
-  - it: renders no bridge slices in envoy mode
-    set:
-      service.ingress.driver: envoy
-    templates:
-      - charts/service/templates/gateway-api/bridge.yaml
     asserts:
       - hasDocuments:
           count: 0
@@ -193,42 +189,6 @@ tests:
       - equal:
           path: spec.sources[0].secret.key
           value: ca.crt
-
-  - it: renders no bridge slices without a gatewayAddress
-    set:
-      service.ingress.driver: gatewayapi
-      service.ingress.gatewayapi.internalSharedIngress: true
-    templates:
-      - charts/service/templates/gateway-api/bridge.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-
-  - it: renders bridge slices with a static gatewayAddress
-    set:
-      service.ingress.driver: gatewayapi
-      service.ingress.gatewayapi.internalSharedIngress: true
-      service.ingress.gatewayapi.gatewayAddress: 192.0.2.10
-    templates:
-      - charts/service/templates/gateway-api/bridge.yaml
-    asserts:
-      - hasDocuments:
-          count: 2
-      - equal:
-          path: addressType
-          value: IPv4
-
-  - it: derives IPv6 addressType from the gatewayAddress
-    set:
-      service.ingress.driver: gatewayapi
-      service.ingress.gatewayapi.internalSharedIngress: true
-      service.ingress.gatewayapi.gatewayAddress: "fd00::10"
-    templates:
-      - charts/service/templates/gateway-api/bridge.yaml
-    asserts:
-      - equal:
-          path: addressType
-          value: IPv6
 
   - it: renders both HTTPRoutes in gatewayapi mode
     set:

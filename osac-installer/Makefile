@@ -227,10 +227,11 @@ endif
 
 # Ingress driver for the OSAC release (OSAC-7866). envoy (default) deploys
 # the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift
-# CIO-managed Gateway API and the installer-managed bridge
-# (scripts/gateway-bridge.sh). The gatewayapi driver is experimental:
-# replacing a gateway Pod can leave the bridge EndpointSlices pointing at
-# old addresses until the installer is re-run (manual recovery).
+# CIO-managed Gateway API (or the Envoy Gateway on kind); the default
+# is gatewayapi (OSAC-9187), envoy is the explicit opt-in. External
+# clients resolve the external hostname to the Gateway's LoadBalancer;
+# the installer bridge was removed (OSAC-9197), and legacy bridge
+# EndpointSlices from older releases are retired by the recipes below.
 INGRESS_DRIVER ?= gatewayapi
 # Exported so reject_gatewayapi_object_assign can compare an EXTRA_HELM_ARGS
 # global.ingressDriver value against the driver the installer renders.
@@ -344,9 +345,6 @@ $(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed G
 endif
 endif
 endif
-ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
-$(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
-endif
 # Fail-closed, at make level so the message surfaces before helm:
 # a gatewayapi install must name the private GatewayClass for the internal
 # hostname, or explicitly opt into the shared-Gateway escape hatch. Only
@@ -354,7 +352,7 @@ endif
 # goals (help, helm-lint, unittests) must not require install inputs.
 # Teardown goals are excluded: uninstall must work on an install whose
 # inputs are gone.
-ifneq (,$(filter install% validate-inputs,$(MAKECMDGOALS)))
+ifneq (,$(filter install install-multicluster install-osac install-devstack validate-inputs,$(MAKECMDGOALS)))
 ifeq (,$(filter uninstall%,$(MAKECMDGOALS)))
 ifneq ($(INTERNAL_GATEWAY_CLASS_NAME),)
 ifneq ($(INTERNAL_SHARED_INGRESS),)
@@ -613,50 +611,6 @@ export INFRA_VALUES_EXTRA
 override INSTANCE_VALUES_EXTRA := $(value INSTANCE_VALUES_EXTRA)
 export INSTANCE_VALUES_EXTRA
 
-# A static gatewayAddress can also arrive through the instance values files
-# (or -f overlays in INSTANCE_VALUES_EXTRA), which the EXTRA_HELM_ARGS
-# findstring above never sees. The check runs here, after the profile
-# selection and the freeze above, so it sees the same effective file list
-# the install recipes pass to Helm; the chart's static slices and the
-# installer bridge use identical slice names, so a release that later
-# clears the value makes Helm delete the slices the bridge applied. An
-# empty value ("") stays allowed.
-#
-# The list is never interpolated into the shell command: scripts/
-# check-gateway-address.py reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
-# from the exported environment, so a file name stays data even when it
-# carries shell metacharacters. The check parses each file with a real
-# YAML parser (uv run --script with a pinned pyyaml), so every valid
-# spelling of the setting counts. A failed check run - including a
-# missing uv - must fail the install rather than read as "no
-# gatewayAddress anywhere", so the sentinel turns a nonzero script exit
-# into an error too. Teardown goals skip the check: an operator with a
-# stale driver setting or a rejected overlay must still be able to
-# uninstall.
-ifeq ($(INGRESS_DRIVER),gatewayapi)
-ifeq ($(filter uninstall%,$(MAKECMDGOALS)),)
-# GNU Make only passes exported variables to $(shell ...) calls from 4.4
-# on, and the .FEATURES list carries shell-export exactly then. Testing
-# the feature here, inside Make, cannot be spoofed through the launching
-# environment the way an exported MAKE_VERSION could - on 4.3 the shell
-# would inherit that environment's stale MAKE_VERSION instead.
-ifeq ($(filter shell-export,$(.FEATURES)),)
-$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (this make is $(MAKE_VERSION) and does not pass exported variables to $$(shell) calls, so the values check would see no files))
-endif
-export INSTANCE_VALUES
-GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
-ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
-$(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
-endif
-ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
-$(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)
-endif
-GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
-ifneq (,$(GATEWAYADDR_VALUES_HIT))
-$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
-endif
-endif
-endif
 
 # Kind cluster create/delete routing. dev-full needs a rootful runtime (KubeVirt
 # chowns /dev/kvm), so it goes through the cross-platform wrapper. Apple Silicon
@@ -1286,27 +1240,17 @@ endif
 # Keep comments above this recipe. Apple's GNU Make 3.81 strips escaped
 # newlines, so a shell comment can hide later commands (OSAC-9272).
 #
-# On the Envoy path, cleanup_bridge_slices runs after Helm even on failure.
-# Keep each bridge until the Service has a selector and envoy_endpoint_ready
-# finds a ready non-bridge endpoint. This avoids an outage before Envoy is
-# ready and split traffic once it is.
-#
-# The detached watcher checks for readiness after the inline retries. It
-# rechecks the selector in sel_now to avoid deleting a bridge recreated
+# On the Envoy path, cleanup_bridge_slices runs after Helm even on failure:
+# releases upgraded from the bridge era (OSAC-7866..9197) may still carry
+# bridge EndpointSlices, and an envoy install must retire them once Envoy
+# serves. The detached watcher checks for readiness after the inline
+# retries and rechecks the selector to avoid deleting a slice recreated
 # when the Service switches back to gatewayapi.
-#
-# The helm_pid loop stops Helm on bridge failure instead of waiting for its
-# timeout. A successful bridge exit lets Helm continue. After waiting for
-# helm_pid, the bridge_pid check stops discovery early if Helm failed.
-#
-# After a successful gatewayapi upgrade outside kind, the final
-# gateway-bridge.sh refresh restores any bridge slices Helm removed.
 	@source scripts/lib.sh; \
 	if [[ -n "$${REMOTE_KUBECONFIG:-}" ]]; then \
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
 	fi; \
 	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; reject_gatewayapi_object_assign; \
-	bridge_pid=""; \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
 		cluster_cli() { \
 			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
@@ -1360,7 +1304,6 @@ endif
 				echo "ERROR: could not check GatewayClass $(GATEWAY_CLASS_NAME) (permissions or connection): $$gwclass_err" >&2 ;; \
 			esac; \
 			exit 1; }; \
-		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" & bridge_pid=$$!; \
 	fi; \
 	rc=0; \
 	helm upgrade --install osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
@@ -1372,43 +1315,19 @@ endif
 		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} $(OSAC_HELM_FORCE_CONFLICTS) $(REMOTE_CLUSTER_HELM_ARGS) \
 		$(INSTALL_HELM_TARGET) --wait --timeout 40m & helm_pid=$$!; \
-	while kill -0 $${helm_pid} 2>/dev/null; do \
-		if [ -n "$${bridge_pid}" ] && ! kill -0 $${bridge_pid} 2>/dev/null; then \
-			if wait $${bridge_pid}; then \
-				bridge_pid=""; \
-			else \
-				echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; \
-				kill $${helm_pid} 2>/dev/null || true; \
-				rc=1; \
-				bridge_pid=""; \
-			fi; \
-		fi; \
-		sleep 10; \
-	done; \
 	wait $${helm_pid} || rc=$$?; \
-	if [ -n "$${bridge_pid}" ] && [ "$${rc}" -ne 0 ]; then \
-		kill $${bridge_pid} 2>/dev/null || true; \
-		echo "ERROR: helm failed; stopping the gateway bridge discovery loop" >&2; \
-		wait $${bridge_pid} 2>/dev/null || true; \
-		bridge_pid=""; \
-	fi; \
-	if [ -n "$${bridge_pid}" ]; then \
-		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
-	fi; \
 	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
 		cleanup_bridge_slices; \
-	fi; \
-	if [ "$$rc" -eq 0 ] && [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
-		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" 300 \
-		|| { echo "ERROR: the post-helm bridge refresh failed; the bridge EndpointSlices may be missing" >&2; rc=1; }; \
 	fi; \
 	exit $$rc
 .PHONY: uninstall-osac
 uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= required)
-# The gateway bridge EndpointSlices of a gatewayapi install are applied by
-# scripts/gateway-bridge.sh with the installer's credentials, not by helm, so
-# they survive the release uninstall and must be removed explicitly or a
-# stale bridge breaks the next install. Read the driver from the release
+# Legacy cleanup: releases installed before the bridge removal
+# (OSAC-9197) carry bridge EndpointSlices applied by the installer, not
+# by helm, so they survive the release uninstall and must be removed
+# explicitly or a stale bridge breaks the next install. Releases
+# installed after it have no slices; the delete is a no-op for them.
+# Read the driver from the release
 # BEFORE uninstalling (the release is gone afterwards), keep the default
 # envoy/kind path free of any oc dependency, and fail loudly instead of
 # silently skipping when gatewayapi cleanup is required but oc is missing.
@@ -1818,7 +1737,7 @@ endif
 	# token is never logged. It is set inline, like the compute-storage phase
 	# above, so the operator phase needs no extra values file.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set global.ingressDriver= --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
 	cd ../osac-operator && IT_TEST_SUITE=operator $(GINKGO) run $(call junit-report,operator) --timeout 30m -v test/integration
 ifeq ($(PLATFORM),kind)
 	cd ../osac-operator && KUBECONFIG="$$KIND_KUBECONFIG" \
@@ -1830,7 +1749,7 @@ endif
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set global.ingressDriver= --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
 	cd ../osac-operator && $(GINKGO) run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
 endif
 ifneq ($(BMF_TEST_PHASES),)
@@ -1854,7 +1773,7 @@ endif
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set global.ingressDriver= --set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS) $(NOTIFICATIONS_IT_IMAGE_ARGS)"
 	cd ../bare-metal-fulfillment-operator && $(GINKGO) run $(call junit-report,bmf) --timeout 30m -v --label-filter '!bmf-netbox' test/integration
 	# Keep the cluster-mutating phases in a script so dry-run never executes the block.
 	METERING_IT_IMAGE_ARGS='$(METERING_IT_IMAGE_ARGS)' \

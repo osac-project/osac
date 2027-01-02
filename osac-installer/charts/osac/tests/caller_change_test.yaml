@@ -92,19 +92,19 @@ tests:
           path: spec.template.spec.containers[0].command[11]
           value: "--grpc-server-address=fulfillment-internal-api:8001"
 
-  - it: routes keep pointing at the fulfillment Services in gatewayapi mode
-    # OSAC-9197 PR 1: Routes stay on the release-namespace fulfillment
-    # Services (the Route API cannot target another namespace's Service);
-    # repointing them is deferred to the bridge-removal follow-up.
+  - it: renders no Routes in gatewayapi mode
+    # OSAC-9197 PR 3: the Route API cannot target the Gateway's
+    # cross-namespace Service, and the bridge that wired the release
+    # Services to the gateway pods is gone; external clients resolve
+    # the external hostname to the Gateway's LoadBalancer instead.
     set:
       service.ingress.driver: gatewayapi
       service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/service/templates/route.yaml
     asserts:
-      - matchRegex:
-          path: spec.to.name
-          pattern: "^fulfillment-(internal-)?api$"
+      - hasDocuments:
+          count: 0
 
   - it: routes point at the fulfillment Services in envoy mode
     set:
@@ -119,6 +119,8 @@ tests:
   - it: UI proxy dials the Gateway Service in gatewayapi mode
     set:
       global.ingressDriver: gatewayapi
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
     templates:
       - charts/ui/templates/configmap.yaml
     asserts:
@@ -129,6 +131,7 @@ tests:
   - it: UI proxy dials the fulfillment Service in envoy mode
     set:
       global.ingressDriver: envoy
+      service.ingress.driver: envoy
     templates:
       - charts/ui/templates/configmap.yaml
     asserts:
@@ -139,6 +142,8 @@ tests:
   - it: explicit UI fulfillment URL overrides the gatewayapi derivation
     set:
       global.ingressDriver: gatewayapi
+      service.ingress.driver: gatewayapi
+      service.ingress.gatewayapi.internalSharedIngress: true
       ui.api.fulfillment.url: https://my-proxy.example.com:8443
     templates:
       - charts/ui/templates/configmap.yaml

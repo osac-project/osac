@@ -965,7 +965,7 @@
               "type": "string",
               "description": "envoy deploys the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift CIO-managed Gateway API",
               "enum": ["envoy", "gatewayapi"],
-              "default": "envoy"
+              "default": "gatewayapi"
             },
             "gatewayapi": {
               "type": "object",
@@ -983,10 +983,6 @@
                 "gatewayName": {
                   "type": "string",
                   "description": "Name of the CIO-managed Gateway"
-                },
-                "gatewayAddress": {
-                  "type": "string",
-                  "description": "In-cluster address of the gateway (a Pod IP); empty lets the installer gateway-bridge script resolve it"
                 },
                 "grpcRequestTimeout": {
                   "type": "string",

@@ -387,6 +387,32 @@ while IFS= read -r infra_cmd; do
   esac
 done <<<"${infra_arg_cmds}"
 
+# The VMaaS CI MCP arguments must wait for DOMAIN to be discovered from the
+# cluster. Immediate expansion captures the empty pre-install value and emits
+# the invalid Route host "fulfillment-mcp-server-<namespace>.".
+mcp_infra_plan="${TMP_DIR}/mcp-domain-infra.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-infra \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    >"${mcp_infra_plan}" 2>/dev/null || fail "make -n install-infra (vmaas-ci) failed"
+join_continuations <"${mcp_infra_plan}" \
+  | grep -F 'keycloak.devFixtures.mcpResourceURL=https://fulfillment-mcp-server-osac.apps.example.com/' \
+  || fail "install-infra (vmaas-ci): the MCP resource URL lost the cluster domain"
+
+mcp_instance_plan="${TMP_DIR}/mcp-domain-instance.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    >"${mcp_instance_plan}" 2>/dev/null || fail "make -n install-osac (vmaas-ci) failed"
+helm_upgrade=$(join_continuations <"${mcp_instance_plan}" \
+  | grep -F 'helm upgrade --install osac ' | tail -1)
+[ -n "${helm_upgrade}" ] \
+  || fail "install-osac (vmaas-ci): no OSAC install command in the plan"
+case "${helm_upgrade}" in
+  *'service.mcp.externalHostname=fulfillment-mcp-server-osac.apps.example.com'*) ;;
+  *) fail "install-osac (vmaas-ci): the MCP hostname lost the cluster domain" ;;
+esac
+
 # Gate/install parity for OIDC_IDP_CA_HELM_ARGS: every helm command
 # touching osac-infra in the install plan -- the gate's render, the
 # seed-check render, the EVPN deadline render, and the upgrade -- must

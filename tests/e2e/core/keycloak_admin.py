@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any
 from urllib.parse import urlencode
@@ -8,13 +9,19 @@ from urllib.parse import urlencode
 from tests.e2e.core.runner import run
 
 
+def _curl_tls_args() -> list[str]:
+    ca_bundle = os.environ.get("REQUESTS_CA_BUNDLE")
+    return ["--cacert", ca_bundle] if ca_bundle else []
+
+
 def get_admin_token(*, keycloak_url: str, username: str, password: str) -> str:
     """Get an admin access token for Keycloak admin API calls."""
     token_url = f"{keycloak_url}/realms/master/protocol/openid-connect/token"
     stdout: str = run(
         "curl",
-        "-sk",
+        "-s",
         "--fail-with-body",
+        *_curl_tls_args(),
         "-X",
         "POST",
         token_url,
@@ -51,7 +58,8 @@ def keycloak_admin_request(
     url = f"{keycloak_url}/admin/realms/osac{path}"
     args = [
         "curl",
-        "-sk",
+        "-s",
+        *_curl_tls_args(),
         "-w",
         "\n%{http_code}",
         "-X",

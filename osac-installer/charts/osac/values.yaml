@@ -204,7 +204,7 @@ operator:
   enabled: true
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-7e7f149
     pullPolicy: IfNotPresent
   replicaCount: 1
   # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
@@ -370,7 +370,7 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+      tag: sha-7e7f149
       pullPolicy: IfNotPresent
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -520,7 +520,7 @@ aap:
       redisImageVersion: ""
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    image: ghcr.io/osac-project/osac-aap:sha-7e7f149
     backoffLimit: 15
     # The bootstrap job is a post-upgrade hook, so it runs on every upgrade.
     # Skip it when the inputs the last successful run applied are unchanged
@@ -538,9 +538,9 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: ""
-    projectGitUri: ""
-    projectGitBranch: ""
+    eeImage: ghcr.io/osac-project/osac-aap:sha-7e7f149
+    projectGitUri: https://github.com/osac-project/osac
+    projectGitBranch: 7e7f149a4b0fd5b1486a26c18596a3eed9a7c9ab
     projectArchiveUri: ""
     # Empty derives the dial URL from the ingress driver (gatewayapi: the
     # Gateway's own Service, the private one in split mode; other drivers:
@@ -558,8 +558,8 @@ aap:
   # Those jobs fail while a version they need is empty.
   csiCharts:
     driver:
-      ref: oci://ghcr.io/osac-project/charts/csi-driver
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-driver"
+      version: "0.6.0-nightly.20270102.7e7f149.237.1"
       # Optional image override for the hub VMaaS install (csi_driver_install).
       # An empty field keeps the image the release already has (the chart's own
       # on a first install); clearing an override does not restore the chart's.
@@ -568,8 +568,8 @@ aap:
         tag: ""
         pullPolicy: ""
     backends:
-      ref: oci://ghcr.io/osac-project/charts/csi-backends
-      version: ""
+      ref: "oci://ghcr.io/osac-project/charts/csi-backends"
+      version: "0.6.0-nightly.20270102.7e7f149.237.1"
   instanceGroups:
     clusterFulfillment:
       enabled: false
@@ -639,7 +639,7 @@ ui:
   log:
     level: info
   images:
-    ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    ui: ghcr.io/osac-project/osac-ui:sha-7e7f149
     pullPolicy: auto
 
 # --- Metering ---
@@ -650,7 +650,7 @@ ui:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-7e7f149
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
   # credentials. Each entry names one reader and no tenant; the reader name is
@@ -696,7 +696,7 @@ metering:
 notifications:
   image:
     repository: ghcr.io/osac-project/osac-notifications
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-7e7f149
     pullPolicy: Always
   # Pod security context for the notifications Deployment. The client-secret
   # volume mounts group-readable (0440) and the image runs as 65532:65532, so
@@ -740,7 +740,7 @@ bmfCrds: {}
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-7e7f149
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:

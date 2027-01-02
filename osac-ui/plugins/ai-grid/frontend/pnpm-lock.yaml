@@ -88,8 +88,8 @@ importers:
         specifier: 0.8.0-beta.1
         version: 0.8.0-beta.1(33750d57c930b99f57e6c917b1c62366)
       '@perses-dev/markdown-plugin':
-        specifier: 0.14.0-beta.1
-        version: 0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)
+        specifier: 0.14.0-beta.6
+        version: 0.14.0-beta.6(5713ca30c52aee0084c0d4107e3d9273)
       '@perses-dev/pie-chart-plugin':
         specifier: 0.16.0-beta.1
         version: 0.16.0-beta.1(4b1f66c029f5111523eae07439b6856a)
@@ -1277,15 +1277,15 @@ packages:
       react-hook-form: ^7.87.0
       use-resize-observer: ^10.0.0
 
-  '@perses-dev/markdown-plugin@0.14.0-beta.1':
-    resolution: {integrity: sha512-X/F9/EWM3cwfPxiXA1rZj/nuYYINGma2T/hgSPY/i4pSX5Y3QZ41p3Cq1bjf2BeNtdEQpy1qZZeumQcqrFF0ZA==}
+  '@perses-dev/markdown-plugin@0.14.0-beta.6':
+    resolution: {integrity: sha512-7pIYCF00OISTVESuxZ4QJ76xOHHV3IiWJiSEwPuVW35e/JScPfXWTgv6gZokVYmy6gFQf1zaKPcIpZPUIAR3xQ==}
     peerDependencies:
       '@emotion/react': ^11.7.1
       '@emotion/styled': ^11.6.0
       '@hookform/resolvers': ^5.9.1
-      '@perses-dev/components': ^0.56.0-beta.1
-      '@perses-dev/plugin-system': ^0.56.0-beta.1
-      '@perses-dev/spec': ^0.3.0
+      '@perses-dev/components': ^0.56.0-beta.7
+      '@perses-dev/plugin-system': ^0.56.0-beta.7
+      '@perses-dev/spec': ^0.4.0-beta.2
       date-fns: ^4.1.0
       date-fns-tz: ^3.2.0
       echarts: 6.1.0
@@ -2209,6 +2209,9 @@ packages:
 
   dompurify@3.5.1:
     resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
+
+  dompurify@3.5.3:
+    resolution: {integrity: sha512-9BxfUHwd3IaEyVPtuPJtby9zT4rMmVY3KRJ3AloWZvEa2l1poVqHB+fknyv8ySOWDfNFXays4eEzqNP2/uesxQ==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -4482,7 +4485,7 @@ snapshots:
     transitivePeerDependencies:
       - '@lezer/lr'
 
-  '@perses-dev/markdown-plugin@0.14.0-beta.1(5713ca30c52aee0084c0d4107e3d9273)':
+  '@perses-dev/markdown-plugin@0.14.0-beta.6(5713ca30c52aee0084c0d4107e3d9273)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.3.0)(react@19.2.5)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.5))(@types/react@19.3.0)(react@19.2.5)
@@ -4492,7 +4495,7 @@ snapshots:
       '@perses-dev/spec': 0.3.0
       date-fns: 4.4.0
       date-fns-tz: 3.2.0(date-fns@4.4.0)
-      dompurify: 3.5.1
+      dompurify: 3.5.3
       echarts: 6.1.0
       lodash: 4.18.1
       marked: 15.0.12
@@ -5434,6 +5437,10 @@ snapshots:
       csstype: 3.2.3
 
   dompurify@3.5.1:
+    optionalDependencies:
+      '@types/trusted-types': 2.0.7
+
+  dompurify@3.5.3:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 

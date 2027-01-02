@@ -1373,7 +1373,7 @@ osc-lib==4.4.0 \
     #   python-esiclient
     #   python-ironicclient
     #   python-openstackclient
-oslo-config==10.3.0 \
+oslo-config==10.8.1 \
     --hash=sha256:b17d983bd1845087d282f19d583cae0da5bfe725dc6884c9a7d50454839640c9 \
     --hash=sha256:c405a40a8b05aa97bb5c24bb0b849981a7a5b7d56304df40632722312c58eaca
     # via
@@ -2486,3 +2486,6 @@ yarl==1.25.1 \
     --hash=sha256:fe01645169a2112aa1d4ebc3e4c5f029c5c8f97adfc32e5d37c993b39a994d75
     # via
     #   aiohttp
+oslo.config==10.8.1 \
+    --hash=sha256:19892ebbd0aa04483d019b5782fbe96e9eed0974dcdc0f5d9030fc2a8fd4cd7a \
+    --hash=sha256:50b4f7198779de708d1389eb16121abffe5f60b2452717b253d0fc57c5febd9d

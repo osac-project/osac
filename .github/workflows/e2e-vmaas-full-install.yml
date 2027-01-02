@@ -51,6 +51,11 @@ on:
         required: false
         type: string
         default: build
+      test-suite:
+        description: "Suite relative to tests/e2e; mcp is reserved for the standalone MCP PR workflow"
+        required: false
+        type: string
+        default: "vmaas"
     secrets:
       # Passed by a caller (the merge queue, for its ci-observe capture).
       # Empty when the workflow runs on its own schedule; a run without the
@@ -112,6 +117,7 @@ jobs:
       # workflow_dispatch: honor the selected input, else sanity.
       test-suite: >-
         ${{
+          inputs.test-suite == 'mcp' && 'mcp' ||
           inputs.sha != '' && 'vmaas' ||
           github.event_name == 'schedule' && 'vmaas' ||
           inputs.test-suite != '' && inputs.test-suite ||
@@ -122,6 +128,7 @@ jobs:
       # tests live under tests/e2e/networking/vmaas and use their own workflow.
       test-marker: >-
         ${{
+          inputs.test-suite == 'mcp' && 'mcp' ||
           inputs.sha != '' && inputs.tier == 'full' && 'sanity or regression or requires_vmaas or reference_common or reference_networking' ||
           inputs.sha != '' && 'sanity' ||
           inputs.test-marker != '' && inputs.test-marker ||

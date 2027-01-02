@@ -16,6 +16,7 @@ import (
 	assistedv1 "github.com/openshift/assisted-service/api/v1beta1"
 	bmfv1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
@@ -62,7 +63,10 @@ func (s *clusterFixture) awaitWorkerHandoffWithAllocationTimeout(ctx context.Con
 			"expected",
 			s.requestedWorkers,
 		)
-		g.Expect(order.Status.Workers).To(HaveLen(int(s.requestedWorkers)))
+		g.Expect(order.Status.Workers).To(HaveLen(int(s.requestedWorkers)),
+			"API URL %q; management publication %v", order.Status.APIURL,
+			meta.FindStatusCondition(order.Status.Conditions,
+				string(osacv1.ClusterOrderConditionManagementPublicationReady)))
 
 		for _, worker := range order.Status.Workers {
 			g.Expect(worker.Instance.ID).NotTo(BeEmpty())

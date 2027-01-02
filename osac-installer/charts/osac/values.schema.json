@@ -1960,6 +1960,14 @@
                       "type": "string",
                       "description": "Optional recursive resolver for AAP DNS readiness checks; empty uses the execution environment system resolver."
                     },
+                    "AWS_DEFAULT_REGION": {
+                      "type": "string",
+                      "description": "AWS region for the Route 53 DNS backend."
+                    },
+                    "AWS_ENDPOINT_URL": {
+                      "type": "string",
+                      "description": "Optional Route 53 API endpoint URL, for example a trusted local test endpoint."
+                    },
                     "DNS_RFC2136_SERVER": {
                       "type": "string",
                       "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"

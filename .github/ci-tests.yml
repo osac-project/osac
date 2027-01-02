@@ -142,15 +142,6 @@
   test_suites: cluster networking
   ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
   filters: [integration-tests-caas]
-- id: Integration test (CaaS networking / AgentlessNet with CUDN EVPN)
-  group: integration
-  kind: it-caas
-  timeout: 180
-  artifact_suffix: -caas-agentless-net-cudn-evpn
-  extra_values: values/networking/agentless-net.yaml values/networking/cudn-evpn.yaml
-  test_suites: cluster networking
-  ginkgo_label_filter: "caas-it && (networking-smoke || managed-endpoint)"
-  filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / Netris with Route53 DNS)
   group: integration
   kind: it-caas

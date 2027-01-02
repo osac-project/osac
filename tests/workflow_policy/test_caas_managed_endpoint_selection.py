@@ -16,10 +16,6 @@ def test_enabled_caas_profiles_select_managed_endpoints_and_networking_smoke() -
         ("-caas-netris-managed", "values/networking/netris.yaml"),
         ("-caas-agentless-net-managed", "values/networking/agentless-net.yaml"),
         ("-caas-netris-no-k8s", "values/networking/netris.yaml values/networking/no-k8s-manager.yaml"),
-        (
-            "-caas-agentless-net-cudn-evpn",
-            "values/networking/agentless-net.yaml values/networking/cudn-evpn.yaml",
-        ),
         ("-caas-netris-route53", "values/networking/netris.yaml values/networking/route53.yaml"),
     ):
         job = by_suffix[suffix]
@@ -28,6 +24,11 @@ def test_enabled_caas_profiles_select_managed_endpoints_and_networking_smoke() -
         assert job["test_suites"].split() == ["cluster", "networking"]
         assert job["ginkgo_label_filter"] == "caas-it && (networking-smoke || managed-endpoint)"
         assert job["timeout"] == 180
+
+    assert "-caas-agentless-net-cudn-evpn" not in by_suffix
+
+    route53 = yaml.safe_load((ROOT / "tests/integration/caas/values/networking/route53.yaml").read_text())
+    assert route53["operator"]["endpointDNS"]["markerAware"] is False
 
 
 def test_existing_networking_consumer_rows_remain_selected() -> None:

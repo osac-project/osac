@@ -12,6 +12,7 @@ import struct
 import threading
 import urllib.parse
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 
 import dns.exception
 import dns.flags
@@ -56,6 +57,29 @@ def route53_text(parent: ET.Element, *names: str) -> str:
 def route53_xml(root: ET.Element) -> bytes:
     """Serialize an AWS Query XML response."""
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def parse_route53_request(data: bytes) -> ET.Element:
+    """Parse a Route 53 request without accepting DTDs or entity declarations."""
+    builder = ET.TreeBuilder()
+    parser = expat.ParserCreate(namespace_separator="}")
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+
+    def expanded(name: str) -> str:
+        return "{" + name if "}" in name else name
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        builder.start(expanded(name), {expanded(key): value for key, value in attributes.items()})
+
+    def reject_doctype(*_args: object) -> None:
+        raise ValueError("Route 53 requests cannot contain a DTD")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = lambda name: builder.end(expanded(name))
+    parser.CharacterDataHandler = builder.data
+    parser.StartDoctypeDeclHandler = reject_doctype
+    parser.Parse(data, True)
+    return builder.close()
 
 
 class State:
@@ -355,7 +379,7 @@ class Route53Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length < 1 or length > 1 << 20:
                 raise ValueError("invalid Route 53 request length")
-            request = ET.fromstring(self.rfile.read(length))
+            request = parse_route53_request(self.rfile.read(length))
             changes = route53_child(route53_child(request, "ChangeBatch"), "Changes")
             change = route53_child(changes, "Change")
             record_set = route53_child(change, "ResourceRecordSet")
@@ -373,7 +397,7 @@ class Route53Handler(http.server.BaseHTTPRequestHandler):
         except TemporaryDNSFailure:
             self.send_error(503, "DNS writes are temporarily unavailable")
             return
-        except (ET.ParseError, ValueError, TypeError, AttributeError):
+        except (expat.ExpatError, ValueError, TypeError, AttributeError):
             self.send_error(400, "invalid Route 53 change")
             return
         root = ET.Element(f"{{{ROUTE53_NAMESPACE}}}ChangeResourceRecordSetsResponse")

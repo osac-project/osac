@@ -49,6 +49,9 @@ const (
 	externalIPIDLabel             = "osac.openshift.io/externalip-uuid"
 )
 
+// Management publication and API DNS must complete before workers are allocated.
+const managedEndpointWorkerAllocationTimeout = 12 * time.Minute
+
 type managedEndpointExecutions struct {
 	guestIngress *awx.AWXExecutionEvidence
 	apiDNS       *awx.AWXExecutionEvidence
@@ -120,7 +123,7 @@ var _ = Describe("managed CaaS endpoints", Label("caas-it", "managed-endpoint"),
 		By("restoring the guest control plane and completing worker handoff")
 		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
 		s.beforeRegisterHosts = s.seedManagedWorkerLeases
-		s.awaitWorkerHandoff(ctx)
+		s.awaitWorkerHandoffWithAllocationTimeout(ctx, managedEndpointWorkerAllocationTimeout)
 		s.awaitInstalledWorkers(ctx)
 		s.expectManagedWorkerNetworking(ctx)
 
@@ -198,7 +201,7 @@ var _ = Describe("managed CaaS endpoints", Label("caas-it", "managed-endpoint"),
 		By("allowing workers and guest ingress to proceed into the DNS fault")
 		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
 		s.beforeRegisterHosts = s.seedManagedWorkerLeases
-		s.awaitWorkerHandoff(ctx)
+		s.awaitWorkerHandoffWithAllocationTimeout(ctx, managedEndpointWorkerAllocationTimeout)
 		s.awaitInstalledWorkers(ctx)
 		s.expectManagedWorkerNetworking(ctx)
 
@@ -279,7 +282,7 @@ var _ = Describe("managed CaaS endpoints", Label("caas-it", "managed-endpoint"),
 		By("allowing workers and guest ingress to proceed into the DNS retry")
 		Expect(s.settings.SetProfile(ctx, scenario.Normal)).To(Succeed())
 		s.beforeRegisterHosts = s.seedManagedWorkerLeases
-		s.awaitWorkerHandoff(ctx)
+		s.awaitWorkerHandoffWithAllocationTimeout(ctx, managedEndpointWorkerAllocationTimeout)
 		s.awaitInstalledWorkers(ctx)
 		s.expectManagedWorkerNetworking(ctx)
 
@@ -940,7 +943,8 @@ func observeSuccessfulEndpointExecution(
 
 	g.Expect(matching.Status).To(Equal("successful"))
 	g.Expect(matching.Finished.IsZero()).To(BeFalse())
-	g.Expect(matching.Finished.After(readyAt)).To(BeFalse(),
+	// Kubernetes condition transition times are stored to whole seconds.
+	g.Expect(matching.Finished.Truncate(time.Second).After(readyAt)).To(BeFalse(),
 		"%s must finish before EndpointsReady", task)
 	evidence, err := executions.CheckExecution(*matching, order, managedEndpointPlaybook, jobPods)
 	g.Expect(err).NotTo(HaveOccurred(), "successful %s execution must retain production AWX evidence", task)

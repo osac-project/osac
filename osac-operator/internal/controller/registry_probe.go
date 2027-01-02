@@ -335,10 +335,8 @@ func managementRegistryProbePod(order *v1alpha1.ClusterOrder, name, image string
 				SecurityContext: &corev1.SecurityContext{
 					AllowPrivilegeEscalation: ptr.To(false),
 					ReadOnlyRootFilesystem:   ptr.To(true),
-					// Release images declare root as their image user, so specify an
-					// unprivileged UID and GID for the probe process.
-					RunAsUser:    ptr.To[int64](1001),
-					RunAsGroup:   ptr.To[int64](1001),
+					// OpenShift assigns a UID from the namespace's allowed range.
+					// The probe only needs image-pull evidence, not process completion.
 					RunAsNonRoot: ptr.To(true),
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 				},

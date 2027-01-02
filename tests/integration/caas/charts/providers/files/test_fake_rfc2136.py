@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -89,6 +90,25 @@ def test_route53_create_wait_query_and_delete(route53) -> None:
         ChangeBatch={"Changes": [{"Action": "DELETE", "ResourceRecordSet": record}]},
     )
     assert client.list_resource_record_sets(HostedZoneId=zone_id)["ResourceRecordSets"] == []
+    assert state.snapshot()["records"] == []
+
+
+def test_route53_rejects_doctype(route53) -> None:
+    """Reject entity declarations before they reach the Route 53 record store."""
+    _, state, _ = route53
+    endpoint = os.environ["AWS_ENDPOINT_URL"]
+    request = urllib.request.Request(
+        endpoint + "/2013-04-01/hostedzone/ZCAASITFIXTURE/rrset",
+        data=b'<!DOCTYPE ChangeResourceRecordSetsRequest [<!ENTITY x "expanded">]>'
+        b'<ChangeResourceRecordSetsRequest>&x;</ChangeResourceRecordSetsRequest>',
+        headers={"Content-Type": "application/xml"},
+        method="POST",
+    )
+
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        urllib.request.urlopen(request, timeout=5)
+
+    assert failure.value.code == 400
     assert state.snapshot()["records"] == []
 
 

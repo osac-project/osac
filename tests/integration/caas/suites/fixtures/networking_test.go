@@ -81,6 +81,11 @@ with tempfile.NamedTemporaryFile() as file:
 		Expect(state.ExternalIPs).To(BeEmpty())
 		Expect(state.Attachments).To(BeEmpty())
 		Expect(state.NATGateways).To(BeEmpty())
+
+		endpointIDs := agentlessEndpointIDs("api-id", "attachment-id")
+		endpointState := inspectAgentlessProviderState(ctx, database, endpointIDs)
+		Expect(endpointState.ExternalIPs).To(HaveKeyWithValue("api-id", false))
+		Expect(endpointState.Attachments).To(HaveKeyWithValue("attachment-id", BeNil()))
 	})
 })
 

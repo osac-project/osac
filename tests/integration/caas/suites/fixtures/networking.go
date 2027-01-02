@@ -1524,6 +1524,17 @@ type agentlessProviderState struct {
 	NATGateways     map[string]bool                      `json:"nat_gateways"`
 }
 
+// agentlessEndpointIDs keeps the unused provider collections as JSON arrays.
+func agentlessEndpointIDs(apiID, attachmentID string) agentlessProviderIDs {
+	return agentlessProviderIDs{
+		VirtualNetworks:       []string{},
+		Subnets:               []string{},
+		ExternalIPs:           []string{apiID},
+		ExternalIPAttachments: []string{attachmentID},
+		NATGateways:           []string{},
+	}
+}
+
 // agentlessResourceIDs collects API IDs from the tenant resources under test.
 func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessProviderIDs {
 	GinkgoHelper()
@@ -1791,9 +1802,7 @@ func ExpectManagedEndpointProviderState(
 		}
 	case "agentless_net":
 		database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
-		state := inspectAgentlessProviderState(ctx, database, agentlessProviderIDs{
-			ExternalIPs: []string{apiID}, ExternalIPAttachments: []string{attachmentID},
-		})
+		state := inspectAgentlessProviderState(ctx, database, agentlessEndpointIDs(apiID, attachmentID))
 		Expect(state.ExternalIPs[apiID]).To(BeTrue(), "AgentlessNet must retain the automatic API ExternalIP")
 		Expect(state.Attachments[attachmentID]).NotTo(BeNil(),
 			"AgentlessNet must retain the automatic API ExternalIPAttachment")
@@ -1844,9 +1853,7 @@ func ExpectManagedEndpointProviderCleanup(
 	case "agentless_net":
 		Eventually(func(g Gomega) {
 			database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
-			state := inspectAgentlessProviderState(ctx, database, agentlessProviderIDs{
-				ExternalIPs: []string{apiID}, ExternalIPAttachments: []string{attachmentID},
-			})
+			state := inspectAgentlessProviderState(ctx, database, agentlessEndpointIDs(apiID, attachmentID))
 			g.Expect(state.ExternalIPs[apiID]).To(BeFalse())
 			g.Expect(state.Attachments[attachmentID]).To(BeNil())
 		}).WithContext(ctx).WithPolling(time.Second).Should(Succeed(),

@@ -37,7 +37,7 @@ COPY --chown=1001:0 osac-notifications/ osac-notifications/
 
 RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,gid=0 \
     --mount=type=cache,id=osac-go-build,target=/opt/app-root/src/.cache/go-build,uid=1001,gid=0 \
-    cd osac-notifications && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o /opt/app-root/src/bin/osac-notifications ./cmd/osac-notifications; }
+    cd osac-notifications && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -o ./bin/osac-notifications ./cmd/osac-notifications; }
 
 FROM registry.access.redhat.com/ubi10-minimal:10.2-1793642335
 # Stamped to the real release version on osac-build-and-publish.yaml's
@@ -52,6 +52,6 @@ LABEL name="cloud-extensions/rhce-osac-notifications-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"
 WORKDIR /
-COPY --from=builder /opt/app-root/src/bin/osac-notifications .
+COPY --from=builder /opt/app-root/src/osac-notifications/bin/osac-notifications .
 USER 65532:65532
 ENTRYPOINT ["/osac-notifications"]

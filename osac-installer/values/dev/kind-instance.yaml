@@ -60,6 +60,12 @@ operator:
 # --- Fulfillment Service ---
 service:
   variant: kind
+  # Kind is a single-network environment with no private load balancer:
+  # the internal hostname rides the shared Envoy Gateway and split mode
+  # is rejected at render time.
+  ingress:
+    gatewayapi:
+      internalSharedIngress: true
   consoleProxy:
     disabled: false
   externalHostname: fulfillment-api.osac.svc.cluster.local

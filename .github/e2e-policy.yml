@@ -137,6 +137,17 @@ jobs:
     suite: gatewayapi
     workflow: e2e-pr-gatewayapi.yml
     filters: [gatewayapi-ingress]
+  # The Envoy ingress-driver regression suite (OSAC-9187): the driver
+  # default flipped to gatewayapi, so the explicit envoy opt-in needs its
+  # own per-PR and scheduled coverage. Runs when the change matches a path
+  # in the `envoy-ingress` filter (the bundled proxy and the Routes it
+  # serves), the same way the Gateway API suite runs for gateway changes.
+  e2e-envoy:
+    kind: e2e
+    check: "E2E / Envoy Full Install"
+    suite: envoy
+    workflow: e2e-pr-envoy.yml
+    filters: [envoy-ingress]
   # The storage tests on a VMaaS Netris lab with the VAST appliance: a larger box and a slow deployment, so only with /test vmaas-netris-vast.
   e2e-vmaas-netris-vast:
     kind: e2e

@@ -151,15 +151,15 @@ assert_renders_first() {
 }
 
 assert_renders_first install PLATFORM=kind PROFILE=dev NS=osac
-assert_renders_first install PLATFORM=openshift PROFILE=dev NS=osac
+assert_renders_first install PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true
 assert_renders_first install-infra PLATFORM=kind PROFILE=dev NS=osac
 assert_renders_first install-infra PLATFORM=openshift PROFILE=dev NS=osac
 assert_renders_first install-osac PLATFORM=kind PROFILE=dev NS=osac
-assert_renders_first install-osac PLATFORM=openshift PROFILE=dev NS=osac
+assert_renders_first install-osac PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true
 assert_renders_first install-devstack PLATFORM=kind PROFILE=dev-full NS=osac
 # install-multicluster guards its profile and remote kubeconfig at parse time.
 REMOTE_KUBECONFIG="${LOG}" assert_renders_first install-multicluster \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true
 
 # Entry points that never render the devstack chart must not build its
 # external (awx-operator) dependencies: the gate adds no network dependency
@@ -179,9 +179,9 @@ assert_no_devstack_deps() {
 
 assert_no_devstack_deps kind-dev install PLATFORM=kind PROFILE=dev NS=osac
 assert_no_devstack_deps openshift-osac install-osac PLATFORM=openshift \
-  PROFILE=caas-ci NS=osac
+  PROFILE=caas-ci NS=osac INTERNAL_SHARED_INGRESS=true
 assert_no_devstack_deps multicluster install-multicluster \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac REMOTE_KUBECONFIG="${LOG}"
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true REMOTE_KUBECONFIG="${LOG}"
 
 # The AAP license and the remote API address are static OSAC-install
 # inputs: their checks must precede the first cluster mutation in every
@@ -210,8 +210,8 @@ assert_static_inputs_first() {
   fi
 }
 
-assert_static_inputs_first install PLATFORM=openshift PROFILE=dev NS=osac
-assert_static_inputs_first install-osac PLATFORM=openshift PROFILE=dev NS=osac
+assert_static_inputs_first install PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true
+assert_static_inputs_first install-osac PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true
 
 # install-infra alone must not require the license: the check belongs to
 # the OSAC install only.
@@ -244,7 +244,7 @@ mc_plan="${TMP_DIR}/multicluster.plan"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory -n install-multicluster \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     >"${mc_plan}" 2>/dev/null || fail "make -n install-multicluster failed"
 # The values list reaches recipes through the environment, so the plan
 # shows the $${INFRA_VALUES_EXTRA} token; the exported value itself (the
@@ -258,7 +258,7 @@ mc_db="${TMP_DIR}/multicluster.db"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory -p -n install-multicluster \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     >"${mc_db}" 2>/dev/null || fail "make -p -n install-multicluster failed"
 grep -q '^INFRA_VALUES_EXTRA := .*multicluster-infra.yaml' "${mc_db}" \
   || fail "install-multicluster: the exported values list lacks the overlay"
@@ -334,7 +334,7 @@ for mc_stage in clusterversion can-i config-view; do
   if MOCK_LOG="${LOG}" STUB_FAIL_AT="${mc_stage}" PATH="${mc_oc_bin}:${PATH}" \
     AAP_LICENSE_FILE="${mc_license_file}" KUBECONFIG="${mc_hub_kubeconfig}" \
     make -C "${SANDBOX}" --no-print-directory install-multicluster \
-      PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+      PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
       REMOTE_KUBECONFIG="${mc_remote_kubeconfig}" \
       >"${mc_out}" 2>"${mc_err}"; then
     fail "multicluster-oc-error-path (${mc_stage}): the install proceeded after oc failed"
@@ -448,7 +448,7 @@ done
 ca_stdin_err="${TMP_DIR}/oidc-ca-stdin.err"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac OIDC_IDP_CA_FILE=- \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac OIDC_IDP_CA_FILE=- INTERNAL_SHARED_INGRESS=true \
     >"${TMP_DIR}/oidc-ca-stdin.out" 2>"${ca_stdin_err}"; then
   fail "validate-inputs accepted OIDC_IDP_CA_FILE=- (stdin)"
 fi
@@ -470,7 +470,7 @@ mkfifo "${ca_fifo}"
 ca_fifo_err="${TMP_DIR}/oidc-ca-fifo.err"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac OIDC_IDP_CA_FILE="${ca_fifo}" \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac OIDC_IDP_CA_FILE="${ca_fifo}" INTERNAL_SHARED_INGRESS=true \
     >"${TMP_DIR}/oidc-ca-fifo.out" 2>"${ca_fifo_err}"; then
   fail "validate-inputs accepted a FIFO OIDC_IDP_CA_FILE"
 fi
@@ -491,7 +491,7 @@ oidc_ca_literal="${TMP_DIR}/ca-$(date +%s)-\$(shell touch ${oidc_literal_sentine
 printf 'pem\n' >"${oidc_ca_literal}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     "OIDC_IDP_CA_FILE=${oidc_ca_literal}" \
     >"${TMP_DIR}/oidc-ca-make.out" 2>"${TMP_DIR}/oidc-ca-make.err"; then
   :
@@ -521,7 +521,7 @@ chmod +x "${inj_bin}/oc"
 : >"${LOG}"
 if INJECTION_SENTINEL="${inj_sentinel}" MOCK_LOG="${LOG}" PATH="${inj_bin}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-  PLATFORM=openshift PROFILE=dev NS=osac \
+  PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true \
   >"${TMP_DIR}/inj.out" 2>"${TMP_DIR}/inj.err"; then
   fail "injection: the gate accepted Make-syntax-bearing cluster lookups"
 fi
@@ -685,7 +685,7 @@ remote_kubeconfig_literal="${TMP_DIR}/remote-$(date +%s)-\$(shell touch ${remote
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
   "KUBECONFIG=/tmp/hub-$(date +%s)-$$\$(shell touch ${ns_sentinel}-kubeconfig)" \
   "REMOTE_KUBECONFIG=${remote_kubeconfig_literal}" \
   >"${TMP_DIR}/kubeconfig.out" 2>"${TMP_DIR}/kubeconfig.err"; then
@@ -723,7 +723,7 @@ chmod +x "${oc_error_bin}/oc"
 if MOCK_LOG="${LOG}" PATH="${oc_error_bin}:${PATH}" \
   KUBECONFIG="${canary_kubeconfig}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
   >"${TMP_DIR}/kubeconfig-error.out" 2>"${TMP_DIR}/kubeconfig-error.err"; then
   fail "kubeconfig-error-path: the gate passed without a readable kubeconfig"
 fi
@@ -766,7 +766,7 @@ echo "checking remote-kubeconfig-missing (the gate rejects an unreadable file)"
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
   REMOTE_KUBECONFIG="${TMP_DIR}/absent-kubeconfig" \
   >"${TMP_DIR}/kubeconfig-missing.out" 2>"${TMP_DIR}/kubeconfig-missing.err"; then
   fail "validate-inputs accepted an unreadable REMOTE_KUBECONFIG"
@@ -823,7 +823,7 @@ extra_sentinel="${TMP_DIR}/extra-args-injection-ran"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     EXTRA_HELM_ARGS='--set operator.fulfillment.serverAddress=ok$(touch '"${extra_sentinel}"')-$$(touch '"${extra_sentinel}"'-2)' \
     >"${TMP_DIR}/extra-args.out" 2>"${TMP_DIR}/extra-args.err"; then
   :
@@ -850,7 +850,7 @@ extra_argv_log="${TMP_DIR}/extra-args-argv.log"
 if MOCK_LOG="${LOG}" MOCK_ARGV_LOG="${extra_argv_log}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     EXTRA_HELM_ARGS="--set-string operator.networkManagers.fabricManagers.cudn_net.description=\"two words\" --set-string operator.vendorControllers.acme.description=two\ escaped --set-string operator.vendorControllers.other.description='three word value'" \
     >"${TMP_DIR}/extra-quoting.out" 2>"${TMP_DIR}/extra-quoting.err"; then
   :
@@ -882,7 +882,7 @@ continuation_args=$(printf '%s \\\n %s' \
 if MOCK_LOG="${LOG}" MOCK_ARGV_LOG="${extra_continuation_argv_log}" \
   PATH="${STUB_BIN}:${PATH}" REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     EXTRA_HELM_ARGS="${continuation_args}" \
     >"${TMP_DIR}/extra-continuation.out" \
     2>"${TMP_DIR}/extra-continuation.err"; then
@@ -911,7 +911,7 @@ if MOCK_LOG="${LOG}" MOCK_ARGV_LOG="${extra_continuation_only_argv_log}" \
   REMOTE_KUBECONFIG="${LOG}" \
   EXTRA_HELM_ARGS=$'\\\n' \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     >"${TMP_DIR}/extra-continuation-only.out" \
     2>"${TMP_DIR}/extra-continuation-only.err"; then
   :
@@ -971,7 +971,7 @@ infra_sentinel="${TMP_DIR}/infra-values-injection-ran"
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=dev NS=osac \
+    PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true \
     "INFRA_VALUES_EXTRA=-f values/dev/infra.yaml; touch ${infra_sentinel}" \
     >"${TMP_DIR}/infra-args.out" 2>"${TMP_DIR}/infra-args.err"; then
   :
@@ -991,7 +991,7 @@ remote_bad_out="${TMP_DIR}/remote-bad.out" remote_bad_err="${TMP_DIR}/remote-bad
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory install-osac \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     REMOTE_KUBECONFIG="${LOG}" REMOTE_KUBECONFIG_SECRET_NAME='Bad_Name' \
     >"${remote_bad_out}" 2>"${remote_bad_err}"; then
   fail "remote-identifier: install-osac succeeded with an invalid secret name"
@@ -1008,7 +1008,7 @@ assert_prevalidation_commands remote-identifier
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory install-osac \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     REMOTE_KUBECONFIG="${LOG}" \
     REMOTE_KUBECONFIG_SECRET_NAME="a'; oc create namespace pwned; '" \
     >"${TMP_DIR}/remote-inj.out" 2>"${TMP_DIR}/remote-inj.err"; then
@@ -1026,7 +1026,7 @@ echo "checking license-before-infra (a missing license fails before install-infr
 : >"${LOG}"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory install \
-    PLATFORM=openshift PROFILE=dev NS=osac \
+    PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true \
     AAP_LICENSE_FILE="${TMP_DIR}/missing-license.zip" \
     >"${TMP_DIR}/license-missing.out" 2>"${TMP_DIR}/license-missing.err"; then
   fail "license-before-infra: make install succeeded with a missing license"
@@ -1045,7 +1045,7 @@ echo "checking remote-address-scheme (a non-https remote address fails before mu
 : >"${TMP_DIR}/license.zip"
 if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory install-osac \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     AAP_LICENSE_FILE="${TMP_DIR}/license.zip" \
     REMOTE_KUBECONFIG="${LOG}" \
     REMOTE_API_ADDRESS="http://insecure.internal.example.com" \
@@ -1066,7 +1066,7 @@ remote_plan="${TMP_DIR}/remote-args.plan"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory -n install-osac \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     >"${remote_plan}" 2>/dev/null || fail "make -n install-osac (remote) failed"
 join_continuations <"${remote_plan}" | grep 'render_osac_chart_offline' \
   | grep -Fq 'operator.remoteClusterKubeconfigSecretName=${REMOTE_KUBECONFIG_SECRET_NAME}' \
@@ -1092,7 +1092,7 @@ remote_order_plan="${TMP_DIR}/remote-order.plan"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory -n install-osac \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     EXTRA_HELM_ARGS='--set-string operator.remoteClusterKubeconfigSecretName=caller-override' \
     >"${remote_order_plan}" 2>/dev/null || fail "make -n install-osac (remote order) failed"
 for remote_cmd in 'render_osac_chart_offline' 'helm upgrade --install osac '; do
@@ -1109,7 +1109,7 @@ osac_argv="${TMP_DIR}/osac-argv.log"
 MOCK_LOG="${LOG}" MOCK_OSAC_ARGV_LOG="${osac_argv}" PATH="${STUB_BIN}:${PATH}" \
   REMOTE_KUBECONFIG="${LOG}" \
   make -C "${SANDBOX}" --no-print-directory validate-inputs \
-    PLATFORM=openshift PROFILE=vmaas-ci NS=osac \
+    PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     EXTRA_HELM_ARGS='--set-string operator.remoteClusterKubeconfigSecretName=caller-override' \
     >"${TMP_DIR}/remote-order.out" 2>"${TMP_DIR}/remote-order.err" \
     || fail "remote-flag order: the gate rejected a valid EXTRA_HELM_ARGS override"
@@ -1196,7 +1196,7 @@ for seed_goal in install install-infra; do
   seed_plan="${TMP_DIR}/netbox-seed-${seed_goal}.plan"
   MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
     make -C "${SANDBOX}" --no-print-directory -n "${seed_goal}" \
-      PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac \
+      PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true \
       >"${seed_plan}" 2>/dev/null \
     || fail "make -n ${seed_goal} (bmaas-netbox-ci) failed"
   join_continuations <"${seed_plan}" | grep -q 'export NETBOX_SEED_WILL_RUN=1' \
@@ -1205,7 +1205,7 @@ done
 standalone_plan="${TMP_DIR}/netbox-seed-install-osac.plan"
 MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory -n install-osac \
-    PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac \
+    PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true \
     >"${standalone_plan}" 2>/dev/null \
   || fail "make -n install-osac (bmaas-netbox-ci) failed"
 join_continuations <"${standalone_plan}" \
@@ -1242,15 +1242,15 @@ assert_install_osac_order() {
 }
 
 assert_install_osac_order composite install after \
-  PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac
+  PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true
 assert_install_osac_order standalone install-osac independent \
-  PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac
+  PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true
 # NETBOX_SEED_WILL_RUN follows the goals, not the execution order: with both
 # targets as goals the gate trusts the seed hook. `make install-osac
 # install-infra` would run install-osac first (and `make -j` beside it), so
 # the upgrade could fail after the namespace and license Secret were written.
 assert_install_osac_order reversed install-osac after \
-  install-infra PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac
+  install-infra PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true
 
 # Paired goals must also validate the OSAC-only inputs before the cluster
 # changes: under `make -j install-infra install-osac` install-infra's own
@@ -1280,7 +1280,7 @@ assert_install_infra_prereqs() {
 }
 
 assert_install_infra_prereqs paired gated \
-  install-infra install-osac PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac
+  install-infra install-osac PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac INTERNAL_SHARED_INGRESS=true
 assert_install_infra_prereqs standalone license-free \
   install-infra PLATFORM=openshift PROFILE=bmaas-netbox-ci NS=osac
 
@@ -1352,11 +1352,22 @@ assert_no_mutation_on_failure() {
 
 assert_no_mutation_on_failure serial install PLATFORM=kind PROFILE=dev NS=osac
 assert_no_mutation_on_failure parallel install -j4 PLATFORM=kind PROFILE=dev NS=osac
-assert_no_mutation_on_failure openshift install PLATFORM=openshift PROFILE=dev NS=osac
+assert_no_mutation_on_failure openshift install PLATFORM=openshift PROFILE=dev NS=osac INTERNAL_SHARED_INGRESS=true
 assert_no_mutation_on_failure direct-infra install-infra PLATFORM=openshift PROFILE=dev NS=osac
 assert_no_mutation_on_failure direct-osac install-osac PLATFORM=kind PROFILE=dev NS=osac
 assert_no_mutation_on_failure multicluster install-multicluster \
-  PLATFORM=openshift PROFILE=vmaas-ci NS=osac REMOTE_KUBECONFIG="${LOG}"
+  PLATFORM=openshift PROFILE=vmaas-ci NS=osac INTERNAL_SHARED_INGRESS=true REMOTE_KUBECONFIG="${LOG}"
+
+# The flipped default is gatewayapi (OSAC-9187): an OpenShift install with
+# no exposure choice must fail closed at make level, before any render.
+exposure_plan="${TMP_DIR}/exposure.plan"
+if MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+   make -C "${SANDBOX}" --no-print-directory -n install \
+   PLATFORM=openshift PROFILE=dev NS=osac >"${exposure_plan}" 2>&1; then INTERNAL_SHARED_INGRESS=true
+  fail "openshift install without an exposure mode did not fail closed"
+fi
+grep -Fq "INGRESS_DRIVER=gatewayapi requires INTERNAL_GATEWAY_CLASS_NAME" "${exposure_plan}" \
+  || fail "the fail-closed error does not name the exposure choices"
 
 echo "input-validation gate wiring passed"
 
@@ -1441,16 +1452,19 @@ render_infra_failure_matching() {
 
 # A valid configuration still renders end to end (AC: supported valid
 # configurations are unaffected by the gate).
-render_success valid-defaults
+render_success valid-defaults \
+  --set service.ingress.gatewayapi.internalSharedIngress=true
 render_infra_success infra-valid-defaults
 
 render_success maas-only \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=false \
   --set global.services.vmaas.enabled=false \
   --set global.services.bmaas.enabled=false \
   --set global.services.maas.enabled=true
 
 render_success maas-with-vmaas-without-caas \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=false \
   --set global.services.vmaas.enabled=true \
   --set global.services.bmaas.enabled=false \
@@ -1462,10 +1476,12 @@ render_success maas-with-vmaas-without-caas \
 # require the values. An equal pair renders; a mismatched or half-set pair
 # breaks HostedCluster certificates and endpoint DNS and is rejected.
 render_success caas-domains-unset \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.enabled=true
 
 render_success caas-domains-equal \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
@@ -1474,6 +1490,7 @@ render_success caas-domains-equal \
 render_failure_matching \
   caas-domains-mismatch \
   'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test \
@@ -1482,6 +1499,7 @@ render_failure_matching \
 render_failure_matching \
   caas-domains-half-set \
   'EXTERNAL_ACCESS_BASE_DOMAIN and HOSTED_CLUSTER_BASE_DOMAIN must match when set' \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.services.caas.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.enabled=true \
   --set aap.instanceGroups.clusterFulfillment.config.EXTERNAL_ACCESS_BASE_DOMAIN=clusters.example.test
@@ -1494,10 +1512,12 @@ render_failure_matching \
 render_failure_matching \
   backoff-limit-negative \
   '(aap\.bootstrap\.backoffLimit|/aap/bootstrap/backoffLimit).*(greater than or equal to 0|minimum: got -1, want 0)' \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set aap.bootstrap.backoffLimit=-1
 
 render_success \
   backoff-limit-zero \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set aap.bootstrap.backoffLimit=0
 
 for field in runAsUser runAsGroup fsGroup; do
@@ -1538,6 +1558,7 @@ render_infra_success \
 render_failure_matching \
   fulfillment-trust-unknown-key \
   '(global\.fulfillmentTrust|/global/fulfillmentTrust).*additional propert(y|ies).*unknownKey.*(is )?not allowed' \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set global.fulfillmentTrust.unknownKey=1
 
 # Operand image overrides are complete pairs: the schema rejects either
@@ -1547,6 +1568,7 @@ for image in postgresImage redisImage; do
   render_failure_matching \
     "aap-${image}-without-version" \
     "(aap\.aap\.instance|/aap/aap/instance).*(allOf|minLength)" \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set "aap.aap.instance.${image}=registry.example.com/osac-test"
   render_failure_matching \
     "aap-${version}-without-image" \
@@ -1556,6 +1578,7 @@ done
 
 render_success \
   aap-operand-image-pairs \
+  --set service.ingress.gatewayapi.internalSharedIngress=true \
   --set aap.aap.instance.postgresImage=registry.example.com/osac-test/postgres \
   --set aap.aap.instance.postgresImageVersion=15@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
   --set aap.aap.instance.redisImage=registry.example.com/osac-test/redis \
@@ -1580,6 +1603,7 @@ NETBOX_PROFILE_ARGS=(
   --set service.externalHostname=fulfillment-api-osac.example.com
   --set service.internalHostname=fulfillment-internal-api-osac.example.com
   --set global.clusterDomain=example.com
+  --set service.ingress.gatewayapi.internalSharedIngress=true
 )
 
 render_failure_matching \
@@ -1598,7 +1622,8 @@ source "${SCRIPT_DIR}/lib.sh"
 # constraint and leave the caller guessing which rule was broken.
 # render_chart_offline takes the arguments after `helm template`.
 GATE_OSAC_ARGS=("osac" "${OSAC_CHART_DIR}"
-  --values "${OSAC_CHART_DIR}/ci/default-values.yaml")
+  --values "${OSAC_CHART_DIR}/ci/default-values.yaml"
+  --set service.ingress.gatewayapi.internalSharedIngress=true)
 GATE_INFRA_ARGS=("osac-infra" "${INFRA_CHART_DIR}"
   --values "${INSTALLER_DIR}/values/dev/kind-infra.yaml")
 
@@ -1792,6 +1817,7 @@ if PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     NETBOX_TOKEN_SEEDED=1 render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     --set bmf.netbox.tokenSecretKey=token.netbox.internal.example.com \
     2>"${netbox_gate_err}"; then
@@ -1810,6 +1836,7 @@ if PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     NETBOX_TOKEN_SEEDED=1 render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     --set bmf.secrets.netboxToken=netbox.internal.example.com \
     2>"${netbox_gate_err}"; then
@@ -1835,6 +1862,7 @@ if ! PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     --set bmf.secrets.netboxToken=netbox.internal.example.com \
     2>"${netbox_gate_err}"; then
@@ -1858,6 +1886,7 @@ if PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     NETBOX_TOKEN_SEEDED=0 render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     --set bmf.secrets.netboxToken=netbox.internal.example.com \
     2>"${netbox_gate_err}"; then
@@ -1884,6 +1913,7 @@ if ! PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     2>"${netbox_gate_err}"; then
   fail "netbox-existing-secret: the gate rejected an install whose token Secret exists"
@@ -1905,6 +1935,7 @@ if PATH="${netbox_cli_bin}:${PATH}" NETBOX_CLI_LOG="${netbox_cli_log}" \
     render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     "${NETBOX_PROFILE_ARGS[@]}" \
     --set bmf.netbox.tokenSecretKey=api-token \
     2>"${netbox_gate_err}"; then
@@ -1971,6 +2002,7 @@ echo "checking metering-reader-duplicate (duplicate names fail the gate without 
 if render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set 'metering.readers[0].name=metrics-reader.internal.example.com' \
     --set 'metering.readers[1].name=metrics-reader.internal.example.com' \
     >/dev/null 2>"${netbox_gate_err}"; then
@@ -1993,6 +2025,7 @@ echo "checking metering-reader-dns-name (bad DNS names fail the gate naming the 
 if render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set 'metering.readers[0].name=NotADnsName' \
     >/dev/null 2>"${metering_reader_gate_err}"; then
   fail "metering-reader-dns-name: the gate accepted a non-DNS reader name"
@@ -2007,6 +2040,7 @@ echo "checking metering-reader-too-long (overlong names fail the gate naming the
 if render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set "metering.readers[0].name=${long_reader_name}" \
     >/dev/null 2>"${metering_reader_gate_err}"; then
   fail "metering-reader-too-long: the gate accepted an overlong reader name"
@@ -2023,6 +2057,7 @@ echo "checking metering-reader-reserved (reserved names fail the gate naming the
 if render_osac_chart_offline "${offline_token}" \
     osac "${OSAC_CHART_DIR}" --values "${OSAC_CHART_DIR}/ci/default-values.yaml" \
     --namespace osac \
+    --set service.ingress.gatewayapi.internalSharedIngress=true \
     --set 'metering.readers[0].name=osac-reserved.example.com' \
     >/dev/null 2>"${metering_reader_gate_err}"; then
   fail "metering-reader-reserved: the gate accepted a reserved reader name"

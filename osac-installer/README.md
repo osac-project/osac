@@ -188,7 +188,7 @@ make install-osac  PLATFORM=openshift PROFILE=<profile> NS=<namespace>   # OSAC 
 | Variable | Description |
 | ---------- | ------------- |
 | `PLATFORM` | `kind` or `openshift` (required) |
-| `INGRESS_DRIVER` | Ingress driver for the `osac` release: `envoy` (default, bundled proxy) or `gatewayapi` (the OpenShift CIO-managed Gateway API; OpenShift only, needs GNU Make 4.4+ and uv on this machine, and `INFRA_HELM_ARGS=--set gatewayapi.enabled=true` on `install-infra`). See the [ingress drivers guide](../docs/guides/installation/ingress-drivers.md) |
+| `INGRESS_DRIVER` | Ingress driver for the `osac` release: `gatewayapi` (default; the OpenShift CIO-managed Gateway API, or the Envoy Gateway on Kind; needs `INFRA_HELM_ARGS=--set gatewayapi.enabled=true` on `install-infra`, and an exposure mode on OpenShift: `INTERNAL_GATEWAY_CLASS_NAME` or `INTERNAL_SHARED_INGRESS=true`) or `envoy` (bundled proxy, explicit opt-in). See the [ingress drivers guide](../docs/guides/installation/ingress-drivers.md) |
 | `PROFILE` | `dev`, `dev-full`, `vmaas-ci`, `bmaas-ci`, `caas-ci`, or `full-ci` (required; `dev-full` is kind only) |
 | `NS` | Target namespace (required) |
 | `EXTRA_HELM_ARGS` | Extra `--set`/`--set-string` args for the OSAC chart only |
